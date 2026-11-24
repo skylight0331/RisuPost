@@ -1,0 +1,18 @@
+{
+  "group": "인증",
+  "description": "login rate limiter: 10 per 30 s per IP, shared with shell-login, draft-6 headers, 429",
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "name": "1", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "2", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "3", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "4", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "5", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "6", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "7", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "8", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "9", "method": "POST", "path": "/api/login", "json": { "password": "x" } },
+    { "name": "10", "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" } },
+    { "name": "11 blocked", "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "expect": { "status": 429 } }
+  ]
+}

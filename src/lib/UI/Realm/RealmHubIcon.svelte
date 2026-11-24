@@ -30,9 +30,9 @@
         <div class="flex flex-wrap">
             {#each chara.tags as tag, i}
                 {#if i < 4}
-                    <div class="text-xs p-1 text-blue-400">{tag}</div>
+                    <div class="text-xs p-1 text-link">{tag}</div>
                 {:else if i === 4}
-                    <div class="text-xs p-1 text-blue-400">...</div>
+                    <div class="text-xs p-1 text-link">...</div>
                 {/if}
             {/each}
         </div>

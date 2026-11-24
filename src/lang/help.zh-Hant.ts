@@ -139,7 +139,7 @@ export const helpZhHant = {
         "additionalParams":
             '加入 Request Body 的額外參數。若要排除某個參數，可將值設為 `{{none}}`。若要加入 Header 而非 Request Body，可在鍵名前加上 `header::`，例如 `header::Authorization`。若要將值作為 JSON，可在值前加上 `json::`，例如 `json::{"key":"value"}`；否則會自動判斷值的型別',
         "antiClaudeOverload":
-            "發生 Claude 過載時，PocketRisu 會嘗試以相同提示詞繼續請求，降低再次發生的機率。僅適用於串流回應；非官方 API 端點可能無法運作",
+            "發生 Claude 過載時，RisuPost 會嘗試以相同提示詞繼續請求，降低再次發生的機率。僅適用於串流回應；非官方 API 端點可能無法運作",
         "triggerScript":
             'Trigger 腳本是在符合條件時執行的自訂腳本，可修改對話資料、執行指令、變更變數等；可用功能依觸發時機而異。也可透過 {{button::顯示文字::TriggerName}} 按鈕執行，或在 HTML 按鈕加入 `risu-trigger="<TriggerName>"` 屬性',
         "autoContinueChat": "啟用後，若回應結尾沒有標點符號，會嘗試自動繼續生成回應。**請勿用於不使用標點符號的語言**",
@@ -180,7 +180,7 @@ export const helpZhHant = {
         "enableScrollToActiveChar": "啟用後，按下快捷鍵，或按住 Ctrl 拖曳角色時，會捲動至目前啟用的角色；若角色所在資料夾已收合，會自動展開",
         "unrecommended": "此為不建議使用的設定",
         "jsonSchema":
-            "若 AI 模型支援 JSON Schema，此處的 JSON Schema 會一併送給模型。\n\n由於 JSON Schema 較難撰寫，PocketRisu 也允許使用 TypeScript interface 的子集，並在執行時自動轉換。\n\n" +
+            "若 AI 模型支援 JSON Schema，此處的 JSON Schema 會一併送給模型。\n\n由於 JSON Schema 較難撰寫，RisuPost 也允許使用 TypeScript interface 的子集，並在執行時自動轉換。\n\n" +
             '例如，若希望模型輸出下列 JSON：\n\n```js\n{\n  "name": "PocketRisu", // name 必須為 PocketRisu\n  "age": 1, // age 必須是數字\n  "icon": "slim", // icon 必須為 \'slim\' 或 \'rounded\'\n  "thoughts": ["Good View!", "Lorem"] // thoughts 必須是字串陣列\n}\n```\n\n' +
             "可填入下列 TypeScript interface：\n\n```typescript\ninterface Schema {\n  name: string;\n  age: number;\n  icon: 'slim'|'rounded'\n  thoughts: string[]\n}\n```\n\n" +
             "interface 名稱不影響結果。更多資訊請參閱 TypeScript 說明文件（https://www.typescriptlang.org/docs/handbook/interfaces.html）。支援的 TypeScript 子集如下：\n\n" +
@@ -223,7 +223,7 @@ export const helpZhHant = {
         "dynamicMessages": "啟用後，AI 可以連續送出多則訊息，而非一次只送一則",
         "dynamicMemory": "啟用後，AI 會在生成回應時建立記憶筆記。要實際使用此功能，仍需搭配額外提示詞",
         "dynamicResponseTiming": "啟用後，會動態調整回應時機",
-        "dynamicRequest": "啟用後，PocketRisu 會在隨機時間向模型送出請求，不必等待使用者輸入",
+        "dynamicRequest": "啟用後，RisuPost 會在隨機時間向模型送出請求，不必等待使用者輸入",
         "settingsCloseButtonSize": "調整設定視窗右上角關閉（X）按鈕大小。預設為 24",
         "showTypingEffect": "啟用後，AI 生成回應期間會顯示「正在輸入」指示器",
         "dynamicOutputPrompt": "啟用後，請求中會包含 Schema 資訊",
@@ -297,7 +297,7 @@ export const helpZhHant = {
             "相似度搜尋可同時進行的 Embedding 模型請求上限",
         "hypaV3QueryChatCount":
             "用於相似度搜尋的近期對話訊息數量。數值越高，搜尋查詢就會涵蓋更多對話內容",
-        "nodeOnlyRestoreLastChat": "啟動或重新載入應用程式時，重新開啟您最後查看角色的對話。這可避免行動瀏覽器回收背景分頁後，重新回到 PocketRisu 時被送回首頁。若您原本是從首頁離開，仍會停留在首頁",
+        "nodeOnlyRestoreLastChat": "啟動或重新載入應用程式時，重新開啟您最後查看角色的對話。這可避免行動瀏覽器回收背景分頁後，重新回到 RisuPost 時被送回首頁。若您原本是從首頁離開，仍會停留在首頁",
         "nodeOnlyScrollButtonType": "設定對話捲動按鈕的顯示方式。「4 個按鈕」會加入跳到頂端／底端；「2 個按鈕」只保留上一則／下一則訊息導覽；「關閉」則隱藏所有捲動按鈕",
         "nodeOnlyServerSideRequests": "由伺服器代替瀏覽器送出請求並儲存回應。即使螢幕關閉或連線中斷，生成仍會繼續；重新連線後會自動還原完成的回應。只套用於模型預設集請求；關閉後會恢復先前由用戶端直接送出請求的方式",
         "confirmReroll": "重新生成訊息前先要求確認",
@@ -397,7 +397,7 @@ export const helpZhHant = {
         "theme": "整體對話版面主題",
         "waifuWidth": "Waifulike 主題中的對話區域寬度",
         "waifuWidth2": "Waifulike 主題中的角色立繪區域寬度",
-        "nodeOnlyStandardChatWidth": "PocketRisu Standard 主題中的對話卡片最大寬度",
+        "nodeOnlyStandardChatWidth": "RisuPost Standard 主題中的對話卡片最大寬度",
         "colorScheme": "Risu UI 全域使用的配色",
         "textColor": "訊息文字配色主題",
         "font": "訊息字型",
@@ -533,7 +533,7 @@ export const helpZhHant = {
         "cohereKey":
             "Cohere API 金鑰（https://dashboard.cohere.com/api-keys）。使用 Cohere 自家模型（例如 `command-r`）時需要設定",
         "ollamaURL":
-            "本機或遠端 Ollama 伺服器 URL（例如 `http://localhost:11434`）。搭配 PocketRisu 的本機網路模式，可更穩定地存取區域網路內的 LLM",
+            "本機或遠端 Ollama 伺服器 URL（例如 `http://localhost:11434`）。搭配 RisuPost 的本機網路模式，可更穩定地存取區域網路內的 LLM",
         "ollamaModel":
             "要在 Ollama 伺服器呼叫的模型名稱。執行 `ollama list` 查看已安裝模型，並完整複製名稱（例如 `llama3:8b`）",
         "nanogptKey":
@@ -644,7 +644,7 @@ export const helpZhHant = {
             "使用停止字串。模型回應一出現其中任一字串就會立即截斷。可用來阻止角色接著模仿下一位發言者（例如 `{{user}}: ...`）",
 
         "memType":
-            "長期記憶模式。\n\n- **無**：停用長期記憶；只使用目前上下文範圍內的對話，超過最大上下文長度的舊訊息會被截除\n- **HypaV3**：PocketRisu 長期記憶，會自動摘要並取回較舊對話，再注入上下文。成本與延遲會略增，但長對話的一致性通常會明顯改善",
+            "長期記憶模式。\n\n- **無**：停用長期記憶；只使用目前上下文範圍內的對話，超過最大上下文長度的舊訊息會被截除\n- **HypaV3**：RisuPost 長期記憶，會自動摘要並取回較舊對話，再注入上下文。成本與延遲會略增，但長對話的一致性通常會明顯改善",
         "hypaV3SummaryModel":
             "用於摘要對話的模型。\n\n- **subModel**：使用輔助模型（最常見）\n- **Qwen3 4B/14B**：免費本機摘要（直接在瀏覽器或 Node 執行個體中執行，首次使用會下載模型）\n\n使用比主要模型更輕量的模型可降低成本",
         "hypaV3Preset":
@@ -802,5 +802,5 @@ export const helpZhHant = {
             "參考圖片模式（無／上傳／使用角色圖片）。只有模型支援圖片輸入時才有效",
 
         "bootBackupReminder":
-            "啟用後，每次啟動 PocketRisu 都會先詢問是否立即建立伺服器備份，可作為每次使用前的簡易安全措施。確認後會執行完整伺服器備份，載入畫面會等待備份完成；略過則直接進入應用程式",
+            "啟用後，每次啟動 RisuPost 都會先詢問是否立即建立伺服器備份，可作為每次使用前的簡易安全措施。確認後會執行完整伺服器備份，載入畫面會等待備份完成；略過則直接進入應用程式",
 }

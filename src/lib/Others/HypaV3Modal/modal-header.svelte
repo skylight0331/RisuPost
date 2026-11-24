@@ -144,7 +144,7 @@
     {#if bulkEditState}
       <button
         class="p-2 transition-colors {bulkEditState.isEnabled
-          ? 'text-blue-400 hover:text-blue-300'
+          ? 'text-link hover:text-textcolor'
           : 'text-zinc-400 hover:text-zinc-200'}"
         tabindex="-1"
         onclick={toggleBulkEditMode}
@@ -192,7 +192,7 @@
             <!-- Filter Selected Summary Button -->
             <button
               class="p-2 transition-colors {filterSelected
-                ? 'text-blue-400 hover:text-blue-300'
+                ? 'text-link hover:text-textcolor'
                 : 'text-zinc-400 hover:text-zinc-200'}"
               tabindex="-1"
               onclick={toggleFilterSelected}

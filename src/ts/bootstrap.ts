@@ -5,11 +5,11 @@ import { get } from "svelte/store";
 import { setDatabase, defaultSdDataFunc, getDatabase, changeToThemePreset } from "./storage/database.svelte";
 import { chatDraftKey, sweepOrphanDrafts } from "./storage/chatDraft";
 import { checkRisuUpdate } from "./update";
-import { fetchPublicStats } from "./publicStats";
 import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking } from "./stores.svelte";
 import { recordDbTransferSize } from "./transferSize";
 import { loadPlugins } from "./plugins/plugins.svelte";
-import { alertError, alertMd, waitAlert, alertConfirm, alertInput } from "./alert";
+import { alertError, alertMd, waitAlert, alertConfirm, alertInput, notifyInfo } from "./alert";
+import { autoEnablePlainDisplay } from "./gui/plainDisplay.svelte";
 import { characterURLImport } from "./characterCards";
 import { defaultJailbreak, defaultMainPrompt, oldJailbreak, oldMainPrompt } from "./storage/defaultPrompts";
 import { decodeRisuSave, encodeRisuSaveLegacy } from "./storage/risuSave";
@@ -124,6 +124,16 @@ export async function loadData() {
                     db.language = mappedLanguage
                     changeLanguage(mappedLanguage)
                 }
+                // The save loop starts later and ignores changes made before it,
+                // so store the preset and language now; otherwise quitting or
+                // reloading at the first-run choice brings the next load back
+                // to the raw defaults (English).
+                try {
+                    await forageStorage.setItem('database/database.bin', encodeRisuSaveLegacy(getDatabase()))
+                    setPatchSyncBaseline(getDatabase())
+                } catch (error) {
+                    console.warn('[bootstrap] initial save failed:', error)
+                }
             }
             LoadingStatusState.text = "Loading Plugins..."
             try {
@@ -153,14 +163,19 @@ export async function loadData() {
             const db = getDatabase();
 
             LoadingStatusState.text = "Updating States..."
+            if (autoEnablePlainDisplay(db)) {
+                // After boot so the toaster is mounted.
+                setTimeout(() => notifyInfo(language.plainDisplay.autoEnabled), 1500)
+            }
             updateColorScheme()
             updateTextThemeAndCSS()
             updateAnimationSpeed()
             updateHeightMode()
             updateErrorHandling()
             updateGuisize()
-            if (!db.didFirstSetup) {
-                // Node-only build skips the onboarding screen and lands on the main UI directly.
+            if (!db.didFirstSetup && db.characters.length > 0) {
+                // Existing data needs no first-run choice; an empty install
+                // keeps the flag unset until FirstRunDialog records one.
                 db.didFirstSetup = true
             }
             if (db.botSettingAtStart) {
@@ -180,6 +195,7 @@ export async function loadData() {
                 console.warn('[bootstrap] boot backup reminder failed:', err)
             }
             loadedStore.set(true)
+            void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
 
             selectedCharID.set(-1)
 
@@ -216,7 +232,6 @@ export async function loadData() {
                 cleanChunks().catch(console.error)
             }, 5_000)
             checkRisuUpdate()
-            fetchPublicStats()
             // Server-side model-job recovery (jobRecovery.ts): slot journaled
             // responses from disconnected generations back into their chats.
             // Installs the return triggers (visibility / online) and runs the

@@ -57,4 +57,10 @@ dist.zip
 
 # Due to Cargo.lock makes the project build fail, we ignore it
 Cargo.lock
+# The Rust server is an application: its lock file is tracked for reproducible builds.
+!/server/rust/Cargo.lock
 test/fixtures/
+
+# Third-party code kept on this machine only (not ours to publish).
+/plugins-0.5/
+/src/ts/plugins/bundled/provider-manager.plugin.txt

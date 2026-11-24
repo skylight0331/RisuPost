@@ -1,0 +1,17 @@
+{
+  "group": "기타·비활성 응답 (L)",
+  "description": "update-check / supporters with the update check on, against the mock update worker (never the real one); app shell token without the Windows platform",
+  "mock": true,
+  "env": { "RISU_UPDATE_URL": "{{MOCK}}/check", "RISU_UPDATE_CHECK": "true", "POCKETRISU_SHELL_TOKEN": "{{sha256:shell}}" },
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "update-check", "path": "/api/update-check" },
+    { "name": "update-check lang", "path": "/api/update-check?lang=ko-KR-very-long-language-tag" },
+    { "name": "supporters", "path": "/api/supporters" },
+    { "name": "supporters cached", "path": "/api/supporters" },
+    { "name": "data-location not on this platform", "method": "POST", "path": "/api/app/data-location", "headers": { "risu-auth": "{{T}}" }, "json": { "path": "{{EXT}}" }, "expect": { "status": 404 } },
+    { "name": "pick-folder not on this platform", "method": "POST", "path": "/api/app/pick-folder", "headers": { "risu-auth": "{{T}}" }, "json": {}, "expect": { "status": 503 } },
+    { "name": "info", "path": "/api/app/info", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.freeBytes", "json.dataBytes", "json.dataFiles"], "ignore_headers": ["etag"] } }
+  ]
+}

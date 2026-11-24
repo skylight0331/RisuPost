@@ -410,6 +410,44 @@ describe('usage table scope', () => {
     })
 })
 
+describe('character attribution', () => {
+    it('groups usage by character and chat, legacy rows unclassified', () => {
+        logs.addRequestLogBatch([
+            entry({ chaId: 'c1', chatUid: 'x', inputTokens: 10, outputTokens: 1 }),
+            entry({ chaId: 'c1', chatUid: 'y', inputTokens: 20, outputTokens: 2 }),
+            entry({ inputTokens: 5, outputTokens: 1 }),
+        ])
+        const { byCharacter, byChat } = logs.queryUsage({})
+        expect(byCharacter).toEqual(expect.arrayContaining([
+            expect.objectContaining({ chaId: 'c1', requests: 2, inputTokens: 30 }),
+            expect.objectContaining({ chaId: null, requests: 1, inputTokens: 5 }),
+        ]))
+        expect(byChat).toHaveLength(3)
+        expect(logs.queryRequestLogs({})[0]).toMatchObject({ chaId: null })
+    })
+
+    it('adds the columns to a database created before them', () => {
+        logs.close()
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reqlogs-old-'))
+        const Database = require('better-sqlite3')
+        const old = new Database(path.join(dir, 'request-logs.db'))
+        old.exec(`CREATE TABLE usage (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL, day TEXT NOT NULL,
+            category TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'other', model TEXT, provider TEXT, success INTEGER NOT NULL,
+            streaming INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER, input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0, reasoning_tokens INTEGER NOT NULL DEFAULT 0)`)
+        old.prepare(`INSERT INTO usage (timestamp, day, category, success, input_tokens) VALUES (1, '2026-01-01', 'llm', 1, 7)`).run()
+        old.close()
+        logs = createRequestLogs({ saveDir: dir })
+        logs.addRequestLogBatch([entry({ chaId: 'c1', inputTokens: 3 })])
+        const { byCharacter } = logs.queryUsage({})
+        expect(byCharacter.find((r: any) => r.chaId === null)?.inputTokens).toBe(7)
+        expect(byCharacter.find((r: any) => r.chaId === 'c1')?.inputTokens).toBe(3)
+        logs.close()
+        logs = null
+        fs.rmSync(dir, { recursive: true, force: true })
+    })
+})
+
 // ─── HTTP routes ─────────────────────────────────────────────────────────────
 // Exercises the same wiring server.cjs uses (registerRoutes + auth guard), so
 // the query-string parsing and route ordering are covered end to end rather

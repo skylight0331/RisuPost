@@ -26,7 +26,7 @@
     import ShDropdownMenuContent from '../UI/GUI/ShDropdownMenuContent.svelte';
     import ShDropdownMenuItem from '../UI/GUI/ShDropdownMenuItem.svelte';
     import ShDropdownMenuSeparator from '../UI/GUI/ShDropdownMenuSeparator.svelte';
-    import { nodeOnlyVer } from "src/ts/storage/database.svelte";
+    import { nodeOnlyVer, risupostVer } from "src/ts/storage/database.svelte";
     import { tokenize } from "src/ts/tokenizer";
     import TextAreaInput from "../UI/GUI/TextAreaInput.svelte";
     import ModuleChatMenu from "../Setting/Pages/Module/ModuleChatMenu.svelte";
@@ -49,7 +49,7 @@
     const userAgent = typeof navigator === "undefined" ? "Unknown" : navigator.userAgent || "Unknown";
     const stackTraceCodeBlock = $derived.by(() => {
         const lines = [
-            `PocketRisu v${nodeOnlyVer}`,
+            `RisuPost v${risupostVer} (PocketRisu v${nodeOnlyVer})`,
             `OS: ${osLabel}`,
             `User-Agent: ${userAgent}`,
             `Risu environment: ${risuEnvironment}`,
@@ -496,7 +496,16 @@
 
 {:else if $alertStore.type === 'cardexport'}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div  class="fixed top-0 left-0 h-full w-full bg-black/50 flex flex-col z-50 items-center justify-center" role="button" tabindex="0" onclick={close}>
+    <div  class="fixed top-0 left-0 h-full w-full bg-black/50 flex flex-col z-50 items-center justify-center" role="button" tabindex="0" onclick={() => {
+        // Backdrop click cancels, same as the X button (was an undefined `close`).
+        alertStore.set({
+            type: 'none',
+            msg: JSON.stringify({
+                type: 'cancel',
+                type2: cardExportType2
+            })
+        })
+    }}>
         <div class="bg-darkbg rounded-md p-4 max-w-full flex flex-col w-2xl" role="button" tabindex="0" onclick={(e) => {
             e.stopPropagation()
         }}>
@@ -527,7 +536,7 @@
                     {/if}
                 {:else}
                     <span class="text-textcolor2 text-sm">{language.ccv3Desc}</span>
-                    {#if cardExportType2 !== 'charx' && cardExportType2 !== 'charxJpeg' && isCharacterHasAssets(DBState.db.characters[$selectedCharID])}
+                    {#if cardExportType2 !== 'charx' && cardExportType2 !== 'charxJpeg' && isCharacterHasAssets($alertStore.exportChar ?? DBState.db.characters[$selectedCharID])}
                         <span class="text-red-500 text-sm">{language.notCharxWarn}</span>
                     {/if}
                 {/if}

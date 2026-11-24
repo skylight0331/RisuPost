@@ -2,6 +2,7 @@
     import { getCustomBackground, getEmotion } from "../../ts/util";
     
     import { DBState } from 'src/ts/stores.svelte';
+    import { displayTheme } from 'src/ts/gui/plainDisplay.svelte';
     import { CharEmotion, selectedCharID, openModuleListStore, chatEditorOverlay } from "../../ts/stores.svelte";
     import ResizeBox from './ResizeBox.svelte'
     import DefaultChatScreen from "./DefaultChatScreen.svelte";
@@ -49,7 +50,7 @@
 </script>
 
 <!-- `isolate` keeps bot HTML/CSS z-index (panels, tooltips) inside the chat layer so app popups and alerts stay on top. -->
-{#if DBState.db.theme === 'waifu'}
+{#if displayTheme(DBState.db.theme) === 'waifu'}
     <div class="isolate grow h-full flex justify-center relative" style="{bgImg.length < 4 ? wallPaper : bgImg}" class:z-25={chatLayerLifted}>
         <SideBarArrow />
         <BackgroundDom />

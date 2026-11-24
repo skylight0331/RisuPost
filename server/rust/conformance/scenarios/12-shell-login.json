@@ -1,0 +1,12 @@
+{
+  "group": "인증",
+  "description": "shell token login (POCKETRISU_SHELL_TOKEN set by the native shells)",
+  "env": { "POCKETRISU_SHELL_TOKEN": "{{sha256:shell}}" },
+  "steps": [
+    { "name": "no token", "method": "POST", "path": "/api/shell-login", "json": {} },
+    { "name": "wrong token", "method": "POST", "path": "/api/shell-login", "json": { "token": "nope" } },
+    { "name": "forwarded", "method": "POST", "path": "/api/shell-login", "json": { "token": "{{sha256:shell}}" }, "headers": { "x-forwarded-for": "1.2.3.4" } },
+    { "name": "ok", "method": "POST", "path": "/api/shell-login", "json": { "token": "{{sha256:shell}}" }, "capture": { "TOKEN": "json.token" } },
+    { "name": "token works", "path": "/api/list", "headers": { "risu-auth": "{{TOKEN}}", "key-prefix": "config/" } }
+  ]
+}

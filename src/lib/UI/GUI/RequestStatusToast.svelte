@@ -57,7 +57,7 @@
         if (phase === 'done') return 'text-success'
         if (phase === 'failed') return 'text-draculared'
         if (phase === 'stalled' || phase === 'aborted') return 'text-textcolor2'
-        return 'text-primary'
+        return 'text-link'
     }
 
     function fmt(n: number): string {

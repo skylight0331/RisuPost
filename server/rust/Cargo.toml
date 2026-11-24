@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/server", "crates/server-bin", "crates/android"]
+
+[workspace.package]
+version = "0.6.1"
+edition = "2021"
+license = "GPL-3.0"
+publish = false
+
+[workspace.dependencies]
+risupost-server = { path = "crates/server" }
+
+# The same library ships inside the Tauri exe and the APK.
+# panic stays "unwind": the server runs inside the shell process, so a bug in
+# one request must fail that task (tokio catches it), not abort the whole app.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Size-tuned variant for shells that care more about bytes than throughput.
+[profile.release-small]
+inherits = "release"
+opt-level = "s"

@@ -1350,10 +1350,12 @@ interface RisuaiPluginAPI {
     /**
      * Gets a chat by index
      *
-     * PocketRisu loads chats lazily: the `chats` arrays returned by
-     * `getCharacter*` / `getDatabase` hold chats that were not opened yet as
-     * placeholders (`_placeholder: true`, empty `message`). This function
-     * always returns the full chat, fetching an unopened one from the server.
+     * PocketRisu loads chats lazily: a chat not opened yet is a placeholder
+     * in the app (`_placeholder: true`, empty `message`). RisuPost fills
+     * those from the server in what plugins receive: `getCharacter*` returns
+     * every chat with its messages, `getDatabase` fills them within a read
+     * budget and leaves the rest marked `_placeholder: true` (not "empty" —
+     * not loaded). This function always returns the full chat.
      * @param characterIndex - Character index
      * @param chatIndex - Chat index
      * @returns Chat object or null if not found
@@ -1404,9 +1406,13 @@ interface RisuaiPluginAPI {
     /**
      * Saves a chat at a specific index
      *
-     * Rejects a placeholder chat (`_placeholder: true`, see `getChatFromIndex`)
-     * since it has no messages; read the chat with `getChatFromIndex` first.
-     * A chat other than the open one is saved to the server before resolving.
+     * A placeholder chat (`_placeholder: true`, see `getChatFromIndex`) only
+     * updates the chat's name/folder fields; a placeholder with an edited body
+     * is rejected — read the chat with `getChatFromIndex` first. While a reply
+     * for this chat is being generated, the write waits until it is done and
+     * keeps the messages of that generation (the user's message and the
+     * reply). A chat other than the open one is saved to the server before
+     * resolving.
      * @param characterIndex - Character index
      * @param chatIndex - Chat index
      * @param chat - Chat object to save
@@ -1421,9 +1427,19 @@ interface RisuaiPluginAPI {
 
     /**
      * Gets the current chat index
-     * @returns Current chat index
+     * @returns Current chat index, or -1 when no character is selected
      */
     getCurrentChatIndex: () => Promise<number>;
+
+    /**
+     * RisuPost addition. Ids (`chaId`) of deactivated characters. They are
+     * not in `characters` (plugins see them as gone) but keep their place in
+     * `characterOrder`; use this to tell them from deleted characters (do
+     * not remove them from `characterOrder`). Characters in the trash are
+     * not listed. Needs the same permission as getDatabase.
+     * @returns The ids, or null if permission was not given
+     */
+    getDeactivatedCharacterIds(): Promise<string[] | null>;
 
     /**
      * Gets raw lorebook entries for the current character or group, the
@@ -1506,6 +1522,11 @@ interface RisuaiPluginAPI {
      * array; use getCharacterFromIndex() when you need a character's complete
      * list. `modules` and persona `embeddedModule` entries are returned with
      * their `assets` filled.
+     *
+     * Chats in `characters`: unopened chats are filled from the server up to
+     * a read budget per call; any left keep `_placeholder: true` (their
+     * contents are unknown, not empty — use getChatFromIndex). Writing such a
+     * placeholder back never changes the stored messages.
      *
      * @example
      * ```typescript

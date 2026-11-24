@@ -1,13 +1,27 @@
 <script lang="ts">
     import type { character, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
-    import { mount, onDestroy, unmount } from 'svelte';
+    import { mount, onDestroy, unmount, untrack } from 'svelte';
     import Chat from './Chat.svelte';
     import { getCharImage } from 'src/ts/characters';
     import { createSimpleCharacter, DBState, selectedCharID, ReloadChatPointer } from 'src/ts/stores.svelte';
     import { chatFoldedStateMessageIndex } from 'src/ts/globalApi.svelte';
     import { get } from 'svelte/store';
     import { scrollWithinContainer } from './scrollWithin';
-    
+    import { createScrollAnchorKeeper, isScrollgodPluginActive, MESSAGE_KEY_ATTR, type ScrollAnchorKeeper } from 'src/ts/gui/scrollAnchor';
+
+    // Keeps the message being read in place when the list re-renders under it
+    // (src/ts/gui/scrollAnchor.ts). Off when the setting is off, or while the
+    // third-party scrollgod plugin (same job) is enabled.
+    let anchorKeeper: ScrollAnchorKeeper | null = null;
+    const ensureAnchorKeeper = () => {
+        if (anchorKeeper || !chatBody?.parentElement) return;
+        anchorKeeper = createScrollAnchorKeeper({
+            scroller: chatBody.parentElement,
+            body: chatBody,
+            isEnabled: () => DBState.db.keepScrollPosition !== false && !isScrollgodPluginActive(DBState.db.plugins),
+        });
+    };
+
     const getCurrentChatRoomId = () => {
         const charId = get(selectedCharID);
         if (charId < 0) return null;
@@ -145,6 +159,7 @@
                 const b = document.createElement('div');
                 b.setAttribute('x-hashed', currentHash.toString());
                 b.classList.add('chat-message-container');
+                b.setAttribute(MESSAGE_KEY_ATTR, message.chatId ? `id:${message.chatId}` : `idx:${i}`);
                 const inst = mount(Chat, {
                     target: b,
                     props: {
@@ -177,6 +192,7 @@
                 else{
                     chatBody.prepend(b);
                 }
+                anchorKeeper?.observe(b);
             }
             else{
                 const inst = mountInstances.get(currentHash)
@@ -203,6 +219,7 @@
             }
             const element = chatBody.querySelector(`[x-hashed="${hash}"]`);
             if(element){
+                anchorKeeper?.unobserve(element);
                 chatBody.removeChild(element);
             }
         });
@@ -212,6 +229,8 @@
 
     onDestroy(() => {
         console.log('Unmounting Chats');
+        anchorKeeper?.destroy();
+        anchorKeeper = null;
         hashes.clear();
         mountInstances.forEach((inst) => {
             unmount(inst);
@@ -243,16 +262,26 @@
         scrollLatestIntoChatScreen();
     }
 
+    // Turning the setting (or the scrollgod plugin) on/off takes effect at once.
+    $effect(() => {
+        void DBState.db.keepScrollPosition;
+        void isScrollgodPluginActive(DBState.db.plugins);
+        untrack(() => anchorKeeper?.refresh());
+    });
+
     let previousLength = 0;
     let previousChatRoomId: string | null = null;
 
     $effect(() => {
         void $ReloadChatPointer; // Make $effect track ReloadChatPointer changes
+        ensureAnchorKeeper();
+        untrack(() => anchorKeeper?.beforeMutation());
         const wasAtBottom = checkIfAtBottom();
         updateChatBody()
 
         const currentChatRoomId = getCurrentChatRoomId();
         const isSameChat = currentChatRoomId === previousChatRoomId;
+        untrack(() => anchorKeeper?.afterMutation({ sameChat: isSameChat }));
 
         // Only auto-scroll if it's the same chat and new messages were added
         if(isSameChat && messages.length > previousLength){

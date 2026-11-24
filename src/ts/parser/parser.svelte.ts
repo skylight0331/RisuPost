@@ -808,13 +808,16 @@ export function parseInlayAssets(data:string){
         for(const inlay of inlayMatch){
             const inlayType = inlay.startsWith('{{inlayed') ? 'inlayed' : 'inlay'
             const id = inlay.substring(inlay.indexOf('::') + 2, inlay.length - 2)
-            let prefix = inlayType !== 'inlay' ? `<div class="risu-inlay-image">` : ''
+            // translate="no" on every inlay element: its markup differs between
+            // the loading placeholder and the loaded media, so the LLM
+            // translation masks it out of the cache key (translationMask.ts).
+            let prefix = inlayType !== 'inlay' ? `<div class="risu-inlay-image" translate="no">` : ''
             let postfix = inlayType !== 'inlay' ? `</div>\n\n` : ''
 
             let cached = blobUrlCache.get(id)
             if(!cached){
                 // If not in memory cache, inject placeholder
-                const placeholder = `${prefix}<div data-inlay-id="${id}" data-inlay-type="${inlayType}" class="risu-inlay-placeholder risu-loading-spinner" style="width: 100%; min-height: 100px; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.1); border-radius: 8px;"></div>${postfix}`
+                const placeholder = `${prefix}<div translate="no" data-inlay-id="${id}" data-inlay-type="${inlayType}" class="risu-inlay-placeholder risu-loading-spinner" style="width: 100%; min-height: 100px; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.1); border-radius: 8px;"></div>${postfix}`
                 data = data.replace(inlay, placeholder)
                 continue
             }
@@ -832,13 +835,13 @@ export function parseInlayAssets(data:string){
                     const pending = !getInlayDimensions(cached) && pendingInlayDimensions.has(id)
                         ? ` data-inlay-pending="${id}"`
                         : ''
-                    data = data.replace(inlay, `${prefix}<img src="${url}"${getInlayDimensionAttributes(cached)}${pending}/>${postfix}`)
+                    data = data.replace(inlay, `${prefix}<img translate="no" src="${url}"${getInlayDimensionAttributes(cached)}${pending}/>${postfix}`)
                     break
                 case 'video':
-                    data = data.replace(inlay, `${prefix}<video controls><source src="${url}" type="video/mp4"></video>${postfix}`)
+                    data = data.replace(inlay, `${prefix}<video translate="no" controls><source src="${url}" type="video/mp4"></video>${postfix}`)
                     break
                 case 'audio':
-                    data = data.replace(inlay, `${prefix}<audio controls><source src="${url}" type="audio/mpeg"></audio>${postfix}`)
+                    data = data.replace(inlay, `${prefix}<audio translate="no" controls><source src="${url}" type="audio/mpeg"></audio>${postfix}`)
                     break
             }
         }

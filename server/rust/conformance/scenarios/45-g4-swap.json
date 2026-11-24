@@ -1,0 +1,26 @@
+{
+  "group": "모델 작업·요청 기록 (G/H)",
+  "description": "Node↔Rust open each other's logs.db / request-logs.db / model-jobs.db (+ journals): rows, usage, jobs, pending sends, journal replay, running job failed by the other implementation",
+  "mock": true,
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "log entry", "method": "POST", "path": "/api/logs", "headers": { "risu-auth": "{{T}}" }, "json": { "message": "swap me", "level": "error", "timestamp": 1234, "source": "s", "clientId": "c" } },
+    { "name": "request log", "method": "POST", "path": "/api/request-logs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "https://x/y", "timestamp": 1700000000000, "category": "llm", "source": "main", "model": "m", "inputTokens": 3, "outputTokens": 4, "success": true, "requestBody": "b", "responseBody": "r", "chaId": "ch" } },
+    { "name": "done job", "method": "POST", "path": "/api/model-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "swap-1", "targetUrl": "{{MOCK}}/sse?n=3&delay=5", "model": "m", "inputTokens": 9 }, "capture": { "J": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "job finished", "path": "/api/model-jobs/{{J}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "status": "done" } }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt"], "ignore_headers": ["etag"] } },
+    { "name": "running job", "method": "POST", "path": "/api/model-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "swap-2", "targetUrl": "{{MOCK}}/stall" }, "capture": { "R": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "running has headers", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "upstreamStatus": 200 } }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt"], "ignore_headers": ["etag"] } },
+    { "name": "pending send", "method": "POST", "path": "/api/pending-sends", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "p1", "generationId": "g" } },
+    { "action": "swap" },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "other's logs.db", "path": "/api/logs?origin=client", "headers": { "risu-auth": "{{T}}" }, "compare": { "pick": { "content": ["message", "level", "timestamp", "source", "clientId", "origin", "count"] }, "ignore_headers": ["etag"] } },
+    { "name": "other's request-logs.db", "path": "/api/request-logs?bodies=1", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "other's usage", "path": "/api/request-logs/usage", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "other's jobs: done + running->failed", "path": "/api/model-jobs?unclaimed=1", "headers": { "risu-auth": "{{T}}" }, "capture": { "J0": "json.jobs.0.id" }, "compare": { "pick": { "jobs": ["chatId", "status", "error", "upstreamStatus", "contentType", "bytes", "model", "inputTokens", "targetOrigin"] }, "ignore_headers": ["etag"] } },
+    { "name": "other's journal replay", "path": "/api/model-jobs/{{J0}}/stream", "headers": { "risu-auth": "{{T}}" }, "compare": { "headers": ["x-model-job-status", "x-model-job-upstream-status"] } },
+    { "name": "other's pending sends", "path": "/api/pending-sends", "headers": { "risu-auth": "{{T}}" }, "compare": { "pick": { "pendingSends": ["chatId", "generationId"] }, "ignore_headers": ["etag"] } },
+    { "name": "write into other's request-logs.db", "method": "POST", "path": "/api/request-logs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "https://x/z", "timestamp": 1700000001000, "category": "llm", "inputTokens": 1 } },
+    { "name": "stats after write", "path": "/api/request-logs/stats", "headers": { "risu-auth": "{{T}}" } }
+  ]
+}

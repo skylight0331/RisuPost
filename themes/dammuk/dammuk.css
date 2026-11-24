@@ -1,0 +1,314 @@
+/* ==========================================================================
+   담묵 (Dammuk) — RisuPost / RisuAI 채팅 테마  v1.0
+   담묵(淡墨): 옅은 먹. 종이 위에 글만 남긴 듯한 차분한 읽기 테마입니다.
+   색은 지금 쓰는 색상 팔레트를 따라가므로 밝은 팔레트와 어두운 팔레트
+   어디서나 동작합니다.
+   외부 글꼴·이미지·스크립트를 전혀 쓰지 않습니다.
+
+   함께 쓰는 것: 소리 및 디스플레이 → 테마 = Custom HTML,
+                 채팅 HTML 칸에 dammuk.html 내용.
+   ========================================================================== */
+
+/* ── 1. 바꿔 쓰기 쉬운 값 ───────────────────────────────────────────────
+   색 몇 개만 바꾸고 싶으면 여기만 고치세요. 나머지는 모두 여기서 계산됩니다. */
+:root {
+  /* 강조색. 기본은 색상 팔레트의 primary(버튼 색)를 그대로 씁니다.
+     직접 정하려면 예: --dm-accent: #2f6f73; */
+  --dm-accent: var(--risu-theme-primary);
+  /* 대사("…")에 섞는 강조색 비율. 0%면 본문색과 같고, 높을수록 강조색에 가깝습니다. */
+  --dm-voice-mix: 58%;        /* 어두운 팔레트 */
+  --dm-voice-mix-light: 45%;  /* 밝은 팔레트(주황·분홍 강조색에서도 글자가 흐려지지 않게 낮춤) */
+  /* 내 메시지 칸의 배경 농도. 0%면 배경 없음. */
+  --dm-note-tint: 6%;
+  /* 본문 한 줄의 최대 폭. 넓은 화면에서 눈이 덜 움직이게 합니다. */
+  --dm-measure: 46rem;
+  /* 모서리 둥글기 */
+  --dm-radius: 14px;
+  /* 프로필 사진 크기 */
+  --dm-avatar: 36px;
+  /* 본문 글꼴. 컴퓨터에 깔린 글꼴만 씁니다(내려받지 않음). */
+  --dm-font: "Pretendard", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo",
+             "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --dm-mono: ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "Menlo", monospace;
+  /* 움직임 속도 배율. 1 = 기본, 0 = 움직임 끔. */
+  --dm-motion: 1;
+}
+
+/* ── 2. 계산되는 색 (보통은 건드릴 필요 없음) ─────────────────────────────
+   기대는 값: --risu-theme-bgcolor / textcolor / textcolor2 / primary
+   (앱이 색상 팔레트에서 <html>에 넣어 주는 변수) */
+.dm-msg {
+  --dm-ink: var(--risu-theme-textcolor);
+  --dm-ink-soft: color-mix(in srgb, var(--risu-theme-textcolor) 74%, var(--risu-theme-bgcolor));
+  --dm-ink-faint: color-mix(in srgb, var(--risu-theme-textcolor2) 80%, var(--risu-theme-textcolor));
+  --dm-voice: color-mix(in srgb, var(--dm-accent) var(--dm-voice-mix), var(--risu-theme-textcolor));
+  --dm-rule: color-mix(in srgb, var(--risu-theme-textcolor) 14%, transparent);
+  --dm-surface: color-mix(in srgb, var(--risu-theme-textcolor) var(--dm-note-tint), var(--risu-theme-bgcolor));
+  --dm-code-bg: color-mix(in srgb, var(--risu-theme-textcolor) 7%, var(--risu-theme-bgcolor));
+
+  /* 앱의 텍스트 색 변수(텍스트 테마)를 이 테마 안에서만 덮어씁니다. */
+  --FontColorStandard: var(--dm-ink);
+  --FontColorBold: var(--dm-ink);
+  --FontColorItalic: var(--dm-ink-soft);
+  --FontColorItalicBold: var(--dm-ink-soft);
+  --FontColorQuote1: var(--dm-voice);
+  --FontColorQuote2: var(--dm-voice);
+}
+
+/* ── 3. 메시지 틀 ─────────────────────────────────────────────────────────
+   기대는 구조: 앱의 .risu-chat 안에 dammuk.html 의 .dm-msg 가 들어갑니다.
+   .dm-* 클래스는 이 테마가 직접 만든 것이라 앱 업데이트에 잘 깨지지 않습니다.
+   앱은 채팅 HTML 전체를 이름 없는 <div> 하나로 감싸므로, 그 상자를 가로로 채웁니다. */
+.risu-chat div:has(> .dm-msg) {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+.dm-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: var(--dm-measure);
+  margin: 0 auto;
+  padding: 1.25rem 0.25rem 1.5rem;
+  color: var(--dm-ink);
+  border-bottom: 1px solid var(--dm-rule);
+}
+/* 캐릭터 메시지 끝의 짧은 먹선 하나(이 테마의 유일한 장식) */
+.dm-char { position: relative; }
+.dm-char::after {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  bottom: -1px;
+  width: 2.5rem;
+  height: 1px;
+  background: color-mix(in srgb, var(--dm-accent) 75%, var(--dm-ink));
+}
+
+.dm-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: var(--dm-avatar);
+  margin-bottom: 0.75rem;
+}
+
+/* 프로필 사진: 앱이 넣는 상자(인라인 크기)를 테마 크기로 고정 */
+.dm-avatar { flex: 0 0 auto; display: flex; }
+.dm-avatar > div {
+  width: var(--dm-avatar) !important;
+  height: var(--dm-avatar) !important;
+  min-width: var(--dm-avatar) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  background-size: cover;
+  background-position: center;
+  outline: 1px solid var(--dm-rule);
+  outline-offset: -1px;
+}
+
+.dm-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dm-font);
+  font-size: 0.95rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--dm-ink);
+}
+
+/* 메시지 버튼(수정·복사·삭제 등): 평소엔 흐리게, 메시지에 올리면 또렷하게 */
+.dm-tools {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  color: var(--dm-ink-faint);
+  opacity: 0.55;
+  transition: opacity calc(160ms * var(--dm-motion)) ease;
+}
+.dm-msg:hover .dm-tools,
+.dm-msg:focus-within .dm-tools { opacity: 1; }
+.dm-tools button {
+  border-radius: 8px;
+  transition: transform calc(120ms * var(--dm-motion)) ease;
+}
+.dm-tools button:active { transform: scale(0.9); }
+.dm-tools button:focus-visible {
+  outline: 2px solid var(--dm-voice);
+  outline-offset: 2px;
+}
+
+/* 내 메시지: 옅은 바탕의 쪽지 */
+.dm-user {
+  margin-top: 1rem;
+  margin-bottom: 0.25rem;
+  padding: 0.9rem 1.1rem 1rem;
+  border-bottom-color: transparent;
+  border-radius: var(--dm-radius);
+  background: var(--dm-surface);
+}
+.dm-user .dm-head { margin-bottom: 0.4rem; }
+.dm-user .dm-avatar { --dm-avatar: 28px; }
+.dm-user .dm-name { font-size: 0.85rem; color: var(--dm-ink-soft); }
+
+/* 생성 정보(모델 이름 등) */
+.dm-foot {
+  font-family: var(--dm-font);
+  font-size: 0.75rem;
+  color: var(--dm-ink-faint);
+}
+.dm-foot:empty { display: none; }
+
+/* ── 4. 본문 글자 ─────────────────────────────────────────────────────────
+   기대는 클래스: .chattext (앱의 본문 상자), mark[risu-mark] (따옴표 강조)
+   글자 크기·줄 간격은 앱 설정(채팅 글자 크기, 줄 간격)을 그대로 따릅니다. */
+.dm-body { min-width: 0; }
+/* 밝은 팔레트에서는 앱이 .prose-invert 를 붙이지 않습니다. 그때 대사 색을 조금 더 진하게. */
+.dm-body .chattext:not(.prose-invert) {
+  --dm-voice: color-mix(in srgb, var(--dm-accent) var(--dm-voice-mix-light), var(--risu-theme-textcolor));
+}
+.dm-body .chattext {
+  display: block;
+  max-width: none;
+  color: var(--dm-ink);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.dm-body .chattext,
+.dm-body .chattext * { font-family: var(--dm-font); }
+.dm-body .chattext p { margin: 0 0 0.85em; }
+.dm-body .chattext p:last-child { margin-bottom: 0; }
+.dm-body .chattext p:first-child { margin-top: 0; }
+.dm-body .chattext strong { font-weight: 650; }
+.dm-body .chattext em { font-style: italic; }
+.dm-body .chattext :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--dm-ink);
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 1.2em 0 0.5em;
+}
+.dm-body .chattext a { color: var(--dm-voice); text-underline-offset: 0.2em; }
+
+/* 대사 강조: 색만 바꾸고 배경은 두지 않음 */
+.dm-body .chattext mark[risu-mark="quote1"],
+.dm-body .chattext mark[risu-mark="quote2"] {
+  background: transparent;
+  color: var(--dm-voice);
+}
+
+/* 인용 (> 줄, 앱의 인용 꾸미기) */
+.dm-body .chattext blockquote,
+.dm-body .chattext mark[risu-mark^="blockquote"] {
+  display: block;
+  margin: 0.9em 0;
+  padding: 0.15em 0 0.15em 1em;
+  border-left: 2px solid color-mix(in srgb, var(--dm-accent) 55%, var(--dm-rule));
+  background: transparent;
+  color: var(--dm-ink-soft);
+  font-style: normal;
+  quotes: none;
+}
+.dm-body .chattext blockquote p { color: var(--dm-ink-soft); }
+.dm-body .chattext blockquote p::before,
+.dm-body .chattext blockquote p::after { content: none; }
+
+/* 목록 */
+.dm-body .chattext :is(ul, ol) { margin: 0.6em 0 0.9em; padding-left: 1.4em; }
+.dm-body .chattext li { margin: 0.2em 0; }
+.dm-body .chattext li::marker { color: var(--dm-ink-faint); }
+
+/* 코드 */
+.dm-body .chattext :is(pre, code, kbd, samp),
+.dm-body .chattext :is(pre, code) * { font-family: var(--dm-mono); }
+.dm-body .chattext :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 6px;
+  background: var(--dm-code-bg);
+  color: var(--dm-ink);
+  font-size: 0.88em;
+}
+.dm-body .chattext :not(pre) > code::before,
+.dm-body .chattext :not(pre) > code::after { content: none; }
+.dm-body .chattext pre {
+  margin: 0.9em 0;
+  padding: 0.85em 1em;
+  border: 1px solid var(--dm-rule);
+  border-radius: calc(var(--dm-radius) - 4px);
+  background: var(--dm-code-bg);
+  color: var(--dm-ink);
+  font-size: 0.86em;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* 그림·표·구분선 */
+.dm-body .chattext img,
+.dm-body .chattext video {
+  max-width: 100%;
+  height: auto;
+  border-radius: calc(var(--dm-radius) - 4px);
+}
+.dm-body .chattext table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.dm-body .chattext :is(th, td) { border: 1px solid var(--dm-rule); padding: 0.35em 0.6em; }
+.dm-body .chattext hr { border: 0; border-top: 1px solid var(--dm-rule); margin: 1.4em 0; }
+.dm-body .chattext ::selection { background: color-mix(in srgb, var(--dm-accent) 30%, transparent); }
+
+/* ── 5. 입력창 ────────────────────────────────────────────────────────────
+   기대는 클래스: .default-chat-screen (채팅 화면), .text-input-area (입력칸),
+   .button-icon-send (보내기 버튼). 클래식과 New RisuPost UI가 같은 입력창을 씁니다. */
+.default-chat-screen .text-input-area {
+  font-family: var(--dm-font);
+  line-height: 1.6;
+}
+.default-chat-screen .button-icon-send {
+  transition: transform calc(140ms * var(--dm-motion)) ease;
+}
+.default-chat-screen .button-icon-send:hover { transform: translateY(-1px); }
+.default-chat-screen .button-icon-send:active { transform: scale(0.92); }
+
+/* ── 6. 움직임 ────────────────────────────────────────────────────────────
+   가장 최근 메시지 하나만 살짝 떠오르듯 나타납니다(transform·opacity만 사용).
+   기대는 구조: 앱이 메시지마다 만드는 .chat-message-container, 그 첫 번째가 최신.
+   옛 메시지는 움직이지 않아 긴 대화에서도 가볍습니다. */
+@keyframes dm-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes dm-settle {
+  from { opacity: 0.6; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+.chat-message-container:first-child .dm-user {
+  animation: dm-rise calc(280ms * var(--dm-motion)) cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+.chat-message-container:first-child .dm-char {
+  animation: dm-settle calc(320ms * var(--dm-motion)) cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+/* 움직임 줄이기를 켠 기기에서는 모든 움직임을 끕니다. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dm-motion: 0; }
+  .dm-msg, .dm-msg *, .default-chat-screen .button-icon-send {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ── 7. 화면 크기 ─────────────────────────────────────────────────────── */
+/* 손가락으로 쓰는 기기: 버튼을 늘 또렷하게(마우스 올리기가 없으므로) */
+@media (hover: none) {
+  .dm-tools { opacity: 0.9; }
+}
+/* 폰 */
+@media (max-width: 640px) {
+  :root { --dm-avatar: 32px; --dm-radius: 12px; }
+  .dm-msg { padding: 1rem 0 1.25rem; }
+  .dm-user { padding: 0.75rem 0.85rem 0.85rem; }
+  .dm-head { gap: 0.6rem; }
+}

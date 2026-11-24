@@ -59,12 +59,28 @@
 
   import { sideBarSize } from "src/ts/gui/guisize";
   import DevTool from "./DevTool.svelte";
+  import DeviceSyncStatusIcon from "./DeviceSyncStatusIcon.svelte";
+  import NotificationBell from "../Notifications/NotificationBell.svelte";
     import QuickSettingsGui from "../Others/QuickSettingsGUI.svelte";
     import PluginDefinedIcon from "../Others/PluginDefinedIcon.svelte";
   const isTouchDevice = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-  const touchDragEnabled = $derived(isTouchDevice && !DBState.db.disableMobileDragDrop);
+  // Rail sort is view-only (this device); a sorted rail is not draggable.
+  const RAIL_SORT_KEY = 'risu-sidebar-character-sort'
+  const railSortModes: OrganizeSortMode[] = ['custom', 'name', 'recent', 'created']
+  let railSort = $state<OrganizeSort>(loadOrganizeSort(RAIL_SORT_KEY, railSortModes))
+  const railSorting = $derived(railSort.mode !== 'custom')
+  const mouseDragOn = $derived(!isTouchDevice && !railSorting)
+  const touchDragEnabled = $derived(isTouchDevice && !DBState.db.disableMobileDragDrop && !railSorting);
     import { RISU_SIDEBAR_DRAG_TYPE } from "src/ts/dragTypes";
     import { scrollWithinContainer } from "../ChatScreens/scrollWithin";
+    import { ArrowDownToLineIcon, ArrowUpToLineIcon, FolderInputIcon, ListChecksIcon, TrashIcon } from "@lucide/svelte";
+    import SortMenu from "../UI/Organize/SortMenu.svelte";
+    import OrganizeBar, { type OrganizeAction } from "../UI/Organize/OrganizeBar.svelte";
+    import { longPressRelease, selectionModifier } from "../UI/Organize/longPress";
+    import { loadOrganizeSort, rangeBetween, saveOrganizeSort, sortForView, type OrganizeSort, type OrganizeSortKeys, type OrganizeSortMode } from "src/ts/folders";
+    import { isFolderEntry, moveCharactersToFolder, moveEntriesToEdge } from "src/ts/characterOrder";
+    import { archiveCharacters, trashDeactivatedCharacter } from "../../ts/characterArchive";
+    import { alertConfirm, alertError, alertSelect, notifySuccess } from "src/ts/alert";
 
   let sideBarMode = $state(0);
   let editMode = $state(false);
@@ -202,6 +218,137 @@
     }
   })
 
+
+  // Sorted rail: folders first (in their own order), then loose characters;
+  // characters inside each folder are sorted too.
+  const railEntryId = (e: sortTypeEntry) => e.type === 'normal' ? DBState.db.characters[e.index]?.chaId : e.chaId
+  let displayImages = $derived.by((): sortType[] => {
+    if (!railSorting) return charImages
+    const stubs = new Map((DBState.db.nodeOnlyArchivedCharacters ?? []).map((s) => [s.chaId, s]))
+    const keys = (e: sortTypeEntry): OrganizeSortKeys => {
+      if (e.type === 'normal') {
+        const c = DBState.db.characters[e.index]
+        return { name: e.name, recent: c?.lastInteraction, created: c?.creation_date }
+      }
+      const s = stubs.get(e.chaId)
+      return { name: e.name, recent: s?.lastInteraction, created: s?.creation_date }
+    }
+    const folders: sortType[] = []
+    const loose: sortTypeEntry[] = []
+    for (const c of charImages) {
+      if (c.type === 'folder') folders.push({ ...c, folder: sortForView(c.folder, keys, railSort) })
+      else loose.push(c)
+    }
+    return [...folders, ...sortForView(loose, keys, railSort)]
+  })
+
+  function setRailSort(next: OrganizeSort) {
+    railSort = next
+    saveOrganizeSort(RAIL_SORT_KEY, next)
+  }
+
+  // Multi-select on the rail (characters only; folders keep their own menu).
+  let railSelectMode = $state(false)
+  let railSelected = $state<Set<string>>(new Set())
+  let railAnchor: string | null = null
+  let railBusy = $state(false)
+
+  function railVisibleOrder(): string[] {
+    const out: string[] = []
+    for (const c of displayImages) {
+      if (c.type === 'folder') {
+        if (openFolders.includes(c.id)) for (const e of c.folder) out.push(railEntryId(e))
+      } else {
+        out.push(railEntryId(c))
+      }
+    }
+    return out.filter(Boolean)
+  }
+
+  function exitRailSelect() {
+    railSelectMode = false
+    railSelected = new Set()
+    railAnchor = null
+  }
+
+  function pickRail(chaId: string | undefined, mode: 'toggle' | 'range') {
+    if (!chaId) return
+    railSelectMode = true
+    const next = new Set(railSelected)
+    if (mode === 'range' && railAnchor) {
+      for (const id of rangeBetween(railVisibleOrder(), railAnchor, chaId)) next.add(id)
+    } else {
+      if (next.has(chaId)) next.delete(chaId)
+      else next.add(chaId)
+      railAnchor = chaId
+    }
+    railSelected = next
+  }
+
+  /** True when the click was taken by selection (modifier click or selection mode). */
+  function railSelectClick(e: MouseEvent | KeyboardEvent, entry: sortTypeEntry): boolean {
+    const mod = selectionModifier(e)
+    if (!mod && !railSelectMode) return false
+    pickRail(railEntryId(entry), mod ?? 'toggle')
+    return true
+  }
+
+  function railSelectedIds(): string[] {
+    // Rail order first; selected ids inside closed folders follow.
+    const visible = railVisibleOrder()
+    return visible.filter((id) => railSelected.has(id)).concat([...railSelected].filter((id) => !visible.includes(id)))
+  }
+
+  function commitRailOrder(next: typeof DBState.db.characterOrder) {
+    DBState.db.characterOrder = next
+    checkCharOrder()
+    exitRailSelect()
+  }
+
+  async function railMoveToFolder() {
+    const folders = DBState.db.characterOrder.filter(isFolderEntry)
+    const options = [...folders.map((f) => f.name), language.noFolder, language.cancel]
+    const sel = parseInt(await alertSelect(options))
+    if (Number.isNaN(sel) || sel >= options.length - 1) return
+    commitRailOrder(moveCharactersToFolder(DBState.db.characterOrder, railSelectedIds(), sel < folders.length ? folders[sel].id : undefined))
+  }
+
+  // Same trash flow as the character manager's bulk trash.
+  async function railTrash() {
+    if (railBusy) return
+    const ids = railSelectedIds()
+    if (ids.length === 0) return
+    if (!await alertConfirm(language.trashSelectedConfirm(ids.length))) return
+    railBusy = true
+    try {
+      const live = new Set(DBState.db.characters.map((c) => c.chaId))
+      let marked = 0
+      for (const id of ids) {
+        if (!live.has(id) && trashDeactivatedCharacter(id)) marked++
+      }
+      const liveIds = ids.filter((id) => live.has(id))
+      const outcome = liveIds.length > 0
+        ? await archiveCharacters(liveIds, { trash: true })
+        : { done: 0, failed: [], lost: [], stopped: false }
+      const done = outcome.done + marked
+      const failed = [...outcome.failed, ...outcome.lost.map((l) => ({ ...l, reason: '' }))]
+      if (outcome.stopped) alertError(language.bulkArchiveStopped)
+      else if (failed.length > 0) alertError(language.bulkArchiveFailed(done, failed.length, failed.slice(0, 8).map((f) => `• ${f.name}`).join('\n')))
+      else if (done > 0) notifySuccess(language.bulkArchiveDone(done, true))
+    } catch (error) {
+      alertError(language.deactivateCharacterFailed + (error instanceof Error ? error.message : String(error)))
+    } finally {
+      railBusy = false
+      exitRailSelect()
+    }
+  }
+
+  let railActions = $derived<OrganizeAction[]>([
+    { label: language.organize.moveToFolder, icon: FolderInputIcon, onclick: railMoveToFolder },
+    { label: language.organize.moveTop, icon: ArrowUpToLineIcon, onclick: () => commitRailOrder(moveEntriesToEdge(DBState.db.characterOrder, railSelectedIds(), 'top')), disabled: railSorting },
+    { label: language.organize.moveBottom, icon: ArrowDownToLineIcon, onclick: () => commitRailOrder(moveEntriesToEdge(DBState.db.characterOrder, railSelectedIds(), 'bottom')), disabled: railSorting },
+    { label: language.organize.remove, icon: TrashIcon, onclick: railTrash, destructive: true, disabled: railBusy },
+  ])
 
   const renderedPositions = (d:DragData) => d.folder ? renderedFolderOrder[d.folder] : renderedOrder
 
@@ -785,7 +932,19 @@
   >
     <LayoutGridIcon size={18} />
   </button>
-  <div class="character-list flex grow w-full flex-col items-center overflow-x-hidden overflow-y-auto pr-0" class:max-xs:hidden={$leftBarCollapsed} use:touchDragContainer>
+  <div class="flex w-14 mt-1 items-center justify-between" class:max-xs:hidden={$leftBarCollapsed}>
+    <SortMenu sort={railSort} modes={railSortModes} onChange={setRailSort} iconSize={16} />
+    <button class="shrink-0 p-1 rounded cursor-pointer {railSelectMode ? 'text-primary' : 'text-textcolor2'} hover:text-textcolor"
+      aria-label={language.organize.select} use:tooltipRight={language.organize.select}
+      onclick={() => { if (railSelectMode) exitRailSelect(); else railSelectMode = true }}>
+      <ListChecksIcon size={16} />
+    </button>
+  </div>
+  {#if railSelectMode}
+    <OrganizeBar vertical className="mx-1 mt-1 w-[4.5rem]" count={railSelected.size} actions={railActions} onDone={exitRailSelect} />
+  {/if}
+  <div class="character-list flex grow w-full flex-col items-center overflow-x-hidden overflow-y-auto pr-0" class:max-xs:hidden={$leftBarCollapsed} use:touchDragContainer
+    use:longPressRelease={{ itemSelector: '[data-rail-cha-id]', onLongPress: (el) => pickRail(el.dataset.railChaId, 'toggle') }}>
     <div class="h-4 min-h-4 w-14" role="listitem" data-spacer-index="0" ondragover={(e) => {
       if(!getCurrentSidebarDrag(e)){ return }
       e.preventDefault()
@@ -806,16 +965,19 @@
         clearCurrentDrag()
       }
     }} ondragenter={preventAll}></div>
-    {#each charImages as char, ind}
-      <div class="group relative flex items-center px-2"
+    {#each displayImages as char, ind}
+      {@const railId = char.type === 'folder' ? undefined : railEntryId(char)}
+      <div class="group relative flex items-center px-2 {railId && railSelected.has(railId) ? 'ring-2 ring-primary rounded-md' : ''}"
         role="listitem"
         data-drag-index={ind}
-        draggable={!isTouchDevice ? "true" : undefined}
-        ondragstart={!isTouchDevice ? (e) => {avatarDragStart({index:ind}, e)} : undefined}
-        ondragend={!isTouchDevice ? clearCurrentDrag : undefined}
-        ondragover={!isTouchDevice ? avatarDragOver : undefined}
-        ondrop={!isTouchDevice ? (e) => {avatarDrop({index:ind}, e)} : undefined}
-        ondragenter={!isTouchDevice ? preventAll : undefined}
+        data-rail-cha-id={railId}
+        data-rail-folder-id={char.type === 'folder' ? char.id : undefined}
+        draggable={mouseDragOn ?"true" : undefined}
+        ondragstart={mouseDragOn ?(e) => {avatarDragStart({index:ind}, e)} : undefined}
+        ondragend={mouseDragOn ?clearCurrentDrag : undefined}
+        ondragover={mouseDragOn ?avatarDragOver : undefined}
+        ondrop={mouseDragOn ?(e) => {avatarDrop({index:ind}, e)} : undefined}
+        ondragenter={mouseDragOn ?preventAll : undefined}
         ontouchstart={touchDragEnabled ? (e) => {onTouchDragStart({index:ind}, e)} : undefined}
       >
         <SidebarIndicator
@@ -824,8 +986,9 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
             role="button" tabindex="0"
-            onclick={() => {
+            onclick={(e) => {
               if(suppressNextClick) return
+              if(char.type !== 'folder' && railSelectClick(e, char)) return
               if(char.type === "normal"){
                 changeChar(char.index, {reseter});
               } else if(char.type === "archived"){
@@ -939,16 +1102,18 @@
             }
           }} ondragenter={preventAll}></div>
           {#each char.folder as char2, ind}
-              <div class="group relative flex items-center px-2 z-10"
+              {@const railId2 = railEntryId(char2)}
+              <div class="group relative flex items-center px-2 z-10 {railId2 && railSelected.has(railId2) ? 'ring-2 ring-primary rounded-md' : ''}"
               role="listitem"
               data-drag-index={ind}
+              data-rail-cha-id={railId2}
               data-drag-folder={char.type === 'folder' ? char.id : undefined}
-              draggable={!isTouchDevice ? "true" : undefined}
-              ondragstart={!isTouchDevice ? (e) => {if(char.type === 'folder'){avatarDragStart({index: ind, folder:char.id}, e)}} : undefined}
-              ondragend={!isTouchDevice ? clearCurrentDrag : undefined}
-              ondragover={!isTouchDevice ? avatarDragOver : undefined}
-              ondrop={!isTouchDevice ? (e) => {if(char.type === 'folder'){avatarDrop({index: ind, folder:char.id}, e)}} : undefined}
-              ondragenter={!isTouchDevice ? preventAll : undefined}
+              draggable={mouseDragOn ?"true" : undefined}
+              ondragstart={mouseDragOn ?(e) => {if(char.type === 'folder'){avatarDragStart({index: ind, folder:char.id}, e)}} : undefined}
+              ondragend={mouseDragOn ?clearCurrentDrag : undefined}
+              ondragover={mouseDragOn ?avatarDragOver : undefined}
+              ondrop={mouseDragOn ?(e) => {if(char.type === 'folder'){avatarDrop({index: ind, folder:char.id}, e)}} : undefined}
+              ondragenter={mouseDragOn ?preventAll : undefined}
               ontouchstart={touchDragEnabled && char.type === 'folder' ? (e) => {onTouchDragStart({index: ind, folder:char.id}, e)} : undefined}
             >
               <SidebarIndicator
@@ -957,8 +1122,9 @@
               <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
               <div
                   role="button" tabindex="0"
-                  onclick={() => {
+                  onclick={(e) => {
                     if(suppressNextClick) return
+                    if(railSelectClick(e, char2)) return
                     if(char2.type === "normal"){
                       changeChar(char2.index, {reseter});
                     } else if(char2.type === "archived"){
@@ -1064,6 +1230,8 @@
       >
     </div>
   </div>
+  <DeviceSyncStatusIcon />
+  <NotificationBell hiddenOnPhone={$leftBarCollapsed} />
   {#if DBState.db.hamburgerButtonBottom}
   <div class="border-t border-t-selected w-full relative text-white" class:max-xs:hidden={$leftBarCollapsed}>
     {#if menuMode === 1}

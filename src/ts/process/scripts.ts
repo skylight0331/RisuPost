@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { CharEmotion, selectedCharID } from "../stores.svelte";
+import { runAwaitedPluginHook } from "./generationState";
 import { type character, type customscript, getDatabase, getCurrentCharacter, getCurrentChat } from "../storage/database.svelte";
 import { downloadFile, loadAssetManifestItems } from "../globalApi.svelte";
 import { alertError, notifySuccess } from "../alert";
@@ -124,7 +125,8 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
 
     if(pluginV2[mode].size > 0){
         for(const plugin of pluginV2[mode]){
-            const res = await plugin(data)
+            // Awaited plugin code: a chat write it makes must not wait for the reply (generationState).
+            const res = await runAwaitedPluginHook(() => plugin(data))
             if(res !== null && res !== undefined){
                 data = res
             }

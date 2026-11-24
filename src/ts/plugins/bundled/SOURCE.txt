@@ -1,0 +1,8 @@
+provider-manager.plugin.txt
+  Yumi Provider Manager v1.20.2 (RisuAI plugin, API 3.0), by rsyumi.
+  Source: https://update.rsyumi.workers.dev/provider-manager.js (the plugin's own //@update-url),
+  byte for byte, sha256 077c0034975be672d4ccc204987ab6f25b3028f9fd423d614630b733bdd1c877.
+  License: none stated. The script and its page carry only "(c) rsyumi"; no redistribution terms.
+  Therefore it is NOT shipped by default: the build includes it only when built with
+  RISUPOST_BUNDLE_YUMI=1 (vite.config.ts define __RISUPOST_BUNDLE_YUMI__). Keep it off for
+  public builds unless the author has given permission.

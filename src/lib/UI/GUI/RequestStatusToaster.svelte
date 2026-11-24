@@ -14,6 +14,7 @@
     import { toast } from 'svelte-sonner'
     import { requestStatuses, isTerminalPhase, clearStatus } from 'src/ts/status/requestStatus'
     import RequestStatusToast from './RequestStatusToast.svelte'
+    import { notificationState } from 'src/ts/notifications/center.svelte'
 
     // How long a finished toast lingers so the user can read the final
     // tokens / cache savings before it disappears.
@@ -46,6 +47,11 @@
     // entry is cleared). "Close = closed for good."
     const unsub = requestStatuses.subscribe((map) => {
         for (const [id, entry] of map) {
+            // Main replies are shown by the notification center's generation card.
+            if (entry.kind === 'main' && notificationState.settings.generationCard && !shown.has(id)) {
+                if (isTerminalPhase(entry.phase)) scheduleDismiss(id)
+                continue
+            }
             if (!shown.has(id)) {
                 shown.add(id)
                 toast.custom(RequestStatusToast, {

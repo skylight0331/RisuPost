@@ -26,9 +26,10 @@
     } from "src/ts/stores.svelte";
     import { addCharacter, changeChar, getCharImage, removeChar } from "src/ts/characters";
     import { exportChar } from "src/ts/characterCards";
-    import { activateCharacter, archiveCharacter, archiveCharacters, deleteTrashedCharacter, promptActivateCharacter, restoreTrashedCharacter, trashDeactivatedCharacter, type BulkArchiveOutcome } from "src/ts/characterArchive";
-    import { checkCharOrder } from "src/ts/globalApi.svelte";
-    import { alertConfirm, alertError, alertInput, alertSelect, notifySuccess } from "src/ts/alert";
+    import { activateCharacter, archiveCharacter, archiveCharacters, promptActivateCharacter, removeArchivedStub, restoreTrashedCharacter, trashDeactivatedCharacter, type BulkArchiveOutcome } from "src/ts/characterArchive";
+    import { checkCharOrder, flushSaves, forageStorage } from "src/ts/globalApi.svelte";
+    import { alertClear, alertConfirm, alertError, alertInput, alertSelect, alertWait, notifySuccess } from "src/ts/alert";
+    import ProgressBar, { newProgressId } from "src/lib/UI/ProgressBar.svelte";
     import { findCharacterIndexbyId } from "src/ts/util";
     import {
         buildGridSections, buildManagerEntries, matchesFilter, matchesSearch, sortEntries,
@@ -187,32 +188,87 @@
         checkCharOrder();
     }
 
-    async function deleteArchivedRows(entry: ManagerEntry) {
+    // Full cleanup: the server deletes the archive rows plus the images, inlay
+    // images, drafts and remote caches only these characters use (shared ones
+    // stay); then the stubs / legacy trashed characters leave the database.
+    let trashJob = $state<string | null>(null);
+
+    function fmtBytes(n: number): string {
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+        return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+
+    async function postTrash(path: string, body: unknown) {
+        const auth = await forageStorage.createAuth();
+        const res = await fetch(path, {
+            method: 'POST',
+            headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+        return json;
+    }
+
+    async function purgeTrashed(targets: ManagerEntry[]) {
+        if (targets.length === 0 || trashJob) return;
+        const chaIds = targets.map((e) => e.chaId);
+        const dc = language.dataCare;
+        let preview: any;
         try {
-            await deleteTrashedCharacter(entry.chaId);
+            // The server decides from what it has stored: land pending saves first.
+            await flushSaves();
+            alertWait(dc.trashScanning);
+            preview = await postTrash('/api/maintenance/trash/preview', { chaIds });
+            alertClear();
+        } catch (error) {
+            alertError(dc.trashPreviewFailed + ': ' + (error instanceof Error ? error.message : String(error)));
+            return;
+        }
+        const lines = [
+            dc.trashConfirm(preview.characters),
+            '',
+            dc.trashChats(preview.chats),
+            dc.trashRows(preview.archive.count, fmtBytes(preview.archive.bytes)),
+            dc.trashAssets(preview.assets.count, fmtBytes(preview.assets.bytes)),
+            dc.trashInlays(preview.inlays.count, fmtBytes(preview.inlays.bytes)),
+            dc.trashDrafts(preview.drafts.count),
+            dc.trashRemotes(preview.remotes.count, fmtBytes(preview.remotes.bytes)),
+        ];
+        if (preview.sharedAssetsKept > 0) lines.push(dc.trashShared(preview.sharedAssetsKept));
+        if (preview.inlays?.blocked > 0) lines.push(dc.inlaysBlocked(preview.inlays.blocked, (preview.inlays.blockedNames ?? []).join(', ')));
+        lines.push('', dc.trashIrreversible);
+        if (preview.characters === 0 || !await alertConfirm(lines.join('\n'))) return;
+
+        const id = newProgressId('trash-purge');
+        trashJob = id;
+        try {
+            const result = await postTrash('/api/maintenance/trash/purge', { chaIds, progressId: id });
+            const done = new Set<string>(result.chaIds ?? []);
+            for (const e of targets) {
+                if (!done.has(e.chaId)) continue;
+                if (e.archived) removeArchivedStub(e.chaId);
+                else await removeChar(e.chaId, e.name, 'permanentForce');
+            }
+            await flushSaves();
+            const bytes = result.archive.bytes + result.assets.bytes + result.inlays.bytes + result.remotes.bytes;
+            notifySuccess(dc.trashDone(done.size, fmtBytes(bytes)));
         } catch (error) {
             alertError(language.deleteCharacterFailed + (error instanceof Error ? error.message : String(error)));
+        } finally {
+            trashJob = null;
         }
     }
 
     async function deletePermanently(entry: ManagerEntry) {
-        if (!entry.archived) {
-            await removeChar(entry.chaId, entry.name, 'permanent');
-            return;
-        }
         if (!await alertConfirm(language.removeConfirm + entry.name)) return;
-        if (!await alertConfirm(language.removeConfirm2 + entry.name)) return;
-        await deleteArchivedRows(entry);
+        await purgeTrashed([entry]);
     }
 
     async function emptyTrash() {
-        const targets = [...entries.values()].filter((e) => e.trashed);
-        if (targets.length === 0) return;
-        if (!await alertConfirm(language.emptyTrashConfirm(targets.length))) return;
-        for (const e of targets) {
-            if (e.archived) await deleteArchivedRows(e);
-            else await removeChar(e.chaId, e.name, 'permanentForce');
-        }
+        await purgeTrashed([...entries.values()].filter((e) => e.trashed));
     }
 
     async function newFolder() {
@@ -568,8 +624,11 @@
             {:else}
                 <div class="grow"></div>
             {/if}
-            <ShButton size="sm" variant="destructive" disabled={trashEntries.length === 0} onclick={emptyTrash}><TrashIcon />{language.emptyTrash}</ShButton>
+            <ShButton size="sm" variant="destructive" disabled={trashEntries.length === 0 || !!trashJob} onclick={emptyTrash}><TrashIcon />{language.emptyTrash}</ShButton>
         </div>
+        {#if trashJob}
+            <ProgressBar jobId={trashJob} label={language.dataCare.trashPurging} phaseLabel={language.dataCare.phase} class="px-4 pb-3" />
+        {/if}
         <div class="flex-1 min-h-0 overflow-y-auto px-4 pb-4">
             <div class="flex flex-col gap-1">
                 {#each trashEntries as entry (entry.chaId)}

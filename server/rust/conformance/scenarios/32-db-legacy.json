@@ -1,0 +1,71 @@
+{
+  "group": "DB 문서·패치·대화",
+  "description": "Leftovers of 묶음 D checked in 3단계: a RisuSave block database with a REMOTE character (remotes/<id>.local.bin) and an old cold-storage character + cold chat (boot migration, restore on load, cold chat read), asset-manifest owner GET/PATCH (append, conflict, bad op, unknown owner), and /api/characters/archive-batch",
+  "vars": {
+    "DB": "64617461626173652f64617461626173652e62696e",
+    "DB_BLOCKS": "UklTVVNBVkUAAQEEcm9vdHoAAAAfiwgAldwBawADVcyxDoMwDIThd7k5Q7uyduqG1LHq4IIFCBJHicMS5d0xEgvbnfTrqxhmSjQop4zu+3P4i/aJM+v5K5YRHeITDoE82+7RbtXbgodDNEACXYiXsWx8nbiVaQmvklX8RyXRZE7FatiO1g65Y73ogwAAAAIBBWNoYS1hyQAAAB+LCACV3AFrAANtjsEKgkAQhl9F5uyCmpB4k4oQAqO6hYdhXVRwNdwtCPHQe/VMPUOzi7GX5jLz//PzzUzAG8wrSE1nCD70KAXJvO/aXngZOfp5Mw4FRuRajGTRrI9Ykx340Eo7weIrSK8TtIbZhA7YtQ9BSgqlbJwy49CZzV1ZZoUal5wnVb3Q7G8yhLmc/R81clQ+dJVncv/R5meH/rxfm+KwPV+KU7bfkVpjyFcYCYZULOYxZwkmyAJXaC6X8xfJq9IpKAEAAAYBBWNoYS1yMQAAAB+LCACV3AFrAAOrVipTsjLUUSqpLEhVsjLSUcpLzAUylJIzEnWLlGoBHfzfkB8AAAACAQVjaGEtY7sAAAAfiwgAldwBawADVY5BC8IwDIX/iuS8gtOBY9edBgqCR9khS+scdKu0OShj/910VcScXpKXvG8Gfj0MVEB39EhsPGQwjNjHmcgJx6hqZ/Wmll5sjU52Rann8+reZnAbfOBT6JtJm+c6iesA1XWG0YSw+kTzEJ/mGWhkTDne2S8FLK3kOv4nEGUdoT06H5+00URCFdj5RHvAnPa4M6qTUgUVpEosUW1/1UViObqkI11/8NrlDVZ/aWIIAQAAAAEGY29uZmlnIQAAAB+LCACV3AFrAAOrVipLLSrOzM9TsjKsBQAzmjBxDQAAAA==",
+    "REMOTE_R": "eyJjaGFJZCI6ImNoYS1yIiwibmFtZSI6IlJlbW90ZSBSIiwidHlwZSI6ImNoYXJhY3RlciIsImNoYXRQYWdlIjowLCJjaGF0cyI6W3siaWQiOiJociIsIm5hbWUiOiJyIiwibWVzc2FnZSI6W3sicm9sZSI6InVzZXIiLCJkYXRhIjoicmVtb3RlIG1zZyJ9XX1dfQ==",
+    "COLD_CHAT": "H4sIAAAAAAAACqtWyk0tLk5MT1Wyiq5WKsrPSVWyUkrOSCxS0lFKSSxJBPHyc1IU8vNSlWp14CpKi1PRVZSU5yvVxtYCANJNNktRAAAA",
+    "COLD_CHAR": "H4sIAAAAAAAACk2NsQrDMBBDfyVodqHzrZm6ZQ8ZDt+RBOK6+LwU438v16alkySEnhrixoVj1QJqHm4Ccr1EBNw5KQhjPmQYEVCfD/3U5ya4rxOvCroGiFoEoajVXFTO2kBzw+7g7Y/qNqnZezw3lHx84QgQruzJr39/Q7IVfelL7y/cV4M0ugAAAA=="
+  },
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "write remote payload", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:remotes/cha-r.local.bin}}" }, "bin_var": "REMOTE_R" },
+    { "name": "write old cold chat", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:coldstorage/7a1c3a2e-aaaa-4c4c-8a8a-00000000000a}}" }, "bin_var": "COLD_CHAT" },
+    { "name": "write old cold character", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:coldstorage/7a1c3a2e-bbbb-4c4c-8a8a-00000000000b}}" }, "bin_var": "COLD_CHAR" },
+    { "name": "write block database (REMOTE + cold stub)", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "bin_var": "DB_BLOCKS", "compare": { "ignore": ["json.characterHashes.cha-c", "json.keyHashes.characters", "json.serverHash"], "ignore_headers": ["etag"] } },
+    { "name": "read after write", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave", "ignore": ["characters.1.chats.0.id"] } },
+    { "action": "restart" },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "read after boot migration", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "remotes kept", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "remotes/" } },
+    { "name": "cold rows", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "coldstorage/" } },
+    { "name": "cold chat read", "path": "/api/chat-content/cha-a/1", "headers": { "risu-auth": "{{T}}", "x-chat-id": "h2" }, "compare": { "body": "risusave", "ignore": ["lastDate"] } },
+    { "name": "remote character chat", "path": "/api/chat-content/cha-r/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "hr" }, "compare": { "body": "risusave" } },
+    { "name": "cold character chat", "path": "/api/chat-content/cha-c/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "hc" }, "compare": { "body": "risusave" } },
+
+    { "name": "write db with module assets", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "risusave": {
+        "characters": [
+          { "chaId": "k1", "name": "K1", "additionalAssets": [["a", "assets/a.png", "png"], ["b", "assets/b.png", "png"]], "chats": [ { "id": "c1", "name": "c", "message": [ { "role": "user", "data": "x" } ] } ] },
+          { "chaId": "k2", "name": "K2", "chats": [ { "id": "c2", "name": "c", "message": [] } ] },
+          { "chaId": "k3", "name": "K3", "chats": [ { "id": "c3", "name": "c", "message": [] } ] }
+        ],
+        "modules": [ { "id": "mod1", "name": "M", "assets": [["m1", "assets/m1.webp"], ["m2", "assets/m2.webp"]] } ],
+        "botPresets": [], "botPresetsId": 0
+      } },
+    { "name": "read view", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "manifest stats", "path": "/api/asset-manifests/stats", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.migration.0.updated_at", "json.migration.1.updated_at", "json.storedBytes"] } },
+    { "name": "owner module", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" }, "capture": { "MID": "json.id" } },
+    { "name": "owner character", "path": "/api/asset-manifests/owner/character/k1", "headers": { "risu-auth": "{{T}}" }, "capture": { "CID": "json.id" } },
+    { "name": "owner unknown", "path": "/api/asset-manifests/owner/module/nope", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "owner bad kind", "path": "/api/asset-manifests/owner/weird/x", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "patch append", "method": "PATCH", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" },
+      "json": { "expectedManifestId": "{{MID}}", "operations": [ { "type": "append", "item": ["m3", "assets/m3.webp"] }, { "type": "rename", "index": 0, "name": "first" } ] }, "capture": { "MID2": "json.id" } },
+    { "name": "patch stale id conflicts", "method": "PATCH", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" },
+      "json": { "expectedManifestId": "{{MID}}", "operations": [ { "type": "remove", "index": 0 } ] } },
+    { "name": "patch bad index", "method": "PATCH", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" },
+      "json": { "expectedManifestId": "{{MID2}}", "operations": [ { "type": "remove", "index": 99 } ] } },
+    { "name": "patch bad type", "method": "PATCH", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" },
+      "json": { "operations": [ { "type": "explode", "index": 0 } ] } },
+    { "name": "patch empty ops", "method": "PATCH", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" }, "json": { "operations": [] } },
+    { "name": "patch unknown owner", "method": "PATCH", "path": "/api/asset-manifests/owner/module/nope", "headers": { "risu-auth": "{{T}}" },
+      "json": { "operations": [ { "type": "append", "item": ["z", "assets/z.png"] } ] } },
+    { "name": "patch character replace", "method": "PATCH", "path": "/api/asset-manifests/owner/character/k1", "headers": { "risu-auth": "{{T}}" },
+      "json": { "expectedManifestId": "{{CID}}", "operations": [ { "type": "replace", "index": 1, "item": ["b2", "assets/b2.png", "png"] } ] } },
+    { "name": "view after manifest patches", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "module page", "path": "/api/asset-manifests/{{MID2}}?offset=0&limit=10", "headers": { "risu-auth": "{{T}}" } },
+    { "action": "restart" },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "manifest survives restart", "path": "/api/asset-manifests/owner/module/mod1", "headers": { "risu-auth": "{{T}}" } },
+
+    { "name": "archive-batch bad body", "method": "POST", "path": "/api/characters/archive-batch", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": [] } },
+    { "name": "archive-batch duplicates", "method": "POST", "path": "/api/characters/archive-batch", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": ["k2", "k2"] } },
+    { "name": "archive-batch", "method": "POST", "path": "/api/characters/archive-batch", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": ["k2", "k3", "missing", "../bad"] }, "compare": { "ignore": ["json.results.0.stub.archivedAt", "json.results.1.stub.archivedAt"] } },
+    { "name": "view after archive-batch", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave", "ignore": ["characters.1.archivedAt", "characters.2.archivedAt", "characterOrder"] } },
+    { "name": "archive rows", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "archive/" }, "compare": { "ignore": ["json.content.0", "json.content.1"] } },
+    { "name": "activate one back", "method": "POST", "path": "/api/characters/k2/activate", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.archivedAt"] } },
+    { "name": "view after activate", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave", "ignore": ["characters.1.archivedAt", "characters.2.archivedAt"] } }
+  ]
+}

@@ -2,7 +2,8 @@ import { get, writable } from "svelte/store";
 import { language } from "../../lang";
 import { getCurrentCharacter, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { alertConfirm, alertError, alertPluginConfirm } from "../alert";
-import { selectSingleFile, sleep } from "../util";
+import { selectMultipleFile, sleep } from "../util";
+import { runBatchImport } from "../batchImport";
 import type { OpenAIChat } from "../process/index.svelte";
 import { fetchNative, globalFetch, readImage, requestImmediateSave, saveAsset, toGetter } from "../globalApi.svelte";
 import { DBState, hotReloading, pluginAlertModalStore, selectedCharID } from "../stores.svelte";
@@ -14,6 +15,7 @@ import { pluginCodeTranspiler } from "./apiV3/transpiler";
 import * as pluginStorageStore from "./pluginStorageStore";
 import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pluginCustomStorageProxy } from "./pluginDbProxy";
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
+import { mergePluginCharacterChats, mergePluginCharactersArray, trackPluginCharacterWrite } from './pluginChatAccess.svelte';
 
 export const customProviderStore = writable([] as string[])
 
@@ -160,15 +162,12 @@ export async function importPlugin(code:string|null = null, argu:{
         let isTypescript = argu.isTypescript || false
         
         if(!code){
-            const f = await selectSingleFile(['js','ts'])
-            if (!f) {
+            const files = await selectMultipleFile(['js','ts'])
+            if (!files || files.length === 0) {
                 return
             }
-            if(f.name.endsWith('.ts')){
-                isTypescript = true
-            }
-            //support utf-8 with BOM or without BOM
-            jsFile = Buffer.from(f.data).toString('utf-8').replace(/^\uFEFF/gm, "");
+            await importPluginFiles(files)
+            return
         }
         else{
             jsFile = code
@@ -431,7 +430,7 @@ export async function importPlugin(code:string|null = null, argu:{
         if(!isUpdate && oldPluginIndex !== -1){
             const c = await alertConfirm(language.duplicatePluginFoundUpdateIt)
             if(!c){
-                return
+                return 'skipped' as const
             }
         }
 
@@ -475,6 +474,19 @@ export async function importPlugin(code:string|null = null, argu:{
         console.error(error)
         alertError(language.errors.noData)
     }
+}
+
+/**
+ * Installs plugin files one by one. Every file goes through importPlugin's
+ * full checks (safety review, duplicate confirmation) on its own.
+ */
+export async function importPluginFiles(files: readonly {name:string, data:Uint8Array}[]){
+    return runBatchImport(files, async (f) => {
+        //support utf-8 with BOM or without BOM
+        const jsFile = Buffer.from(f.data).toString('utf-8').replace(/^﻿/gm, "")
+        const result = await importPlugin(jsFile, { isTypescript: f.name.endsWith('.ts') })
+        return result === 'skipped' ? 'skipped' : result === true
+    })
 }
 
 let pluginTranslator = false
@@ -606,8 +618,14 @@ export const getV2PluginAPIs = () => {
         setChar: (char: any) => {
             const db = getDatabase()
             const charid = get(selectedCharID)
-            db.characters[charid] = restorePluginCharacterManifest(char, db.characters[charid])
+            const stored = db.characters[charid]
+            const incoming = restorePluginCharacterManifest(char, stored)
+            // Placeholders and unedited filled chats keep the stored chat;
+            // edited unopened chats are queued for saving (pluginChatAccess).
+            const chatWrites = mergePluginCharacterChats(incoming, stored)
+            db.characters[charid] = incoming
             setDatabaseLite(db)
+            trackPluginCharacterWrite(db.characters[charid]?.chaId ?? stored?.chaId, chatWrites)
         },
         addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string }>, options?: PluginV2ProviderOptions) => {
             let provs = get(customProviderStore)
@@ -785,7 +803,9 @@ export const getV2PluginAPIs = () => {
                         return true;
                     }
                     if (typeof prop === 'string' && allowedDbKeys.includes(prop)) {
+                        const trackChats = prop === 'characters' ? mergePluginCharactersArray(value) : null;
                         (target as any)[prop] = restorePluginDbKey(prop, value, target as any);
+                        trackChats?.();
                         return true;
                     }
                     else{
@@ -835,11 +855,14 @@ export const getV2PluginAPIs = () => {
         },
         setDatabaseLite: (newDb: any) => {
             const db = getDatabase();
+            let trackChats: (() => void) | null = null;
             for (const key of Object.keys(newDb)) {
                 if (applyPluginDbKey(key, newDb[key])) {
                     continue;
                 }
                 if (allowedDbKeys.includes(key)) {
+                    // characters: merge chats against the stored ones first (pluginChatAccess)
+                    if (key === 'characters') trackChats = mergePluginCharactersArray(newDb[key]);
                     (db as any)[key] = restorePluginDbKey(key, newDb[key], db);
                 }
                 else{
@@ -847,9 +870,11 @@ export const getV2PluginAPIs = () => {
                 }
             }
             DBState.db = db;
+            trackChats?.();
         },
         setDatabase: async (newDb: any) => {
             const db = getDatabase();
+            let trackChats: (() => void) | null = null;
             for (const key of Object.keys(newDb)) {
                 if (key === 'plugins') {
                     console.warn('[WARN] Plugin attempted to access plugin directly. this would be blocked in future versions. Instead, use the provided APIs to manage plugins. Attempting to handle plugin installation via plugin for new plugins in the provided database object.')
@@ -864,6 +889,7 @@ export const getV2PluginAPIs = () => {
                     continue;
                 }
                 if (allowedDbKeys.includes(key)) {
+                    if (key === 'characters') trackChats = mergePluginCharactersArray(newDb[key]);
                     (db as any)[key] = restorePluginDbKey(key, newDb[key], db);
                 }
                 else{
@@ -871,6 +897,7 @@ export const getV2PluginAPIs = () => {
                 }
             }
             setDatabase(db);
+            trackChats?.();
         },
         SafeFunction: new Proxy(Function, {
             construct(target, args) {

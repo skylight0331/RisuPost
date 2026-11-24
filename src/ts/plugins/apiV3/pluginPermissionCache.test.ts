@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+    buildPermissionAnswer,
     createPluginPermissionGate,
+    groupPermissionItems,
     createPluginScriptHashGetter,
     type PluginPermission,
+    type PluginPermissionAnswer,
+    type PluginPermissionPrompt,
+    type PluginPermissionRequestItem,
     type PluginPermissionState,
 } from './pluginPermissionCache'
 
@@ -10,10 +15,14 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 // The gate against an in-memory copy of the server state file. `restart()`
 // builds a fresh gate over the same stored state, like a page reload.
+// Each dialog logs `ask <plugin> <permission>` per listed item, and answers
+// every item with `answer` (or the whole dialog with `answerDialog`).
 function makeHarness(initial: PluginPermissionState | null = null) {
     let stored: PluginPermissionState | null = initial && structuredClone(initial)
     const events: string[] = []
+    const dialogs: PluginPermissionRequestItem[][] = []
     let answer: (pluginName: string, permission: PluginPermission) => boolean = () => true
+    let answerDialog: ((prompt: PluginPermissionPrompt) => Promise<PluginPermissionAnswer>) | null = null
     let live = 0
     let maxLive = 0
 
@@ -21,28 +30,42 @@ function makeHarness(initial: PluginPermissionState | null = null) {
         read: async () => stored && structuredClone(stored),
         write: async (state: PluginPermissionState) => { stored = structuredClone(state) },
         remove: async () => { stored = null },
-        confirm: async (pluginName: string, permission: PluginPermission) => {
-            events.push(`ask ${pluginName} ${permission}`)
+        batchDelayMs: 0,
+        prompt: async (prompt: PluginPermissionPrompt): Promise<PluginPermissionAnswer> => {
             live++
             maxLive = Math.max(maxLive, live)
             try {
                 await sleep(5)
-                return answer(pluginName, permission)
+                if (answerDialog) {
+                    const result = await answerDialog(prompt)
+                    dialogs.push(prompt.items())
+                    return result
+                }
+                const items = prompt.items()
+                dialogs.push(items)
+                const result: Record<string, boolean> = {}
+                for (const item of items) {
+                    events.push(`ask ${item.pluginName} ${item.permission}`)
+                    result[item.key] = answer(item.pluginName, item.permission)
+                }
+                return result
             } finally {
                 live--
             }
         },
-        onDenied: async (pluginName: string) => {
-            events.push(`denied ${pluginName}`)
+        onDenied: async (pluginNames: string[]) => {
+            events.push(`denied ${pluginNames.join(',')}`)
         },
     }
 
     return {
         events,
+        dialogs,
         asks: () => events.filter((e) => e.startsWith('ask ')),
         stored: () => stored,
         maxLive: () => maxLive,
         setAnswer: (fn: typeof answer) => { answer = fn },
+        setDialog: (fn: typeof answerDialog) => { answerDialog = fn },
         restart: () => createPluginPermissionGate(deps),
     }
 }
@@ -144,7 +167,7 @@ describe('plugin permission gate', () => {
         })
     })
 
-    it('shows one dialog at a time and resolves queued duplicates with the first answer', async () => {
+    it('merges concurrent requests of several plugins into one dialog; duplicates share the answer', async () => {
         const h = makeHarness()
         h.setAnswer((pluginName) => pluginName !== 'B')
         const gate = h.restart()
@@ -153,13 +176,129 @@ describe('plugin permission gate', () => {
             gate.request('A', 'code-a', 'db'),
             gate.request('B', 'code-b', 'db'),
             gate.request('A', 'code-a', 'db'),
+            gate.request('A', 'code-a', 'mainDom'),
             gate.request('C', 'code-c', 'fetchLogs'),
         ])
 
-        expect(results).toEqual([true, false, true, true])
+        expect(results).toEqual([true, false, true, true, true])
+        expect(h.dialogs).toHaveLength(1)
+        expect(h.dialogs[0].map((i) => `${i.pluginName} ${i.permission}`)).toEqual(['A db', 'B db', 'A mainDom', 'C fetchLogs'])
+        // The denial guide comes once, after the dialog.
+        expect(h.events).toEqual(['ask A db', 'ask B db', 'ask A mainDom', 'ask C fetchLogs', 'denied B'])
+        expect(h.stored()?.cache).toEqual([['code-a_db', true], ['code-b_db', false], ['code-a_mainDom', true], ['code-c_fetchLogs', true]])
+    })
+
+    it('a request made while the dialog is open joins it', async () => {
+        const h = makeHarness()
+        const gate = h.restart()
+        let later: Promise<boolean> | undefined
+        const seen: number[] = []
+        h.setDialog(async (prompt) => {
+            prompt.subscribe((items) => seen.push(items.length))
+            later = gate.request('A', 'code-a', 'sendChat')
+            await sleep(5)
+            return Object.fromEntries(prompt.items().map((i) => [i.key, true]))
+        })
+
+        expect(await gate.request('A', 'code-a', 'db')).toBe(true)
+        expect(await later).toBe(true)
+        expect(seen).toEqual([2])
+        expect(h.dialogs).toHaveLength(1)
         expect(h.maxLive()).toBe(1)
-        // The denial guide is shown before the next dialog opens.
-        expect(h.events).toEqual(['ask A db', 'ask B db', 'denied B', 'ask C fetchLogs'])
+    })
+
+    it('allows only the selected permissions and remembers the rest as denied', async () => {
+        const h = makeHarness()
+        h.setAnswer((_, permission) => permission === 'db')
+        const gate = h.restart()
+
+        const results = await Promise.all([
+            gate.request('A', 'code-a', 'db'),
+            gate.request('A', 'code-a', 'mainDom'),
+            gate.request('A', 'code-a', 'fetchLogs'),
+        ])
+        expect(results).toEqual([true, false, false])
+        expect(h.events.at(-1)).toBe('denied A')
+
+        // Remembered: no further dialog for any of them.
+        const again = await Promise.all([
+            h.restart().request('A', 'code-a', 'db'),
+            h.restart().request('A', 'code-a', 'mainDom'),
+        ])
+        expect(again).toEqual([true, false])
+        expect(h.dialogs).toHaveLength(1)
+    })
+
+    it('never grants a permission that was not requested, and asks again for one left unanswered', async () => {
+        const h = makeHarness()
+        const gate = h.restart()
+        let round = 0
+        h.setDialog(async (prompt) => {
+            round++
+            const items = prompt.items()
+            if (round === 1) {
+                // Answers only db, plus keys nobody asked for.
+                return { 'code-a_db': true, 'code-a_mainDom': true, 'code-x_db': true }
+            }
+            return Object.fromEntries(items.map((i) => [i.key, false]))
+        })
+
+        const [db, logs] = await Promise.all([
+            gate.request('A', 'code-a', 'db'),
+            gate.request('A', 'code-a', 'fetchLogs'),
+        ])
+        expect(db).toBe(true)
+        // fetchLogs was left out of the first answer and asked in a second dialog.
+        expect(logs).toBe(false)
+        expect(h.dialogs.map((d) => d.map((i) => i.permission))).toEqual([['db', 'fetchLogs'], ['fetchLogs']])
+        expect(h.stored()?.cache).toEqual([['code-a_db', true], ['code-a_fetchLogs', false]])
+
+        // mainDom was never requested: it is still asked.
+        h.setDialog(null)
+        expect(await gate.request('A', 'code-a', 'mainDom')).toBe(true)
+        expect(h.asks()).toEqual(['ask A mainDom'])
+    })
+
+    it('closing the dialog denies for this session without remembering', async () => {
+        const h = makeHarness()
+        h.setDialog(async () => null)
+        const gate = h.restart()
+
+        expect(await Promise.all([gate.request('A', 'code-a', 'db'), gate.request('B', 'code-b', 'inlay')])).toEqual([false, false])
+        expect(h.stored()).toBeNull()
+        expect(h.events).toEqual([])
+        // Not reopened in this session...
+        expect(await gate.request('A', 'code-a', 'db')).toBe(false)
+        expect(h.dialogs).toHaveLength(1)
+        // ...but asked again after a reload.
+        h.setDialog(null)
+        expect(await h.restart().request('A', 'code-a', 'db')).toBe(true)
+        expect(h.dialogs).toHaveLength(2)
+    })
+
+    it('leaving the page denies every waiting request and closes the dialog', async () => {
+        const h = makeHarness()
+        const gate = h.restart()
+        let aborted = false
+        h.setDialog((prompt) => new Promise(() => {
+            // Never answers; only the abort ends it.
+            prompt.signal.addEventListener('abort', () => { aborted = true })
+        }))
+
+        const first = gate.request('A', 'code-a', 'db')
+        await sleep(20)
+        const second = gate.request('B', 'code-b', 'db')
+        await sleep(1) // let it reach the open dialog
+        gate.cancelAll()
+
+        expect(await first).toBe(false)
+        expect(await second).toBe(false)
+        expect(aborted).toBe(true)
+        expect(h.stored()).toBeNull()
+
+        // The gate keeps working afterwards.
+        h.setDialog(null)
+        expect(await gate.request('A', 'code-a', 'db')).toBe(true)
     })
 
     it('a failing dialog does not block later requests', async () => {
@@ -170,11 +309,10 @@ describe('plugin permission gate', () => {
         })
         const gate = h.restart()
 
-        const first = gate.request('A', 'code-a', 'db')
-        const second = gate.request('B', 'code-b', 'db')
-
-        await expect(first).rejects.toThrow('dialog failed')
-        expect(await second).toBe(true)
+        // Everything in the failed dialog is rejected...
+        await expect(gate.request('A', 'code-a', 'db')).rejects.toThrow('dialog failed')
+        // ...and the next dialog still opens.
+        expect(await gate.request('B', 'code-b', 'db')).toBe(true)
     })
 
     it('refuses an unknown permission without a dialog or a record', async () => {
@@ -203,5 +341,23 @@ describe('plugin permission gate', () => {
         expect(h.stored()).toBeNull()
         await gate.request('Other', 'code-2', 'db')
         expect(h.asks()).toHaveLength(5)
+    })
+})
+
+describe('permission dialog helpers', () => {
+    const item = (pluginName: string, permission: PluginPermission): PluginPermissionRequestItem =>
+        ({ key: `${pluginName}-hash_${permission}`, pluginName, scriptHash: `${pluginName}-hash`, permission })
+    const items = [item('A', 'db'), item('B', 'inlay'), item('A', 'mainDom')]
+
+    it('groups rows by plugin in first-asked order', () => {
+        expect(groupPermissionItems(items).map((g) => [g.pluginName, g.items.map((i) => i.permission)]))
+            .toEqual([['A', ['db', 'mainDom']], ['B', ['inlay']]])
+    })
+
+    it('builds answers over exactly the shown rows', () => {
+        expect(buildPermissionAnswer(items, 'all')).toEqual({ 'A-hash_db': true, 'B-hash_inlay': true, 'A-hash_mainDom': true })
+        expect(buildPermissionAnswer(items, 'none')).toEqual({ 'A-hash_db': false, 'B-hash_inlay': false, 'A-hash_mainDom': false })
+        expect(buildPermissionAnswer(items, 'selected', new Set(['A-hash_mainDom'])))
+            .toEqual({ 'A-hash_db': true, 'B-hash_inlay': true, 'A-hash_mainDom': false })
     })
 })

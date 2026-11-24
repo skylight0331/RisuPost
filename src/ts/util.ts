@@ -1017,6 +1017,9 @@ export function parseToggleSyntax(template:string){
 export const sortableOptions = {
 	delay: 300, // time in milliseconds to define when the sorting should start
 	delayOnTouchOnly: true,
+    // A finger drifts a few pixels during a long press; without a tolerance
+    // that drift cancels the press-to-drag delay on phones.
+    touchStartThreshold: 6,
     filter: '.no-sort',
     // Sortable's default preventOnFilter calls preventDefault() on the
     // pointerdown of filtered elements, which blocks input focus by mouse and

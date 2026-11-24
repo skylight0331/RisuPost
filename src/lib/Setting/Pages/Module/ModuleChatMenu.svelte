@@ -127,7 +127,7 @@
                                 <GlobeIcon size={18}/>
                             </span>
                         {:else}
-                            <button class="shrink-0 cursor-pointer p-1 rounded-sm {inChat ? 'text-blue-500 bg-blue-500/15' : 'text-textcolor2 hover:text-blue-400'}"
+                            <button class="shrink-0 cursor-pointer p-1 rounded-sm {inChat ? 'text-primary bg-primary/15' : 'text-textcolor2 hover:text-primary'}"
                                 title={language.moduleScopeChat} aria-label={language.moduleScopeChat} aria-pressed={inChat}
                                 onclick={(e) => { e.stopPropagation(); toggleChatScope(rmodule.id) }}>
                                 <MessageSquareIcon size={18}/>

@@ -31,8 +31,10 @@ import { getModuleAssets, getModuleLorebooks, getModules, getModuleToggles, getM
 import { hydrateAssetListsForCbs, serializeForCbsScan } from "../parser/assetListHydration";
 import { forageStorage, readImage, resolvePrioritizedAssetManifestNames } from "../globalApi.svelte";
 import { pluginV2 } from "../plugins/plugins.svelte";
-import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, isChatGenerating, onDatabaseRebased, registerAbort, setGenerationStage, startGeneration } from "./generationState";
+import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, isChatGenerating, onDatabaseRebased, raceAbort, raceAbortAfterGrace, registerAbort, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
 import { clearPendingSend, registerPendingSend } from "./request/pendingSends";
+import { isTargetShown, locateSendTarget, type SendTargetRef } from "./sendTarget";
+import { trackGenerationChunk, trackGenerationPrepare, trackGenerationReceived, trackGenerationResponse, trackGenerationStart } from "../notifications/generationTracker.svelte";
 
 export interface OpenAIChat{
     role: 'system'|'user'|'assistant'|'function'
@@ -54,7 +56,13 @@ function findMessageIndexByChatId(chat: Chat, chatId?: string){
     return chat.message.findIndex((message) => message.chatId === chatId)
 }
 
-async function runChatOutputListeners(char: any, chat: any, characterIndex: number, chatIndex: number, messageIndex: number){
+// A chat output listener is told about a finished reply; the reply does not
+// depend on it. One that never returns must not keep the chat "generating".
+export const CHAT_OUTPUT_LISTENER_LIMIT_MS = 60_000
+// After Stop, output scripts on the partial reply get this long to finish.
+const STOP_POSTPROCESS_GRACE_MS = 2000
+
+async function runChatOutputListeners(char: any, chat: any, characterIndex: number, chatIndex: number, messageIndex: number, signal?: AbortSignal){
     if(pluginV2.chatOutput.size === 0){
         return
     }
@@ -62,17 +70,28 @@ async function runChatOutputListeners(char: any, chat: any, characterIndex: numb
     const charSnapshot = $state.snapshot(char)
     const chatSnapshot = $state.snapshot(chat)
     for(const listener of pluginV2.chatOutput){
+        if(signal?.aborted) return
+        let timer: ReturnType<typeof setTimeout> | undefined
         try {
-            await listener({
-                char: charSnapshot,
-                chat: chatSnapshot,
-                characterIndex,
-                chatIndex,
-                messageIndex,
-            })
+            await Promise.race([
+                raceAbort(runAwaitedPluginHook(() => listener({
+                    char: charSnapshot,
+                    chat: chatSnapshot,
+                    characterIndex,
+                    chatIndex,
+                    messageIndex,
+                })), signal),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(`a chat output listener did not return in ${CHAT_OUTPUT_LISTENER_LIMIT_MS / 1000}s; the reply goes on without it`)), CHAT_OUTPUT_LISTENER_LIMIT_MS)
+                }),
+            ])
         }
         catch(e) {
+            if(signal?.aborted) return
             console.error(e)
+        }
+        finally {
+            clearTimeout(timer)
         }
     }
 }
@@ -123,7 +142,18 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     preview?:boolean
     previewPrompt?:boolean
     responseStartedAt?:number
+    /** Auto-continue / resend: the chat the first send wrote to. */
+    target?:SendTargetRef
 } = {}):Promise<boolean> {
+
+    // A follow-up send continues the chat it started in. The pipeline reads
+    // the displayed chat in many places (triggers, modules, memory, parser via
+    // getCurrentChat), so it only goes on while that chat is still the one on
+    // screen; otherwise (moved to another chat, or the chat is gone) it ends
+    // quietly rather than writing into another chat.
+    if(arg.target && !isTargetShown(DBState.db.characters ?? [], get(selectedCharID), arg.target)){
+        return false
+    }
 
     chatProcessStage.set(0)
     // Callers without a signal (multisend, commands, dev tools) get an
@@ -149,6 +179,22 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         stage2Duration: 0,
         stage3Duration: 0,
         stage4Duration: 0
+    }
+
+    // The chat this send writes to, by id: the chat list can change while the
+    // reply streams (new chat, delete, sort, sync), which moves selectedChar /
+    // selectedChat. relocateSendTarget() re-finds it before each write; when the
+    // chat is gone the send is stopped instead of writing into another chat.
+    let sendTarget: SendTargetRef = {}
+    function relocateSendTarget(): boolean {
+        const found = locateSendTarget(DBState.db.characters ?? [], sendTarget, { charIndex: selectedChar, chatIndex: selectedChat })
+        if (found) {
+            selectedChar = found.charIndex
+            selectedChat = found.chatIndex
+            return true
+        }
+        try { abortGeneration(genKey) } catch { /* stopping is best effort; the caller returns anyway */ }
+        return false
     }
 
     let isAborted = false
@@ -249,6 +295,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     const generationId = v4()
     if (internalAbort) registerAbort(genKey, internalAbort)
     startGeneration(genKey, generationId)
+    if (!arg.preview && !arg.previewPrompt) trackGenerationPrepare({ generationId, chatKey: genKey, chaId: guardChar?.chaId, chatId: realChatId, charName: guardChar?.name, chatName: guardChar?.chats?.[guardChar.chatPage]?.name, abortSignal })
     // Resumable-send tombstone (pendingSends.ts): registered BEFORE the
     // pipeline so a tab death anywhere in it (translate → memory → request)
     // leaves the marker; cleared on every conclude path. Previews never
@@ -292,6 +339,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     {
         const sendChaId = nowChatroom.chaId
         const sendChatId = nowChatroom.chats?.[selectedChat]?.id
+        sendTarget = { chaId: sendChaId, chatId: sendChatId }
         onDatabaseRebased(genKey, () => {
             const chars = DBState.db.characters ?? []
             const charIdx = chars.findIndex((c) => c?.chaId === sendChaId)
@@ -1129,6 +1177,10 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         stageTimings.stage2Start = Date.now()
         console.log("Current chat's hypaV3 Data: ", currentChat.hypaV3Data)
         const sp = await hypaMemoryV3(chats, currentTokens, maxContextTokens, currentChat, nowChatroom, tokenizer)
+        if(!relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         if(sp.error){
             // Save new summary
             if (sp.memory) {
@@ -1564,8 +1616,12 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     // Continue writes into the previous reply: stamp it with THIS
     // generation's id up front so recovery attributes a mid-continue death to
     // the continued message (fill/skip) instead of inserting a duplicate.
+    if(!relocateSendTarget()){
+        if (realChatId) clearPendingSend(realChatId)
+        return false
+    }
     if(arg.continue && !arg.preview && !arg.previewPrompt){
-        const contMsgs = DBState.db.characters[selectedChar].chats[selectedChat].message
+        const contMsgs =DBState.db.characters[selectedChar].chats[selectedChat].message
         if(contMsgs.length > 0){
             contMsgs[contMsgs.length - 1].generationInfo = generationInfo
         }
@@ -1586,6 +1642,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         return false
     }
 
+    if(!arg.previewPrompt) trackGenerationStart({ generationId, chatKey: genKey, chaId: currentChar?.chaId, chatId: realChatId, charName: currentChar?.name, chatName: nowChatroom.chats?.[selectedChat]?.name, model: generationModel, inputTokens, abortSignal })
     const req = await requestChatData({
         formated: formated,
         biasString: biases,
@@ -1611,6 +1668,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         if(req.modelLabel) generationInfo.modelId = req.model
         console.log(generationInfo.model, req.model)
     }
+    trackGenerationResponse(generationId, req, generationInfo)
 
     if(arg.previewPrompt && req.type === 'success'){
         previewBody = req.result
@@ -1621,7 +1679,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     let emoChanged = false
     let resendChat = false
     
-    if(abortSignal.aborted === true){
+    if(abortSignal.aborted === true || !relocateSendTarget()){
         if (realChatId) clearPendingSend(realChatId)
         return false
     }
@@ -1653,6 +1711,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         const outputMessageId = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.chatId
         const performanceMode: StreamingDisplayOptimizationMode = DBState.db.streamingDisplayOptimizationMode ?? 'balanced'
         DBState.db.characters[selectedChar].chats[selectedChat].isStreaming = true
+        setReplyStreaming(genKey, true)
         DBState.db.characters[selectedChar].chats[selectedChat].activeStreamingDisplayOptimizationMode = performanceMode
         DBState.db.characters[selectedChar].reloadKeys += 1
         let lastResponseChunk:{[key:string]:string} = {}
@@ -1691,12 +1750,18 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                     if(nextResult === null){
                         continue
                     }
+                    if(!relocateSendTarget()){
+                        continue
+                    }
                     if(deferStreamingPostProcessing){
                         DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = reformatContent(prefix + nextResult)
                         DBState.db.characters[selectedChar].reloadKeys += 1
                         continue
                     }
                     let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + nextResult), 'editoutput', msgIndex)
+                    if(!relocateSendTarget()){
+                        continue
+                    }
                     DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
                     emoChanged = result2.emoChanged
                     DBState.db.characters[selectedChar].reloadKeys += 1
@@ -1747,6 +1812,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                     if(!result){
                         result = ''
                     }
+                    trackGenerationChunk(generationId, result)
                     if(DBState.db.removeIncompleteResponse){
                         result = trimUntilPunctuation(result)
                     }
@@ -1755,7 +1821,19 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                         scheduleStreamingDisplayFlush()
                     }
                     else{
-                        let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex)
+                        let result2: Awaited<ReturnType<typeof processScriptFull>>
+                        try {
+                            result2 = await raceAbortAfterGrace(processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex), abortSignal, STOP_POSTPROCESS_GRACE_MS)
+                        } catch(error) {
+                            if(abortSignal.aborted){
+                                streamAborted = true
+                                break
+                            }
+                            throw error
+                        }
+                        if(!relocateSendTarget()){
+                            break
+                        }
                         DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
                         emoChanged = result2.emoChanged
                         DBState.db.characters[selectedChar].reloadKeys += 1
@@ -1771,10 +1849,12 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             try {
                 if(coalesceStreamingDisplay){
                     try {
-                        await flushStreamingDisplay()
+                        // After Stop, a plugin output handler that never
+                        // returns must not hold the stopped send.
+                        await raceAbortAfterGrace(flushStreamingDisplay(), abortSignal, STOP_POSTPROCESS_GRACE_MS)
                     }
                     catch(error){
-                        streamingFlushError ??= error
+                        if(!abortSignal.aborted) streamingFlushError ??= error
                     }
                 }
                 if(streamingFlushError !== null){
@@ -1783,14 +1863,20 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                 // A user Stop still post-processes the partial reply as before;
                 // only skip when the target message no longer exists (the
                 // character was deactivated elsewhere during a rebase).
-                if(deferStreamingPostProcessing && receivedStreamingResult && DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[msgIndex]){
-                    let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex)
-                    DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
-                    emoChanged = result2.emoChanged
+                if(deferStreamingPostProcessing && receivedStreamingResult && relocateSendTarget() && DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[msgIndex]){
+                    let result2: Awaited<ReturnType<typeof processScriptFull>> | null = null
+                    try {
+                        result2 = await raceAbortAfterGrace(processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex), abortSignal, STOP_POSTPROCESS_GRACE_MS)
+                    } catch(error) {
+                        if(!abortSignal.aborted) throw error
+                    }
+                    if(result2 && relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
+                    if(result2) emoChanged = result2.emoChanged
                 }
             }
             finally {
-                const target = DBState.db.characters[selectedChar]
+                setReplyStreaming(genKey, false)
+                const target = relocateSendTarget() ? DBState.db.characters[selectedChar] : null
                 if(target?.chats?.[selectedChat]){
                     target.chats[selectedChat].isStreaming = false
                     target.chats[selectedChat].activeStreamingDisplayOptimizationMode = undefined
@@ -1800,10 +1886,11 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             }
         }
 
-        if(streamAborted || abortSignal.aborted){
+        if(streamAborted || abortSignal.aborted || !relocateSendTarget()){
             if (realChatId) clearPendingSend(realChatId)
             return false
         }
+        trackGenerationReceived(generationId)
 
         DBState.db.characters[selectedChar].chats[selectedChat] = runCurrentChatFunction(DBState.db.characters[selectedChar].chats[selectedChat])
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]        
@@ -1813,6 +1900,10 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         }
         if(triggerResult && triggerResult.sendAIprompt){
             resendChat = true
+        }
+        if(!relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
         }
         DBState.db.characters[selectedChar].chats[selectedChat] = currentChat
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
@@ -1824,6 +1915,10 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             DBState.db.characters[selectedChar].chats[selectedChat] = currentChat
             if(inlayr.promise){
                 const t = await inlayr.promise
+                if(!relocateSendTarget()){
+                    if (realChatId) clearPendingSend(realChatId)
+                    return false
+                }
                 currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
                 const asyncInlayMessageIndex = findMessageIndexByChatId(currentChat, outputMessageId)
                 if(asyncInlayMessageIndex !== -1){
@@ -1834,7 +1929,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         }
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
         const listenerMessageIndex = findMessageIndexByChatId(currentChat, outputMessageId)
-        await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, listenerMessageIndex)
+        await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, listenerMessageIndex, abortSignal)
         if(DBState.db.ttsAutoSpeech){
             await sayTTS(currentChar, result)
         }
@@ -1851,10 +1946,18 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             let mess = msg[1]
             let msgIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length
             let result2 = await processScriptFull(nowChatroom, reformatContent(mess), 'editoutput', msgIndex)
+            if(!relocateSendTarget()){
+                if (realChatId) clearPendingSend(realChatId)
+                return false
+            }
             if(i === 0 && arg.continue){
                 msgIndex -= 1
                 let beforeChat = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]
                 result2 = await processScriptFull(nowChatroom, reformatContent(beforeChat.data + mess), 'editoutput', msgIndex)
+                if(!relocateSendTarget()){
+                    if (realChatId) clearPendingSend(realChatId)
+                    return false
+                }
             }
             if(DBState.db.removeIncompleteResponse){
                 result2.data = trimUntilPunctuation(result2.data)
@@ -1877,7 +1980,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                 }       
                 if(inlayResult.promise){
                     const p = await inlayResult.promise
-                    DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = p
+                    if(relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = p
                 }
                 outputMessageIndex = msgIndex
                 outputMessageId = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.chatId
@@ -1895,7 +1998,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                 const ind = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
                 if(inlayResult.promise){
                     const p = await inlayResult.promise
-                    DBState.db.characters[selectedChar].chats[selectedChat].message[ind].data = p
+                    if(relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[ind].data = p
                 }
                 mrerolls.push(result)
                 outputMessageIndex = ind
@@ -1910,10 +2013,18 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             }
         }
 
+        if(!relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         DBState.db.characters[selectedChar].chats[selectedChat] = runCurrentChatFunction(DBState.db.characters[selectedChar].chats[selectedChat])
-        currentChat = DBState.db.characters[selectedChar].chats[selectedChat]        
+        currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
 
         const triggerResult = await runTrigger(currentChar, 'output', {chat:currentChat})
+        if(!relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         if(triggerResult && triggerResult.chat){
             DBState.db.characters[selectedChar].chats[selectedChat] = normalizeChat(triggerResult.chat)
         }
@@ -1923,7 +2034,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
         if(outputMessageId){
             outputMessageIndex = findMessageIndexByChatId(currentChat, outputMessageId)
-            await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, outputMessageIndex)
+            await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, outputMessageIndex, abortSignal)
         }
     }
 
@@ -1945,7 +2056,8 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             chatAdditonalTokens: arg.chatAdditonalTokens,
             continue: true,
             signal: abortSignal,
-            usedContinueTokens: resultTokens
+            usedContinueTokens: resultTokens,
+            target: sendTarget,
         })
     }
 
@@ -1959,7 +2071,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             bias: {}
         },'emotion', abortSignal)
 
-        if(!abortSignal.aborted){
+        if(!abortSignal.aborted && relocateSendTarget()){
             DBState.db.characters[selectedChar].chats[selectedChat].message[DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1].data += rq
         }
     }
@@ -1982,20 +2094,33 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             generationInfo.stageTiming.stage4 = stageTimings.stage4Duration
         }
         
+        if(!relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         const lastMessageIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
         if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo) {
             DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo = generationInfo
         }
-        
+
         endGeneration(genKey, { keepPendingAbort: true, generationId })
         return await sendChat(chatProcessIndex, {
             responseStartedAt,
-            signal: abortSignal
+            signal: abortSignal,
+            target: sendTarget,
         })
     }
 
     if(DBState.db.notification){
         void (async () => {
+            // Native app shell (Windows/Android) first; false means a plain browser.
+            try {
+                const { notifyGenerationDone } = await import('../native/shell')
+                if(await notifyGenerationDone(currentChar?.name || 'RisuPost', String(result ?? ''))){
+                    return
+                }
+            } catch {}
+
             let termuxNotified = false
 
             if(!termuxNotifyUnavailable){
@@ -2278,6 +2403,10 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         generationInfo.stageTiming.stage4 = stageTimings.stage4Duration
     }
     
+    if(!relocateSendTarget()){
+        if (realChatId) clearPendingSend(realChatId)
+        return false
+    }
     const lastMessageIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
     if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo) {
         DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo = generationInfo

@@ -851,9 +851,9 @@
     }
 
     :global(.partial-edit-btn-edit:hover) {
-        background: #e0f2fe;
-        border-color: #3b82f6;
-        color: #3b82f6;
+        background: color-mix(in srgb, var(--risu-theme-primary) 15%, white);
+        border-color: var(--risu-theme-primary);
+        color: var(--risu-theme-primary);
     }
 
     :global(.partial-edit-btn-delete:hover) {
@@ -1034,8 +1034,8 @@
 
     .partial-edit-textarea:focus {
         outline: none;
-        border-color: #3b82f6;
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+        border-color: var(--risu-theme-primary);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--risu-theme-primary) 15%, transparent);
     }
 
     .partial-edit-buttons {
@@ -1059,12 +1059,12 @@
     }
 
     .partial-edit-save-btn {
-        background: #3b82f6;
+        background: var(--risu-theme-primary);
         color: white;
     }
 
     .partial-edit-save-btn:hover {
-        background: #2563eb;
+        background: color-mix(in srgb, var(--risu-theme-primary) 85%, black);
     }
 
     .partial-edit-cancel-btn {
@@ -1137,8 +1137,8 @@
 
     .match-item:hover {
         background: var(--risu-theme-bgcolor, #fff);
-        border-color: #3b82f6;
-        box-shadow: 0 2px 8px rgba(59, 130, 246, 0.2);
+        border-color: var(--risu-theme-primary);
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--risu-theme-primary) 20%, transparent);
         transform: translateY(-1px);
     }
 
@@ -1207,7 +1207,7 @@
         padding: 10px 12px;
         background: var(--risu-theme-bgcolor, #fff);
         border-radius: 6px;
-        border-left: 3px solid #3b82f6;
+        border-left: 3px solid var(--risu-theme-primary);
         line-height: 1.5;
         font-weight: 500;
         white-space: pre-line;

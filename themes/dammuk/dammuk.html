@@ -1,0 +1,9 @@
+<div class="dm-msg dm-{{role}}">
+<div class="dm-head">
+<div class="dm-avatar"><risuicon></risuicon></div>
+<div class="dm-name">{{#if {{equal::{{role}}::user}}}}{{user}}{{/if}}{{#if {{equal::{{role}}::char}}}}{{char}}{{/if}}</div>
+<div class="dm-tools"><risubuttons></risubuttons></div>
+</div>
+<div class="dm-body"><risutextbox></risutextbox></div>
+<div class="dm-foot"><risugeninfo></risugeninfo></div>
+</div>

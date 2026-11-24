@@ -9,7 +9,9 @@ import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingS
 import { recordDbTransferSize } from "./transferSize";
 import { newSaveTiming, recordSaveSample, type SaveOutcome, type SaveTiming } from "./storage/saveMetrics";
 import { loadPlugins } from "./plugins/plugins.svelte";
+import { suppressUnloadPrompt } from "../preload";
 import { alertClear, alertConfirm, alertConfirmMulti, alertError, alertMd, alertNormalWait, alertSelect, alertTOS, alertWait, waitAlert, notifySuccess, notifyError, notifyInfo } from "./alert";
+import { isScreenResting, SCREEN_REST_EVENT } from "./sync/screenRest.svelte";
 import { hasher } from "./parser/parser.svelte";
 import { characterURLImport, hubURL } from "./characterCards";
 import { defaultJailbreak, defaultMainPrompt, oldJailbreak, oldMainPrompt } from "./storage/defaultPrompts";
@@ -629,6 +631,7 @@ export async function saveDb() {
                         marked = true
                     } catch { /* ask below */ }
                     if (marked) {
+                        suppressUnloadPrompt()
                         location.reload()
                         return
                     }
@@ -725,6 +728,16 @@ export async function saveDb() {
     // the lock for this tab (claimAndReload).
     window.addEventListener('risu-session-deactivated', handOffSession)
 
+    // "Rest this screen" (sync/screenRest): another screen on this server is
+    // in use. This one saves nothing and never reloads, asks or takes the
+    // lock back on its own; "use again" claims and reloads.
+    let screenResting = isScreenResting()
+    if (screenResting) gotChannel = true
+    window.addEventListener(SCREEN_REST_EVENT, () => {
+        screenResting = true
+        gotChannel = true
+    })
+
     // Reload-on-return: while this tab was hidden, another device may have
     // taken the writer lock and changed data. Check the moment the user comes
     // BACK — right then nothing is in progress, so a refresh costs nothing —
@@ -740,6 +753,7 @@ export async function saveDb() {
     const RETURN_RELOAD_REPEAT_MS = 60_000
     let returnReloadAt = 0
     const checkWriterLockOnReturn = () => {
+        if (screenResting) return
         const nowMs = Date.now()
         if (nowMs - lastLockReturnCheck < 5000) return
         lastLockReturnCheck = nowMs
@@ -778,6 +792,89 @@ export async function saveDb() {
             setTimeout(() => notifyInfo(language.sessionHandoffReload), 1500)
         }
     } catch { /* storage unavailable — skip the notice */ }
+
+    // Device sync changed this device's data (deviceSyncStatus sees the
+    // server's dataEpoch rise), which also turned this page's session stale.
+    // Act before the next edit meets a 423: reload through the reload-on-return
+    // path when nothing would be lost, otherwise only offer the reload. The
+    // 423 handoff above stays the last guard either way.
+    const SYNC_RELOAD_IDLE_MS = 5000
+    let lastInputAt = 0
+    // A sync reload held back until RETURN_RELOAD_REPEAT_MS has passed since
+    // the previous automatic reload: another device editing steadily is not
+    // the stuck-holder case that guard asks about, so wait instead of asking.
+    let syncReloadTimer: ReturnType<typeof setTimeout> | null = null
+    for (const type of ['keydown', 'pointerdown', 'input', 'wheel', 'touchstart']) {
+        window.addEventListener(type, () => {
+            lastInputAt = Date.now()
+            if (syncReloadTimer) {
+                clearTimeout(syncReloadTimer)
+                syncReloadTimer = null
+                void showSyncArrivedToast()
+            }
+        }, { capture: true, passive: true })
+    }
+    const isTyping = () => {
+        const el = document.activeElement as HTMLInputElement | null
+        if (!el) return false
+        if (el.isContentEditable) return true
+        if (el.tagName === 'TEXTAREA') return !!el.value
+        return el.tagName === 'INPUT' && /^(text|search|url|email|number|password|)$/.test(el.type) && !!el.value
+    }
+    const onSyncDataArrived = async () => {
+        if (gotChannel) return
+        const { doingChat } = await import("./process/index.svelte")
+        const { doingAlert } = await import("./alert")
+        // On the home screen or the sync page (automatic sync runs only while
+        // there), show the arrived data at once and quietly: nothing is open
+        // to lose. Still never with unsaved edits or while typing.
+        const { restingScreen, markSilentReload } = await import("./sync/screenPresence.svelte")
+        const resting = restingScreen()
+        if (resting && !get(doingChat) && !saveInFlight && editSeq <= savedEditSeq && !doingAlert() && !isTyping()) {
+            gotChannel = true
+            markSilentReload(resting)
+            suppressUnloadPrompt()
+            location.reload()
+            return
+        }
+        const idle = !get(doingChat) && !saveInFlight && editSeq <= savedEditSeq && !doingAlert()
+            && Date.now() - lastInputAt >= SYNC_RELOAD_IDLE_MS && !isTyping()
+        if (!idle) {
+            await showSyncArrivedToast()
+            return
+        }
+        const wait = RETURN_RELOAD_REPEAT_MS - (Date.now() - returnReloadAt)
+        if (wait > 0) {
+            syncReloadTimer ??= setTimeout(() => {
+                syncReloadTimer = null
+                onSyncDataArrived().catch(() => {})
+            }, wait)
+            return
+        }
+        gotChannel = true
+        await resolveSessionHandoff('return')
+    }
+    async function showSyncArrivedToast() {
+        if (gotChannel) return
+        const { toast } = await import("svelte-sonner")
+        toast.info(language.deviceSync.changesArrived, {
+            id: 'risu-sync-data-arrived',
+            duration: Number.POSITIVE_INFINITY,
+            action: {
+                label: language.deviceSync.reload,
+                onClick: () => {
+                    // Unsaved edits still get the download-or-reload choice.
+                    const kind = gotChannel ? 'tab' : 'return'
+                    gotChannel = true
+                    void resolveSessionHandoff(kind)
+                },
+            },
+        })
+    }
+    window.addEventListener('risu-sync-data-arrived', () => {
+        onSyncDataArrived().catch(() => { /* the 423 path still guards */ })
+    })
+    void import("./sync/deviceSyncStatus.svelte").then((m) => m.startDeviceSyncPolling()).catch(() => {})
 
     const changeTracker: toSaveType = {
         character: [],

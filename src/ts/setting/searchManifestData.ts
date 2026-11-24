@@ -32,6 +32,12 @@ export interface ManualSearchEntry {
 }
 
 export const searchManifestEntries: ManualSearchEntry[] = [
+    {
+        id: 'manual.setupBundle',
+        label: () => language.setupBundle.title,
+        keywords: ['setup bundle', 'profile', 'switch', '세팅 묶음', '묶음', '프로필', '전환'],
+        route: SettingsRoute.SetupBundle,
+    },
     // ── ChatBot page (hardcoded sub-tabs; the Parameters tab is indexed
     //    declaratively from allBasicParameterItems)
     {

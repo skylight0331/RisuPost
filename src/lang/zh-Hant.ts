@@ -30,14 +30,14 @@ export const languageChineseTraditional = {
         "vertexAuthError": "缺少 Vertex AI 驗證資訊",
         "networkFetch": "通常是網路連線不穩定，或伺服器暫時無法使用所致",
         "networkFetchWeb":
-            "這可能是 CORS 錯誤。由於瀏覽器限制，此問題只會在網頁版發生。請嘗試使用桌面本機版或其他版本的 PocketRisu",
+            "這可能是 CORS 錯誤。由於瀏覽器限制，此問題只會在網頁版發生。請嘗試使用桌面本機版或其他版本的 RisuPost",
         "networkFetchPlain": "這可能是一般 Fetch 錯誤。請嘗試在設定中停用「強制一般 Fetch」",
         "requestLogRemoved": "此請求記錄已被移除",
         "requestLogRemovedDesc": "重新整理或重新載入用戶端後，請求記錄會被移除",
         "persistFailureTitle": "伺服器儲存失敗 — 變更未寫入磁碟",
         "persistFailureAttemptedSize": "嘗試儲存的大小",
         "storageRequestTooLarge": "儲存請求因資料過大而失敗（HTTP 413）。請檢查伺服器或反向代理（例如 Nginx）的 Request Body 大小上限",
-        "backupEncryptedAccount": "此備份是從 RisuAI 網頁版（risuai.xyz）匯出的。其資料庫已加密，只能在 risuai.xyz 上開啟，因此 PocketRisu 無法讀取。請在 RisuAI 中開啟「將資料儲存至帳號」，再使用「設定 > 資料移轉」中的「從 RisuAI 帳號匯入」。詳細步驟請參閱遷移指南。您現有的資料未被取代。",
+        "backupEncryptedAccount": "此備份是從 RisuAI 網頁版（risuai.xyz）匯出的。其資料庫已加密，只能在 risuai.xyz 上開啟，因此 RisuPost 無法讀取。請在 RisuAI 中開啟「將資料儲存至帳號」，再使用「設定 > 資料移轉」中的「從 RisuAI 帳號匯入」。詳細步驟請參閱遷移指南。您現有的資料未被取代。",
         "chatGuardTitle": "已觸發對話資料保護 — 已切換至安全儲存模式",
         "chatGuardDesc": "系統已阻擋可疑的儲存模式。您的變更會改用安全的完整寫入方式儲存。若持續發生，請連同瀏覽器主控台記錄一起回報問題",
         "chatGuardPersistTitle": "為保護現有對話資料，已中止儲存",
@@ -69,13 +69,13 @@ export const languageChineseTraditional = {
         "themeDescClassic": "適合所有裝置",
         "texttheme": "選擇文字顏色",
         "inputName": "最後，請輸入您的暱稱",
-        "welcome": "歡迎使用 PocketRisu！我是 Airisu，會帶您完成 PocketRisu 的初始設定。首先，我該怎麼稱呼您？",
+        "welcome": "歡迎使用 RisuPost！我是 Airisu，會帶您完成 RisuPost 的初始設定。首先，我該怎麼稱呼您？",
         "welcome2": "您好，{username}！開始之前，我會先問幾個問題。之後仍可在設定中修改這些選項。\n\n首先請選擇 AI 供應商",
         "openRouterProvider": "OpenRouter 提供來自多家供應商的大量模型，其中部分可免費使用；品質、內容限制與價格會依所選模型與供應商而異",
         "hordeProvider": "Horde 是免費供應商，但回應時間較長、品質也較低",
         "setProviderLater": "還有其他供應商，您可以稍後再到設定中設定。若想之後再處理，請選擇此項",
         "setupOpenAI":
-            "若要使用 OpenAI，您需要先取得 API 金鑰。\n1. 前往 https://platform.openai.com/api-keys\n2. 登入 OpenAI Platform\n3. 建立並複製 API 金鑰\n4. 回到 PocketRisu\n5. 貼上金鑰並按下送出按鈕",
+            "若要使用 OpenAI，您需要先取得 API 金鑰。\n1. 前往 https://platform.openai.com/api-keys\n2. 登入 OpenAI Platform\n3. 建立並複製 API 金鑰\n4. 回到 RisuPost\n5. 貼上金鑰並按下送出按鈕",
         "setupClaude": "若要使用 Claude，您需要先取得 API 金鑰",
         "setupClaudeSteps": [
             "前往此 URL，並使用 Google 帳號登入",
@@ -92,7 +92,7 @@ export const languageChineseTraditional = {
             "複製金鑰，貼到這裡後送出",
         ],
         "setupOpenRouter":
-            "若要使用 OpenRouter，您需要取得 API 金鑰。\n1. 前往 https://openrouter.ai/keys\n2. 按下「Create Key」\n3. 自行設定金鑰名稱\n4. 複製網站上的金鑰\n5. 回到 PocketRisu\n6. 貼上金鑰並按下送出按鈕",
+            "若要使用 OpenRouter，您需要取得 API 金鑰。\n1. 前往 https://openrouter.ai/keys\n2. 按下「Create Key」\n3. 自行設定金鑰名稱\n4. 複製網站上的金鑰\n5. 回到 RisuPost\n6. 貼上金鑰並按下送出按鈕",
         "allDone": "全部完成！請稍候片刻",
         "setupLaterMessage": "歡迎，{username}！您想由我帶您完成設定，還是自行設定？",
         "setupMessageOption1": "帶我完成設定",
@@ -619,9 +619,6 @@ export const languageChineseTraditional = {
     "updateAvailable": "v{{version}} 有更新可用",
     "updateRequired": "v{{version}} 必須更新",
     "updateOutdated": "v{{version}} — 您目前的版本過舊",
-    "statsUsersToday": "今日 {{count}} 位使用者",
-    "statsYesterday": "昨日 {{count}} 位",
-    "statsVisitsToday": "今日 {{count}} 次造訪",
     "updatePopupTitle": "有更新可用",
     "updatePopupTitleRequired": "必須更新",
     "updatePopupTitleOutdated": "版本過舊",
@@ -704,8 +701,8 @@ export const languageChineseTraditional = {
     "chatWidthStandard": "標準",
     "chatWidthWide": "加寬",
     "chatWidthFull": "不限寬度",
-    "customCSSWarning": "PocketRisu 的 UI 結構（HTML／CSS）與上游 Risuai 不同，因此既有的自訂 CSS 可能造成版面錯亂或非預期行為。請只在了解覆寫內容時使用",
-    "customHTMLWarning": "PocketRisu 的 UI 結構（HTML／CSS）與上游 Risuai 不同，因此既有的自訂對話 HTML 可能無法正確顯示。請只在了解覆寫內容時使用",
+    "customCSSWarning": "RisuPost 的 UI 結構（HTML／CSS）與上游 Risuai 不同，因此既有的自訂 CSS 可能造成版面錯亂或非預期行為。請只在了解覆寫內容時使用",
+    "customHTMLWarning": "RisuPost 的 UI 結構（HTML／CSS）與上游 Risuai 不同，因此既有的自訂對話 HTML 可能無法正確顯示。請只在了解覆寫內容時使用",
     "sayNothing": "沒有輸入文字時送出「say nothing」",
     "regexScript": "Regex 腳本",
     "type": "類型",
@@ -993,7 +990,7 @@ export const languageChineseTraditional = {
     "webdeeplwarn": "不建議在網頁版使用此選項，可能造成 CORS 錯誤",
     "saveBackupLocal": "在本機儲存備份",
     "saveBackupForUpstream": "建立供原版 Risuai 使用的備份",
-    "saveBackupForUpstreamConfirm": "此備份是用於將資料移轉至原版 Risuai（網頁版／Tauri）。由於內嵌圖片的項目名稱使用原版 Risuai 無法匯入的命名方式，因此不會包含內嵌圖片。其他資料（資料庫、角色資源、冷儲存）都會包含。\n\n若要在不同 PocketRisu 安裝之間移轉資料，請改用一般本機備份。\n\n要繼續嗎？",
+    "saveBackupForUpstreamConfirm": "此備份是用於將資料移轉至原版 Risuai（網頁版／Tauri）。由於內嵌圖片的項目名稱使用原版 Risuai 無法匯入的命名方式，因此不會包含內嵌圖片。其他資料（資料庫、角色資源、冷儲存）都會包含。\n\n若要在不同 RisuPost 安裝之間移轉資料，請改用一般本機備份。\n\n要繼續嗎？",
     "loadBackupLocal": "從本機載入備份",
     "topP": "Top P",
     "genTimes": "一次生成的回應數",
@@ -1330,7 +1327,7 @@ export const languageChineseTraditional = {
     "home": "首頁",
     "showSavingIcon": "顯示儲存中圖示",
     "pluginVersionWarn":
-        "此外掛版本為 {{plugin_version}}，與目前 PocketRisu 版本不相容。請將外掛更新至 {{required_version}}",
+        "此外掛版本為 {{plugin_version}}，與目前 RisuPost 版本不相容。請將外掛更新至 {{required_version}}",
     "imageTranslation": "圖片翻譯",
     "banCharacterset": "出現指定字元集時自動重新生成",
     "realmDirectOpen": "在 RisuRealm 預覽中直接開啟角色描述",
@@ -1567,7 +1564,7 @@ export const languageChineseTraditional = {
     "modelModeLockLegacy": "固定使用舊版模型模式",
     "modelModeLockLegacyDesc": "使用原版 Risuai 的模型系統",
     "modelModeLockPreset": "固定使用模型預設集模式",
-    "modelModeLockPresetDesc": "使用 PocketRisu 的模型預設集綁定系統",
+    "modelModeLockPresetDesc": "使用 RisuPost 的模型預設集綁定系統",
     "modelModeLockNone": "不固定",
     "modelModeLockNoneDesc": "由每個對話自行選擇模式",
     "newChatModelModeLabel": "新對話的預設模型模式",
@@ -1666,10 +1663,10 @@ export const languageChineseTraditional = {
     "nightlyWarning":
         "## 測試版\n\n您目前使用的是測試版。此版本僅供測試，可能包含尚未修正的問題。**測試版不提供個別問題排除支援**",
     "loginSionyw": "使用 Sionyw 帳號登入",
-    "pluginRiskDetectedAlert": "PocketRisu 偵測到可能有害的程式碼，**可能竊取您的 API 金鑰或個人資料**。強烈建議**不要安裝此外掛**",
+    "pluginRiskDetectedAlert": "RisuPost 偵測到可能有害的程式碼，**可能竊取您的 API 金鑰或個人資料**。強烈建議**不要安裝此外掛**",
     "doNotInstall": "不要安裝",
     "continueAnyway": "仍要繼續",
-    "pluginNoRiskButAlert": "PocketRisu 未偵測到有害程式碼，但從不可信來源安裝外掛仍可能帶來安全風險",
+    "pluginNoRiskButAlert": "RisuPost 未偵測到有害程式碼，但從不可信來源安裝外掛仍可能帶來安全風險",
 
     "pluginRisksInuserFriendly": {
         "eval": "從字串執行程式碼",
@@ -1712,7 +1709,7 @@ export const languageChineseTraditional = {
     "pluginDevelopMode": "外掛開發模式",
     "fetchLogConsent": "外掛 {} 正要求讀取記錄，其中可能包含敏感資訊。要允許嗎？", 
     "getFullDatabaseConsent": "外掛 {} 正要求存取完整資料庫，其中可能包含敏感資訊。要允許嗎？",
-    "mainDomAccessConsent": "外掛 {} 正要求存取 PocketRisu 主介面的 DOM，其中可能包含敏感資訊。要允許嗎？",
+    "mainDomAccessConsent": "外掛 {} 正要求存取 RisuPost 主介面的 DOM，其中可能包含敏感資訊。要允許嗎？",
     "replacerPermissionConsent": "外掛 {} 正要求替換對話內容的權限，這可能被用來操控對話。要允許嗎？",
     "providerPermissionConsent": "外掛 {} 正要求使用模型供應商功能，這可能讓它發出未經授權的 API 請求。要允許嗎？",
     "inlayPermissionConsent": "外掛 {} 正要求存取內嵌內容，這可能讓它讀取、寫入或編輯內嵌資料。要允許嗎？",
@@ -1732,8 +1729,8 @@ export const languageChineseTraditional = {
     "partialBackupFirstConfirm": "⚠️ 警告：部分本機備份 ⚠️\n\n此備份只會快速儲存必要資訊。\n\n會包含：\n- 資料庫（對話紀錄、角色、模組、外掛、提示詞、設定等）\n- 角色頭像（主要圖片）\n- 使用者頭像與自訂背景\n- 人設頭像\n- 資料夾圖片\n- 提示詞預設集圖片\n\n⚠️ 不會包含：\n- 情緒立繪\n- 額外角色資源\n- VITS 語音檔案\n- 其他所有額外媒體檔案\n\n此備份檔案**不包含所有角色資源**！\n若需要完整備份，請使用一般本機備份。\n\n確定要繼續嗎？",
     "partialBackupSecondConfirm": "⚠️⚠️ 最後警告 ⚠️⚠️\n\n此備份只會儲存必要資料與部分圖片，不會儲存大多數角色資源！\n\n會儲存：\n- 資料庫（對話紀錄、角色、模組、外掛、提示詞、設定等）\n- 角色頭像（主要圖片）\n- 使用者頭像與自訂背景\n- 人設頭像\n- 資料夾圖片\n- 提示詞預設集圖片\n\n不會儲存：\n- 情緒立繪\n- 額外角色資源\n- VITS 語音檔案\n- 其他所有媒體檔案\n\n⚠️ 只有在您**不需要**備份檔中的角色資源時才應繼續！⚠️\n\n真的確定要進行部分備份嗎？",
     "savePartialLocalBackup": "儲存部分本機備份（不含角色資源）",
-    "serverBackupHeader": "PocketRisu 伺服器備份",
-    "serverBackupDesc": "不需下載，即可直接在安裝 PocketRisu 的裝置（伺服器）上儲存與還原備份檔案",
+    "serverBackupHeader": "RisuPost 伺服器備份",
+    "serverBackupDesc": "不需下載，即可直接在安裝 RisuPost 的裝置（伺服器）上儲存與還原備份檔案",
     "serverBackupSave": "將備份儲存至伺服器",
     "serverBackupManage": "管理伺服器備份",
     "serverBackupSaving": "正在將備份儲存至伺服器...",
@@ -1842,7 +1839,7 @@ export const languageChineseTraditional = {
     "togglePresetExported": (name: string) => `已匯出預設集「${name}」`,
     "longPressToPopupEditor": "長按以開啟彈出式編輯器",
     "showInputActionBar": "顯示輸入操作列",
-    "importSaveFolderHeader": "將存檔載入 PocketRisu",
+    "importSaveFolderHeader": "將存檔載入 RisuPost",
     "importSaveZip": "從存檔資料夾載入（上傳 ZIP）",
     "importSaveZipDesc": "請將現有 Risuai 專案的 save 資料夾壓縮成 ZIP，並在此上傳以匯入資料。ZIP 過大時可能無法上傳；若發生此情況，請直接將 save 資料夾複製到伺服器的 save 目錄，再重新啟動，系統就會自動進行移轉",
     "importSaveFolderScanning": "正在掃描存檔資料夾...",
@@ -1906,7 +1903,7 @@ export const languageChineseTraditional = {
     "searchSettingsHint": "依設定名稱或關鍵字搜尋",
     // 遠端存取（Cloudflare Quick Tunnel）
     "remoteAccess": "遠端存取",
-    "remoteAccessDesc": "使用遠端存取連結，從其他裝置連線至此 PocketRisu 伺服器",
+    "remoteAccessDesc": "使用遠端存取連結，從其他裝置連線至此 RisuPost 伺服器",
     "remoteAccessOpen": "開啟遠端存取",
     "remoteAccessClose": "關閉遠端存取",
     "remoteAccessCloseConfirm": "要關閉遠端存取嗎？目前的連結將失效",
@@ -2095,7 +2092,7 @@ export const languageChineseTraditional = {
     "storageDiskHeaderUnknown": "無法取得磁碟容量",
     "storageDiskOther": "其他（系統與應用程式）",
     "storageDiskFree": "可用空間",
-    "storageDiskRisuTotal": (size: number) => `PocketRisu 總計：${(size / 1024 / 1024).toFixed(1)} MB`,
+    "storageDiskRisuTotal": (size: number) => `RisuPost 總計：${(size / 1024 / 1024).toFixed(1)} MB`,
 
     // 各列標籤（顯示於包含 ⓘ 說明的明細清單）
     "storageRowDbFile": "risuai.db",
@@ -2133,7 +2130,7 @@ export const languageChineseTraditional = {
     "storageRowReclaimable": (size: number) =>
         `可釋放 ${(size / 1024 / 1024).toFixed(1)} MB — 執行下方清理即可釋放`,
     "storageInternalOnly": "顯示完整磁碟資訊",
-    "storageInternalOnlyHint": "關閉時只顯示 PocketRisu 項目；開啟時會以整顆磁碟為基準，同時顯示系統與可用空間",
+    "storageInternalOnlyHint": "關閉時只顯示 RisuPost 項目；開啟時會以整顆磁碟為基準，同時顯示系統與可用空間",
 
     // 2 GB BLOB 上限（獨立區段）
     "storageBlobLimit": "2 GB BLOB 上限",
@@ -2245,7 +2242,7 @@ export const languageChineseTraditional = {
 
     // 資料移轉（原「帳號與檔案」）
     "migration": "資料移轉",
-    "migrationDesc": "在 Risuai（或相容系統）與 PocketRisu 之間移轉資料：可從上游匯入，也可匯出為上游相容格式",
+    "migrationDesc": "在 Risuai（或相容系統）與 RisuPost 之間移轉資料：可從上游匯入，也可匯出為上游相容格式",
     "migrationInfoBackupMoved": "伺服器備份、本機備份與資料庫快照已移至「系統 → 備份」",
     "migrationGotoBackupTab": "開啟備份分頁",
     "migrationLegacyAccordion": "Risuai 格式備份（舊版）",
@@ -2270,12 +2267,12 @@ export const languageChineseTraditional = {
     "risuAccountUnresolvedRemotes": (n: number) => `有 ${n.toLocaleString()} 個角色未儲存在帳號中，無法匯入。若這些角色是在 RisuAI 桌面應用程式中儲存的，請在該應用程式中使用一般備份移轉。`,
     "risuAccountSkipped": (n: number) => `將略過 ${n.toLocaleString()} 個名稱無效的項目。`,
     "risuAccountDamaged": (n: number, names: string) => `帳號資料中有 ${n.toLocaleString()} 個項目已損毀，無法讀取（${names}）。取代資料時不會包含這些項目。`,
-    "risuAccountStartWarn": "匯入開始後，在結束前都無法使用 PocketRisu；結束後，此伺服器上的所有資料都會被取代為帳號資料。",
+    "risuAccountStartWarn": "匯入開始後，在結束前都無法使用 RisuPost；結束後，此伺服器上的所有資料都會被取代為帳號資料。",
     "risuAccountSnapshotNote": "帳號資料以剛才登入的時間點為準。下載期間在 RisuAI 網頁版進行的對話不會包含在內。",
     "risuAccountInlayNote": "插入對話中的圖片（內嵌圖片）只儲存在瀏覽器中，因此不會匯入。",
     "risuAccountStart": "開始匯入",
     "risuAccountConfirm1Title": "您的資料將被取代為帳號資料",
-    "risuAccountConfirm1": (time: string) => `此伺服器上的所有角色、對話、設定與圖片都會被取代為 RisuAI 帳號資料。下載期間（約 ${time}）無法使用 PocketRisu。`,
+    "risuAccountConfirm1": (time: string) => `此伺服器上的所有角色、對話、設定與圖片都會被取代為 RisuAI 帳號資料。下載期間（約 ${time}）無法使用 RisuPost。`,
     "risuAccountContinue": "繼續",
     "risuAccountConfirm2Title": "要取代您的資料嗎？",
     "risuAccountConfirm2": "若要復原，必須還原取代前一刻建立的資料庫快照。快照不包含圖片，如有需要請先備份圖片。",
@@ -2399,7 +2396,7 @@ export const languageChineseTraditional = {
     "backupLocalRestoreDesc": "從裝置上的備份檔案還原",
 
     "backupSettingsOnly": "只匯出設定",
-    "backupSettingsOnlyDesc": "匯出設定，不包含角色、對話或內嵌圖片。會包含模組、外掛、提示詞預設集、使用者人設、Lorebook、介面主題與 API 金鑰。可用於建立新的 PocketRisu 執行個體",
+    "backupSettingsOnlyDesc": "匯出設定，不包含角色、對話或內嵌圖片。會包含模組、外掛、提示詞預設集、使用者人設、Lorebook、介面主題與 API 金鑰。可用於建立新的 RisuPost 執行個體",
     "backupSettingsOnlyEstimating": "正在計算大小...",
     "backupSettingsOnlyConfirm": (size: string) =>
         `建立設定備份以移轉至新的執行個體，大小約 ${size}。
@@ -2424,8 +2421,6 @@ export const languageChineseTraditional = {
     "backupSettingsOnlyWithoutModuleAssets": (size: string) => `僅設定（${size}）`,
     "backupSettingsOnlyModuleAssetsSkipped": "已儲存設定備份。\n\n**未包含模組資源。** 還原後仍會顯示模組及其設定，但模組圖片會是空白。請在新執行個體重新下載這些模組以補回圖片",
 
-    "relatedGithub": "GitHub",
-    "relatedGithubDesc": "為此專案加上 Star 以表示支持",
     "support": "贊助",
     "supportBanner": "贊助 PocketRisu",
     "supportTitle": "贊助 PocketRisu",
@@ -2445,12 +2440,6 @@ export const languageChineseTraditional = {
     "supportRetry": "重試",
     "supportDisabled": "此伺服器已停用更新檢查，因此無法取得贊助者名單",
     "supportUpstream": "贊助原版 Risuai",
-    "relatedFeedbackForm": "意見回饋表單",
-    "relatedFeedbackFormDesc": "回報問題或提供建議",
-    "relatedContactEmail": "聯絡方式",
-    "relatedContactEmailDesc": "直接寄送電子郵件給開發者",
-    "relatedArcaLive": "ArcaLive 頻道",
-    "relatedArcaLiveDesc": "在 AI 聊天頻道與其他使用者交流",
 
     "selectBotHint": "選擇角色以開始對話",
     "recentChatsTitle": "最近對話",
@@ -2564,7 +2553,7 @@ export const languageChineseTraditional = {
     "advSectionDevTools": "開發工具",
     "advSectionExperimental": "實驗功能",
     "risuTosTitle": "RisuAI 服務條款",
-    "risuTosDesc": "此功能使用 RisuAI 營運的伺服器。\nPocketRisu 是獨立於 RisuAI 的專案，以下條款是 RisuAI 自己的條款，而非 PocketRisu 的條款。不同意也不影響 PocketRisu 的其他功能。",
+    "risuTosDesc": "此功能使用 RisuAI 營運的伺服器。\nRisuPost 是獨立於 RisuAI 的專案，以下條款是 RisuAI 自己的條款，而非 RisuPost 的條款。不同意也不影響 RisuPost 的其他功能。",
     "risuTosScope": "這些條款僅適用於：",
     "risuTosScopeRealm": "RisuRealm（瀏覽、搜尋、下載和檢舉角色）",
     "risuTosScopeMcp": "MCP 伺服器 OAuth 登入（透過 RisuAI 帳號伺服器中繼）",
@@ -2598,7 +2587,7 @@ export const languageChineseTraditional = {
     "protonImportBackToList": "返回列表",
     "protonImportPluginConfirm": (name: string) => `${name} 是外掛。外掛會在應用程式內執行程式碼，請僅在信任其來源時安裝。`,
     "protonImportInstall": "安裝",
-    "protonImportNotice": "檔案在瀏覽器中解密。PocketRisu 不是 Proton 官方應用程式。",
+    "protonImportNotice": "檔案在瀏覽器中解密。RisuPost 不是 Proton 官方應用程式。",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

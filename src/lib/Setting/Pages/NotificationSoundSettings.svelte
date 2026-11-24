@@ -5,12 +5,15 @@
     import NotificationToggle from './Display/NotificationToggle.svelte';
     import SoundGroup from './Sound/SoundGroup.svelte';
     import SoundSetting from './Sound/SoundSetting.svelte';
+    import NotificationCenterSettings from 'src/lib/Notifications/NotificationCenterSettings.svelte';
 </script>
 
 <SettingPage title={language.soundAndNotification}>
     <SoundGroup title={language.groupBrowserNotification}>
         <NotificationToggle />
     </SoundGroup>
+
+    <NotificationCenterSettings />
 
     <SoundGroup title={language.groupMessageNotification}>
         <SoundSetting

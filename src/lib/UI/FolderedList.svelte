@@ -8,13 +8,17 @@
     // The parent owns the data. After any drag/menu action this component
     // reports the full new item order + folder membership via `onItemsChange`
     // and the folder array via `onFoldersChange`.
-    import type { Snippet } from "svelte";
-    import { ChevronDownIcon, ChevronRightIcon, EllipsisVerticalIcon, FolderIcon, FolderPlusIcon, SearchIcon } from "@lucide/svelte";
+    import { untrack, type Snippet } from "svelte";
+    import { ArrowDownToLineIcon, ArrowUpToLineIcon, ChevronDownIcon, ChevronRightIcon, EllipsisVerticalIcon, FolderIcon, FolderInputIcon, FolderPlusIcon, ListChecksIcon, SearchIcon, SquareCheckIcon, SquareIcon, TrashIcon } from "@lucide/svelte";
     import type { SortableEvent } from "sortablejs";
     import { v4 as uuidv4 } from "uuid";
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertSelect } from "src/ts/alert";
-    import { groupByFolder } from "src/ts/folders";
+    import { DEFAULT_ORGANIZE_SORT, groupByFolder, loadOrganizeSort, moveToEdge, rangeBetween, saveOrganizeSort, sortForView, type OrganizeSort, type OrganizeSortKeys, type OrganizeSortMode } from "src/ts/folders";
+    import SortMenu from "./Organize/SortMenu.svelte";
+    import OrganizeBar, { type OrganizeAction } from "./Organize/OrganizeBar.svelte";
+    import { longPressRelease, selectionModifier } from "./Organize/longPress";
+    import { tooltip } from "src/ts/gui/tooltip";
     import type { PromptPresetFolder } from "src/ts/storage/database.svelte";
     import ShSortableList from "./GUI/ShSortableList.svelte";
     import ShButton from "./GUI/ShButton.svelte";
@@ -56,6 +60,16 @@
         itemMenu?: Snippet<[number]>;
         /** Toolbar content shown top-left, opposite the "new folder" button. */
         actions?: Snippet;
+        /** Opt-in view-only sort: localStorage key for the choice on this device. */
+        sortStorageKey?: string;
+        sortModes?: OrganizeSortMode[];
+        itemSortKeys?: (index: number) => OrganizeSortKeys;
+        /** Opt-in multi-select (Ctrl/Shift+click, "select" button, long press on touch). */
+        selectable?: boolean;
+        /** Delete several items at once; indexes are into the parent array. Confirmation is done here. */
+        onBulkDelete?: (indexes: number[]) => void | Promise<void>;
+        /** Extra bulk actions (e.g. on/off) for the current selection. */
+        bulkActions?: (indexes: number[]) => OrganizeAction[];
     }
 
     let {
@@ -76,6 +90,12 @@
         isExpanded = () => false,
         itemMenu,
         actions,
+        sortStorageKey,
+        sortModes = ['custom', 'name'],
+        itemSortKeys,
+        selectable = false,
+        onBulkDelete,
+        bulkActions,
     }: Props = $props();
 
     let rootEl: HTMLDivElement = $state();
@@ -86,7 +106,110 @@
     const query = $derived(searchQuery.trim().toLocaleLowerCase());
     // Dragging while a search filter hides rows would reorder against an
     // incomplete DOM, so drag is disabled during search (menus still work).
-    const dragDisabled = $derived(query.length > 0);
+    // Read once: the storage key and modes are fixed per page.
+    let sort = $state<OrganizeSort>(untrack(() => sortStorageKey ? loadOrganizeSort(sortStorageKey, sortModes) : { ...DEFAULT_ORGANIZE_SORT }));
+    const sorting = $derived(sort.mode !== 'custom' && !!itemSortKeys);
+    // A sorted view is not the stored order, so dragging is off while sorted.
+    const dragDisabled = $derived(query.length > 0 || sorting);
+    const viewGroups = $derived(sorting
+        ? groups.map(group => ({ ...group, indexes: sortForView(group.indexes, itemSortKeys, sort) }))
+        : groups);
+
+    function setSort(next: OrganizeSort) {
+        sort = next;
+        if (sortStorageKey) saveOrganizeSort(sortStorageKey, next);
+    }
+
+    // Selection holds parent indexes, which shift on any reorder: every
+    // change to the item list ends the selection.
+    let selectMode = $state(false);
+    let selected = $state<Set<number>>(new Set());
+    let selectAnchor: number | null = null;
+    const visibleOrder = $derived(viewGroups.flatMap(group =>
+        collapsed.has(group.folder?.id ?? '') ? [] : group.indexes.filter(matches)));
+
+    $effect(() => {
+        void itemFolderIds.length;
+        clearSelection();
+    });
+
+    function clearSelection() {
+        selected = new Set();
+        selectAnchor = null;
+    }
+
+    function exitSelect() {
+        selectMode = false;
+        clearSelection();
+    }
+
+    function pickItem(index: number, mode: 'toggle' | 'range') {
+        if (!Number.isInteger(index)) return;
+        selectMode = true;
+        const next = new Set(selected);
+        if (mode === 'range' && selectAnchor !== null) {
+            for (const i of rangeBetween(visibleOrder, selectAnchor, index)) next.add(i);
+        } else {
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            selectAnchor = index;
+        }
+        selected = next;
+    }
+
+    function onRowClick(index: number, e: MouseEvent) {
+        if (selectable) {
+            const mod = selectionModifier(e);
+            if (mod || selectMode) {
+                pickItem(index, mod ?? 'toggle');
+                return;
+            }
+        }
+        onSelect(index);
+    }
+
+    function selectedInDataOrder(): number[] {
+        return placementsFromData().map(p => p.index).filter(i => selected.has(i));
+    }
+
+    async function bulkMoveToFolder() {
+        const picked = selectedInDataOrder();
+        if (picked.length === 0) return;
+        const options = [...folders.map(f => f.name), language.folderUncategorized, language.cancel];
+        const sel = parseInt(await alertSelect(options));
+        if (Number.isNaN(sel) || sel >= options.length - 1) return;
+        const folderId = sel < folders.length ? folders[sel].id : undefined;
+        const placements = placementsFromData().filter(p => !selected.has(p.index));
+        const lastInGroup = placements.map(p => p.folderId).lastIndexOf(folderId);
+        placements.splice(lastInGroup + 1, 0, ...picked.map(index => ({ index, folderId })));
+        onItemsChange(placements);
+        exitSelect();
+    }
+
+    function bulkMoveToEdge(edge: 'top' | 'bottom') {
+        onItemsChange(groups.flatMap(group =>
+            moveToEdge(group.indexes, i => selected.has(i), edge).map(index => ({ index, folderId: group.folder?.id }))));
+        exitSelect();
+    }
+
+    async function bulkDelete() {
+        const picked = selectedInDataOrder();
+        if (picked.length === 0 || !onBulkDelete) return;
+        if (!await alertConfirm(language.organize.removeConfirm(picked.length))) return;
+        await onBulkDelete(picked);
+        exitSelect();
+    }
+
+    const organizeActions = $derived.by((): OrganizeAction[] => {
+        const list: OrganizeAction[] = [
+            { label: language.organize.moveToFolder, icon: FolderInputIcon, onclick: bulkMoveToFolder },
+            { label: language.organize.moveTop, icon: ArrowUpToLineIcon, onclick: () => bulkMoveToEdge('top'), disabled: sorting },
+            { label: language.organize.moveBottom, icon: ArrowDownToLineIcon, onclick: () => bulkMoveToEdge('bottom'), disabled: sorting },
+        ];
+        if (bulkActions) list.push(...bulkActions([...selected]));
+        if (onBulkDelete) list.push({ label: language.organize.remove, icon: TrashIcon, onclick: bulkDelete, destructive: true });
+        return list;
+    });
 
     function matches(index: number) {
         return !query || (itemSearchTexts[index] ?? '').toLocaleLowerCase().includes(query);
@@ -131,6 +254,7 @@
     }
 
     function onItemDrop(_orderedKeys: string[], _event: SortableEvent) {
+        clearSelection();
         onItemsChange(placementsFromDom());
     }
 
@@ -192,11 +316,26 @@
     }
 </script>
 
-<div class="flex flex-col gap-2" bind:this={rootEl}>
+<div class="flex flex-col gap-2" bind:this={rootEl}
+    use:longPressRelease={{
+        enabled: selectable,
+        itemSelector: '[data-sortable-key]',
+        onLongPress: (el) => pickItem(Number(el.dataset.sortableKey), 'toggle'),
+    }}>
     <!-- flex-wrap: with 3+ actions the toolbar overflowed 360px phones -->
     <div class="flex flex-wrap items-center gap-2">
         {@render actions?.()}
         <div class="grow"></div>
+        {#if sortStorageKey && itemSortKeys}
+            <SortMenu {sort} modes={sortModes} onChange={setSort} className="p-1.5" iconSize={18} />
+        {/if}
+        {#if selectable}
+            <button class="shrink-0 p-1.5 rounded cursor-pointer {selectMode ? 'text-primary' : 'text-textcolor2'} hover:text-textcolor"
+                aria-label={language.organize.select} use:tooltip={language.organize.select}
+                onclick={() => { if (selectMode) exitSelect(); else selectMode = true; }}>
+                <ListChecksIcon size={18}/>
+            </button>
+        {/if}
         <ShButton size="sm" variant="outline" onclick={createFolder}><FolderPlusIcon />{language.folderNew}</ShButton>
     </div>
     <div class="risu-field-border flex items-center gap-2 rounded-md px-3">
@@ -213,7 +352,7 @@
         options={{ group: 'foldered-list-folders' }}
         onReorder={onFolderDrop}
     >
-        {#each groups as group (group.folder?.id ?? '')}
+        {#each viewGroups as group (group.folder?.id ?? '')}
             {#if group.folder}
                 {@const folder = group.folder}
                 {@const isCollapsed = collapsed.has(folder.id)}
@@ -247,7 +386,7 @@
         {/each}
     </ShSortableList>
 
-    {#each groups as group (group.folder?.id ?? '')}
+    {#each viewGroups as group (group.folder?.id ?? '')}
         {#if !group.folder}
             {@const isCollapsed = collapsed.has('')}
             <div class="rounded-md border border-darkborderc bg-darkbg">
@@ -278,20 +417,30 @@
             </div>
         {/if}
     {/each}
+    {#if selectMode}
+        <OrganizeBar className="sticky bottom-2 z-10" count={selected.size} actions={organizeActions} onDone={exitSelect}
+            onSelectAll={() => { selected = new Set(visibleOrder); }} />
+    {/if}
 </div>
 
 {#snippet row(index)}
     <div data-sortable-key={String(index)} data-sortable-no-scale class:hidden={!matches(index)}>
     <!-- Header line is the only click/hover target; an expanded panel below it is inert. -->
     <div
-        class="flex items-center gap-2 rounded-md px-2 min-h-11 py-1 text-textcolor cursor-pointer {index === selectedIndex ? 'bg-selected' : 'risu-interactive-surface'}"
+        class="flex items-center gap-2 rounded-md px-2 min-h-11 py-1 text-textcolor cursor-pointer {index === selectedIndex || selected.has(index) ? 'bg-selected' : 'risu-interactive-surface'}"
         role="button" tabindex="0"
-        onclick={() => onSelect(index)}
+        onclick={(e) => onRowClick(index, e)}
         onkeydown={(e) => {
             // Only the header itself — inputs rendered inside itemContent must keep their Space/Enter.
             if (e.target !== e.currentTarget) return
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(index) }
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                if (selectMode) pickItem(index, 'toggle'); else onSelect(index)
+            }
         }}>
+        {#if selectMode}
+            {#if selected.has(index)}<SquareCheckIcon size={18} class="shrink-0 text-primary"/>{:else}<SquareIcon size={18} class="shrink-0 text-textcolor2"/>{/if}
+        {/if}
         {@render itemContent(index)}
         <ShDropdownMenu>
             <ShDropdownMenuTrigger>

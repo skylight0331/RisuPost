@@ -5,6 +5,7 @@
     import ShAccordion from 'src/lib/UI/GUI/ShAccordion.svelte'
     import ShLoadingDialog from 'src/lib/UI/GUI/ShLoadingDialog.svelte'
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
+    import ProgressBar, { newProgressId } from 'src/lib/UI/ProgressBar.svelte'
     import { Tooltip } from 'bits-ui'
     import {
         RefreshCwIcon,
@@ -200,26 +201,55 @@
         }
     }
 
-    async function runPurgeOrphans() {
-        const ok = await alertConfirm(language.storageOrphanConfirm(
-            stats?.orphan.count ?? 0,
-            stats?.orphan.totalSize ?? 0,
-        ))
-        if (!ok) return
-        optimizeMessage = language.storageOrphanPurging
-        optimizeOpen = true
+    // Unused images + inlay images + unreferenced deactivated rows: preview
+    // (dry run) first, then delete with the same grace rule as the auto-sweep.
+    interface CleanupCount { count: number; bytes: number; recentCount?: number; recentBytes?: number; blocked?: number; blockedNames?: string[] }
+    interface CleanupPreview { assets: CleanupCount; inlays: CleanupCount; archive: CleanupCount; graceDays: number }
+    let cleanupPreview = $state<CleanupPreview | null>(null)
+    let cleanupScanning = $state(false)
+    let cleanupJob = $state<string | null>(null)
+    const cleanupTotal = $derived(cleanupPreview
+        ? cleanupPreview.assets.count + cleanupPreview.inlays.count + cleanupPreview.archive.count : 0)
+    const cleanupBytes = $derived(cleanupPreview
+        ? cleanupPreview.assets.bytes + cleanupPreview.inlays.bytes + cleanupPreview.archive.bytes : 0)
+
+    async function previewCleanup() {
+        cleanupScanning = true
         try {
             const auth = await forageStorage.createAuth()
-            const res = await fetch('/api/db/assets/purge-orphans', {
+            const res = await fetch('/api/maintenance/orphans/preview', { headers: { 'risu-auth': auth } })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
+            cleanupPreview = json
+        } catch (err) {
+            cleanupPreview = null
+            notifyError(language.dataCare.cleanupFailed + ': ' + (err instanceof Error ? err.message : String(err)))
+        } finally {
+            cleanupScanning = false
+        }
+    }
+
+    async function runPurgeOrphans() {
+        if (!cleanupPreview || cleanupTotal === 0) return
+        if (!await alertConfirm(language.dataCare.cleanupConfirm(cleanupTotal, fmtBytes(cleanupBytes)))) return
+        const id = newProgressId('orphan-purge')
+        cleanupJob = id
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/maintenance/orphans/purge', {
                 method: 'POST',
-                headers: { 'risu-auth': auth },
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: JSON.stringify({ progressId: id }),
             })
             const json = await res.json().catch(() => ({}))
             if (!res.ok) {
                 notifyError(language.storageOrphanFailed + ': ' + (json?.error || `HTTP ${res.status}`))
                 return
             }
-            notifySuccess(language.storageOrphanDone(json.deleted ?? 0, json.bytes ?? 0))
+            const count = (json.assets?.count ?? 0) + (json.inlays?.count ?? 0) + (json.archive?.count ?? 0)
+            const bytes = (json.assets?.bytes ?? 0) + (json.inlays?.bytes ?? 0) + (json.archive?.bytes ?? 0)
+            notifySuccess(language.dataCare.cleanupDone(count, fmtBytes(bytes)))
+            cleanupPreview = null
             await loadStats()
             // The per-character panel carries its own orphan tally — drop it so
             // it cannot keep showing a count we just cleared.
@@ -227,7 +257,7 @@
         } catch (err) {
             notifyError(language.storageOrphanFailed + ': ' + (err instanceof Error ? err.message : String(err)))
         } finally {
-            optimizeOpen = false
+            cleanupJob = null
         }
     }
 
@@ -838,10 +868,39 @@
             </div>
         {/if}
 
-        <div class="flex justify-end">
-            <ShButton variant="primary" onclick={runPurgeOrphans} disabled={!stats.orphan.available || stats.orphan.count === 0}>
+        <div class="border-t border-darkborderc/50 pt-3 mb-3">
+            <div class="text-textcolor text-sm">{language.dataCare.cleanupTitle}</div>
+            <div class="text-textcolor2 text-xs leading-relaxed mb-2">{language.dataCare.cleanupDesc}</div>
+            {#if cleanupPreview}
+                <div class="flex flex-col gap-0.5 text-sm text-textcolor tabular-nums">
+                    {#if cleanupTotal === 0}
+                        <span class="text-textcolor2">{language.dataCare.cleanupNothing}</span>
+                    {:else}
+                        <span>{language.dataCare.cleanupAssets(cleanupPreview.assets.count, fmtBytes(cleanupPreview.assets.bytes))}</span>
+                        <span>{language.dataCare.cleanupInlays(cleanupPreview.inlays.count, fmtBytes(cleanupPreview.inlays.bytes))}</span>
+                        <span>{language.dataCare.cleanupArchive(cleanupPreview.archive.count, fmtBytes(cleanupPreview.archive.bytes))}</span>
+                    {/if}
+                    {#if (cleanupPreview.assets.recentCount ?? 0) + (cleanupPreview.inlays.recentCount ?? 0) > 0}
+                        <span class="text-textcolor2 text-xs">{language.dataCare.cleanupRecent((cleanupPreview.assets.recentCount ?? 0) + (cleanupPreview.inlays.recentCount ?? 0), cleanupPreview.graceDays)}</span>
+                    {/if}
+                    {#if (cleanupPreview.inlays.blocked ?? 0) > 0}
+                        <span class="text-draculared text-xs">{language.dataCare.inlaysBlocked(cleanupPreview.inlays.blocked ?? 0, (cleanupPreview.inlays.blockedNames ?? []).join(', '))}</span>
+                    {/if}
+                </div>
+            {/if}
+            {#if cleanupJob}
+                <ProgressBar jobId={cleanupJob} label={language.dataCare.cleanupRunning} phaseLabel={language.dataCare.phase} class="mt-2" />
+            {/if}
+        </div>
+
+        <div class="flex justify-end gap-2">
+            <ShButton variant="outline" onclick={previewCleanup} disabled={cleanupScanning || !!cleanupJob}>
+                <RefreshCwIcon size={16} class={cleanupScanning ? 'animate-spin' : ''} />
+                {cleanupScanning ? language.dataCare.cleanupScanning : language.dataCare.cleanupPreview}
+            </ShButton>
+            <ShButton variant="primary" onclick={runPurgeOrphans} disabled={!cleanupPreview || cleanupTotal === 0 || !!cleanupJob}>
                 <ImageOffIcon size={16} />
-                {language.storageOrphanPurge}
+                {language.dataCare.cleanupRun}
             </ShButton>
         </div>
     </div>

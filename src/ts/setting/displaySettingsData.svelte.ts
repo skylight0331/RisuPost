@@ -9,6 +9,7 @@ import { changeFullscreen } from '../util';
 import { updateAnimationSpeed } from '../gui/animation';
 import { updateGuisize } from '../gui/guisize';
 import { updateTextThemeAndCSS } from '../gui/colorscheme';
+import { isScrollgodPluginActive } from '../gui/scrollAnchor';
 export const displayThemeSettingsItems: SettingItem[] = [
     {
         id: 'display.theme',
@@ -19,7 +20,7 @@ export const displayThemeSettingsItems: SettingItem[] = [
         classes: 'mt-4',
         options: {
             selectOptions: [
-                { value: '', label: 'PocketRisu Standard' },
+                { value: '', label: 'RisuPost Standard' },
                 { value: 'standardRisu', label: 'Standard Risu' },
                 { value: 'waifu', label: 'Waifulike' },
                 { value: 'mobilechat', label: 'Mobile Chat' },
@@ -330,6 +331,8 @@ export const displayOtherChatItems: SettingItem[] = [
     { id: 'display.useAdditionalAssetsPreview', type: 'check', labelKey: 'useAdditionalAssetsPreview', helpKey: 'useAdditionalAssetsPreview', bindKey: 'useAdditionalAssetsPreview', keywords: ['additional', 'assets', 'preview'] },
     { id: 'display.showMemoryLimit', type: 'check', labelKey: 'showMemoryLimit', helpKey: 'showMemoryLimit', bindKey: 'showMemoryLimit', keywords: ['memory', 'limit'] },
     { id: 'display.showSavingIcon', type: 'check', labelKey: 'showSavingIcon', helpKey: 'showSavingIcon', bindKey: 'showSavingIcon', keywords: ['saving', 'icon'] },
+    { id: 'display.keepScrollPosition', type: 'check', labelKey: 'keepScrollPosition', helpKey: 'keepScrollPosition', bindKey: 'keepScrollPosition', keywords: ['scroll', 'position', 'keep', 'scrollgod'] },
+    { id: 'display.keepScrollPositionPaused', type: 'header', labelKey: 'keepScrollPositionPaused', options: { level: 'span' }, condition: (ctx) => ctx.db.keepScrollPosition !== false && isScrollgodPluginActive(ctx.db.plugins) },
 ];
 
 export const displayOtherBubbleItems: SettingItem[] = [

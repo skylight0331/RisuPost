@@ -2,7 +2,8 @@ import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait, notifySuccess } from "../alert"
 import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
 import { AppendableBuffer, downloadFile, forageStorage, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "../globalApi.svelte"
-import { checkPersonaBinded, selectSingleFile, sleep } from "../util"
+import { checkPersonaBinded, selectMultipleFile, sleep } from "../util"
+import { runBatchImport } from "../batchImport"
 import { v4 } from "uuid"
 import { convertExternalLorebook } from "./lorebook.svelte"
 import { compressImage } from '../media'
@@ -269,10 +270,23 @@ export async function readModule(buf:Buffer):Promise<RisuModule> {
 }
 
 export async function importModule(){
-    const f = await selectSingleFile(['json', 'lorebook', 'risum', 'charx'])
-    if(!f){
+    const files = await selectMultipleFile(['json', 'lorebook', 'risum', 'charx'])
+    if(!files || files.length === 0){
         return
     }
+    await importModuleFiles(files)
+}
+
+/** Imports module files one by one; success = a module was added. */
+export async function importModuleFiles(files: readonly {name:string, data:Uint8Array}[]){
+    return runBatchImport(files, async (f) => {
+        const before = getDatabase().modules.length
+        if (await importModuleFile(f) === 'skipped') return 'skipped'
+        return getDatabase().modules.length > before
+    })
+}
+
+async function importModuleFile(f:{name:string, data:Uint8Array}){
     let fileData = f.data
     const db = getDatabase()
     if(f.name.endsWith('.charx')){
@@ -334,7 +348,7 @@ export async function importModule(){
             if(importData.lowLevelAccess){
                 const conf = await alertConfirm(language.lowLevelAccessConfirm)
                 if(!conf){
-                    return false
+                    return 'skipped' as const
                 }
             }
             db.modules.push(importData)

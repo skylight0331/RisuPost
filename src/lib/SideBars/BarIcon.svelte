@@ -31,7 +31,8 @@
     box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000),
       var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
     --tw-bg-opacity: 1;
-    background-color: rgba(107, 114, 128, var(--tw-bg-opacity));
+    /* warm neutral gray (was cool gray-500 #6b7280) to sit with the crimson default */
+    background-color: rgba(115, 106, 108, var(--tw-bg-opacity));
     display: flex;
     justify-content: center;
     align-items: center;

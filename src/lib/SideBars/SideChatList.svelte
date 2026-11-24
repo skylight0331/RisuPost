@@ -24,9 +24,22 @@
     import PersonaBind from "./PersonaBind.svelte";
     import PromptBind from "./PromptBind.svelte";
     import ModelBind from "./ModelBind.svelte";
+    import SetupBundleQuick from "./SetupBundleQuick.svelte";
     import { changeChatTo, createChatCopyName, requestImmediateSave } from "src/ts/globalApi.svelte";
     import { reissueMessageIds } from "src/ts/chatClone";
     import MemoryBind from "./MemoryBind.svelte";
+    import ChatSettingsFold from "./ChatSettingsFold.svelte";
+    import { ArrowDownToLineIcon, ArrowUpToLineIcon, FolderInputIcon, ListChecksIcon, SquareCheckIcon, SquareIcon } from "@lucide/svelte";
+    import SortMenu from "../UI/Organize/SortMenu.svelte";
+    import OrganizeBar, { type OrganizeAction } from "../UI/Organize/OrganizeBar.svelte";
+    import { longPressRelease, selectionModifier } from "../UI/Organize/longPress";
+    import { loadOrganizeSort, moveToEdge, rangeBetween, saveOrganizeSort, sortForView, type OrganizeSort, type OrganizeSortMode } from "src/ts/folders";
+    import { PinIcon, PinOffIcon } from "@lucide/svelte";
+    import ChatManageMenu from "../ChatManage/ChatManageMenu.svelte";
+    import ChatRowMeta from "../ChatManage/ChatRowMeta.svelte";
+    import { cachedChatStats, chatListPrefs, refreshChatStats } from "src/ts/chatManage/chatStats.svelte";
+    import { chatInfo, chatSortKeys, matchStat, orderWithPins } from "src/ts/chatManage/chatManage";
+    import { togglePin } from "src/ts/chatManage/actions.svelte";
 
     interface Props {
         chara: character;
@@ -54,7 +67,151 @@
     let sorted = $state(0)
     let opened = 0
 
+    // View-only sort (this device) and multi-select. Chats carry no creation
+    // date, so "date created" is not offered here.
+    const CHAT_SORT_KEY = 'risu-chat-list-sort'
+    const chatSortModes: OrganizeSortMode[] = ['custom', 'name', 'recent', 'messages']
+    let chatSort = $state<OrganizeSort>(loadOrganizeSort(CHAT_SORT_KEY, chatSortModes))
+    const chatSorting = $derived(chatSort.mode !== 'custom')
+    // Server counts (src/ts/chatManage): unopened chats are placeholders, so
+    // "recent" / "messages" and the row counts need them. Pinned chats first.
+    const chatStats = $derived(cachedChatStats(chara?.chaId))
+    const pinnedIds = $derived(new Set(chara?.pinnedChats ?? []))
+    const isPinnedChat = (c: Chat) => !!c?.id && pinnedIds.has(c.id)
+    $effect(() => {
+        const id = chara?.chaId
+        if (id && chara.chats.length >= 0) void refreshChatStats(id)
+    })
+    const viewChats = (chats: Chat[]) => {
+        const sorted = chatSorting
+            ? sortForView(chats, (c) => chatSortKeys(c, chatInfo(c, matchStat(chatStats, c, chara.chats.indexOf(c)))), chatSort)
+            : chats
+        return pinnedIds.size ? orderWithPins(sorted, isPinnedChat) : sorted
+    }
+
+    function setChatSort(next: OrganizeSort) {
+        chatSort = next
+        saveOrganizeSort(CHAT_SORT_KEY, next)
+        exitChatSelect()
+        // Sorted views are not draggable: rebuild the list with or without Sortable.
+        destroyStb()
+        sorted += 1
+        void sleep(1).then(createStb)
+    }
+
+    // Selection holds chat indexes; every reorder/removal ends it.
+    let chatSelectMode = $state(false)
+    let selectedChats = $state<Set<number>>(new Set())
+    let chatAnchor: number | null = null
+
+    function exitChatSelect() {
+        chatSelectMode = false
+        selectedChats = new Set()
+        chatAnchor = null
+    }
+
+    function visibleChatOrder(): number[] {
+        if (!listEle) return []
+        return Array.from(listEle.querySelectorAll<HTMLElement>('[data-risu-chat-idx]'))
+            .filter(el => el.offsetParent !== null)
+            .map(el => parseInt(el.getAttribute('data-risu-chat-idx')))
+    }
+
+    function pickChat(idx: number, mode: 'toggle' | 'range') {
+        if (!Number.isInteger(idx)) return
+        chatSelectMode = true
+        const next = new Set(selectedChats)
+        if (mode === 'range' && chatAnchor !== null) {
+            for (const i of rangeBetween(visibleChatOrder(), chatAnchor, idx)) next.add(i)
+        } else {
+            if (next.has(idx)) next.delete(idx)
+            else next.add(idx)
+            chatAnchor = idx
+        }
+        selectedChats = next
+    }
+
+    function onChatClick(idx: number, e: MouseEvent) {
+        const mod = selectionModifier(e)
+        if (mod || chatSelectMode) {
+            pickChat(idx, mod ?? 'toggle')
+            return
+        }
+        if (!editMode) changeChatTo(idx)
+    }
+
+    // Replace the chat array and keep the open chat open.
+    function commitChats(newChats: Chat[]) {
+        const current = chara.chats[chara.chatPage]
+        chara.chats = newChats
+        const next = newChats.indexOf(current)
+        changeChatTo(next === -1 ? 0 : next)
+        void requestImmediateSave()
+        exitChatSelect()
+        destroyStb()
+        sorted += 1
+        void sleep(1).then(createStb)
+    }
+
+    async function bulkChatMoveToFolder() {
+        const folders = chara.chatFolders ?? []
+        const options = [...folders.map(f => f.name), language.folderUncategorized, language.cancel]
+        const sel = parseInt(await alertSelect(options))
+        if (Number.isNaN(sel) || sel >= options.length - 1) return
+        const folderId = sel < folders.length ? folders[sel].id : null
+        const picked = chara.chats.filter((_, i) => selectedChats.has(i))
+        for (const chat of picked) chat.folderId = folderId
+        // Moved chats go to the end of their new section.
+        commitChats(moveToEdge(chara.chats, (c) => picked.includes(c), 'bottom'))
+    }
+
+    function bulkChatMoveToEdge(edge: 'top' | 'bottom') {
+        const picked = new Set(chara.chats.filter((_, i) => selectedChats.has(i)))
+        commitChats(moveToEdge(chara.chats, (c) => picked.has(c), edge))
+    }
+
+    async function bulkChatDelete() {
+        const count = selectedChats.size
+        if (count === 0) return
+        if (count >= chara.chats.length) {
+            notifyError(language.errors.onlyOneChat)
+            return
+        }
+        if (!await alertConfirm(language.organize.removeConfirm(count))) return
+        $ReloadGUIPointer += 1
+        commitChats(chara.chats.filter((_, i) => !selectedChats.has(i)))
+    }
+
+    function bulkChatPin() {
+        const picked = chara.chats.filter((_, i) => selectedChats.has(i))
+        const pin = picked.some((c) => !isPinnedChat(c))
+        for (const c of picked) togglePin(chara, c.id, pin)
+        exitChatSelect()
+    }
+
+    const chatActions = $derived<OrganizeAction[]>([
+        selectedChats.size > 0 && [...selectedChats].every((i) => isPinnedChat(chara.chats[i]))
+            ? { label: language.chatManage.unpin, icon: PinOffIcon, onclick: bulkChatPin }
+            : { label: language.chatManage.pin, icon: PinIcon, onclick: bulkChatPin },
+        { label: language.organize.moveToFolder, icon: FolderInputIcon, onclick: bulkChatMoveToFolder, disabled: !(chara.chatFolders?.length) },
+        { label: language.organize.moveTop, icon: ArrowUpToLineIcon, onclick: () => bulkChatMoveToEdge('top'), disabled: chatSorting },
+        { label: language.organize.moveBottom, icon: ArrowDownToLineIcon, onclick: () => bulkChatMoveToEdge('bottom'), disabled: chatSorting },
+        { label: language.organize.remove, icon: TrashIcon, onclick: bulkChatDelete, destructive: true },
+    ])
+
+    function destroyStb() {
+        for (const stb of chatsStb) {
+            try { stb.destroy() } catch {}
+        }
+        chatsStb = []
+        if (folderStb) {
+            try { folderStb.destroy() } catch {}
+            folderStb = null
+        }
+    }
+
     const createStb = () => {
+        if (chatSorting || !listEle) return
         for (let chat of listEle.querySelectorAll('.risu-chat')) {
             chatsStb.push(new Sortable(chat, {
                 group: 'chats',
@@ -153,6 +310,30 @@
         })
     })
 </script>
+{#snippet chatLabel(chat: Chat, idx: number)}
+    <span class="flex flex-col min-w-0 items-start text-left">
+        <span class="flex items-center gap-1 max-w-full">
+            {#if isPinnedChat(chat)}<PinIcon size={12} class="shrink-0 text-primary" aria-label={language.chatManage.pinned} data-chat-pinned />{/if}
+            <span class="truncate">{chat.name}</span>
+        </span>
+        {#if chatListPrefs.showStats}<ChatRowMeta {chat} index={idx} stats={chatStats} />{/if}
+    </span>
+{/snippet}
+{#snippet pinButton(chat: Chat)}
+    {@const pinned = isPinnedChat(chat)}
+    <div role="button" tabindex="0" onkeydown={(e) => {
+        if(e.key === 'Enter'){
+            e.currentTarget.click()
+        }
+    }} class="{pinned ? 'text-primary' : 'text-textcolor2'} hover:text-primary mr-1 cursor-pointer" data-chat-pin
+        aria-label={pinned ? language.chatManage.unpin : language.chatManage.pin} title={pinned ? language.chatManage.unpin : language.chatManage.pin}
+        onclick={(e) => {
+            e.stopPropagation()
+            togglePin(chara, chat.id)
+        }}>
+        {#if pinned}<PinOffIcon size={18}/>{:else}<PinIcon size={18}/>{/if}
+    </div>
+{/snippet}
 <div class="flex flex-col w-full">
     <ShButton className="relative bottom-2 w-full" onclick={() => {
         const len = chara.chats.length
@@ -169,7 +350,8 @@
     }}>{language.newChat}</ShButton>
 
     {#key sorted}
-    <div class="flex flex-col mt-2 overflow-y-auto max-h-80" bind:this={listEle}>
+    <div class="flex flex-col mt-2 overflow-y-auto max-h-80" bind:this={listEle}
+        use:longPressRelease={{ enabled: !editMode, itemSelector: '[data-risu-chat-idx]', onLongPress: (el) => pickChat(parseInt(el.getAttribute('data-risu-chat-idx')), 'toggle') }}>
         <!-- folder div -->
         <div class="flex flex-col" bind:this={folderEles}>
             <!-- chat folder -->
@@ -254,19 +436,19 @@
                     <span class="no-sort flex justify-center text-textcolor2">Empty</span>
                     <div></div>
                     {:else}
-                    {#each chara.chats.filter(chat => chat.folderId == chara.chatFolders[i].id) as chat}
+                    {#each viewChats(chara.chats.filter(chat => chat.folderId == chara.chatFolders[i].id)) as chat}
                     {@const chatIdx = chara.chats.indexOf(chat)}
-                    <button data-risu-chat-idx={chatIdx} onclick={() => {
-                        if(!editMode){
-                            changeChatTo(chatIdx)
-                        }
-                    }} class="risu-chats flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"class:bg-selected={chatIdx === chara.chatPage && !$chatDeselected}>
+                    <button data-risu-chat-idx={chatIdx} onclick={(e) => onChatClick(chatIdx, e)} class="risu-chats flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"class:bg-selected={(chatIdx === chara.chatPage && !$chatDeselected) || selectedChats.has(chatIdx)}>
+                        {#if chatSelectMode}
+                            {#if selectedChats.has(chatIdx)}<SquareCheckIcon size={16} class="shrink-0 mr-2 text-primary"/>{:else}<SquareIcon size={16} class="shrink-0 mr-2 text-textcolor2"/>{/if}
+                        {/if}
                         {#if editMode}
                             <TextInput bind:value={chat.name} className="grow min-w-0" padding={false}/>
                         {:else}
-                            <span>{chat.name}</span>
+                            {@render chatLabel(chat, chatIdx)}
                         {/if}
                         <div class="grow flex justify-end">
+                            {@render pinButton(chat)}
                             <div role="button" tabindex="0" onkeydown={(e) => {
                                 if(e.key === 'Enter'){
                                     e.currentTarget.click()
@@ -345,21 +527,22 @@
         </div>
         <!-- chat without folder div -->
         <div class="risu-chat flex flex-col">
-            {#each chara.chats as chat, i}
+            {#each viewChats(chara.chats) as chat, viewIdx}
+            {@const i = chatSorting || pinnedIds.size ? chara.chats.indexOf(chat) : viewIdx}
             {#if chat.folderId == null || isOrphanFolder(chat.folderId)}
-            <button data-risu-chat-idx={i} onclick={() => {
-                if(!editMode){
-                    changeChatTo(i)
-                }
-            }}
+            <button data-risu-chat-idx={i} onclick={(e) => onChatClick(i, e)}
             class="flex items-center text-textcolor border-solid border-0 border-darkborderc p-2 cursor-pointer rounded-md"
-            class:bg-selected={i === chara.chatPage && !$chatDeselected}>
+            class:bg-selected={(i === chara.chatPage && !$chatDeselected) || selectedChats.has(i)}>
+                {#if chatSelectMode}
+                    {#if selectedChats.has(i)}<SquareCheckIcon size={16} class="shrink-0 mr-2 text-primary"/>{:else}<SquareIcon size={16} class="shrink-0 mr-2 text-textcolor2"/>{/if}
+                {/if}
                 {#if editMode}
                     <TextInput bind:value={chara.chats[i].name} className="grow min-w-0" padding={false}/>
                 {:else}
-                    <span>{chat.name}</span>
+                    {@render chatLabel(chat, i)}
                 {/if}
                 <div class="grow flex justify-end">
+                    {@render pinButton(chat)}
                     <div role="button" tabindex="0" onkeydown={(e) => {
                         if(e.key === 'Enter'){
                             e.currentTarget.click()
@@ -435,8 +618,21 @@
     </div>
     {/key}
 
+    {#if chatSelectMode}
+        <OrganizeBar className="mt-2" count={selectedChats.size} actions={chatActions} onDone={exitChatSelect}
+            onSelectAll={() => { selectedChats = new Set(visibleChatOrder()) }} />
+    {/if}
+
     <div class="border-t border-selected mt-2">
         <div class="flex mt-2 ml-2 items-center">
+            <SortMenu sort={chatSort} modes={chatSortModes} onChange={setChatSort} className="mr-2 p-0" iconSize={18} />
+            <button class="mr-2 cursor-pointer {chatSelectMode ? 'text-primary' : 'text-textcolor2'} hover:text-primary" aria-label={language.organize.select} title={language.organize.select} onclick={() => {
+                if (chatSelectMode) exitChatSelect()
+                else chatSelectMode = true
+            }}>
+                <ListChecksIcon size={18}/>
+            </button>
+            <ChatManageMenu {chara} className="mr-2" onChanged={() => { exitChatSelect(); destroyStb(); sorted += 1; void sleep(1).then(createStb) }} />
             <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer" onclick={() => {
                 exportAllChats()
             }}>
@@ -484,6 +680,8 @@
         </div>
 
         {#if DBState.db.characters[$selectedCharID]?.chaId !== '§playground' && !$chatDeselected}
+            <SetupBundleQuick />
+            <ChatSettingsFold>
             {#if DBState.db.showModelInSidebar}
                 <ModelBind />
             {/if}
@@ -504,6 +702,7 @@
                 <PackageIcon size={16} class="shrink-0" />
                 <span class="truncate">{language.modules}</span>
             </ShButton>
+            </ChatSettingsFold>
         {/if}
     </div>
 </div>

@@ -150,7 +150,7 @@
         <!-- All Categories -->
         <button
           class="w-full flex items-center gap-3 px-3 py-2.5 rounded transition-colors text-left {categoryManagerState.selectedCategoryFilter === 'all'
-            ? 'bg-blue-600 text-white'
+            ? 'bg-primary text-white'
             : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'}"
           onclick={() => selectCategory('all')}
         >
@@ -166,13 +166,13 @@
           {@const count = hypaV3Data.summaries.filter(s => (s.categoryId || '') === category.id).length}
           <div
             class="flex items-center gap-3 px-3 py-2.5 rounded transition-colors {categoryManagerState.selectedCategoryFilter === category.id
-              ? 'bg-blue-600 text-white'
+              ? 'bg-primary text-white'
               : 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700'}"
           >
             {#if categoryManagerState.editingCategory?.id === category.id}
               <input
                 type="text"
-                class="flex-1 px-3 py-1.5 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                class="flex-1 px-3 py-1.5 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-primary"
                 bind:value={categoryManagerState.editingCategory.name}
                 placeholder={language.hypaV3Modal.categoryName}
               />

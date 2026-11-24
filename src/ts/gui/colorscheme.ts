@@ -21,7 +21,28 @@ export interface ColorScheme{
 }
 
 
+// RisuPost default: crimson-rose accent on warm neutral darks. The danger
+// token (draculared) is kept a brighter vermilion/coral so destructive UI never
+// reads as the accent: primary is a deep solid fill (hue ~345°, L≈0.15) while
+// danger is a light tint + coloured text (hue ~9°, L≈0.36).
+// Contrast on bgcolor: textcolor on primary 4.73, primary icon 3.10,
+// draculared text 6.42, textcolor2 4.93.
 export const defaultColorScheme: ColorScheme = {
+    bgcolor: "#231e20",
+    darkbg: "#1b1718",
+    borderc: "#7d6a6e",
+    selected: "#463b3e",
+    draculared: "#ff7a61",
+    textcolor: "#f6f1f1",
+    textcolor2: "#958a8d",
+    darkBorderc: "#514548",
+    darkbutton: "#3b3134",
+    primary: "#c92c52",
+    type:'dark'
+}
+
+// The pre-RisuPost default (Dracula base + blue accent), kept selectable.
+const draculaBlueColorScheme: ColorScheme = {
     bgcolor: "#282a36",
     darkbg: "#21222c",
     borderc: "#6272a4",
@@ -122,6 +143,7 @@ const newColorSchemes = {
 
 const colorShemes = {
     "default": defaultColorScheme,
+    "dracula-blue": draculaBlueColorScheme,
     "dark": {
         bgcolor: "#1a1a1a",
         darkbg: "#141414",
@@ -252,7 +274,7 @@ export const colorSchemeList = Object.keys(colorShemes) as (keyof typeof colorSh
 // scheme — hidden behind the "show legacy palettes" toggle and shown with a
 // "(legacy)" suffix in the dropdown.
 export const nonLegacyColorSchemes = new Set<string>([
-    "default", "dark", "light", "realblack", "monokai-light", "monokai-black",
+    "default", "dracula-blue", "dark", "light", "realblack", "monokai-light", "monokai-black",
     ...Object.keys(newColorSchemes),
 ])
 
@@ -260,6 +282,7 @@ export const nonLegacyColorSchemes = new Set<string>([
 // compatibility). "default" is localized separately via a lang key; any key
 // without an entry falls back to the raw key.
 export const colorSchemeLabels: Record<string, string> = {
+    "dracula-blue": "Dracula Blue (Classic)",
     dark: "Dark",
     light: "Light",
     realblack: "Real Black",
@@ -277,6 +300,49 @@ export const colorSchemeLabels: Record<string, string> = {
     lite: "Lite",
 }
 
+// Theme variables (color scheme, text theme, font) are written as one `:root{…}`
+// rule in <style id="risu-colorscheme"> near the top of <head>, not as inline
+// <html style>. Custom CSS (#customcss, end of <body>), plugin styles and theme
+// presets all come later, so a plain `:root { --risu-theme-bgcolor: … }` there
+// overrides the scheme without !important. Read values with getComputedStyle.
+const ROOT_VARS_STYLE_ID = 'risu-colorscheme'
+const rootVars = new Map<string, string>()
+
+function setRootVars(vars: Record<string, string | null | undefined>){
+    for(const [name, value] of Object.entries(vars)){
+        if(value === null || value === undefined){
+            continue
+        }
+        rootVars.set(name, String(value))
+    }
+    // Serialize through a CSSStyleDeclaration: it parses each value the same
+    // way inline setProperty did, so a stray `;` or `}` in a saved color can't
+    // break out of the rule.
+    const decl = document.createElement('div').style
+    for(const [name, value] of rootVars){
+        decl.setProperty(name, value)
+        // Drop the inline copy older builds left on <html>; it would win.
+        document.documentElement.style.removeProperty(name)
+    }
+    let el = document.getElementById(ROOT_VARS_STYLE_ID)
+    if(!el){
+        el = document.createElement('style')
+        el.id = ROOT_VARS_STYLE_ID
+        const head = document.head
+        const charset = head.querySelector('meta[charset]')
+        if(charset){
+            charset.after(el)
+        }
+        else{
+            head.prepend(el)
+        }
+    }
+    const css = `:root{${decl.cssText}}`
+    if(el.textContent !== css){
+        el.textContent = css
+    }
+}
+
 export function changeColorScheme(colorScheme: string){
     try {
         let db = getDatabase()
@@ -284,7 +350,10 @@ export function changeColorScheme(colorScheme: string){
             db.colorScheme = safeStructuredClone(colorShemes[colorScheme])
         }
         db.colorSchemeName = colorScheme
-        updateColorScheme()   
+        updateColorScheme()
+        // Message text colors (--FontColor*) depend on the scheme's light/dark
+        // type; refresh them too, as changeColorSchemeType does.
+        updateTextThemeAndCSS()
     } catch (error) {}
 }
 
@@ -303,18 +372,20 @@ export function updateColorScheme(){
         }
 
         //set css variables
-        document.documentElement.style.setProperty("--risu-theme-bgcolor", colorScheme.bgcolor);
-        document.documentElement.style.setProperty("--risu-theme-darkbg", colorScheme.darkbg);
-        document.documentElement.style.setProperty("--risu-theme-borderc", colorScheme.borderc);
-        document.documentElement.style.setProperty("--risu-theme-selected", colorScheme.selected);
-        document.documentElement.style.setProperty("--risu-theme-draculared", colorScheme.draculared);
-        document.documentElement.style.setProperty("--risu-theme-textcolor", colorScheme.textcolor);
-        document.documentElement.style.setProperty("--risu-theme-textcolor2", colorScheme.textcolor2);
-        document.documentElement.style.setProperty("--risu-theme-darkborderc", colorScheme.darkBorderc);
-        document.documentElement.style.setProperty("--risu-theme-darkbutton", colorScheme.darkbutton);
-        // Legacy data may lack `primary` (added later); fall back to default so
-        // the toggle/CTA fill stays usable until the user picks a custom value.
-        document.documentElement.style.setProperty("--risu-theme-primary", colorScheme.primary ?? defaultColorScheme.primary);
+        setRootVars({
+            "--risu-theme-bgcolor": colorScheme.bgcolor,
+            "--risu-theme-darkbg": colorScheme.darkbg,
+            "--risu-theme-borderc": colorScheme.borderc,
+            "--risu-theme-selected": colorScheme.selected,
+            "--risu-theme-draculared": colorScheme.draculared,
+            "--risu-theme-textcolor": colorScheme.textcolor,
+            "--risu-theme-textcolor2": colorScheme.textcolor2,
+            "--risu-theme-darkborderc": colorScheme.darkBorderc,
+            "--risu-theme-darkbutton": colorScheme.darkbutton,
+            // Legacy data may lack `primary` (added later); fall back to default so
+            // the toggle/CTA fill stays usable until the user picks a custom value.
+            "--risu-theme-primary": colorScheme.primary ?? defaultColorScheme.primary,
+        })
         ColorSchemeTypeStore.set(colorScheme.type)
     } catch (error) {}
 }
@@ -377,10 +448,13 @@ export async function importColorScheme(){
 
 export function updateTextThemeAndCSS(){
     let db = getDatabase()
-    const root = document.querySelector(':root') as HTMLElement;
-    if(!root){
+    if(!document.documentElement){
         return
     }
+    // Collected and written with the color scheme into <style id="risu-colorscheme">
+    // (see setRootVars), so custom CSS can override text colors as well.
+    const pending: Record<string, string> = {}
+    const root = { style: { setProperty: (name: string, value: string) => { pending[name] = value } } }
     let textTheme = get(isLite) ? 'standard' : db.textTheme
     let colorScheme = get(isLite) ? 'dark' : db.colorScheme.type
     switch(textTheme){
@@ -446,6 +520,7 @@ export function updateTextThemeAndCSS(){
             break
         }
     }
+    setRootVars(pending)
 
     if(!get(SafeModeStore)){
         CustomCSSStore.set(db.customCSS ?? '')

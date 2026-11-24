@@ -9,7 +9,9 @@
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
     import Help from 'src/lib/Others/Help.svelte'
     import ServerBackupList from 'src/lib/Setting/ServerBackupList.svelte'
+    import ProgressBar, { newProgressId } from 'src/lib/UI/ProgressBar.svelte'
     import {
+        ShieldCheckIcon,
         CameraIcon,
         SaveIcon,
         DownloadIcon,
@@ -65,6 +67,20 @@
 
     let bootReminder = $state(false)
     let bootReminderLoaded = $state(false)
+
+    interface SelfTestResult {
+        ok: boolean; startedAt: number; finishedAt: number; entries: number; bytes: number
+        characters: number; missingAssets: number; missingSample: string[]; error: string | null
+    }
+    interface SelfTestStatus {
+        settings: { enabled: boolean; intervalHours: number }
+        last: SelfTestResult | null
+        running: boolean
+        nextDueAt: number | null
+    }
+    let selfTest = $state<SelfTestStatus | null>(null)
+    let selfTestJob = $state<string | null>(null)
+    let selfTestHours = $state('24')
 
     // Stats subset for warnings — fetched alongside snapshots/limits.
     // Uses backupDisk (the backup destination) rather than save/ — the user
@@ -345,16 +361,129 @@
         LoadLocalBackup()
     }
 
+    // ── Backup self-test ────────────────────────────────────────────────────
+    async function loadSelfTest() {
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/maintenance/backup-selftest', { headers: { 'risu-auth': auth } })
+            if (!res.ok) return
+            selfTest = await res.json()
+            selfTestHours = String(selfTest?.settings.intervalHours ?? 24)
+        } catch { /* non-fatal */ }
+    }
+
+    async function runSelfTest() {
+        const id = newProgressId('backup-selftest')
+        selfTestJob = id
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/maintenance/backup-selftest/run', {
+                method: 'POST',
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: JSON.stringify({ progressId: id }),
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
+            selfTest = json
+            void import('src/ts/notifications/systemWatch').then((m) => m.noteBackupSelfTest(json?.last)).catch(() => {})
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err))
+        } finally {
+            selfTestJob = null
+        }
+    }
+
+    async function saveSelfTestSettings(patch: { enabled?: boolean; intervalHours?: number }) {
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/maintenance/backup-selftest/settings', {
+                method: 'PUT',
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: JSON.stringify(patch),
+            })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            selfTest = await res.json()
+            selfTestHours = String(selfTest?.settings.intervalHours ?? 24)
+        } catch (err) {
+            notifyError(language.dataCare.selfTestSaveFailed + ': ' + (err instanceof Error ? err.message : String(err)))
+            await loadSelfTest()
+        }
+    }
+
     $effect(() => {
         loadSnapshots()
         loadPath()
         loadLimits()
         loadBootReminder()
         loadStats()
+        loadSelfTest()
     })
 </script>
 
 <p class="text-textcolor2 text-sm mb-4">{language.backupTabDesc}</p>
+
+{#if selfTest?.last && !selfTest.last.ok}
+    <div class="bg-draculared/20 border border-draculared/40 rounded-md px-4 py-3 mb-4 flex items-start gap-2.5 text-red-300">
+        <TriangleAlertIcon class="size-4 shrink-0 mt-0.5 text-red-400" />
+        <div class="flex flex-col gap-1 min-w-0 text-sm leading-relaxed">
+            <span class="font-medium">{language.dataCare.selfTestFailedBanner(new Date(selfTest.last.startedAt).toLocaleString())}</span>
+            <span class="wrap-break-word">{language.dataCare.selfTestCause}: {selfTest.last.error}</span>
+        </div>
+    </div>
+{/if}
+
+<!-- Backup self-test ───────────────────────────────────────────────────── -->
+<div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">
+    <div class="flex items-center justify-between gap-2 mb-3 flex-wrap">
+        <div class="flex items-center gap-2 text-textcolor">
+            <ShieldCheckIcon size={16} />
+            <span class="font-medium">{language.dataCare.selfTestTitle}</span>
+        </div>
+        <ShButton variant="outline" size="sm" onclick={runSelfTest} disabled={!!selfTestJob || selfTest?.running}>
+            <ShieldCheckIcon size={14} />
+            {selfTestJob ? language.dataCare.selfTestRunning : language.dataCare.selfTestRun}
+        </ShButton>
+    </div>
+    <p class="text-textcolor2 text-sm leading-relaxed mb-3">{language.dataCare.selfTestDesc}</p>
+
+    {#if selfTestJob}
+        <ProgressBar jobId={selfTestJob} label={language.dataCare.selfTestRunning} phaseLabel={language.dataCare.phase} class="mb-3" />
+    {/if}
+
+    {#if selfTest}
+        <div class="flex flex-col gap-1 mb-3 text-sm">
+            {#if !selfTest.last}
+                <span class="text-textcolor2">{language.dataCare.selfTestNever}</span>
+            {:else}
+                <span class="text-textcolor2">{language.dataCare.selfTestLast(new Date(selfTest.last.startedAt).toLocaleString())}</span>
+                {#if selfTest.last.ok}
+                    <span class="text-textcolor">{language.dataCare.selfTestOk(selfTest.last.entries, fmtBytes(selfTest.last.bytes), selfTest.last.characters)}</span>
+                {:else}
+                    <span class="text-draculared">{language.dataCare.selfTestFailed}: {selfTest.last.error}</span>
+                {/if}
+                {#if selfTest.last.missingAssets > 0}
+                    <span class="text-yellow-300 wrap-break-word">{language.dataCare.selfTestMissingAssets(selfTest.last.missingAssets)} {selfTest.last.missingSample.join(', ')}</span>
+                {/if}
+            {/if}
+        </div>
+        <div class="flex items-center justify-between gap-3 flex-wrap p-2 border border-darkborderc/50 rounded-md bg-bgcolor/50">
+            <label class="flex items-center gap-2 cursor-pointer select-none" title={language.dataCare.selfTestAutoDesc}>
+                <ShSwitch checked={selfTest.settings.enabled} onCheckedChange={(v) => saveSelfTestSettings({ enabled: v })} />
+                <span class="text-textcolor text-sm">{language.dataCare.selfTestAuto}</span>
+            </label>
+            <div class="flex items-center gap-2">
+                <span class="text-textcolor2 text-xs">{language.dataCare.selfTestInterval}</span>
+                <div class="w-20">
+                    <ShInput type="number" bind:value={selfTestHours} min={1} max={720} step={1}
+                        onchange={() => saveSelfTestSettings({ intervalHours: Number(selfTestHours) })} />
+                </div>
+            </div>
+            {#if selfTest.settings.enabled && selfTest.nextDueAt}
+                <span class="text-textcolor2 text-xs w-full">{language.dataCare.selfTestNext(new Date(Math.max(selfTest.nextDueAt, Date.now())).toLocaleString())}</span>
+            {/if}
+        </div>
+    {/if}
+</div>
 
 <!-- Server backup section ────────────────────────────────────────────────── -->
 <div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">

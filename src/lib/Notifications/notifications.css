@@ -1,0 +1,352 @@
+/*
+ * Notification center: panel, toasts and generation cards.
+ * Mounted once at the app root, so it serves Classic and New UI alike.
+ * Colors derive from the active color scheme (--risu-theme-*) with the same
+ * formulas as New UI's --nu-* tokens (src/lib/NewUI/newui.css), so it fits
+ * either shell and every scheme. Everything is scoped under .nt-scope.
+ */
+
+.nt-scope {
+  --nt-bg-0: var(--risu-theme-darkbg);
+  --nt-bg-1: var(--risu-theme-bgcolor);
+  --nt-bg-2: color-mix(in srgb, var(--risu-theme-bgcolor) 92%, var(--risu-theme-textcolor));
+  --nt-bg-3: color-mix(in srgb, var(--risu-theme-bgcolor) 86%, var(--risu-theme-textcolor));
+  --nt-text-1: var(--risu-theme-textcolor);
+  --nt-text-2: color-mix(in srgb, var(--risu-theme-textcolor2) 65%, var(--risu-theme-textcolor));
+  --nt-text-3: color-mix(in srgb, var(--risu-theme-textcolor2) 85%, var(--risu-theme-textcolor));
+  --nt-line: color-mix(in srgb, var(--risu-theme-textcolor) 12%, transparent);
+  --nt-line-strong: color-mix(in srgb, var(--risu-theme-textcolor) 22%, transparent);
+  --nt-accent: var(--risu-theme-primary);
+  --nt-accent-text: color-mix(in srgb, var(--risu-theme-primary) 60%, var(--risu-theme-textcolor));
+  --nt-accent-soft: color-mix(in srgb, var(--risu-theme-primary) 14%, transparent);
+  --nt-danger: var(--risu-theme-draculared);
+  --nt-danger-text: color-mix(in srgb, var(--risu-theme-draculared) 70%, var(--risu-theme-textcolor));
+  --nt-success: var(--risu-theme-success, var(--risu-theme-textcolor2));
+  --nt-warning: var(--risu-theme-warning, var(--risu-theme-textcolor2));
+  --nt-shadow: 0 8px 24px color-mix(in srgb, black 30%, transparent);
+  --nt-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --nt-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --nt-t: 160ms;
+  font-family: var(--nt-font);
+  color: var(--nt-text-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-scope { --nt-t: 0ms; }
+}
+
+.nt-scope :where(button) { font: inherit; color: inherit; }
+.nt-scope :focus-visible { outline: 2px solid var(--nt-accent); outline-offset: 1px; }
+
+/* ── Toast stack ───────────────────────────────────────────────────────── */
+/* The region never takes clicks; only the cards do, so nothing under the
+   empty part of the stack (top buttons, the composer) is blocked. */
+.nt-toasts {
+  position: fixed;
+  /* Below the 48px top bars of both shells, so their buttons stay reachable. */
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(340px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.nt-toasts[data-phone="true"] {
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  width: auto;
+  align-items: stretch;
+}
+
+/* Reply cards: top-center, just under the 48px top bars (their title and
+   buttons stay clickable); the stack itself never takes clicks. */
+.nt-gen-stack {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: min(420px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.nt-gen-stack[data-phone="true"] {
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  width: auto;
+  transform: none;
+}
+.nt-gen-card { padding: 8px 6px 8px 12px; gap: 4px; align-items: center; }
+.nt-gen-card .nt-card-title { align-items: center; }
+.nt-gen-model { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.nt-gen-card .nt-card-meta { white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
+.nt-gen-card .nt-card-meta > span { flex: none; }
+.nt-gen-card .nt-card-meta > span + span::before { content: "·"; margin-right: 8px; color: var(--nt-text-3); }
+.nt-gen-card .nt-card-meta { column-gap: 8px; }
+.nt-gen-pulse {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--nt-accent);
+  animation: nt-pulse 1.2s ease-in-out infinite;
+}
+.nt-gen-card[data-level="warning"] .nt-gen-pulse { background: var(--nt-warning); animation: none; }
+.nt-phase[data-phase="silent"] { color: var(--nt-warning); }
+@keyframes nt-pulse { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .nt-gen-pulse { animation: none; } }
+
+.nt-card {
+  pointer-events: auto;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  background: var(--nt-bg-1);
+  border: 1px solid var(--nt-line-strong);
+  border-left: 3px solid var(--nt-line-strong);
+  border-radius: 8px;
+  box-shadow: var(--nt-shadow);
+  font-size: 13px;
+  line-height: 18px;
+  animation: nt-in var(--nt-t) var(--nt-ease) both;
+}
+.nt-card[data-level="success"] { border-left-color: var(--nt-success); }
+.nt-card[data-level="error"] { border-left-color: var(--nt-danger); }
+.nt-card[data-level="warning"] { border-left-color: var(--nt-warning); }
+.nt-card[data-level="live"] { border-left-color: var(--nt-accent); }
+.nt-card[data-leaving="true"] { animation: nt-out var(--nt-t) ease-in both; }
+.nt-card-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.nt-card-main:disabled { cursor: default; }
+.nt-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+.nt-card-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nt-card-body { display: block; color: var(--nt-text-2); margin-top: 2px; overflow-wrap: anywhere; }
+.nt-card-error { display: block; }
+.nt-row-text { display: block; }
+.nt-card-body.nt-clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-card-meta { color: var(--nt-text-2); margin-top: 2px; font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; column-gap: 8px; }
+.nt-card-meta .nt-strong { color: var(--nt-text-1); font-weight: 500; }
+.nt-card-error { color: var(--nt-danger-text); margin-top: 2px; overflow-wrap: anywhere; }
+.nt-phase { font-weight: 500; color: var(--nt-accent-text); white-space: nowrap; }
+.nt-phase[data-phase="done"] { color: var(--nt-text-1); }
+.nt-phase[data-phase="failed"] { color: var(--nt-danger-text); }
+.nt-phase[data-phase="stalled"], .nt-phase[data-phase="aborted"] { color: var(--nt-text-2); }
+.nt-spacer { flex: 1; }
+.nt-time { color: var(--nt-text-2); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
+
+.nt-icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: none;
+  border: 0;
+  color: var(--nt-text-2);
+  cursor: pointer;
+}
+.nt-icon-btn:hover { background: var(--nt-bg-2); color: var(--nt-text-1); }
+
+/* A thin determinate-looking bar would lie; a live card shows a static
+   accent edge plus the ticking clock instead of an animated spinner. */
+
+@keyframes nt-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes nt-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(12px); }
+}
+
+/* ── Panel ─────────────────────────────────────────────────────────────── */
+.nt-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: transparent;
+  border: 0;
+}
+.nt-scrim[data-sheet="true"] { background: color-mix(in srgb, black 45%, transparent); animation: nt-fade var(--nt-t) ease-out both; }
+@keyframes nt-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.nt-panel {
+  position: fixed;
+  z-index: 56;
+  width: min(400px, calc(100vw - 16px));
+  max-height: min(600px, calc(100dvh - 32px));
+  display: flex;
+  flex-direction: column;
+  background: var(--nt-bg-1);
+  border: 1px solid var(--nt-line-strong);
+  border-radius: 12px;
+  box-shadow: var(--nt-shadow);
+  font-size: 13px;
+  line-height: 18px;
+  animation: nt-pop var(--nt-t) var(--nt-ease) both;
+}
+.nt-panel[data-sheet="true"] {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100%;
+  max-height: 88dvh;
+  border-radius: 12px 12px 0 0;
+  border-bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  animation: nt-sheet var(--nt-t) var(--nt-ease) both;
+}
+@keyframes nt-pop { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes nt-sheet { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.nt-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 6px 14px;
+}
+.nt-panel-head h2 { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0; }
+.nt-panel-head .nt-count { color: var(--nt-text-2); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.nt-grabber { width: 36px; height: 4px; border-radius: 2px; background: var(--nt-line-strong); margin: 8px auto 0; }
+
+.nt-filters { display: flex; gap: 4px; padding: 0 12px 8px; flex-wrap: wrap; }
+.nt-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nt-line-strong);
+  background: none;
+  color: var(--nt-text-2);
+  cursor: pointer;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.nt-chip[aria-pressed="true"] { background: var(--nt-accent-soft); border-color: var(--nt-accent); color: var(--nt-text-1); font-weight: 500; }
+.nt-chip:hover { color: var(--nt-text-1); }
+
+.nt-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 6px 12px; border-bottom: 1px solid var(--nt-line); }
+.nt-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 0;
+  background: none;
+  color: var(--nt-accent-text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+}
+.nt-text-btn:hover:not(:disabled) { background: var(--nt-bg-2); }
+.nt-text-btn:disabled { color: var(--nt-text-3); opacity: 0.6; cursor: default; }
+.nt-text-btn[data-danger="true"] { color: var(--nt-danger-text); }
+
+.nt-list { overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; padding: 4px 0 8px; }
+.nt-day { position: sticky; top: 0; background: var(--nt-bg-1); padding: 8px 14px 4px; font-size: 12px; color: var(--nt-text-2); font-weight: 500; z-index: 1; }
+
+.nt-row { position: relative; display: flex; align-items: flex-start; gap: 4px; padding: 0 6px 0 0; }
+.nt-row:hover, .nt-row:focus-within { background: var(--nt-bg-2); }
+.nt-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 4px 8px 14px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.nt-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; background: transparent; border: 1px solid transparent; }
+.nt-row[data-unread="true"] .nt-dot { background: var(--nt-accent); }
+.nt-row[data-unread="true"] .nt-row-title { font-weight: 600; }
+.nt-row[data-unread="true"]::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--nt-accent); }
+.nt-row-text { min-width: 0; flex: 1; }
+.nt-row-title { display: flex; gap: 6px; align-items: baseline; font-weight: 500; }
+.nt-row-title > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-row-body { color: var(--nt-text-2); margin-top: 1px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-row-level { flex: none; margin-top: 2px; color: var(--nt-text-2); }
+.nt-row-level[data-level="error"] { color: var(--nt-danger-text); }
+.nt-row-level[data-level="success"] { color: var(--nt-success); }
+.nt-row-level[data-level="warning"] { color: var(--nt-warning); }
+.nt-badge-count { font-size: 11px; color: var(--nt-text-2); font-weight: 500; }
+.nt-row-actions { display: flex; flex-direction: column; padding-top: 4px; }
+
+.nt-menu {
+  position: absolute;
+  right: 8px;
+  top: 34px;
+  z-index: 3;
+  min-width: 180px;
+  background: var(--nt-bg-1);
+  border: 1px solid var(--nt-line-strong);
+  border-radius: 8px;
+  box-shadow: var(--nt-shadow);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.nt-menu button {
+  text-align: left;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: 13px;
+}
+.nt-menu button:hover, .nt-menu button:focus-visible { background: var(--nt-bg-2); }
+.nt-menu button[data-danger="true"] { color: var(--nt-danger-text); }
+
+.nt-empty { padding: 32px 24px 40px; text-align: center; color: var(--nt-text-2); }
+.nt-empty strong { display: block; color: var(--nt-text-1); font-weight: 500; margin: 8px 0 4px; }
+
+.nt-confirm { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--nt-line-strong); border-radius: 8px; background: var(--nt-bg-2); }
+.nt-confirm p { margin: 0 0 8px; }
+.nt-confirm-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.nt-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--nt-line-strong);
+  background: var(--nt-bg-1);
+  cursor: pointer;
+  font-size: 13px;
+}
+.nt-btn[data-danger="true"] { border-color: var(--nt-danger); color: var(--nt-danger-text); font-weight: 600; }
+
+@media (pointer: coarse) {
+  .nt-icon-btn { width: 40px; height: 40px; }
+  .nt-chip { height: 34px; }
+  .nt-text-btn { height: 36px; }
+  .nt-menu button { height: 44px; }
+}

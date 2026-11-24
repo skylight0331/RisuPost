@@ -190,6 +190,16 @@ function createSessionLock(opts = {}) {
         });
     }
 
+    // The holder set itself aside ("rest this screen" while another screen on
+    // the same server is in use). Nobody holds the lock then; its last write
+    // still counts, so a page booted before it stays stale, and one booted
+    // after takes the lock with its first action as usual.
+    function release(id) {
+        if (typeof id !== 'string' || id === '' || !active || active.id !== id) return false;
+        active = { id: null, lastWriteAt: active.lastWriteAt };
+        return true;
+    }
+
     function activeId() {
         return active ? active.id : null;
     }
@@ -214,7 +224,7 @@ function createSessionLock(opts = {}) {
         return 'stale';
     }
 
-    return { register, checkWrite, peek, revokeAll, claim, unclaim, writeStarted, writeEnded, isIdle, whenIdle, activeId };
+    return { register, checkWrite, peek, revokeAll, claim, unclaim, release, writeStarted, writeEnded, isIdle, whenIdle, activeId };
 }
 
 module.exports = { createSessionLock };

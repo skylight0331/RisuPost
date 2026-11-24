@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "bundle-root/app/": "app/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
+}

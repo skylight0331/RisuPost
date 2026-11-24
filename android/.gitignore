@@ -1,0 +1,14 @@
+# Downloaded Termux packages, NDK object files, server dependency install
+.cache/
+# 0.3.1 and earlier: unpacked Node runtime and better-sqlite3 addon, per ABI
+.runtime/
+# Emulator AVD used for smoke tests
+.avd/
+# Staged by scripts/stage.py: librisupost_android.so (cargo ndk) and ../dist
+app/src/main/assets/
+app/src/main/jniLibs/
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties

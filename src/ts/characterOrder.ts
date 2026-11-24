@@ -191,3 +191,28 @@ export function pruneHiddenCharacterIds(hidden: readonly string[], known: Readon
     }
     return out
 }
+
+/** Move several characters (in the given order) to the end of `folderId`, or of the top level when undefined. */
+export function moveCharactersToFolder(order: OrderEntry[], chaIds: readonly string[], folderId: string | undefined): OrderEntry[] {
+    let next = cloneOrder(order)
+    for (const id of chaIds) next = moveCharacterToFolder(next, id, folderId)
+    return next
+}
+
+/**
+ * Move the given entries (character ids or top-level folder ids) to the top or
+ * bottom of the container they are in: top-level entries within the top
+ * level, characters inside a folder within that folder. Relative order of the
+ * moved entries is kept.
+ */
+export function moveEntriesToEdge(order: OrderEntry[], keys: readonly string[], edge: 'top' | 'bottom'): OrderEntry[] {
+    const set = new Set(keys)
+    const keyOf = (entry: OrderEntry) => (isFolderEntry(entry) ? entry.id : entry)
+    const arrange = <T>(list: T[], picked: (item: T) => boolean) => {
+        const a = list.filter(picked)
+        const b = list.filter((item) => !picked(item))
+        return edge === 'top' ? [...a, ...b] : [...b, ...a]
+    }
+    const inner = order.map((entry) => (isFolderEntry(entry) ? cloneFolder(entry, arrange(entry.data, (id) => set.has(id))) : entry))
+    return arrange(inner, (entry) => set.has(keyOf(entry)))
+}

@@ -1,0 +1,39 @@
+{
+  "group": "모델 작업·프록시 (G)",
+  "description": "/proxy-stream-jobs + WebSocket relay against the local mock: target filter, validation, buffered events replayed on connect, header events, errors, timeout, delete, upgrade auth",
+  "mock": true,
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "unauth", "method": "POST", "path": "/proxy-stream-jobs", "json": { "url": "{{MOCK}}/sse" }, "expect": { "status": 400 } },
+    { "name": "public host refused", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "http://example.com/x" }, "expect": { "status": 400 } },
+    { "name": "IPv6 literal refused (hostname keeps brackets)", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "http://[::1]:6217/x" }, "expect": { "status": 400 } },
+    { "name": "ftp refused", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "ftp://127.0.0.1/x" }, "expect": { "status": 400 } },
+    { "name": "bad method", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/sse", "method": "HEAD" }, "expect": { "status": 400 } },
+    { "name": "body too large", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/sse", "bodyBase64": "{{repeat:8388609,A}}" }, "expect": { "status": 413 } },
+
+    { "name": "SSE job (heartbeat clamped)", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/sse?n=4&delay=10", "method": "get", "heartbeatSec": 2 }, "capture": { "J": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "action": "sleep", "ms": 400 },
+    { "name": "WS: buffered events replayed", "ws": "/proxy-stream-jobs/{{J}}/ws?risu-auth={{T}}" },
+    { "name": "WS unknown job -> 404", "ws": "/proxy-stream-jobs/nope/ws?risu-auth={{T}}" },
+    { "name": "WS bad auth -> 401", "ws": "/proxy-stream-jobs/nope/ws?risu-auth=bad" },
+    { "name": "plain GET on ws path -> 404", "path": "/proxy-stream-jobs/x/ws", "headers": { "risu-auth": "{{T}}" }, "expect": { "status": 404 } },
+
+    { "name": "echo job PUT with body + headers", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" },
+      "json": { "url": "http://u:p@127.0.0.1:6217/echo?a=1", "method": "put", "bodyBase64": "{{b64:hello body}}", "headers": { "content-type": "text/x", "Risu-Auth": "kept-case", "risu-auth": "dropped", "host": "evil", "n": 1, "x-forwarded-for": "9.9.9.9" } },
+      "capture": { "E": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "WS echo (accept: reqwest default dropped)", "ws": "/proxy-stream-jobs/{{E}}/ws?risu-auth={{T}}", "ws_chunk_json_drop": ["headers.accept"] },
+    { "name": "header event filtering", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/headers", "method": "GET" }, "capture": { "HJ": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "WS headers", "ws": "/proxy-stream-jobs/{{HJ}}/ws?risu-auth={{T}}", "ignore_ws_headers": ["keep-alive", "connection"] },
+    { "name": "refused job", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "http://127.0.0.1:1/x" }, "capture": { "F": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "WS refused -> error event", "ws": "/proxy-stream-jobs/{{F}}/ws?risu-auth={{T}}" },
+    { "name": "timeout job", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/hang?ms=2000", "timeoutMs": 300 }, "capture": { "TO": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "WS timeout -> error event", "ws": "/proxy-stream-jobs/{{TO}}/ws?risu-auth={{T}}" },
+    { "name": "stalled job", "method": "POST", "path": "/proxy-stream-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "url": "{{MOCK}}/stall" }, "capture": { "S": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
+    { "name": "WS stalled: header + first chunk, then server closes on DELETE", "ws": "/proxy-stream-jobs/{{S}}/ws?risu-auth={{T}}", "until_types": ["chunk"], "ignore_ws_headers": ["keep-alive", "connection"] },
+    { "name": "delete unauth", "method": "DELETE", "path": "/proxy-stream-jobs/{{S}}", "expect": { "status": 400 } },
+    { "name": "delete job", "method": "DELETE", "path": "/proxy-stream-jobs/{{S}}", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "delete unknown still success", "method": "DELETE", "path": "/proxy-stream-jobs/nope", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "WS after delete -> 404", "ws": "/proxy-stream-jobs/{{S}}/ws?risu-auth={{T}}" }
+  ]
+}

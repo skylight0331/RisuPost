@@ -37,6 +37,8 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import { exportCharacterPackage, importPackageToCharacter } from "src/ts/characterPackage";
     import { exportRegex, importRegex } from "src/ts/process/scripts";
     import SliderInput from "../UI/GUI/SliderInput.svelte";
+    import { openAssetEditor } from "src/ts/assetEditor/open";
+    import { Layers as LayersIcon } from '@lucide/svelte'
 
     let iconRemoveMode = $state(false)
     let pkgIncludeCharacter = $state(true)
@@ -659,6 +661,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
             }}/>
         {/if}
     {:else if viewSubMenu === 2}
+            <ShButton className="w-full mb-3" data-ae-open onclick={() => openAssetEditor({ kind: 'character', chaId: currentChar().chaId }, () => { if (currentChar()?.additionalAssetManifest) void loadCharacterManifestPage(0) })}><LayersIcon size={16} /><span>{language.assetEditor.open}</span></ShButton>
 
             {#if DBState.db.newImageHandlingBeta}
             <CheckInput bind:check={DBState.db.characters[$selectedCharID].prebuiltAssetCommand} name={language.insertAssetPrompt}/>

@@ -13,7 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link href="https://fonts.googleapis.com/css2?family=Tilt+Prism&family=Yellowtail&display=swap" rel="stylesheet">
     <!-- <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'none'; require-trusted-types-for 'script'; trusted-types plugin-policy;"> -->
-    <title>PocketRisu</title>
+    <title>RisuPost</title>
   </head>
 
   <body>
@@ -26,7 +26,7 @@
       </noscript>
     </div>
     <!-- Loading screen, will be removed when /src/main.ts is loaded -->
-    <div id="preloading" class="w-full h-full flex justify-center items-center text-textcolor text-xl bg-gray-900 flex-col absolute top-0 left-0 z-50">
+    <div id="preloading" class="w-full h-full flex justify-center items-center text-textcolor text-xl flex-col absolute top-0 left-0 z-50" style="background-color: var(--risu-theme-darkbg, #1b1718)">
       <div class="flex flex-row items-center">
           <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -34,7 +34,7 @@
           </svg>
           <span>Loading...</span>
       </div>
-      <span class="text-sm mt-2 text-textcolor2">Loading PocketRisu...</span>
+      <span class="text-sm mt-2 text-textcolor2">Loading RisuPost...</span>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

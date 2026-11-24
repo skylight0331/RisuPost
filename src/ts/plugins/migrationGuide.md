@@ -182,6 +182,16 @@ await risuai.getCharacter()
 await risuai.setCharacter(characterData)
 ```
 
+**RisuPost (0.5.0+) — chats not opened yet.** RisuPost, like PocketRisu, loads a chat's messages when it is opened; in the app an unopened chat is a placeholder (`_placeholder: true`, `message: []`). What plugins receive is filled in:
+
+- `getCharacter()` / `getCharacterFromIndex()` / `getChatFromIndex()` return every chat with its messages (loaded from the server; cached).
+- `getDatabase()` fills unopened chats within a read budget per call (the selected character always in full). A chat left with `_placeholder: true` is *not loaded*, not empty — read it with `getChatFromIndex()` before judging it empty.
+- Writing back is safe: a chat handed back unchanged keeps the stored one, a placeholder only updates its name/folder fields, and a placeholder never empties a chat. `setChatToIndex()` rejects a placeholder whose body was edited, and a blind empty write over a chat the plugin never read.
+- While a reply for a chat is generating, a write to that chat (`setChatToIndex`, or that chat inside `setCharacter*` / `setDatabase*`) is applied after the reply ends, keeping the messages of that generation.
+- `setCharacterToIndex()` / `setDatabase*()` on a character other than the selected one is saved right away (before 0.5.0 it waited for another save).
+- `getCurrentChatIndex()` returns `-1` when no character is selected (it used to throw).
+- `getDeactivatedCharacterIds()` (same permission as `getDatabase`): ids of deactivated characters. They are missing from `characters` but keep their place in `characterOrder` — do not treat them as deleted.
+
 #### Argument APIs (v3.0)
 
 Type-safe argument management:
@@ -358,6 +368,7 @@ element.removeEventListener('click', listenerId, options)
 - Mouse events: `click`, `dblclick`, `contextmenu`, `mousedown`, `mouseup`, `mousemove`, `mouseover`, `mouseleave`
 - Pointer events: `pointercancel`, `pointerdown`, `pointerenter`, `pointerleave`, `pointermove`, `pointerout`, `pointerover`, `pointerup`
 - Scroll events: `scroll`, `scrollend`
+- RisuPost: `wheel` (always passive; the listener gets the same mouse fields as the other mouse events — no `deltaX`/`deltaY`)
 
 **Allowed Events (with random delay for fingerprinting protection):**
 - Keyboard events: `keydown`, `keyup`, `keypress`

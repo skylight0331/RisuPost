@@ -1,0 +1,127 @@
+<script lang="ts">
+    import './newui.css'
+    import { onDestroy, onMount } from 'svelte'
+    import { HomeIcon, PanelLeftIcon, SearchIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
+    import { language } from 'src/lang'
+    import { selectedCharID, settingsOpen, openCharacterManager, SettingsMenuIndex } from 'src/ts/stores.svelte'
+    import { deselectCharacter } from 'src/ts/characters'
+    import CharacterManager from 'src/lib/CharacterManager/CharacterManager.svelte'
+    import Navigator from './Navigator.svelte'
+    import Home from './Home.svelte'
+    import ChatView from './ChatView.svelte'
+    import SettingsView from './SettingsView.svelte'
+    import CharacterList from './CharacterList.svelte'
+    import CommandPalette from './CommandPalette.svelte'
+    import PluginButtons from './PluginButtons.svelte'
+    import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
+    import NotificationBell from '../Notifications/NotificationBell.svelte'
+
+    // The all-chats search screen is built separately; use it when present.
+    const globalSearchModules = import.meta.glob('../Search/GlobalSearch.svelte')
+    const loadGlobalSearch = globalSearchModules['../Search/GlobalSearch.svelte'] as (() => Promise<{ default: any }>) | undefined
+
+    let width = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
+    const layout = $derived<'wide' | 'narrow' | 'phone'>(width < 720 ? 'phone' : width < 1024 ? 'narrow' : 'wide')
+    const dockInspector = $derived(width >= 1280)
+
+    onMount(() => startBackHandling())
+    onDestroy(() => stopBackHandling())
+
+    $effect(() => { syncLayer('chat', $selectedCharID >= 0, () => deselectCharacter()) })
+    $effect(() => { syncLayer('settings', $settingsOpen, () => { settingsOpen.set(false); SettingsMenuIndex.set(-1) }) })
+    $effect(() => { syncLayer('nav', layout !== 'wide' && nuState.navOpen, () => { nuState.navOpen = false }) })
+    $effect(() => { syncLayer('palette', nuState.paletteOpen, () => { nuState.paletteOpen = false }) })
+    $effect(() => { syncLayer('mobileChars', layout === 'phone' && nuState.mobileTab === 'characters',() => { nuState.mobileTab = 'home' }) })
+    $effect(() => { if (layout === 'wide') nuState.navOpen = false })
+    // Leaving a character closes its editor.
+    $effect(() => { if ($selectedCharID < 0) nuState.charEdit = false })
+
+    function onKeydown(e: KeyboardEvent) {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+            e.preventDefault()
+            e.stopPropagation()
+            nuState.paletteOpen = !nuState.paletteOpen
+            return
+        }
+        if (e.key === 'Escape' && nuState.navOpen) {
+            nuState.navOpen = false
+        }
+    }
+</script>
+
+<svelte:window bind:innerWidth={width} onkeydowncapture={onKeydown} />
+
+<div class="nu-root" data-layout={layout}>
+    <div class="nu-shell">
+        {#if layout === 'wide'}
+            <Navigator />
+        {:else if layout === 'narrow' && nuState.navOpen}
+            <button class="nu-scrim" aria-label={language.newUi.closePanel} onclick={() => nuState.navOpen = false}></button>
+            <Navigator drawer onPick={() => nuState.navOpen = false} />
+        {/if}
+
+        {#if $settingsOpen}
+            <SettingsView />
+        {:else if $selectedCharID >= 0}
+            <ChatView {layout} {dockInspector} />
+        {:else}
+            <div class="nu-main">
+                {#if layout !== 'wide'}
+                    <header class="nu-topbar nu-chrome">
+                        {#if layout === 'narrow'}
+                            <button class="nu-btn nu-btn-icon" title={language.newUi.characters} aria-label={language.newUi.characters}
+                                aria-expanded={nuState.navOpen} onclick={() => nuState.navOpen = !nuState.navOpen}>
+                                <PanelLeftIcon size={18} />
+                            </button>
+                        {/if}
+                        <div class="nu-topbar-title" style="padding-left:var(--nu-s-2)">
+                            <strong>{layout === 'phone' && nuState.mobileTab === 'characters' ? language.newUi.characters : 'RisuPost'}</strong>
+                        </div>
+                        <span class="nu-spacer"></span>
+                        {#if layout === 'phone'}<PluginButtons variant="menu" />{/if}
+                        <NotificationBell variant="newui" />
+                        <button class="nu-btn nu-btn-icon" title={language.newUi.commandPalette} aria-label={language.newUi.commandPalette}
+                            onclick={() => nuState.paletteOpen = true}>
+                            <SearchIcon size={18} />
+                        </button>
+                    </header>
+                {/if}
+                {#if layout === 'phone' && nuState.mobileTab === 'characters'}
+                    <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:var(--nu-s-3);background:var(--nu-bg-0)">
+                        <CharacterList />
+                    </div>
+                {:else}
+                    <Home compact={layout === 'phone'} />
+                {/if}
+                {#if layout === 'phone'}
+                    <nav class="nu-tabbar nu-chrome" aria-label={language.newUi.mainNavigation}>
+                        <button aria-current={nuState.mobileTab === 'home' ? 'page' : undefined} onclick={() => nuState.mobileTab = 'home'}>
+                            <HomeIcon size={20} aria-hidden="true" />{language.newUi.home}
+                        </button>
+                        <button aria-current={nuState.mobileTab === 'characters' ? 'page' : undefined} onclick={() => nuState.mobileTab = 'characters'}>
+                            <UsersIcon size={20} aria-hidden="true" />{language.newUi.characters}
+                        </button>
+                        <button onclick={() => settingsOpen.set(true)}>
+                            <SettingsIcon size={20} aria-hidden="true" />{language.newUi.settings}
+                        </button>
+                    </nav>
+                {/if}
+            </div>
+        {/if}
+    </div>
+
+    {#if $openCharacterManager}
+        <CharacterManager />
+    {/if}
+
+    {#if nuState.paletteOpen}
+        <CommandPalette onClose={() => nuState.paletteOpen = false} globalSearchAvailable={!!loadGlobalSearch} />
+    {/if}
+
+    {#if nuState.globalSearchOpen && loadGlobalSearch}
+        {#await loadGlobalSearch() then mod}
+            {@const GlobalSearch = mod.default}
+            <GlobalSearch close={() => nuState.globalSearchOpen = false} onClose={() => nuState.globalSearchOpen = false} />
+        {/await}
+    {/if}
+</div>

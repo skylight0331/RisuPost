@@ -1,0 +1,5 @@
+/target/
+/gen/
+/bundle-root/
+# The root .gitignore ignores Cargo.lock; an application commits its lockfile.
+!/Cargo.lock

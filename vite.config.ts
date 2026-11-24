@@ -6,12 +6,18 @@ import tailwindcss from '@tailwindcss/vite'
 import { readFileSync } from 'fs';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
+// RisuPost's own version (the installers' version); package.json stays PocketRisu's.
+const risupostVersion = JSON.parse(readFileSync('./src-tauri/tauri.conf.json', 'utf-8')).version;
 
 // https://vitejs.dev/config/
 export default defineConfig(({command, mode}) => {
   return {
     define: {
       '__APP_VERSION__': JSON.stringify(pkg.version),
+      // Display only (home screen, error report header); nothing compares it.
+      '__RISUPOST_VERSION__': JSON.stringify(risupostVersion),
+      // Ships the Yumi Provider Manager plugin (no license stated, off by default): src/ts/plugins/bundled/SOURCE.txt
+      '__RISUPOST_BUNDLE_YUMI__': JSON.stringify(process.env.RISUPOST_BUNDLE_YUMI === '1'),
     },
     plugins: [
       svelte({

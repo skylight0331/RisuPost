@@ -513,7 +513,7 @@
                     {language.retranslate}
                 </span>
             </button>
-            <button class={"text-sm p-1 border-darkborderc float-end mr-2 my-1 rounded-md transition-all flex justify-center items-center " + (editTranslationMode ? 'text-blue-400 hover:ring-darkbutton hover:ring-3 hover:text-textcolor' : translationEditControlDisabled ? 'text-textcolor2 opacity-50 cursor-not-allowed' : 'text-textcolor2 hover:ring-darkbutton hover:ring-3 hover:text-textcolor')}
+            <button class={"text-sm p-1 border-darkborderc float-end mr-2 my-1 rounded-md transition-all flex justify-center items-center " + (editTranslationMode ? 'text-primary hover:ring-darkbutton hover:ring-3 hover:text-textcolor' : translationEditControlDisabled ? 'text-textcolor2 opacity-50 cursor-not-allowed' : 'text-textcolor2 hover:ring-darkbutton hover:ring-3 hover:text-textcolor')}
                     disabled={translationEditControlDisabled}
                     onclick={() => {
                         if(editTranslationMode){
@@ -551,7 +551,7 @@
                 {@const type = parts[1]}
 
                 {#if type === 'branchedfrom'}
-                    <button class="text-blue-500 hover:underline"
+                    <button class="text-link hover:underline"
                         onclick={() => {
                             console.log(parts)
                             changeChatTo(parts[2] ?? '')
@@ -687,7 +687,9 @@
         if(window.navigator.clipboard.write){
             try {
                 alertWait(language.loading)
-                const root = document.querySelector(':root') as HTMLElement;
+                // Theme variables live in <style id="risu-colorscheme"> (and may be
+                // overridden by custom CSS), not in <html style>, so read the computed value.
+                const root = { style: getComputedStyle(document.documentElement) };
 
                 const parser = new DOMParser()
                 const doc = parser.parseFromString(
@@ -940,7 +942,7 @@
 {#snippet translationButton(showNames = false)}
     {#if DBState.db.translator !== '' && !blankMessage && !isOptimizedStreamingMessage}
         <button
-            class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-primary') + (translated ? ' text-blue-400' : '')}
+            class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-primary') + (translated ? ' text-primary' : '')}
             class:translating={translating}
             disabled={translationViewControlsDisabled}
             onclick={async () => {
@@ -956,7 +958,7 @@
     {/if}
     {#if idx > -1 && !isOptimizedStreamingMessage}
         <button
-            class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-blue-400 hover:text-primary' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')}
+            class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-primary hover:text-primary' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')}
             disabled={originalEditControlDisabled}
             onclick={async () => {
                 await sleep(1)
@@ -1287,13 +1289,14 @@
 
 
 {#if disabled === true}
-<div class="w-full border-t-2 border-dashed border-blue-500"></div>
+<div class="w-full border-t-2 border-dashed border-primary"></div>
 {/if}
 {#if DBState.db.theme === ''}
 <!-- NodeOnly Standard: 전용 외부 구조 -->
 <div class="flex max-w-full justify-center risu-chat"
      data-chat-index={idx}
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
+     data-role={role === 'user' ? 'user' : role === 'char' ? 'char' : undefined}
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
      onclickcapture={handleButtonTriggerWithin}
      onsubmitcapture={handleFormTriggerWithin}>
@@ -1353,6 +1356,7 @@
 <div class="flex max-w-full justify-center risu-chat"
      data-chat-index={idx}
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
+     data-role={role === 'user' ? 'user' : role === 'char' ? 'char' : undefined}
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
      onclickcapture={handleButtonTriggerWithin}
      onsubmitcapture={handleFormTriggerWithin}>
@@ -1469,7 +1473,7 @@
 {#if disabled}
 <div class={{
     "w-full border-t-2 border-dashed": true,
-    "border-blue-500": disabled === true,
+    "border-primary": disabled === true,
     "border-amber-500": disabled === 'allBefore',
 }}></div>
 {/if}

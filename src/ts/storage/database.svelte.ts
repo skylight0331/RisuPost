@@ -26,6 +26,8 @@ import { isChatStub } from './chatStub';
 export let appVer = "2026.2.291" //<APP_VERSION_POINT>
 export let webAppSubVer = ''
 export const nodeOnlyVer: string = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0'
+/** RisuPost's own version (src-tauri/tauri.conf.json), for display only. */
+export const risupostVer: string = typeof __RISUPOST_VERSION__ !== 'undefined' ? __RISUPOST_VERSION__ : '0.0.0'
 
 export type StreamingDisplayOptimizationMode = 'off'|'balanced'|'strong'
 
@@ -434,6 +436,7 @@ export function setDatabase(data:Database){
     // stream_options, which a strict OpenAI-compatible server can reject with
     // a 400 and break the generation. Opt-in, per provider tolerance.
     data.requestLogStreamUsage ??= false
+    data.usageCostEstimate ??= true // usage page: estimated cost from the models.dev price list
     // Server-side requests default ON (2026-07-28 user decision, supersedes the
     // design note's "first release OFF"): the primary remote-mobile pattern is
     // exactly what it protects, cache/aux hazards are structurally excluded
@@ -478,6 +481,13 @@ export function setDatabase(data:Database){
     // is preserved as-is) would render with an undefined CSS var.
     data.colorScheme.primary ??= defaultColorScheme.primary
     data.colorSchemeName ??= 'default'
+    // The 'default' scheme is not user-editable (editing switches to 'custom'),
+    // so the stored copy is only a snapshot of whatever the default was when it
+    // was saved. Refresh it so a changed default (RisuPost crimson) reaches
+    // existing data; the old look stays selectable as 'dracula-blue'.
+    if(data.colorSchemeName === 'default'){
+        data.colorScheme = { ...safeStructuredClone(defaultColorScheme), type: data.colorScheme.type ?? defaultColorScheme.type }
+    }
     data.NAIsettings.starter ??= ""
     data.hypaModel ??= 'MiniLM'
     data.mancerHeader ??= ''
@@ -769,6 +779,7 @@ export function setDatabase(data:Database){
     }
     data.autoScrollToNewMessage ??= true
     data.alwaysScrollToNewMessage ??= false
+    data.keepScrollPosition ??= true
     data.newMessageButtonStyle ??= 'bottom-center'
     data.echoMessage ??= "Echo Message"
     data.echoDelay ??= 0
@@ -1126,6 +1137,8 @@ export interface Database{
     plugins: RisuPlugin[]
     /** User-defined groups for organizing plugins. */
     pluginFolders?: PromptPresetFolder[]
+    /** Plugins shipped with the app, by name: offered once, never reinstalled (src/ts/plugins/bundled). */
+    bundledPlugins?: Record<string, { state: 'installed' | 'skipped' | 'removed', at: number, version?: string }>
     currentPluginProvider: string
     zoomsize:number
     customBackground:string
@@ -1495,6 +1508,8 @@ export interface Database{
     // Send `stream_options: {include_usage: true}` on streaming OpenAI-compatible
     // requests so token counts reach the usage statistics. Default off.
     requestLogStreamUsage: boolean
+    usageCostEstimate: boolean
+    multiFingerTapActions?: Partial<Record<'2' | '3' | '4', string>>
     chatCompression: boolean
     claudeRetrivalCaching: boolean
     outputImageModal: boolean
@@ -1536,6 +1551,10 @@ export interface Database{
     // (seeding); useModelPresetByDefault seeds the new-chat regime toggle.
     useModelPresetByDefault?: boolean
     defaultModelBinding?: ModelBindingSet
+    /** Setup bundles (src/ts/setupBundle.ts); synced item by item (entities.cjs). */
+    setupBundles?: import('../setupBundle').SetupBundle[]
+    /** Id of the setup bundle last applied/saved. Shared, like the state it describes. */
+    setupBundleActiveId?: string
     /** Toggle values (`toggle_*`) new chats start pinned to. Absent => new chats start unpinned as before. */
     defaultToggleValues?: Record<string, string>
     /** Toggle keys that were unset when `defaultToggleValues` was saved (see `savedToggleUnsetKeys`). */
@@ -1639,6 +1658,8 @@ export interface Database{
     hideMessagePageCount?: boolean
     autoScrollToNewMessage?: boolean
     alwaysScrollToNewMessage?: boolean
+    /** Keep the message being read in place when the chat list re-renders (src/ts/gui/scrollAnchor.ts). */
+    keepScrollPosition?: boolean
     newMessageButtonStyle?: string
     pluginDevelopMode?: boolean
     echoMessage?:string
@@ -1769,6 +1790,8 @@ export interface character{
     notes:string
     chats:Chat[]
     chatFolders: ChatFolder[]
+    /** Pinned chat ids, shown first in the chat lists (src/ts/chatManage). */
+    pinnedChats?: string[]
     chatPage: number
     viewScreen: 'emotion'|'none'|'imggen',
     bias: [string, number][]

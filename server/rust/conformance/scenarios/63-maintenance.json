@@ -1,0 +1,117 @@
+{
+  "group": "유지 관리·통계 (I)",
+  "description": "Data care on a small synthetic library: unused asset/inlay preview + purge, trash full cleanup, the 0.3.1 archive inlay rule (v1 index row upgraded from its payload; an undecodable payload blocks every inlay deletion), drafts, stats endpoints, purge-orphans / auto-sweep, optimize / wal-checkpoint, backup self-test",
+  "vars": { "DB": "64617461626173652f64617461626173652e62696e" },
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "preview on an empty install", "path": "/api/maintenance/orphans/preview", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "write library", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "risusave": {
+        "customBackground": "assets/bg.png",
+        "characters": [
+          { "chaId": "c-live", "name": "Live", "image": "assets/live.png", "emotionImages": [["happy", "assets/emo.png"]], "desc": "{{inlay::in-card}}",
+            "chats": [ { "id": "ch1", "name": "c1", "message": [ { "role": "user", "data": "hi {{inlay::in-live}}", "chatId": "m1" } ] } ] },
+          { "chaId": "c-trash", "name": "Trash", "trashTime": 5, "image": "assets/trash.png",
+            "chats": [ { "id": "ch2", "name": "c2", "message": [ { "role": "user", "data": "{{inlay::in-trash}}", "chatId": "m2" } ] } ] },
+          { "chaId": "c-arch", "name": "Arch", "image": "assets/arch.png", "desc": "x {{inlay::in-arch-card}}",
+            "chats": [ { "id": "ch3", "name": "c3", "message": [ { "role": "user", "data": "{{inlay::in-arch-chat}}", "chatId": "m3" } ] } ] },
+          { "chaId": "c-arch2", "name": "Arch2", "image": "assets/arch2.png", "desc": "{{inlay::in-arch2}}",
+            "chats": [ { "id": "ch4", "name": "c4", "message": [] } ] }
+        ],
+        "modules": [ { "id": "mod-1", "name": "Mod", "icon": "assets/modicon.png", "assets": [] } ],
+        "botPresets": [ { "id": "p1", "name": "P" } ], "botPresetsId": 0
+      } },
+    { "name": "assets", "method": "POST", "path": "/api/assets/bulk-write", "headers": { "risu-auth": "{{T}}" }, "json": [
+      { "key": "assets/bg.png", "value": "{{b64:bg}}" }, { "key": "assets/live.png", "value": "{{b64:live}}" }, { "key": "assets/emo.png", "value": "{{b64:emo}}" },
+      { "key": "assets/trash.png", "value": "{{b64:trash}}" }, { "key": "assets/arch.png", "value": "{{b64:arch}}" }, { "key": "assets/arch2.png", "value": "{{b64:arch2}}" },
+      { "key": "assets/modicon.png", "value": "{{b64:mod}}" }, { "key": "assets/orphan1.png", "value": "{{b64:orphan-one}}" }, { "key": "assets/orphan2.png", "value": "{{b64:orphan-two}}" },
+      { "key": "assets/plug.png", "value": "{{b64:plug}}" } ] },
+    { "name": "plugin storage keeps an asset", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:plugin-storage/cGx1Zw}}" }, "text": "{\"img\":\"assets/plug.png\"}" },
+    { "name": "draft of a live character", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:drafts/c-live/1}}" }, "text": "draft {{inlay::in-draft}}" },
+    { "name": "draft of the trashed character", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{hex:drafts/c-trash/1}}" }, "text": "draft {{inlay::in-trash-draft}}" },
+    { "action": "fs", "ops": [
+      { "mkdir": "{{DATA}}/save/inlays" },
+      { "write": "{{DATA}}/save/inlays/in-live.png", "text": "L" }, { "write": "{{DATA}}/save/inlays/in-card.png", "text": "C" },
+      { "write": "{{DATA}}/save/inlays/in-trash.png", "text": "T" }, { "write": "{{DATA}}/save/inlays/in-arch-card.png", "text": "AC" },
+      { "write": "{{DATA}}/save/inlays/in-arch-chat.png", "text": "ACH" }, { "write": "{{DATA}}/save/inlays/in-arch2.png", "text": "A2" },
+      { "write": "{{DATA}}/save/inlays/in-orphan.png", "text": "ORPHAN" }, { "write": "{{DATA}}/save/inlays/in-orphan.meta.json", "text": "{\"ext\":\"png\"}" },
+      { "write": "{{DATA}}/save/inlays/in-draft.webp", "text": "D" }, { "write": "{{DATA}}/save/inlays/in-trash-draft.png", "text": "TD" },
+      { "write": "{{DATA}}/save/inlays/in-fresh.png", "text": "F" },
+      { "utimes": "{{DATA}}/save/inlays/in-live.png", "ms": 1000 }, { "utimes": "{{DATA}}/save/inlays/in-card.png", "ms": 1000 },
+      { "utimes": "{{DATA}}/save/inlays/in-trash.png", "ms": 1000 }, { "utimes": "{{DATA}}/save/inlays/in-arch-card.png", "ms": 1000 },
+      { "utimes": "{{DATA}}/save/inlays/in-arch-chat.png", "ms": 1000 }, { "utimes": "{{DATA}}/save/inlays/in-arch2.png", "ms": 1000 },
+      { "utimes": "{{DATA}}/save/inlays/in-orphan.png", "ms": 1000 }, { "utimes": "{{DATA}}/save/inlays/in-draft.webp", "ms": 1000 },
+      { "utimes": "{{DATA}}/save/inlays/in-trash-draft.png", "ms": 1000 },
+      { "sql": "UPDATE kv SET updated_at = 1000 WHERE key LIKE 'assets/%' AND key != 'assets/orphan2.png'" }
+    ] },
+    { "name": "deactivate c-arch", "method": "POST", "path": "/api/characters/c-arch/archive", "headers": { "risu-auth": "{{T}}" }, "json": {}, "capture": { "S1": "json.stub" }, "compare": { "ignore": ["json.stub.archivedAt"] } },
+    { "name": "deactivate c-arch2", "method": "POST", "path": "/api/characters/c-arch2/archive", "headers": { "risu-auth": "{{T}}" }, "json": {}, "capture": { "S2": "json.stub", "AT2": "json.stub.archivedAt" }, "compare": { "ignore": ["json.stub.archivedAt"] } },
+    { "name": "client saves: stubs (c-arch2 in the trash)", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "risusave": {
+        "customBackground": "assets/bg.png",
+        "characters": [
+          { "chaId": "c-live", "name": "Live", "image": "assets/live.png", "emotionImages": [["happy", "assets/emo.png"]], "desc": "{{inlay::in-card}}",
+            "chats": [ { "id": "ch1", "name": "c1", "message": [ { "role": "user", "data": "hi {{inlay::in-live}}", "chatId": "m1" } ] } ] },
+          { "chaId": "c-trash", "name": "Trash", "trashTime": 5, "image": "assets/trash.png",
+            "chats": [ { "id": "ch2", "name": "c2", "message": [ { "role": "user", "data": "{{inlay::in-trash}}", "chatId": "m2" } ] } ] }
+        ],
+        "nodeOnlyArchivedCharacters": ["{{json:S1}}", "{{json:S2}}"],
+        "modules": [ { "id": "mod-1", "name": "Mod", "icon": "assets/modicon.png", "assets": [] } ],
+        "botPresets": [ { "id": "p1", "name": "P" } ], "botPresetsId": 0
+      }, "compare": { "body": "none", "ignore_headers": ["etag"] }, "expect": { "status": 200 } },
+    { "action": "fs", "ops": [
+      { "sql": "UPDATE kv SET value = CAST(json_remove(CAST(value AS TEXT), '$.inlayRefsAll', '$.inlayRefsVersion') AS BLOB) WHERE key LIKE 'archive-meta/c-arch/%'" }
+    ] },
+    { "name": "trash the c-arch2 stub (client patch)", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "0", "patch": [] }, "capture": { "H": "json.serverHash" }, "compare": { "body": "none", "ignore_headers": ["etag"] } },
+    { "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "{{H}}", "patch": [ { "op": "add", "path": "/nodeOnlyArchivedCharacters/1/trashedAt", "value": 9 } ] }, "compare": { "body": "none", "ignore_headers": ["etag"] }, "expect": { "status": 200 } },
+
+    { "name": "orphans preview (upgrades the v1 index row of c-arch)", "path": "/api/maintenance/orphans/preview", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "the v1 row now carries v2 refs", "sql_query": "SELECT json_extract(CAST(value AS TEXT), '$.inlayRefsAll') AS refsAll, json_extract(CAST(value AS TEXT), '$.inlayRefsVersion') AS ver, json_extract(CAST(value AS TEXT), '$.assetRefs') AS assets, json_extract(CAST(value AS TEXT), '$.inlayRefs') AS chatRefs FROM kv WHERE key LIKE 'archive-meta/c-arch/%'" },
+    { "name": "trash preview", "method": "POST", "path": "/api/maintenance/trash/preview", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": ["c-trash", "c-arch2", "c-live", "nope", "c-trash", 5] } },
+    { "name": "trash preview bad body", "method": "POST", "path": "/api/maintenance/trash/preview", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": "c-trash" } },
+    { "name": "stats", "path": "/api/db/stats", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.files", "json.disk", "json.backupDisk", "json.sqlite", "json.chunks", "json.kvRows", "json.kvTotalBytes", "json.etag", "json.estimatedBackupSize", "json.prefixes.database/database.bin", "json.backups.kv"], "ignore_headers": ["etag"] } },
+    { "name": "stats characters", "path": "/api/db/stats/characters", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.etag"], "ignore_headers": ["etag"] } },
+    { "name": "stats modules", "path": "/api/db/stats/modules", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.etag"], "ignore_headers": ["etag"] } },
+    { "name": "trash purge unauth", "method": "POST", "path": "/api/maintenance/trash/purge", "json": { "chaIds": ["c-trash"] }, "expect": { "status": 400 } },
+    { "name": "trash purge", "method": "POST", "path": "/api/maintenance/trash/purge", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": ["c-trash", "c-arch2"], "progressId": "tp1" } },
+    { "name": "progress of the purge", "path": "/api/progress?id=tp1", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.startedAt", "json.updatedAt", "json.job.startedAt", "json.job.updatedAt"], "ignore_headers": ["etag"] } },
+    { "name": "inlay files after trash purge", "fs_exists": ["{{DATA}}/save/inlays/in-trash.png", "{{DATA}}/save/inlays/in-arch2.png", "{{DATA}}/save/inlays/in-trash-draft.png", "{{DATA}}/save/inlays/in-live.png", "{{DATA}}/save/inlays/in-arch-card.png", "{{DATA}}/save/inlays/in-orphan.png"] },
+    { "name": "assets after trash purge", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "assets/" } },
+    { "name": "drafts after trash purge", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "drafts/" } },
+    { "name": "archive rows after trash purge", "sql_query": "SELECT rtrim(key, '0123456789') AS k FROM kv WHERE key LIKE 'archive%' ORDER BY key" },
+    { "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "0", "patch": [] }, "capture": { "H": "json.serverHash" }, "compare": { "body": "none", "ignore_headers": ["etag"] } },
+    { "name": "client drops the purged ones", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "{{H}}", "patch": [ { "op": "remove", "path": "/nodeOnlyArchivedCharacters/1" }, { "op": "remove", "path": "/characters/1" } ] }, "compare": { "body": "none", "ignore_headers": ["etag"] }, "expect": { "status": 200 } },
+    { "name": "orphans preview after", "path": "/api/maintenance/orphans/preview", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "orphans purge", "method": "POST", "path": "/api/maintenance/orphans/purge", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "inlays after orphan purge", "fs_exists": ["{{DATA}}/save/inlays/in-orphan.png", "{{DATA}}/save/inlays/in-orphan.meta.json", "{{DATA}}/save/inlays/in-fresh.png", "{{DATA}}/save/inlays/in-draft.webp", "{{DATA}}/save/inlays/in-arch-card.png", "{{DATA}}/save/inlays/in-arch-chat.png", "{{DATA}}/save/inlays/in-card.png", "{{DATA}}/save/inlays/in-live.png"] },
+    { "name": "assets after orphan purge", "path": "/api/list", "headers": { "risu-auth": "{{T}}", "key-prefix": "assets/" } },
+
+    { "name": "undecodable archive payload blocks inlay deletion", "action": "fs", "ops": [
+      { "write": "{{DATA}}/save/inlays/in-orphan3.png", "text": "O3" }, { "utimes": "{{DATA}}/save/inlays/in-orphan3.png", "ms": 1000 },
+      { "sql": "UPDATE kv SET value = CAST(json_remove(CAST(value AS TEXT), '$.inlayRefsAll', '$.inlayRefsVersion') AS BLOB) WHERE key LIKE 'archive-meta/c-arch/%'" },
+      { "sql": "UPDATE kv SET value = x'00010203' WHERE key LIKE 'archive/c-arch/%'" }
+    ] },
+    { "name": "blocked preview", "path": "/api/maintenance/orphans/preview", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "blocked purge deletes no inlay", "method": "POST", "path": "/api/maintenance/orphans/purge", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "in-orphan3 still there", "fs_exists": ["{{DATA}}/save/inlays/in-orphan3.png", "{{DATA}}/save/inlays/in-arch-card.png"] },
+    { "name": "blocked trash preview", "method": "POST", "path": "/api/maintenance/trash/preview", "headers": { "risu-auth": "{{T}}" }, "json": { "chaIds": ["c-arch"] } },
+
+    { "name": "purge-orphans", "method": "POST", "path": "/api/db/assets/purge-orphans", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "auto-sweep (assets)", "method": "POST", "path": "/api/db/assets/auto-sweep", "headers": { "risu-auth": "{{T}}" }, "json": { "assets": true } },
+    { "name": "auto-sweep (remotes only)", "method": "POST", "path": "/api/db/assets/auto-sweep", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "wal-checkpoint", "method": "POST", "path": "/api/db/wal-checkpoint", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.elapsedMs", "json.preWalSize", "json.postWalSize", "json.reclaimed"], "ignore_headers": ["etag"] } },
+    { "name": "optimize", "method": "POST", "path": "/api/db/optimize", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.elapsedMs", "json.preDbSize", "json.postDbSize", "json.reclaimed"], "ignore_headers": ["etag"] } },
+
+    { "name": "self-test status (never run)", "path": "/api/maintenance/backup-selftest", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "self-test settings", "method": "PUT", "path": "/api/maintenance/backup-selftest/settings", "headers": { "risu-auth": "{{T}}" }, "json": { "enabled": false, "intervalHours": 1000.4 } },
+    { "name": "self-test settings clamp", "method": "PUT", "path": "/api/maintenance/backup-selftest/settings", "headers": { "risu-auth": "{{T}}" }, "json": { "intervalHours": "0" } },
+    { "name": "self-test fails on the broken archive row", "method": "POST", "path": "/api/maintenance/backup-selftest/run", "headers": { "risu-auth": "{{T}}" }, "json": {}, "compare": { "ignore": ["json.result.startedAt", "json.result.finishedAt", "json.result.durationMs", "json.last.startedAt", "json.last.finishedAt", "json.last.durationMs", "json.result.error", "json.last.error"], "ignore_headers": ["etag"] } },
+    { "action": "fs", "ops": [ { "sql": "DELETE FROM kv WHERE key LIKE 'archive/c-arch/%' OR key LIKE 'archive-meta/c-arch/%'" } ] },
+    { "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "0", "patch": [] }, "capture": { "H": "json.serverHash" }, "compare": { "body": "none", "ignore_headers": ["etag"] } },
+    { "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "{{H}}", "patch": [ { "op": "replace", "path": "/nodeOnlyArchivedCharacters", "value": [] } ] }, "compare": { "body": "none", "ignore_headers": ["etag"] }, "expect": { "status": 200 } },
+    { "name": "self-test ok", "method": "POST", "path": "/api/maintenance/backup-selftest/run", "headers": { "risu-auth": "{{T}}" }, "json": { "progressId": "st1" }, "compare": { "ignore": ["json.result.startedAt", "json.result.finishedAt", "json.result.durationMs", "json.last.startedAt", "json.last.finishedAt", "json.last.durationMs", "json.nextDueAt"], "ignore_headers": ["etag"] } },
+    { "name": "self-test status", "path": "/api/maintenance/backup-selftest", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.last.startedAt", "json.last.finishedAt", "json.last.durationMs", "json.nextDueAt"], "ignore_headers": ["etag"] } },
+    { "name": "maintenance unauth", "path": "/api/maintenance/orphans/preview", "expect": { "status": 400 } }
+  ]
+}

@@ -1,0 +1,63 @@
+[package]
+name = "risupost-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RisuPost server core (Rust port of server/node). Shared by the Tauri shell, the Android JNI library and the dev binary."
+
+[lib]
+name = "risupost_server"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "fs", "io-util", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json", "ws"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+rusqlite = { version = "0.37", features = ["bundled", "blob"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+hmac = "0.12"
+sha2 = "0.10"
+sha1 = "0.10"
+md-5 = "0.10"
+ryu-js = "1"
+subtle = "2"
+base64 = "0.22"
+hex = "0.4"
+getrandom = "0.3"
+httpdate = "1"
+log = { version = "0.4", features = ["std"] }
+uuid = { version = "1", features = ["v4"] }
+socket2 = { version = "0.6", features = ["all"] }
+flate2 = "1"
+brotli = { version = "8", default-features = false, features = ["std"] }
+# 묶음 G/H (proxy·model-jobs·logs): fetch-like client (rustls+ring, Mozilla roots), WHATWG URL, log masking, local day, RS256
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "gzip", "brotli", "deflate", "zstd"] }
+url = "2"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ring = "0.17"
+# 묶음 F (backup·migration): free disk space, save-folder zip upload
+fs4 = { version = "0.13", default-features = false, features = ["sync"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# 묶음 E·I (2번: 에셋·인레이·썸네일·검색): pure-Rust decoders + libwebp (lossy WebP encoder, C via cc), NFC, substring search
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+webp = { version = "0.3", default-features = false, optional = true }
+icu_normalizer = "2"
+memchr = "2"
+# 묶음 K (6번: 동기화): ordered entity maps (Node Map order), network interfaces for LAN addresses/broadcast
+indexmap = "2"
+if-addrs = "0.13"
+
+[features]
+default = ["images"]
+# Thumbnails and /api/inlays/compress (without it those paths answer 500/skip).
+images = ["dep:image", "dep:webp"]
+
+[dev-dependencies]
+# 묶음 G 통합 시험(tests/g4_*.rs): WebSocket client (same version axum ws uses)
+tokio-tungstenite = "0.29"

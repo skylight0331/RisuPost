@@ -35,6 +35,9 @@
   --color-highlight: var(--risu-theme-highlight);
   --color-accent: var(--risu-theme-accent);
   --color-primary: var(--risu-theme-primary);
+  /* Accent as readable text (links, active labels): the primary fill colour is
+     tuned for white labels on it, so pull it toward textcolor for text use. */
+  --color-link: color-mix(in srgb, var(--risu-theme-primary) 60%, var(--risu-theme-textcolor));
 
   --color-primary-50: var(--risu-theme-primary-50);
   --color-primary-100: var(--risu-theme-primary-100);
@@ -139,7 +142,7 @@
   --height-124: 32rem;
   --height-138: 36rem;
 
-  --default-ring-color: rgb(59 130 246 / 0.5);
+  --default-ring-color: color-mix(in srgb, var(--risu-theme-primary) 50%, transparent);
 }
 
 /*
@@ -224,6 +227,15 @@
     cursor: pointer;
   }
 
+  /* Native checkboxes/radios/ranges follow the theme accent instead of the
+     browser's default blue. */
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"],
+  progress {
+    accent-color: var(--risu-theme-primary);
+  }
+
   input::placeholder,
   textarea::placeholder {
     color: var(--color-gray-400);
@@ -254,7 +266,12 @@ body {
   overflow-x: hidden;
 }
 
-:root {
+/* Fallbacks only, at zero specificity: the active color scheme and text theme
+   are written by colorscheme.ts into <style id="risu-colorscheme"> as `:root{…}`
+   near the top of <head>, so that rule beats these wherever the bundle CSS
+   lands, and any later :root rule (custom CSS, a plugin, a theme preset)
+   overrides the scheme without !important. */
+:where(:root) {
   --FontColorStandard: #fafafa;
   --FontColorBold: #e5e5e5;
   --FontColorItalic: #8c8d93;
@@ -262,15 +279,15 @@ body {
   --FontColorQuote1: #8c8d93;
   --FontColorQuote2: #8c8d93;
   --risu-animation-speed: 0.2s;
-  --risu-theme-bgcolor: #282a36;
-  --risu-theme-darkbg: #21222c;
-  --risu-theme-borderc: #6272a4;
-  --risu-theme-selected: #44475a;
-  --risu-theme-draculared: #ff5555;
-  --risu-theme-textcolor: #f5f5f5;
-  --risu-theme-textcolor2: #64748b;
-  --risu-theme-darkborderc: #4b5563;
-  --risu-theme-darkbutton: #374151;
+  --risu-theme-bgcolor: #231e20;
+  --risu-theme-darkbg: #1b1718;
+  --risu-theme-borderc: #7d6a6e;
+  --risu-theme-selected: #463b3e;
+  --risu-theme-draculared: #ff7a61;
+  --risu-theme-textcolor: #f6f1f1;
+  --risu-theme-textcolor2: #958a8d;
+  --risu-theme-darkborderc: #514548;
+  --risu-theme-darkbutton: #3b3134;
   /* Semantic token — success/active/positive. Theme-independent: not part
      of ColorScheme interface, so updateColorScheme() never overrides it.
      See .agent/guide/ui.md "시맨틱 토큰". */
@@ -281,7 +298,7 @@ body {
   /* Primary — dynamic accent for "active/on" fills (toggle track, primary CTA).
      Part of ColorScheme: updateColorScheme() overrides it per theme. The default
      here is a fallback for the brief boot window before updateColorScheme runs. */
-  --risu-theme-primary: #3b82f6;
+  --risu-theme-primary: #c92c52;
   --risu-black-50: rgb(0 0 0 / 50%);
   --risu-height-size: 100%;
   --risu-font-family: Arial, sans-serif, serif;
@@ -297,16 +314,17 @@ body {
   --risu-theme-neutral-800: #1f2937;
   --risu-theme-neutral-900: #111827;
 
-  --risu-theme-primary-50: #eff6ff;
-  --risu-theme-primary-100: #dbeafe;
-  --risu-theme-primary-200: #bfdbfe;
-  --risu-theme-primary-300: #93c5fd;
-  --risu-theme-primary-400: #60a5fa;
-  --risu-theme-primary-500: #3b82f6;
-  --risu-theme-primary-600: #2563eb;
-  --risu-theme-primary-700: #1d4ed8;
-  --risu-theme-primary-800: #1e40af;
-  --risu-theme-primary-900: #1e3a8a;
+  /* Static scale (Tailwind rose), matching the default crimson accent. */
+  --risu-theme-primary-50: #fff1f2;
+  --risu-theme-primary-100: #ffe4e6;
+  --risu-theme-primary-200: #fecdd3;
+  --risu-theme-primary-300: #fda4af;
+  --risu-theme-primary-400: #fb7185;
+  --risu-theme-primary-500: #f43f5e;
+  --risu-theme-primary-600: #e11d48;
+  --risu-theme-primary-700: #be123c;
+  --risu-theme-primary-800: #9f1239;
+  --risu-theme-primary-900: #881337;
 
   --risu-theme-secondary-50: #f5f3ff;
   --risu-theme-secondary-100: #ede9fe;

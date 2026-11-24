@@ -104,6 +104,9 @@ async function sendPofile(arg:sendFileArg){
         }
 
     }
+    // The last sendChat above leaves its generation entry for the caller:
+    // without this the chat stays "generating" (send locked) after the file.
+    endAllGenerations()
     await downloadFile('translated.po', result)
 }
 

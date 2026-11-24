@@ -21,6 +21,7 @@ let app = mount(App, {
 loadData()
 initHotkey()
 initScrollbarAutoHide()
+if (import.meta.env.VITE_RISUPOST_TEST_HOOKS === '1') void import("./ts/testHooks")
 document.getElementById('preloading').remove()
 
 export default app;

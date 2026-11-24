@@ -1,0 +1,2 @@
+# Bundled plugin scripts are stored byte for byte; never convert line endings.
+*.txt -text

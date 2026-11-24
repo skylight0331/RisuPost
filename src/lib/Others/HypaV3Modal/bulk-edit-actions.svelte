@@ -134,7 +134,7 @@
             onkeydown={handleBulkSelectKeydown}
           />
           <button
-            class="px-3 py-2 rounded-sm border border-blue-600 hover:bg-blue-700 text-blue-300 text-sm transition-colors"
+            class="px-3 py-2 rounded-sm border border-primary hover:bg-primary/30 text-link text-sm transition-colors"
             onclick={parseAndSelectSummaries}
           >
             {language.select}

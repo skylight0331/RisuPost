@@ -1,0 +1,52 @@
+[package]
+name = "risupost-desktop"
+version = "0.6.1"
+description = "Desktop shell that embeds the PocketRisu server"
+license = "GPL-3.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Loopback-only HTTP to the Node sidecar (shell_events.rs, node-sidecar builds only); no TLS needed.
+ureq = { version = "2", default-features = false, features = ["json"], optional = true }
+getrandom = "0.3"
+log = "0.4"
+# The server, run inside this process (src/server_host.rs). Path dependency, not
+# a workspace member: server/rust keeps its own lockfile and target/.
+risupost-server = { path = "../server/rust/crates/server", optional = true }
+
+# The main window's WebView2 control (src/webview_watch.rs: ProcessFailed,
+# a ping script); the same versions wry uses.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
+# Which server the app runs (src/server_host.rs). Default: the Rust server in
+# this process. The 0.3 layout (bundled node.exe running server/node) is kept as
+# a switch; build it with RISUPOST_BUNDLE_NODE=1 set for both steps:
+#   node src-tauri/scripts/prepare-bundle.mjs
+#   tauri build --features node-sidecar -- --no-default-features
+# (build.rs refuses a build whose feature and RISUPOST_BUNDLE_NODE disagree.)
+[features]
+default = ["rust-server"]
+rust-server = ["dep:risupost-server"]
+node-sidecar = ["dep:ureq"]
+
+# Same as server/rust: the server runs inside this process, so panic stays
+# "unwind" (a bug in one request fails that task, not the whole app).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

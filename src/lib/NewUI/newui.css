@@ -1,0 +1,430 @@
+/*
+ * New RisuPost UI — design tokens and components.
+ * Every rule is scoped under .nu-root, so Classic UI never sees these styles.
+ * Colors derive from the active color scheme (--risu-theme-*), so changing
+ * the scheme in settings recolors New UI too. Components use tokens only.
+ */
+
+.nu-root {
+  /* ── Color roles ─────────────────────────────────────────── */
+  --nu-bg-0: var(--risu-theme-darkbg);                                              /* app frame, navigator */
+  --nu-bg-1: var(--risu-theme-bgcolor);                                             /* work surface (chat) */
+  --nu-bg-2: color-mix(in srgb, var(--risu-theme-bgcolor) 92%, var(--risu-theme-textcolor)); /* raised: inputs, hover, popovers */
+  --nu-bg-3: color-mix(in srgb, var(--risu-theme-bgcolor) 86%, var(--risu-theme-textcolor)); /* pressed */
+  --nu-text-1: var(--risu-theme-textcolor);
+  /* Text 2/3 lean from textcolor2 toward textcolor so even the faint tier
+     stays >= 4.5:1 on bg 0/1/2 in the default and light schemes
+     (default: 7.6 / 6.0, light: 7.7 / 5.8 on bg-1); order 1 > 2 > 3 kept. */
+  --nu-text-2: color-mix(in srgb, var(--risu-theme-textcolor2) 65%, var(--risu-theme-textcolor));
+  --nu-text-3: color-mix(in srgb, var(--risu-theme-textcolor2) 85%, var(--risu-theme-textcolor));
+  --nu-line: color-mix(in srgb, var(--risu-theme-textcolor) 9%, transparent);
+  --nu-line-strong: color-mix(in srgb, var(--risu-theme-textcolor) 18%, transparent);
+  --nu-accent: var(--risu-theme-primary);
+  --nu-on-accent: white;
+  --nu-accent-text: color-mix(in srgb, var(--risu-theme-primary) 60%, var(--risu-theme-textcolor));
+  --nu-accent-soft: color-mix(in srgb, var(--risu-theme-primary) 16%, transparent);
+  --nu-danger: var(--risu-theme-draculared);
+  --nu-success: var(--risu-theme-success, var(--risu-theme-textcolor2));
+  --nu-warning: var(--risu-theme-warning, var(--risu-theme-textcolor2));
+  --nu-info: var(--risu-theme-secondary-400, var(--risu-theme-textcolor2));
+  --nu-disabled-text: color-mix(in srgb, var(--risu-theme-textcolor2) 55%, var(--risu-theme-bgcolor));
+  --nu-scrim: color-mix(in srgb, black 55%, transparent);
+
+  /* ── Type scale (size / line-height) ─────────────────────── */
+  --nu-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --nu-text-xs: 12px;   --nu-lh-xs: 16px;   /* metadata */
+  --nu-text-sm: 13px;   --nu-lh-sm: 18px;   /* dense lists */
+  --nu-text-md: 14px;   --nu-lh-md: 20px;   /* body */
+  --nu-text-lg: 16px;   --nu-lh-lg: 22px;   /* section title */
+  --nu-text-xl: 20px;   --nu-lh-xl: 26px;   /* screen title */
+  --nu-weight-regular: 400;
+  --nu-weight-medium: 500;
+  --nu-weight-strong: 600;
+
+  /* ── Spacing (4px grid) ──────────────────────────────────── */
+  --nu-s-1: 4px;  --nu-s-2: 8px;  --nu-s-3: 12px; --nu-s-4: 16px;
+  --nu-s-5: 24px; --nu-s-6: 32px; --nu-s-7: 48px;
+
+  /* ── Shape ───────────────────────────────────────────────── */
+  --nu-r-sm: 6px;    /* controls */
+  --nu-r-md: 8px;    /* panels, list containers */
+  --nu-r-lg: 12px;   /* dialogs, composer */
+  --nu-r-pill: 999px;/* tags, status only */
+  --nu-shadow-float: 0 8px 24px color-mix(in srgb, black 35%, transparent);
+
+  /* ── Sizes ───────────────────────────────────────────────── */
+  --nu-control: 32px;
+  --nu-row: 32px;
+  --nu-row-rich: 44px;
+  --nu-icon: 16px;
+  --nu-topbar: 48px;
+  --nu-nav-w: 272px;
+  --nu-inspector-w: 328px;
+  --nu-read-max: 880px;
+
+  /* ── Motion ──────────────────────────────────────────────── */
+  --nu-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --nu-t-hover: 80ms;
+  --nu-t-overlay: 140ms;
+  --nu-t-pane: 160ms;
+
+  /* ── Layers ──────────────────────────────────────────────── */
+  --nu-z-pane: 20;
+  --nu-z-drawer: 30;
+  --nu-z-palette: 45;
+
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  background: var(--nu-bg-0);
+  color: var(--nu-text-1);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
+  /* Slide-in panels start 12px off-screen; never let that widen the page. */
+  overflow: hidden;
+}
+
+@media (pointer: coarse) {
+  .nu-root {
+    --nu-control: 44px;
+    --nu-row: 44px;
+    --nu-row-rich: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nu-root {
+    --nu-t-hover: 0ms;
+    --nu-t-overlay: 0ms;
+    --nu-t-pane: 0ms;
+  }
+}
+
+/* New UI chrome uses the UI font; the chat host keeps the user's chat font. */
+.nu-root .nu-chrome {
+  font-family: var(--nu-font);
+  font-size: var(--nu-text-md);
+  line-height: var(--nu-lh-md);
+}
+
+.nu-root :focus-visible {
+  outline: 2px solid var(--nu-accent-text);
+  outline-offset: 2px;
+}
+
+/* ── Shell ─────────────────────────────────────────────────── */
+.nu-root .nu-shell { display: flex; flex: 1; min-width: 0; min-height: 0; position: relative; }
+.nu-root .nu-main {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
+  background: var(--nu-bg-1);
+}
+.nu-root .nu-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.nu-root .nu-visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* ── Navigator (left pane) ────────────────────────────────── */
+.nu-root .nu-nav {
+  display: flex; flex-direction: column;
+  width: var(--nu-nav-w); flex-shrink: 0; min-height: 0;
+  background: var(--nu-bg-0);
+  border-right: 1px solid var(--nu-line);
+}
+.nu-root .nu-nav-drawer {
+  position: absolute; inset: 0 auto 0 0; z-index: var(--nu-z-drawer);
+  box-shadow: var(--nu-shadow-float);
+  animation: nu-slide-in var(--nu-t-pane) var(--nu-ease);
+}
+.nu-root .nu-scrim {
+  position: absolute; inset: 0; z-index: calc(var(--nu-z-drawer) - 1);
+  background: var(--nu-scrim);
+  animation: nu-fade var(--nu-t-overlay) var(--nu-ease);
+}
+.nu-root .nu-nav-head {
+  display: flex; align-items: center; gap: var(--nu-s-2);
+  height: var(--nu-topbar); padding: 0 var(--nu-s-3) 0 var(--nu-s-4); flex-shrink: 0;
+}
+.nu-root .nu-brand { display: flex; align-items: center; gap: var(--nu-s-2); font-weight: var(--nu-weight-strong); }
+.nu-root .nu-logo {
+  width: 20px; height: 20px; flex-shrink: 0; border-radius: 4px;
+}
+.nu-root .nu-nav-foot {
+  display: flex; align-items: center; gap: var(--nu-s-1);
+  padding: var(--nu-s-2) var(--nu-s-3); border-top: 1px solid var(--nu-line); flex-shrink: 0;
+}
+
+/* ── Buttons ──────────────────────────────────────────────── */
+.nu-root .nu-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--nu-s-2);
+  height: var(--nu-control); padding: 0 var(--nu-s-3);
+  border-radius: var(--nu-r-sm); border: 1px solid transparent;
+  font: inherit; font-size: var(--nu-text-md); font-weight: var(--nu-weight-medium);
+  color: var(--nu-text-1); background: transparent; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--nu-t-hover) var(--nu-ease), color var(--nu-t-hover) var(--nu-ease);
+}
+.nu-root .nu-btn:hover { background: var(--nu-bg-2); }
+.nu-root .nu-btn:active { background: var(--nu-bg-3); }
+.nu-root .nu-btn:disabled, .nu-root .nu-btn[aria-disabled="true"] { color: var(--nu-disabled-text); background: transparent; cursor: default; }
+.nu-root .nu-btn-primary { background: var(--nu-accent); color: var(--nu-on-accent); }
+.nu-root .nu-btn-primary:hover { background: color-mix(in srgb, var(--nu-accent) 88%, white); }
+.nu-root .nu-btn-primary:active { background: color-mix(in srgb, var(--nu-accent) 86%, black); }
+.nu-root .nu-btn-secondary { border-color: var(--nu-line-strong); }
+.nu-root .nu-btn-icon { width: var(--nu-control); padding: 0; color: var(--nu-text-2); flex-shrink: 0; }
+.nu-root .nu-btn-icon:hover { color: var(--nu-text-1); }
+.nu-root .nu-btn-icon[aria-pressed="true"], .nu-root .nu-btn-icon[aria-expanded="true"] {
+  background: var(--nu-accent-soft); color: var(--nu-accent-text);
+}
+.nu-root .nu-btn-sm { height: 28px; padding: 0 var(--nu-s-2); font-size: var(--nu-text-sm); }
+.nu-root .nu-btn-icon.nu-btn-sm { width: 28px; padding: 0; }
+@media (pointer: coarse) {
+  .nu-root .nu-btn-sm { height: 44px; }
+  .nu-root .nu-btn-icon.nu-btn-sm { width: 44px; }
+}
+.nu-root .nu-btn-block { width: 100%; justify-content: flex-start; }
+.nu-root .nu-kbd {
+  font-size: var(--nu-text-xs); line-height: var(--nu-lh-xs); color: var(--nu-text-3);
+  border: 1px solid var(--nu-line-strong); border-radius: 4px; padding: 0 var(--nu-s-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Search field ─────────────────────────────────────────── */
+.nu-root .nu-field {
+  display: flex; align-items: center; gap: var(--nu-s-2);
+  height: var(--nu-control); padding: 0 var(--nu-s-3);
+  background: var(--nu-bg-2); border: 1px solid transparent; border-radius: var(--nu-r-sm);
+  color: var(--nu-text-3);
+}
+.nu-root .nu-field:focus-within { border-color: var(--nu-accent-text); }
+.nu-root .nu-field input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none;
+  font: inherit; color: var(--nu-text-1);
+}
+.nu-root .nu-field input::placeholder { color: var(--nu-text-3); }
+.nu-root .nu-field input:focus-visible { outline: none; }
+
+/* ── Segmented control ────────────────────────────────────── */
+.nu-root .nu-seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--nu-bg-2); border-radius: var(--nu-r-sm); }
+.nu-root .nu-seg button {
+  height: 24px; padding: 0 var(--nu-s-2); border: 0; border-radius: 4px; background: transparent;
+  font: inherit; font-size: var(--nu-text-xs); color: var(--nu-text-2); cursor: pointer;
+}
+@media (pointer: coarse) {
+  .nu-root .nu-seg button { height: 40px; padding: 0 var(--nu-s-3); }
+}
+.nu-root .nu-seg button[aria-pressed="true"] { background: var(--nu-bg-1); color: var(--nu-text-1); font-weight: var(--nu-weight-medium); }
+
+/* ── Lists ────────────────────────────────────────────────── */
+.nu-root .nu-list { display: flex; flex-direction: column; padding: 0 var(--nu-s-2); }
+.nu-root .nu-group-label {
+  display: flex; align-items: center; gap: var(--nu-s-2);
+  padding: var(--nu-s-4) var(--nu-s-2) var(--nu-s-1);
+  font-size: var(--nu-text-xs); line-height: var(--nu-lh-xs); color: var(--nu-text-3); font-weight: var(--nu-weight-medium);
+}
+.nu-root .nu-row {
+  position: relative; display: flex; align-items: center; gap: var(--nu-s-2);
+  min-height: var(--nu-row); padding: var(--nu-s-1) var(--nu-s-2);
+  border-radius: var(--nu-r-sm); border: 0; background: transparent; width: 100%;
+  font: inherit; font-size: var(--nu-text-sm); line-height: var(--nu-lh-sm); color: var(--nu-text-1);
+  text-align: left; cursor: pointer;
+  transition: background-color var(--nu-t-hover) var(--nu-ease);
+}
+.nu-root .nu-row:hover { background: var(--nu-bg-2); }
+.nu-root .nu-row:active { background: var(--nu-bg-3); }
+.nu-root .nu-row[aria-current="true"], .nu-root .nu-row[aria-selected="true"] {
+  background: var(--nu-accent-soft); color: var(--nu-text-1); font-weight: var(--nu-weight-medium);
+}
+.nu-root .nu-row[aria-current="true"]::before {
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--nu-accent);
+}
+.nu-root .nu-row-rich { min-height: var(--nu-row-rich); }
+.nu-root .nu-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.nu-root .nu-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nu-root .nu-row-meta {
+  font-size: var(--nu-text-xs); line-height: var(--nu-lh-xs); color: var(--nu-text-3); font-weight: var(--nu-weight-regular);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.nu-root .nu-row-trail { margin-left: auto; flex-shrink: 0; color: var(--nu-text-3); font-size: var(--nu-text-xs); font-variant-numeric: tabular-nums; }
+.nu-root .nu-row-dim { color: var(--nu-text-3); }
+.nu-root .nu-folder-dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; background: var(--nu-text-3); }
+.nu-root .nu-indent { padding-left: var(--nu-s-4); }
+.nu-root .nu-empty { padding: var(--nu-s-4); color: var(--nu-text-2); font-size: var(--nu-text-sm); display: flex; flex-direction: column; align-items: flex-start; gap: var(--nu-s-3); }
+
+/* ── Avatar ───────────────────────────────────────────────── */
+.nu-root .nu-avatar {
+  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  width: 28px; height: 28px; border-radius: var(--nu-r-sm);
+  background: var(--nu-bg-3); color: var(--nu-text-2);
+  font-size: var(--nu-text-xs); font-weight: var(--nu-weight-strong);
+}
+.nu-root .nu-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.nu-root .nu-avatar-lg { width: 40px; height: 40px; font-size: var(--nu-text-md); }
+.nu-root .nu-avatar-xl { width: 56px; height: 56px; border-radius: var(--nu-r-md); font-size: var(--nu-text-lg); }
+
+/* ── Top bar (per view) ───────────────────────────────────── */
+.nu-root .nu-topbar {
+  display: flex; align-items: center; gap: var(--nu-s-2);
+  height: var(--nu-topbar); padding: 0 var(--nu-s-2) 0 var(--nu-s-3); flex-shrink: 0;
+  border-bottom: 1px solid var(--nu-line); background: var(--nu-bg-1);
+}
+.nu-root .nu-topbar-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.nu-root .nu-topbar-title strong { font-size: var(--nu-text-md); font-weight: var(--nu-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nu-root .nu-chat-switch {
+  display: inline-flex; align-items: center; gap: var(--nu-s-1); max-width: 100%;
+  border: 0; background: transparent; padding: 0; cursor: pointer; font: inherit;
+  font-size: var(--nu-text-xs); color: var(--nu-text-2);
+}
+.nu-root .nu-chat-switch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nu-root .nu-chat-switch:hover { color: var(--nu-text-1); }
+.nu-root .nu-spacer { flex: 1; }
+
+/* ── Chat host: the Classic chat screen lives here unchanged inside ── */
+.nu-root .nu-chat-host { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }
+/* Plugin floating buttons (registerButton location 'action') are fixed to the
+   window's top-right in Classic; here that is the top bar or the chat panel.
+   Keep them in the chat column's top-right corner instead. */
+.nu-root .nu-chat-host div.fixed.top-4.right-4.z-50 { position: absolute; top: var(--nu-s-3); right: var(--nu-s-4); }
+/* The Classic sidebar arrow has nothing to open in New UI, and the bell tab
+   SideBarArrow draws under it (sidebar closed) duplicates the top bar's bell. */
+.nu-root .nu-chat-host > .isolate > button.absolute.top-3.left-0,
+.nu-root .nu-chat-host > .isolate > .nt-bell.absolute { display: none; }
+/* Composer frame: same DOM (plugins anchor on it), New UI shape. */
+.nu-root .nu-chat-host .plugin-compat-items-stretch {
+  border-radius: var(--nu-r-lg);
+  border-color: var(--nu-line-strong);
+  background: var(--nu-bg-2);
+  padding: var(--nu-s-1) var(--nu-s-1) var(--nu-s-1) var(--nu-s-2);
+}
+.nu-root .nu-chat-host .plugin-compat-items-stretch:focus-within { border-color: var(--nu-accent-text); }
+.nu-root .nu-chat-host .plugin-compat-items-stretch > button,
+.nu-root .nu-chat-host .plugin-compat-items-stretch > div[class*="w-9"] { border-radius: var(--nu-r-sm); }
+.nu-root .nu-chat-host .plugin-compat-items-stretch .button-icon-send { border-radius: var(--nu-r-sm); }
+.nu-root .nu-chat-host .plugin-compat-items-stretch textarea { font-size: var(--nu-text-md); line-height: var(--nu-lh-md); }
+
+/* ── Inspector (right pane / sheet) ───────────────────────── */
+.nu-root .nu-inspector {
+  display: flex; flex-direction: column; width: var(--nu-inspector-w); flex-shrink: 0; min-height: 0;
+  background: var(--nu-bg-0); border-left: 1px solid var(--nu-line);
+}
+.nu-root .nu-inspector-overlay {
+  position: absolute; inset: 0 0 0 auto; z-index: var(--nu-z-drawer);
+  box-shadow: var(--nu-shadow-float);
+  animation: nu-slide-in-right var(--nu-t-pane) var(--nu-ease);
+}
+.nu-root .nu-inspector-sheet {
+  position: absolute; inset: 0; width: auto; z-index: var(--nu-z-drawer); border-left: 0;
+  animation: nu-rise var(--nu-t-pane) var(--nu-ease);
+}
+.nu-root .nu-tabs { display: flex; gap: var(--nu-s-1); padding: 0 var(--nu-s-2); height: var(--nu-topbar); align-items: center; border-bottom: 1px solid var(--nu-line); flex-shrink: 0; }
+.nu-root .nu-tab {
+  height: 32px; padding: 0 var(--nu-s-3); border: 0; background: transparent; border-radius: var(--nu-r-sm);
+  font: inherit; font-size: var(--nu-text-sm); color: var(--nu-text-2); cursor: pointer;
+}
+.nu-root .nu-tab:hover { color: var(--nu-text-1); background: var(--nu-bg-2); }
+.nu-root .nu-tab[aria-selected="true"] { color: var(--nu-text-1); font-weight: var(--nu-weight-strong); box-shadow: inset 0 -2px 0 var(--nu-accent); border-radius: 0; }
+.nu-root .nu-inspector-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--nu-s-2) 0 var(--nu-s-4); }
+.nu-root .nu-classic-embed { padding: var(--nu-s-2) var(--nu-s-3); display: flex; flex-direction: column; gap: var(--nu-s-2); }
+.nu-root .nu-inspector-foot { padding: var(--nu-s-2) var(--nu-s-3); border-top: 1px solid var(--nu-line); flex-shrink: 0; }
+.nu-root .nu-inspector-sub { display: flex; justify-content: flex-end; padding: var(--nu-s-2) var(--nu-s-3) 0; flex-shrink: 0; }
+
+/* Character editor (Classic CharConfig) in the chat panel and expanded. */
+.nu-root .nu-charedit { min-width: 0; overflow-wrap: anywhere; }
+.nu-root .nu-charedit-panel { padding: var(--nu-s-2) var(--nu-s-3); }
+/* Package tab: a long character name beside a checkbox must shrink, not push the panel wider. */
+.nu-root .nu-charedit .truncate.shrink-0 { flex-shrink: 1; min-width: 0; }
+
+/* ── Home ─────────────────────────────────────────────────── */
+.nu-root .nu-page { width: 100%; max-width: var(--nu-read-max); margin: 0 auto; padding: var(--nu-s-5) var(--nu-s-5) var(--nu-s-7); display: flex; flex-direction: column; gap: var(--nu-s-6); }
+.nu-root .nu-h1 { font-size: var(--nu-text-xl); line-height: var(--nu-lh-xl); font-weight: var(--nu-weight-strong); margin: 0; }
+.nu-root .nu-h2 { font-size: var(--nu-text-lg); line-height: var(--nu-lh-lg); font-weight: var(--nu-weight-strong); margin: 0; }
+.nu-root .nu-section { display: flex; flex-direction: column; gap: var(--nu-s-2); }
+.nu-root .nu-section-head { display: flex; align-items: center; gap: var(--nu-s-2); }
+.nu-root .nu-muted { color: var(--nu-text-2); }
+.nu-root .nu-faint { color: var(--nu-text-3); font-size: var(--nu-text-xs); line-height: var(--nu-lh-xs); }
+.nu-root .nu-continue {
+  display: flex; align-items: center; gap: var(--nu-s-4);
+  padding: var(--nu-s-4); border-radius: var(--nu-r-md); background: var(--nu-bg-2);
+}
+.nu-root .nu-continue-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.nu-root .nu-continue-text strong { font-size: var(--nu-text-lg); line-height: var(--nu-lh-lg); font-weight: var(--nu-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nu-root .nu-continue-snippet { color: var(--nu-text-2); font-size: var(--nu-text-sm); line-height: var(--nu-lh-sm); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.nu-root .nu-recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); column-gap: var(--nu-s-4); }
+.nu-root .nu-status { display: inline-flex; align-items: center; gap: var(--nu-s-2); font-size: var(--nu-text-sm); color: var(--nu-text-2); }
+.nu-root .nu-status-dot { width: 8px; height: 8px; border-radius: var(--nu-r-pill); background: var(--nu-text-3); flex-shrink: 0; }
+.nu-root .nu-status[data-state="synced"] .nu-status-dot { background: var(--nu-success); }
+.nu-root .nu-status[data-state="syncing"] .nu-status-dot { background: var(--nu-info); }
+.nu-root .nu-status[data-state="offline"] .nu-status-dot { background: var(--nu-warning); }
+.nu-root .nu-status[data-state="standby"] .nu-status-dot { background: var(--nu-info); }
+.nu-root .nu-status[data-state="problem"] .nu-status-dot { background: var(--nu-danger); }
+.nu-root .nu-actions { display: flex; flex-wrap: wrap; gap: var(--nu-s-2); }
+.nu-root .nu-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--nu-accent-text); cursor: pointer; }
+.nu-root .nu-link:hover { text-decoration: underline; }
+
+/* ── Settings frame / Classic embeds ──────────────────────── */
+.nu-root .nu-embed { flex: 1; min-height: 0; display: flex; position: relative; }
+/* The embedded Classic settings brings its own corner close button; New UI's
+   top bar "Back" already does that job (SettingsView), so hide the duplicate. */
+.nu-root .nu-embed button.absolute.top-2.right-2.text-textcolor { display: none; }
+.nu-root .nu-embed-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.nu-root .nu-note { font-size: var(--nu-text-xs); color: var(--nu-text-3); }
+
+/* ── Bottom tab bar (phone) ───────────────────────────────── */
+.nu-root .nu-tabbar {
+  display: flex; flex-shrink: 0; border-top: 1px solid var(--nu-line); background: var(--nu-bg-0);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.nu-root .nu-tabbar button {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  height: 56px; border: 0; background: transparent; cursor: pointer;
+  font: inherit; font-size: var(--nu-text-xs); color: var(--nu-text-2);
+}
+.nu-root .nu-tabbar button[aria-current="page"] { color: var(--nu-accent-text); font-weight: var(--nu-weight-medium); }
+
+/* ── Command palette ──────────────────────────────────────── */
+.nu-root .nu-palette-scrim {
+  position: fixed; inset: 0; z-index: var(--nu-z-palette); background: var(--nu-scrim);
+  display: flex; justify-content: center; align-items: flex-start; padding: 12vh var(--nu-s-4) var(--nu-s-4);
+  animation: nu-fade var(--nu-t-overlay) var(--nu-ease);
+}
+.nu-root .nu-palette {
+  width: 100%; max-width: 600px; max-height: 70vh; display: flex; flex-direction: column;
+  background: var(--nu-bg-1); border-radius: var(--nu-r-lg); box-shadow: var(--nu-shadow-float); overflow: hidden;
+}
+.nu-root .nu-palette-input { display: flex; align-items: center; gap: var(--nu-s-2); padding: 0 var(--nu-s-4); height: 48px; border-bottom: 1px solid var(--nu-line); color: var(--nu-text-3); }
+.nu-root .nu-palette-input input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: var(--nu-text-lg); color: var(--nu-text-1); }
+.nu-root .nu-palette-input input:focus-visible { outline: none; }
+.nu-root .nu-palette-list { overflow-y: auto; padding: var(--nu-s-1) var(--nu-s-2) var(--nu-s-2); }
+
+/* ── Motion ───────────────────────────────────────────────── */
+@keyframes nu-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes nu-slide-in { from { transform: translateX(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes nu-slide-in-right { from { transform: translateX(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes nu-rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ── Plugin buttons (registerButton location 'hamburger') ─── */
+/* Folding section in the navigator; the list scrolls after ~5 rows. */
+.nu-root .nu-plugin-list { max-height: calc(var(--nu-row) * 5 + var(--nu-s-4)); }
+.nu-root .nu-plugin-icon { width: var(--nu-icon); height: var(--nu-icon); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; }
+.nu-root .nu-plugin-icon > :is(svg, img) { width: 100%; height: 100%; object-fit: contain; }
+/* Menu button (phone top bar): the list opens as a floating layer. */
+.nu-root .nu-plugin-menu-wrap { position: relative; display: inline-flex; }
+.nu-root .nu-plugin-menu {
+  position: fixed; z-index: var(--nu-z-palette); /* top/right set from the button */
+  width: min(280px, calc(100vw - 2 * var(--nu-s-2))); max-height: min(60vh, 420px);
+  display: flex; flex-direction: column; padding: var(--nu-s-1);
+  background: var(--nu-bg-2); border-radius: var(--nu-r-md); box-shadow: var(--nu-shadow-float);
+  animation: nu-fade var(--nu-t-overlay) var(--nu-ease);
+}
+
+/* ── Phone width ──────────────────────────────────────────── */
+@media (max-width: 719px) {
+  .nu-root .nu-page { padding: var(--nu-s-4) var(--nu-s-4) var(--nu-s-6); gap: var(--nu-s-5); }
+  .nu-root .nu-recent-grid { grid-template-columns: minmax(0, 1fr); }
+  /* The primary action drops below the text, full width, within thumb reach. */
+  .nu-root .nu-continue { flex-wrap: wrap; gap: var(--nu-s-3); }
+  .nu-root .nu-continue-text { flex-basis: calc(100% - 56px - var(--nu-s-3)); }
+  .nu-root .nu-continue .nu-btn-primary { width: 100%; height: 44px; }
+  .nu-root .nu-topbar { padding: 0 var(--nu-s-1); }
+}

@@ -17,6 +17,7 @@ import { getModuleRegexScripts } from "../process/modules"
 import { getNodetextToSentence, sleep } from "../util"
 import { processScriptFull } from "../process/scripts"
 import { playNotificationSound } from '../notificationSound'
+import { maskUntranslatable, type MaskedTranslationSource } from "./translationMask"
 
 let cache={
     origin: [''],
@@ -525,19 +526,19 @@ function needSuperChunkedTranslate(){
 }
 
 async function translateLLM(text:string, arg:{to:string, from:string, regenerate?:boolean,translatorNote?:string, onCacheState?:(cached:boolean) => void}):Promise<string>{
+    // translate="no" elements (inlays) are masked out of both the cache key
+    // and the request; the stored translation keeps their placeholders.
+    const originalText = text
+    const masked = maskUntranslatable(text)
+    text = masked.source
     if(!arg.regenerate){
-        const cacheMatch = llmTranslateCache.get(text)
-        if(cacheMatch !== undefined){
+        const cacheMatch = await lookupLLMCache(originalText, masked)
+        if(cacheMatch !== null){
             arg.onCacheState?.(true)
             return cacheMatch
         }
-        const persistedCacheMatch = await getPersistentLLMCache(text)
-        if (persistedCacheMatch !== null) {
-            arg.onCacheState?.(true)
-            return persistedCacheMatch
-        }
     }
-    // The cache is looked up (above) with the original text, so it must be stored
+    // The cache is looked up (above) with the masked text, so it must be stored
     // under the same key. `text` gets mutated below for the request; storing under
     // the mutated string made every <style>-bearing message a permanent cache miss
     // that re-billed the LLM and piled up orphan entries.
@@ -594,11 +595,11 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
 
     if(rq.type === 'fail'){
         notifyError(rq.result)
-        return text
+        return originalText
     }
     if(rq.type === 'streaming' || rq.type === 'multiline'){
         notifyError('Unexpected response type')
-        return text
+        return originalText
     }
     const result = rq.result.replace(/<style-data style-index="(\d+)" ?\/?>/g, (match, p1) => {
         return styleDecodes[parseInt(p1)] ?? ''
@@ -606,7 +607,21 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
     llmTranslateCache.set(cacheKey, result)
     void setPersistentLLMCache(cacheKey, result)
     arg.onCacheState?.(false)
-    return result
+    return masked.restore(result)
+}
+
+// Cached translation of `original`, with masked elements restored. Entries
+// written before masking existed sit under the raw text, so a masked-key
+// miss falls back to the raw key instead of re-billing the translation.
+async function lookupLLMCache(original: string, masked: MaskedTranslationSource): Promise<string | null> {
+    const hit = llmTranslateCache.get(masked.source) ?? await getPersistentLLMCache(masked.source)
+    if(hit !== null){
+        return masked.restore(hit)
+    }
+    if(masked.source === original){
+        return null
+    }
+    return llmTranslateCache.get(original) ?? await getPersistentLLMCache(original)
 }
 
 export async function clearLLMCache(): Promise<void> {
@@ -615,7 +630,7 @@ export async function clearLLMCache(): Promise<void> {
 }
 
 export async function getLLMCache(text:string):Promise<string | null>{
-    return llmTranslateCache.get(text) ?? await getPersistentLLMCache(text)
+    return lookupLLMCache(text, maskUntranslatable(text))
 }
 
 export async function searchLLMCache(partialKey:string):Promise<{key: string, value: string}[]>{
@@ -641,6 +656,11 @@ export async function searchLLMCache(partialKey:string):Promise<{key: string, va
 }
 
 export async function setLLMCache(key:string, value:string):Promise<void>{
+    // An edited translation arrives as full HTML for the raw key; store it the
+    // way translateLLM does, under the masked key with placeholders.
+    const masked = maskUntranslatable(key)
+    key = masked.source
+    value = masked.remask(value)
     llmTranslateCache.set(key, value)
     await setPersistentLLMCache(key, value)
 }

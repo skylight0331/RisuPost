@@ -1,0 +1,18 @@
+{
+  "group": "모델 작업·프록시 (G)",
+  "description": "POST /api/model-preset/google-service-account/token — validation paths only. The token endpoint is fixed to oauth2.googleapis.com, so the signing + exchange path is not compared here (cargo test covers it against a local endpoint).",
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "unauth", "method": "POST", "path": "/api/model-preset/google-service-account/token", "json": {}, "expect": { "status": 400 } },
+    { "name": "no body", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "expect": { "status": 400 } },
+    { "name": "empty json string", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "" }, "expect": { "status": 400 } },
+    { "name": "non-string", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": { "a": 1 } }, "expect": { "status": 400 } },
+    { "name": "invalid JSON", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "{nope" }, "expect": { "status": 400 } },
+    { "name": "null JSON", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "null" }, "expect": { "status": 400 } },
+    { "name": "missing key", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "{\"client_email\":\"a@b\"}" }, "expect": { "status": 400 } },
+    { "name": "numeric email", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "{\"client_email\":1,\"private_key\":\"k\"}" }, "expect": { "status": 400 } },
+    { "name": "foreign token_uri refused before signing", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "{\"client_email\":\"a@b\",\"private_key\":\"k\",\"token_uri\":\"http://127.0.0.1:6217/token\"}" }, "expect": { "status": 400 } },
+    { "name": "unusable private key -> 400 (no request sent)", "method": "POST", "path": "/api/model-preset/google-service-account/token", "headers": { "risu-auth": "{{T}}" }, "json": { "serviceAccountJson": "{\"client_email\":\"a@b\",\"private_key\":\"-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----\\n\",\"private_key_id\":\"kid\"}", "scope": "s" }, "expect": { "status": 400 } }
+  ]
+}

@@ -37,9 +37,13 @@ export const supportDialogOpen = writable(false)
 /** Whether sponsorship entry points are shown. Off until the worker says otherwise (fail-closed). */
 export const supportEnabled = writable(false)
 
+/** RisuPost hides the upstream PocketRisu sponsorship UI: keep entry points off and skip the supporters fetch. */
+const SUPPORT_UI_ENABLED = false
+
 let supportInitStarted = false
 /** One fetch per page load; the server caches the worker response for 60s. */
 export function initSupport() {
+    if (!SUPPORT_UI_ENABLED) return
     if (supportInitStarted) return
     supportInitStarted = true
     fetchSupporters()

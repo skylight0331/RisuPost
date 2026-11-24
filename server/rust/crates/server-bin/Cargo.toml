@@ -1,0 +1,16 @@
+[package]
+name = "risupost-server-bin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Standalone RisuPost server for development and conformance tests."
+
+[[bin]]
+name = "risupost-server"
+path = "src/main.rs"
+
+[dependencies]
+risupost-server.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
+log = "0.4"

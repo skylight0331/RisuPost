@@ -150,7 +150,7 @@
                             class={cn(
                                 'flex flex-col items-center gap-0.5 rounded-xl border px-4 py-3 transition-all active:scale-[0.97]',
                                 tab === t.key
-                                    ? 'border-primary bg-primary/10 text-primary'
+                                    ? 'border-primary bg-primary/10 text-link'
                                     : 'border-darkborderc bg-selected/30 text-textcolor2 hover:border-borderc hover:bg-selected/60 hover:text-textcolor'
                             )}
                             onclick={() => tab = t.key as typeof tab}
@@ -172,7 +172,7 @@
                     {#each tierGroups as g (g.key)}
                         <div class="flex flex-col items-center gap-3">
                             <div class="flex items-center gap-2">
-                                <span class={cn('text-base font-semibold', g.rank === 0 ? 'text-primary' : 'text-textcolor')}>{g.title}</span>
+                                <span class={cn('text-base font-semibold', g.rank === 0 ? 'text-link' : 'text-textcolor')}>{g.title}</span>
                                 {#if g.badge}
                                     <ShBadge variant="secondary" size="xs">{g.badge}</ShBadge>
                                 {/if}
@@ -190,7 +190,7 @@
                             <span class={chipClass(maxBucket - s.bucket)}>
                                 {s.name}
                                 {#if bucketLabel(s.bucket)}
-                                    <span class={cn('text-[0.7em] font-normal', maxBucket - s.bucket <= 1 ? 'text-primary' : 'text-textcolor2')}>{bucketLabel(s.bucket)}</span>
+                                    <span class={cn('text-[0.7em] font-normal', maxBucket - s.bucket <= 1 ? 'text-link' : 'text-textcolor2')}>{bucketLabel(s.bucket)}</span>
                                 {/if}
                             </span>
                         {/each}

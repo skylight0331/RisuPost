@@ -1,0 +1,166 @@
+<script lang="ts">
+    // Native app shell settings (src-tauri, android): data folder, notifications,
+    // file types. The menu entry only shows when /api/app/info answers.
+    import { onMount } from "svelte";
+    import { language } from "src/lang";
+    import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
+    import ShButton from "src/lib/UI/GUI/ShButton.svelte";
+    import ShInput from "src/lib/UI/GUI/ShInput.svelte";
+    import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
+    import { LoaderCircleIcon, FolderOpenIcon } from "@lucide/svelte";
+    import { DBState } from "src/ts/stores.svelte";
+    import {
+        appApi, fetchAppInfo, appShellKind, androidNotificationPermission,
+        requestAndroidNotificationPermission, type AppInfo,
+    } from "src/ts/native/shell";
+
+    const text = language.appShell;
+    const kind = appShellKind();
+
+    let info = $state<AppInfo | null>(null);
+    let loading = $state(true);
+    let target = $state('');
+    let busy = $state(false);
+    let error = $state('');
+    let existingAt = $state<string | null>(null);
+    let permission = $state<string | null>(androidNotificationPermission());
+
+    function formatBytes(bytes: number | null | undefined) {
+        if (bytes === null || bytes === undefined) return '?';
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let value = bytes;
+        let unit = 0;
+        while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+        return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+    }
+
+    async function refresh() {
+        info = await fetchAppInfo();
+        loading = false;
+    }
+
+    async function pick() {
+        busy = true;
+        try {
+            const result = await appApi('/api/app/pick-folder', { title: text.dataLocation });
+            if (result.ok && result.data.path) target = result.data.path;
+        } finally {
+            busy = false;
+        }
+    }
+
+    async function request(path: string, mode: 'move' | 'use-existing' = 'move') {
+        busy = true;
+        error = '';
+        existingAt = null;
+        try {
+            const result = await appApi('/api/app/data-location', { path, mode });
+            if (result.ok) {
+                target = '';
+            } else if (result.data.code === 'HAS_DATA') {
+                existingAt = result.data.path ?? path;
+            } else {
+                const code = result.data.code as keyof typeof text.errors;
+                error = text.errors[code] ?? result.data.error ?? String(result.status);
+            }
+            await refresh();
+        } finally {
+            busy = false;
+        }
+    }
+
+    async function cancelScheduled() {
+        busy = true;
+        try {
+            await appApi('/api/app/data-location', { cancel: true });
+            await refresh();
+        } finally {
+            busy = false;
+        }
+    }
+
+    function allowNotifications() {
+        requestAndroidNotificationPermission();
+        setTimeout(() => { permission = androidNotificationPermission(); }, 1500);
+    }
+
+    onMount(refresh);
+</script>
+
+<SettingPage title={text.title}>
+    <div class="flex flex-col gap-6">
+        <p class="text-sm text-textcolor2">{text.desc}</p>
+        {#if loading}
+            <div class="flex items-center justify-center py-8 text-textcolor2">
+                <LoaderCircleIcon class="animate-spin" size={28} />
+            </div>
+        {:else if info}
+            <section class="flex flex-col gap-3">
+                <h3 class="font-semibold">{text.dataLocation}</h3>
+                <p class="text-sm text-textcolor2">{text.dataLocationDesc}</p>
+                <div class="bg-darkbg rounded-lg p-3 border border-darkborderc flex flex-col gap-1">
+                    <div class="break-all">{info.dataDir}{info.isDefault ? ` (${text.defaultLabel})` : ''}</div>
+                    <div class="text-sm text-textcolor2">{text.dataSize(formatBytes(info.dataBytes), info.dataFiles)}</div>
+                    <div class="text-sm text-textcolor2">{text.freeSpace(formatBytes(info.freeBytes))}</div>
+                </div>
+                {#if info.lastResult && !info.lastResult.ok}
+                    <ShAlert variant="destructive">{info.lastResult.code === 'INTERRUPTED' ? text.lastMoveInterrupted : text.lastMoveFailed}: {info.lastResult.message}</ShAlert>
+                {:else if info.lastResult?.warning}
+                    <ShAlert variant="warning">{text.lastMoveWarning}: {info.lastResult.warning}</ShAlert>
+                {/if}
+                {#if info.pending}
+                    <ShAlert variant="info">
+                        {info.pending.mode === 'use-existing' ? text.scheduledUse(info.pending.target) : text.scheduledMove(info.pending.target)}
+                    </ShAlert>
+                    <ShButton variant="outline" onclick={cancelScheduled} disabled={busy} className="self-start">{text.cancelScheduled}</ShButton>
+                {:else if info.canMove}
+                    <h4 class="text-sm font-semibold mt-2">{text.changeLocation}</h4>
+                    <p class="text-sm text-textcolor2">{text.backupPathNote}</p>
+                    <div class="flex gap-2 items-center">
+                        <div class="flex-1 min-w-0">
+                            <ShInput bind:value={target} placeholder={text.pathPlaceholder} />
+                        </div>
+                        {#if info.canPickFolder}
+                            <ShButton variant="outline" onclick={pick} disabled={busy}>
+                                <FolderOpenIcon size={16} />{text.browse}
+                            </ShButton>
+                        {/if}
+                    </div>
+                    <div class="flex gap-2 flex-wrap">
+                        <ShButton onclick={() => request(target)} disabled={busy || !target.trim()}>{text.moveHere}</ShButton>
+                        {#if !info.isDefault && info.defaultDataDir}
+                            <ShButton variant="outline" onclick={() => request(info!.defaultDataDir!)} disabled={busy}>{text.moveToDefault}</ShButton>
+                        {/if}
+                    </div>
+                    {#if existingAt}
+                        <ShAlert variant="warning">{text.existingData}</ShAlert>
+                        <div class="flex gap-2">
+                            <ShButton onclick={() => request(existingAt!, 'use-existing')} disabled={busy}>{text.useExisting}</ShButton>
+                            <ShButton variant="outline" onclick={() => { existingAt = null }} disabled={busy}>{text.cancel}</ShButton>
+                        </div>
+                    {/if}
+                    {#if error}
+                        <ShAlert variant="destructive">{error}</ShAlert>
+                    {/if}
+                {/if}
+            </section>
+
+            <section class="flex flex-col gap-3">
+                <h3 class="font-semibold">{text.notifications}</h3>
+                <p class="text-sm text-textcolor2">{text.notificationsDesc}</p>
+                {#if !DBState.db.notification}
+                    <ShAlert variant="info">{text.notificationsOff}</ShAlert>
+                {/if}
+                {#if kind === 'android' && permission === 'denied'}
+                    <ShAlert variant="warning">{text.notificationsBlocked}</ShAlert>
+                    <ShButton variant="outline" onclick={allowNotifications} className="self-start">{text.allowNotifications}</ShButton>
+                {/if}
+            </section>
+
+            <section class="flex flex-col gap-3">
+                <h3 class="font-semibold">{text.fileTypes}</h3>
+                <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : text.fileTypesDescWindows}</p>
+            </section>
+        {/if}
+    </div>
+</SettingPage>

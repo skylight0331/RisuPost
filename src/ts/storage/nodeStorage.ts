@@ -297,6 +297,9 @@ export class NodeStorage{
         return minted
     })()
 
+    /** This page's writer-lock id (device sync counts screens and releases the lock with it). */
+    static currentSessionId(): string { return NodeStorage.sessionId }
+
     _lastDbEtag: string | null = null
 
     private _lastDbWriteDiagnostics: PatchHashDiagnostics | null = null
@@ -695,7 +698,28 @@ export class NodeStorage{
         await this.initSession()
     }
 
+    // The native app shell injects a per-launch token into its own window; it
+    // stands in for the server password there. Plain browsers never have it.
+    private async loginWithShellToken(): Promise<boolean> {
+        const token = (globalThis as { __RISUPOST_SHELL__?: { token?: unknown } }).__RISUPOST_SHELL__?.token
+        if (typeof token !== 'string' || token === '') return false
+        const data = await authRequest('/api/shell-login', {
+            method: 'POST',
+            body: JSON.stringify({ token }),
+            headers: { 'content-type': 'application/json' },
+        }, async (res) => res.ok ? await res.json() : null)
+        if (!data?.token) return false
+        this.cachedJwt = { token: data.token, expiresAt: Date.now() + 5 * 60 * 1000 }
+        this.authChecked = true
+        return true
+    }
+
     private async runAuthCheck(){
+
+        if(!this.authChecked && await this.loginWithShellToken()){
+            await this.initSession()
+            return
+        }
 
         if(!this.authChecked){
             const data = await authRequest('/api/test_auth',{

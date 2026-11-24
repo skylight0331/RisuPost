@@ -3,6 +3,9 @@ const app = express();
 const http = require('http');
 const https = require('https');
 const path = require('path');
+// Program files (dist/, package.json) may live apart from the data directory
+// (cwd: save/, backups/) when a native app shell embeds this server.
+const APP_ROOT = process.env.POCKETRISU_APP_ROOT || process.cwd();
 const net = require('net');
 const compression = require('compression');
 const { messageFingerprints, prefixFingerprint } = require('./chatFingerprint.cjs');
@@ -1304,11 +1307,11 @@ app.use(compression({
     filter: shouldCompress,
 }));
 // Vite 산출물은 해시 파일명이므로 /assets는 장기 캐시 안전
-app.use('/assets', express.static(path.join(process.cwd(), 'dist/assets'), {
+app.use('/assets', express.static(path.join(APP_ROOT, 'dist/assets'), {
     maxAge: '1y',
     immutable: true,
 }));
-app.use(express.static(path.join(process.cwd(), 'dist'), {index: false, maxAge: 0}));
+app.use(express.static(path.join(APP_ROOT, 'dist'), {index: false, maxAge: 0}));
 app.use(express.json({ limit: '100mb' }));
 
 // PocketRisu -> Termux native Android notification
@@ -1647,7 +1650,7 @@ const PUBLIC_STATS_URL = (process.env.RISU_UPDATE_URL || 'https://risu-update-wo
 // process restart don't keep reporting the old version to the update worker.
 function getCurrentVersion() {
     try {
-        const pkg = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8'));
+        const pkg = JSON.parse(readFileSync(path.join(APP_ROOT, 'package.json'), 'utf-8'));
         return pkg.version || '0.0.0';
     } catch { return '0.0.0'; }
 }
@@ -3382,7 +3385,7 @@ app.get('/', async (req, res, next) => {
     console.log(`[Server] ${timestamp} | Connection from: ${clientIP}`);
     
     try {
-        const mainIndex = await fs.readFile(path.join(process.cwd(), 'dist', 'index.html'))
+        const mainIndex = await fs.readFile(path.join(APP_ROOT, 'dist', 'index.html'))
         const root = htmlparser.parse(mainIndex)
         const head = root.querySelector('head')
         head.innerHTML = `<script>globalThis.__NODE__ = true; globalThis.__PATCH_SYNC__ = ${enablePatchSync}</script>` + head.innerHTML
@@ -3994,6 +3997,38 @@ app.post('/api/login', loginRouteLimiter, async (req, res) => {
     }
 })
 
+// Native app shell login: the desktop shell passes a per-launch random token
+// to this process and injects it into its own window only. Registered only
+// when the shell set the token, so a plain server has no such route.
+const shellLoginToken = process.env.POCKETRISU_SHELL_TOKEN || ''
+delete process.env.POCKETRISU_SHELL_TOKEN
+if (shellLoginToken) {
+    const shellTokenDigest = nodeCrypto.createHash('sha256').update(shellLoginToken).digest()
+    app.post('/api/shell-login', loginRouteLimiter, async (req, res) => {
+        // Same loopback rule as /api/termux-notify: a forwarded request is remote.
+        const addr = String(req.socket.remoteAddress || '')
+        const isLoopback = !req.headers['x-forwarded-for'] &&
+            (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1')
+        const given = typeof req.body?.token === 'string' ? req.body.token : ''
+        const givenDigest = nodeCrypto.createHash('sha256').update(given).digest()
+        if (!isLoopback || !given || !nodeCrypto.timingSafeEqual(givenDigest, shellTokenDigest)) {
+            res.status(403).send({error: 'Shell login refused'})
+            return
+        }
+        res.send({status: 'success', token: createServerJwt()})
+    })
+}
+
+// Native app shell routes (data folder, notifications, opened files); only
+// with a shell token, see server/node/app-shell.cjs.
+require('./app-shell.cjs').install({
+    app,
+    checkAuth,
+    shellToken: shellLoginToken,
+    dataDir: process.cwd(),
+    logger: console,
+})
+
 // NodeOnly: token refresh endpoint (pairs with server-side JWT)
 app.post('/api/token/refresh', async (req, res) => {
     if (!await checkAuth(req, res, false, {allowExpired: true})) return
@@ -4040,6 +4075,14 @@ app.post('/api/session/claim', async (req, res) => {
     await queueStorageOperation(async () => {})
     console.log('[Session] Write lock claimed by user request')
     res.json({ ok: true })
+})
+
+// "Rest this screen": the page stopped saving and hands the write lock back
+// (session-lock.cjs release), so another screen on this server can go on.
+app.post('/api/session/release', async (req, res) => {
+    if (!await checkAuth(req, res)) return
+    const id = req.headers['x-session-id']
+    res.json({ ok: true, released: sessionLock.release(typeof id === 'string' ? id : '') })
 })
 
 // ── Session cookie issuance (F-0) ──────────────────────────────────────────
@@ -4589,6 +4632,71 @@ app.delete('/api/logs', async (req, res, next) => {
 // endpoints use.
 const requestLogs = createRequestLogs({ saveDir: savePath });
 requestLogs.registerRoutes(app, { auth: checkAuth, activeSession: checkActiveSession });
+
+// ─── /api/search/chats — global chat search; see server/node/search.cjs ─────
+// Read-only: cold-storage and archive rows are decoded without restoring or
+// migrating anything, so a search never writes.
+require('./search.cjs').install({
+    app,
+    auth: checkAuth,
+    logger,
+    loadCharacters: async ({ includeArchived, includeTrash }) => {
+        const coldMessages = (chat) => {
+            if (!isColdStorageChat(chat)) return chat?.message;
+            const entry = readColdStorageJsonEntry(chat.message[0].data.slice(COLD_STORAGE_HEADER.length));
+            const cold = entry?.coldData;
+            return Array.isArray(cold) ? cold : cold?.message;
+        };
+        const out = [];
+        if (await loadDbCacheIfMissing()) {
+            await ensureChatStore();
+            for (const char of dbCache[DB_HEX_KEY]?.characters ?? []) {
+                if (!char?.chaId || !Array.isArray(char.chats)) continue;
+                const trashed = typeof char.trashTime === 'number';
+                if (trashed && !includeTrash) continue;
+                const store = fullChatStore?.get(char.chaId);
+                out.push({
+                    chaId: char.chaId, name: char.name, archived: false, trashed,
+                    chats: char.chats.map((stub, index) => ({
+                        id: stub?.id, name: stub?.name, lastDate: stub?.lastDate, index,
+                        getMessages: () => coldMessages(stub?._stub ? store?.get(stub.id) : stub),
+                    })),
+                });
+            }
+        }
+        if (includeArchived || includeTrash) {
+            for (const stub of archivedStubsOf(dbCache[DB_HEX_KEY])) {
+                const trashed = typeof stub.trashedAt === 'number';
+                if (trashed ? !includeTrash : !includeArchived) continue;
+                let character = null;
+                try {
+                    character = (await decodeArchivePayload(stub.chaId, stub.archivedAt))?.payload?.character;
+                } catch (error) {
+                    logger.warn(`[Search] archive row unreadable: ${stub.chaId}: ${error?.message || error}`);
+                }
+                if (!character) continue;
+                out.push({
+                    chaId: stub.chaId, name: stub.name, archived: true, trashed,
+                    chats: character.chats.map((chat, index) => ({
+                        id: chat?.id, name: chat?.name, lastDate: chat?.lastDate, index,
+                        getMessages: () => coldMessages(chat),
+                    })),
+                });
+            }
+        }
+        return out;
+    },
+});
+
+// ─── /api/chat-stats — per-chat counts of one character; see server/node/chat-stats.cjs ─
+require('./chat-stats.cjs').install({ app, auth: checkAuth, logger, loadCharacter: async (chaId) => {
+    if (!(await loadDbCacheIfMissing())) return null;
+    await ensureChatStore();
+    const char = (dbCache[DB_HEX_KEY]?.characters ?? []).find((c) => c?.chaId === chaId && Array.isArray(c.chats) && typeof c.trashTime !== 'number');
+    const store = char && fullChatStore?.get(chaId);
+    const read = (chat) => typeof chat?.message?.[0]?.data === 'string' && isColdStorageChat(chat) ? (({ coldData: d } = readColdStorageJsonEntry(chat.message[0].data.slice(COLD_STORAGE_HEADER.length)) ?? {}) => Array.isArray(d) ? d : d?.message)() : chat?.message;
+    return char ? { chaId, chats: char.chats.map((stub) => ({ id: stub?.id, getMessages: () => read(stub?._stub ? store?.get(stub.id) : stub) })) } : null;
+} });
 
 app.post('/api/write', async (req, res, next) => {
     if(!await checkAuth(req, res)){
@@ -7395,6 +7503,12 @@ async function writeArchiveRow(db, chaId, { acceptLostChats = false } = {}) {
         }
         throw err;
     }
+    return storeArchiveRow(chaId, full);
+}
+
+// Second half of writeArchiveRow, for a body already in full legacy shape
+// (device sync stores deactivated characters it receives this way).
+async function storeArchiveRow(chaId, full) {
     // The trash marker lives on the stub (`trashedAt`), never in the row:
     // a legacy-trashed character migrating into the archive must come
     // back clean when activated.
@@ -7435,6 +7549,11 @@ async function writeArchiveRow(db, chaId, { acceptLostChats = false } = {}) {
         assetRefs: Array.from(buildUncleanableSet({ characters: [full] })),
         // Inlay references of the archived chats, for /api/inlays/references.
         inlayRefs: (() => { const counts = Object.create(null); addInlayRefCounts(counts, fullChats); return counts; })(),
+        // Every inlay the whole character references (card fields, chats,
+        // chat variables), walked like a live character by data care's
+        // unused-file cleanup (maintenance.cjs). Rows without the version
+        // are upgraded there from the payload.
+        ...require('./maintenance.cjs').archiveInlayRefsFields(full),
     };
     kvSet(archiveMetaKey(chaId, archivedAt), Buffer.from(JSON.stringify(meta), 'utf-8'));
     logger.info(`[Archive] deactivated ${chaId}@${archivedAt} (${encoded.length} bytes, ${meta.chatCount} chats, ${meta.assetRefs.length} asset refs)`);
@@ -8621,6 +8740,46 @@ app.delete('/api/db/snapshots', async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+// Makes snapshot `key` (with plugin snapshot `pluginSnapshotId`) the live
+// data. Runs inside the storage queue, after flushPendingDb.
+async function restoreSnapshotToLive(key, pluginSnapshotId) {
+    // Blob and plugin rows come back together: the live plugin set is
+    // replaced by exactly the snapshot's (empty for a pre-split
+    // snapshot, whose data the decode below re-splits from the blob).
+    sqliteDb.transaction(() => {
+        kvCopyValue(key, DB_BLOB_KEY);
+        pluginStorage.restoreFrom(pluginSnapshotId);
+    })();
+    // The flush above may have left one snapshot over the limits
+    // while the restored one was protected.
+    trimSnapshotsToLimits();
+    invalidateDbCache();
+    // Snapshot may pre-date the remote-block migration. Clear the marker
+    // so migrateRemoteBlocksIfNeeded re-evaluates against the restored
+    // bytes instead of skipping based on the prior post-migration state.
+    kvDel(REMOTE_MIGRATION_MARKER_KEY);
+    // Pre-warm chat store from the just-restored blob so subsequent
+    // /api/read fetches and patch-sync baselines see the new data.
+    // Use decodeDatabaseWithPersistentChatIds so it runs the migration
+    // (now unmarked) and refreshes stale raw if the snapshot was a
+    // REMOTE-block format.
+    try {
+        const raw = kvGet(DB_BLOB_KEY);
+        if (raw) {
+            const dbObj = await decodeDatabaseWithPersistentChatIds(raw, {
+                createBackup: false,
+            });
+            await initChatStoreFromDisk(dbObj);
+            // Migration may have rewritten database.bin — etag must
+            // reflect the post-migration bytes the next /api/read sends.
+            const finalRaw = kvGet(DB_BLOB_KEY);
+            if (finalRaw) dbEtag = computeBufferEtag(Buffer.from(finalRaw));
+        }
+    } catch (e) {
+        logger.warn('[Snapshot restore] post-restore decode failed:', e?.message || e);
+    }
+}
+
 // Restore a snapshot atomically server-side: copy snapshot blob → live blob,
 // invalidate caches, rebuild chat store. Client-side setDatabase + reload is
 // racy because the patch-sync save loop is debounced and the reload can fire
@@ -8655,41 +8814,7 @@ app.post('/api/db/snapshots/restore', async (req, res, next) => {
                 snapshotMissing = true;
                 return;
             }
-            // Blob and plugin rows come back together: the live plugin set is
-            // replaced by exactly the snapshot's (empty for a pre-split
-            // snapshot, whose data the decode below re-splits from the blob).
-            sqliteDb.transaction(() => {
-                kvCopyValue(key, DB_BLOB_KEY);
-                pluginStorage.restoreFrom(snapshotPluginId(key));
-            })();
-            // The flush above may have left one snapshot over the limits
-            // while the restored one was protected.
-            trimSnapshotsToLimits();
-            invalidateDbCache();
-            // Snapshot may pre-date the remote-block migration. Clear the marker
-            // so migrateRemoteBlocksIfNeeded re-evaluates against the restored
-            // bytes instead of skipping based on the prior post-migration state.
-            kvDel(REMOTE_MIGRATION_MARKER_KEY);
-            // Pre-warm chat store from the just-restored blob so subsequent
-            // /api/read fetches and patch-sync baselines see the new data.
-            // Use decodeDatabaseWithPersistentChatIds so it runs the migration
-            // (now unmarked) and refreshes stale raw if the snapshot was a
-            // REMOTE-block format.
-            try {
-                const raw = kvGet(DB_BLOB_KEY);
-                if (raw) {
-                    const dbObj = await decodeDatabaseWithPersistentChatIds(raw, {
-                        createBackup: false,
-                    });
-                    await initChatStoreFromDisk(dbObj);
-                    // Migration may have rewritten database.bin — etag must
-                    // reflect the post-migration bytes the next /api/read sends.
-                    const finalRaw = kvGet(DB_BLOB_KEY);
-                    if (finalRaw) dbEtag = computeBufferEtag(Buffer.from(finalRaw));
-                }
-            } catch (e) {
-                logger.warn('[Snapshot restore] post-restore decode failed:', e?.message || e);
-            }
+            await restoreSnapshotToLive(key, snapshotPluginId(key));
         });
         if (snapshotMissing) {
             return res.status(404).json({ error: 'Snapshot not found' });
@@ -9442,6 +9567,112 @@ app.post('/api/tunnel/stop', async (req, res) => {
     res.json({ status: 'off' });
 });
 
+// ─── Data care (server/node/maintenance.cjs, progress.cjs) ──────────────────
+// Backup self-test, unused file cleanup with preview, trash full cleanup, and
+// GET /api/progress for long jobs.
+const jobProgress = require('./progress.cjs');
+jobProgress.install({ app, checkAuth });
+const dataCare = require('./maintenance.cjs');
+// Function declarations are rebindable: every caller (local import, account
+// import, server-backup restore) now reports to GET /api/progress.
+importBackupFromSource = dataCare.wrapImportWithProgress(jobProgress, importBackupFromSource);
+dataCare.install({
+    app, checkAuth, checkActiveSession, logger, progress: jobProgress,
+    kvGet, kvSet, kvDel, kvList, kvListWithSizes, kvSize, kvGetUpdatedAt, sqliteDb, checkpointWal,
+    decodeRisuSave, flushPendingDb, queueStorageOperation, ensureChatStore,
+    getFullChatStore: () => fullChatStore,
+    isImportInProgress: () => importInProgress,
+    buildFullExportDbValue, listInlayFiles, getInlaySidecarPath, listColdStorageBackupEntries, encodeBackupEntry,
+    buildUncleanableSet, addLiveManifestRefs, addArchivedCharacterRefs, collectPluginStorageAssetRefs,
+    archivedStubsOf, listArchiveMetas, hasArchivePayload, listArchivePayloadKeysFor, archiveMetaPrefix: ARCHIVE_META_PREFIX,
+    decodeArchivePayload,
+    listOrphanArchiveRows, purgeOrphanArchiveRows,
+    computeAssetSweep, assetGraceMs: AUTO_SWEEP_GRACE_MS, deleteInlayFile,
+});
+
+// ─── Device sync ─────────────────────────────────────────────────────────────
+// Merges this installation's data with paired devices (server/node/sync).
+// It reads and replaces the whole database the way a snapshot restore does,
+// inside the storage queue, so it sees and leaves a consistent state.
+const SYNC_UNDO_ID = 'sync-undo';
+// pluginStorage's GC keeps a map row whose `database/dbbackup-<id>.bin` exists.
+const SYNC_UNDO_KEY = `${DB_BACKUP_PREFIX}${SYNC_UNDO_ID}.bin`;
+const deviceSync = require('./sync/server-sync.cjs').install({
+    app,
+    checkAuth,
+    logger,
+    deviceId: instanceId,
+    kvGet,
+    kvSet,
+    kvListWithSizes,
+    kvGetUpdatedAt,
+    inlayDir,
+    exclusive: queueStorageOperation,
+    // A save not written yet (a chat edit, say) is a change the stored
+    // version does not show; never let it pass for "nothing changed".
+    dataVersion: () => (saveTimers[DB_HEX_KEY] || dbFlushInFlight
+        ? `pending:${Date.now()}:${Math.random()}`
+        : String(kvGetUpdatedAt(DB_BLOB_KEY) ?? 0)),
+    pluginStorage,
+    // Deactivated characters, through the same row format and checks as
+    // /api/characters/:chaId/archive and /activate.
+    archive: {
+        stubsOf: archivedStubsOf,
+        async read(stub) {
+            const decoded = await decodeArchivePayload(stub.chaId, stub.archivedAt);
+            if (!decoded) throw new Error(`Deactivated character data missing: ${stub.name || stub.chaId}`);
+            return decoded.payload.character;
+        },
+        async write(character) {
+            if (!isArchivableChaId(character?.chaId)) throw new Error(`Cannot deactivate character ${character?.chaId}`);
+            const result = await storeArchiveRow(character.chaId, normalizeJSON(character));
+            if (!result.ok) throw new Error(result.error);
+            return result.stub;
+        },
+    },
+    async readFullDb() {
+        await flushPendingDb();
+        const raw = kvGet(DB_BLOB_KEY);
+        if (!raw) return null;
+        const db = await decodeDatabaseWithPersistentChatIds(raw, { createBackup: false });
+        // Chat bodies a reactivated character still has only in its rows.
+        return findUnmergedArchivedChats(db).length > 0 ? restoreArchivedChatsForDisk(db, 'sync') : db;
+    },
+    async replaceFullDb(dbObj) {
+        kvSet(DB_BLOB_KEY, Buffer.from(encodeRisuSaveLegacy(dbObj)));
+        invalidateDbCache();
+        const decoded = await decodeDatabaseWithPersistentChatIds(kvGet(DB_BLOB_KEY), { createBackup: false });
+        await initChatStoreFromDisk(decoded);
+        const finalRaw = kvGet(DB_BLOB_KEY);
+        if (finalRaw) dbEtag = computeBufferEtag(Buffer.from(finalRaw));
+    },
+    // Pages loaded before the data changed hold the old data; make them
+    // reload instead of saving it back (same as after an account import).
+    onDataReplaced: () => sessionLock.revokeAll(),
+    // A snapshot like the dbbackup-* ones, under a name the rotation never
+    // lists, so neither its cooldown nor its trimming affects it.
+    undo: {
+        save() {
+            if (kvSize(DB_BLOB_KEY) === null) return false;
+            sqliteDb.transaction(() => {
+                kvCopyValue(DB_BLOB_KEY, SYNC_UNDO_KEY);
+                pluginStorage.snapshotTo(SYNC_UNDO_ID);
+            })();
+            return true;
+        },
+        exists: () => kvSize(SYNC_UNDO_KEY) !== null,
+        async restore() {
+            await flushPendingDb();
+            await restoreSnapshotToLive(SYNC_UNDO_KEY, SYNC_UNDO_ID);
+        },
+        drop() {
+            kvDel(SYNC_UNDO_KEY);
+            pluginStorage.dropSnapshot(SYNC_UNDO_ID);
+        },
+    },
+    hasPassword: () => password !== '',
+});
+
 // ─── Express error middleware — must be registered after all routes ─────────
 // A counted write whose route failed is over, even when no answer goes out
 // (checkActiveSession).
@@ -9493,6 +9724,8 @@ async function startServer() {
         await migrateInlaysToFilesystem();
         await migrateRemoteBlocksIfNeeded();
         const port = process.env.PORT || 6001;
+        // Unset = all interfaces (default). A native app shell sets 127.0.0.1.
+        const host = process.env.POCKETRISU_HOST || undefined;
         const httpsOptions = await getHttpsOptions();
         let server;
 
@@ -9500,7 +9733,7 @@ async function startServer() {
             // HTTPS
             server = https.createServer(httpsOptions, app);
             setupProxyStreamWebSocket(server);
-            server.listen(port, () => {
+            server.listen(port, host, () => {
                 console.log("[Server] HTTPS server is running.");
                 console.log(`[Server] https://localhost:${port}/`);
             });
@@ -9508,7 +9741,7 @@ async function startServer() {
             // HTTP
             server = http.createServer(app);
             setupProxyStreamWebSocket(server);
-            server.listen(port, () => {
+            server.listen(port, host, () => {
                 console.log("[Server] HTTP server is running.");
                 console.log(`[Server] http://localhost:${port}/`);
             });
@@ -9549,6 +9782,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
     }, PROXY_STREAM_GC_INTERVAL_MS);
 
     await startServer();
+    deviceSync.start();
 
     // Periodically checkpoint WAL to reclaim disk space.
     // TRUNCATE (vs RESTART) shrinks the -wal file on disk, not just the writer

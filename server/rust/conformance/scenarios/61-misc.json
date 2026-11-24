@@ -1,0 +1,24 @@
+{
+  "group": "기타·비활성 응답 (L) + 앱 껍데기 없는 서버",
+  "description": "update-check / supporters off (RISU_UPDATE_CHECK=false), public-stats through the mock update worker, self-update / tunnel off, termux-notify without Termux, and no /api/app/* without a shell token",
+  "mock": true,
+  "env": { "RISU_UPDATE_URL": "{{MOCK}}/check" },
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "update-check disabled", "path": "/api/update-check" },
+    { "name": "supporters disabled", "path": "/api/supporters" },
+    { "name": "public-stats via the update worker", "path": "/api/public-stats" },
+    { "name": "self-update unauth", "method": "POST", "path": "/api/self-update", "expect": { "status": 400 } },
+    { "name": "self-update not portable", "method": "POST", "path": "/api/self-update", "headers": { "risu-auth": "{{T}}" }, "expect": { "status": 400 } },
+    { "name": "tunnel status unauth", "path": "/api/tunnel/status", "expect": { "status": 400 } },
+    { "name": "tunnel status", "path": "/api/tunnel/status", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "tunnel start disabled", "method": "POST", "path": "/api/tunnel/start", "headers": { "risu-auth": "{{T}}" }, "expect": { "status": 403 } },
+    { "name": "tunnel stop", "method": "POST", "path": "/api/tunnel/stop", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "termux-notify unauth", "method": "POST", "path": "/api/termux-notify", "json": {}, "expect": { "status": 400 } },
+    { "name": "termux-notify forwarded", "method": "POST", "path": "/api/termux-notify", "headers": { "risu-auth": "{{T}}", "x-forwarded-for": "1.2.3.4" }, "json": {}, "expect": { "status": 403 } },
+    { "name": "termux-notify without Termux", "method": "POST", "path": "/api/termux-notify", "headers": { "risu-auth": "{{T}}" }, "json": { "elapsedMs": 1234 }, "expect": { "status": 503 } },
+    { "name": "no app shell routes without a token", "path": "/api/app/info", "headers": { "risu-auth": "{{T}}" }, "expect": { "status": 404 } },
+    { "name": "no shell-events without a token", "path": "/api/app/shell-events", "expect": { "status": 404 } }
+  ]
+}

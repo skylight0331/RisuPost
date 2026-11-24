@@ -4,6 +4,8 @@ import { globalFetch, fetchNative } from "../../globalApi.svelte";
 import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/modellist";
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
 import { pluginProcess, pluginV2 } from "../../plugins/plugins.svelte";
+import { raceAbort, runAwaitedPluginHook } from "../generationState";
+import { noteGenerationStage } from "../../notifications/generationTracker.svelte";
 import { getCurrentCharacter, getCurrentChat, getDatabase, type character, type MessageGenerationInfo } from "../../storage/database.svelte";
 import { tokenizeNum, encodeWithTokenizer } from "../../tokenizer";
 import { v4 as uuidv4 } from "uuid";
@@ -175,9 +177,20 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             }
     
             if(pluginV2.replacerbeforeRequest.size > 0){
-                for(const replacer of pluginV2.replacerbeforeRequest){
-                    arg.formated = await replacer(arg.formated, model)
+                // Awaited plugin code: Stop must not wait for it (raceAbort),
+                // and a chat write it makes must not wait for this reply.
+                if(model === 'model') noteGenerationStage(arg.chatId, 'plugins')
+                try {
+                    for(const replacer of pluginV2.replacerbeforeRequest){
+                        arg.formated = await raceAbort(runAwaitedPluginHook(() => replacer(arg.formated, model)), abortSignal)
+                    }
+                } catch(e) {
+                    if(abortSignal?.aborted){
+                        return { type: 'fail', result: 'Aborted' }
+                    }
+                    throw e
                 }
+                if(model === 'model') noteGenerationStage(arg.chatId, 'request')
             }
             
             try{
@@ -220,7 +233,7 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             if(da.type === 'success' && da.toolExecuted){
                 if(arg.escape) da.result = risuEscape(da.result)
                 for(const replacer of pluginV2.replacerafterRequest){
-                    try { da.result = await replacer(da.result, model) }
+                    try { da.result = await raceAbort(runAwaitedPluginHook(() => replacer(da.result as string, model)), abortSignal) }
                     catch(e){ console.error('[ModelPreset] after-replacer failed', e) }
                 }
                 return {
@@ -241,8 +254,15 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             }
 
             if(da.type === 'success' && pluginV2.replacerafterRequest.size > 0){
-                for(const replacer of pluginV2.replacerafterRequest){
-                    da.result = await replacer(da.result, model)
+                try {
+                    for(const replacer of pluginV2.replacerafterRequest){
+                        da.result = await raceAbort(runAwaitedPluginHook(() => replacer(da.result as string, model)), abortSignal)
+                    }
+                } catch(e) {
+                    if(abortSignal?.aborted){
+                        return { type: 'fail', result: 'Aborted' }
+                    }
+                    throw e
                 }
             }
 
@@ -1542,7 +1562,8 @@ async function requestPlugin(arg:RequestDataArgumentExtended):Promise<requestDat
             frequency_penalty: (db.frequencyPenalty / 100)
         }
         providerArgForLog = providerArg
-        const d = v2Function ? (await v2Function(providerArg as any, arg.abortSignal)) : await pluginProcess(providerArg)
+        // A provider that ignores the signal must not hold a stopped send.
+        const d = await raceAbort(runAwaitedPluginHook(() => v2Function ? v2Function(providerArg as any, arg.abortSignal) : pluginProcess(providerArg)), arg.abortSignal)
     
         if(!d){
             writeLog(model, providerArg, language.errors.unknownModel, false, false)
@@ -1598,9 +1619,14 @@ async function requestPlugin(arg:RequestDataArgumentExtended):Promise<requestDat
     } catch (error) {
         console.error(error)
         writeLog(providerForLog, providerArgForLog, '', false, false, { aborted: arg.abortSignal?.aborted, errorMessage: `${error}` })
+        if(arg.abortSignal?.aborted){
+            return { type: 'fail', result: 'Aborted', model: responseModel }
+        }
+        // An Error stringifies to "{}": keep its message.
+        const detail = error instanceof Error ? (error.message || error.name) : JSON.stringify(error)
         return {
             type: 'fail',
-            result: `Plugin Error from ${db.currentPluginProvider}: ` + JSON.stringify(error),
+            result: `Plugin Error from ${isV3Model ? arg.aiModel.replace('pluginmodel:::', '') : db.currentPluginProvider}: ` + detail,
             model: responseModel
         }
     }

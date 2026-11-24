@@ -122,6 +122,8 @@ function normalizeEntry(entry) {
         category,
         source,
         chatId: str(entry.chatId, 128),
+        chaId: str(entry.chaId, 256),
+        chatUid: str(entry.chatUid, 128),
         generationId: str(entry.generationId, 128),
         model: str(entry.model, 128),
         provider: str(entry.provider, 64),
@@ -161,6 +163,8 @@ function rowToEntry(r) {
         category: r.category,
         source: r.source,
         chatId: r.chat_id,
+        chaId: r.cha_id ?? null,
+        chatUid: r.chat_uid ?? null,
         generationId: r.generation_id,
         model: r.model,
         provider: r.provider,
@@ -191,7 +195,7 @@ function rowToEntry(r) {
 // Bodies dominate row size, so the list view asks for them to be left out and
 // only an expanded row fetches the full entry.
 const LIST_COLUMNS = `
-    id, timestamp, category, source, chat_id, generation_id, model, provider, url, method,
+    id, timestamp, category, source, chat_id, cha_id, chat_uid, generation_id, model, provider, url, method,
     status, success, aborted, route, streaming, duration_ms, first_token_ms,
     input_tokens, output_tokens, cached_tokens, reasoning_tokens,
     response_type, error_message, truncated, size_bytes, client_id
@@ -301,16 +305,26 @@ function createRequestLogs(opts = {}) {
         CREATE INDEX IF NOT EXISTS idx_usage_model ON usage(model);
     `);
 
+    // Character/chat attribution for the per-character cost summary. Added
+    // after the first release, so older files get the columns in place; rows
+    // written before carry NULL and are reported as unclassified.
+    for (const table of ['requests', 'usage']) {
+        const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+        if (!cols.has('cha_id')) db.exec(`ALTER TABLE ${table} ADD COLUMN cha_id TEXT`);
+        if (!cols.has('chat_uid')) db.exec(`ALTER TABLE ${table} ADD COLUMN chat_uid TEXT`);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_cha ON usage(cha_id, chat_uid)`);
+
     const stmtInsertRequest = db.prepare(`
         INSERT INTO requests (
-            timestamp, category, source, chat_id, generation_id, model, provider,
+            timestamp, category, source, chat_id, cha_id, chat_uid, generation_id, model, provider,
             url, method, status, success, aborted, route, streaming,
             duration_ms, first_token_ms,
             input_tokens, output_tokens, cached_tokens, reasoning_tokens,
             request_headers, request_body, response_body, response_type,
             error_message, truncated, size_bytes, client_id
         ) VALUES (
-            @timestamp, @category, @source, @chatId, @generationId, @model, @provider,
+            @timestamp, @category, @source, @chatId, @chaId, @chatUid, @generationId, @model, @provider,
             @url, @method, @status, @success, @aborted, @route, @streaming,
             @durationMs, @firstTokenMs,
             @inputTokens, @outputTokens, @cachedTokens, @reasoningTokens,
@@ -322,10 +336,10 @@ function createRequestLogs(opts = {}) {
     const stmtInsertUsage = db.prepare(`
         INSERT INTO usage (
             timestamp, day, category, source, model, provider, success, streaming, duration_ms,
-            input_tokens, output_tokens, cached_tokens, reasoning_tokens
+            input_tokens, output_tokens, cached_tokens, reasoning_tokens, cha_id, chat_uid
         ) VALUES (
             @timestamp, @day, @category, @source, @model, @provider, @success, @streaming, @durationMs,
-            @inputTokens, @outputTokens, @cachedTokens, @reasoningTokens
+            @inputTokens, @outputTokens, @cachedTokens, @reasoningTokens, @chaId, @chatUid
         )
     `);
 
@@ -377,6 +391,8 @@ function createRequestLogs(opts = {}) {
                 outputTokens: toNonNegInt(row.outputTokens),
                 cachedTokens: toNonNegInt(row.cachedTokens),
                 reasoningTokens: toNonNegInt(row.reasoningTokens),
+                chaId: row.chaId,
+                chatUid: row.chatUid,
             });
         }
     });
@@ -509,7 +525,19 @@ function createRequestLogs(opts = {}) {
              GROUP BY source ORDER BY (SUM(input_tokens) + SUM(output_tokens)) DESC`
         ).all(...params).map(r => ({ source: r.source, ...zeroFill(r) }));
 
-        return { total, daily, byModel, bySource };
+        // NULL cha_id = rows written before attribution existed (or requests
+        // with no character in scope); the client labels them unclassified.
+        const byCharacter = db.prepare(
+            `SELECT cha_id AS chaId, ${SUMS} FROM usage ${where}
+             GROUP BY cha_id ORDER BY (SUM(input_tokens) + SUM(output_tokens)) DESC`
+        ).all(...params).map(r => ({ chaId: r.chaId, ...zeroFill(r) }));
+
+        const byChat = db.prepare(
+            `SELECT cha_id AS chaId, chat_uid AS chatUid, ${SUMS} FROM usage ${where}
+             GROUP BY cha_id, chat_uid ORDER BY (SUM(input_tokens) + SUM(output_tokens)) DESC`
+        ).all(...params).map(r => ({ chaId: r.chaId, chatUid: r.chatUid, ...zeroFill(r) }));
+
+        return { total, daily, byModel, bySource, byCharacter, byChat };
     }
 
     // Distinct values present in the usage table — drives the filter chips

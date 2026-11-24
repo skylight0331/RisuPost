@@ -1,5 +1,6 @@
 {
-    "name": "PocketRisu",
+    "name": "RisuPost",
+    "short_name": "RisuPost",
     "icons": [
         {
             "src": "logo_512.png",

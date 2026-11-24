@@ -1,0 +1,382 @@
+// Desktop shell: runs the RisuPost server bound to loopback (in this process,
+// or the Node sidecar build, see server_host.rs), with its data in the app
+// data directory (or a folder the user chose, see data_location.rs), and shows
+// its UI in a window. Pages never use IPC; native requests go through the
+// server (shell_events.rs).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod data_location;
+mod server_host;
+mod shell_events;
+mod webview_watch;
+
+use std::fs;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_opener::OpenerExt;
+
+use data_location::{Config, LastResult, Step};
+
+const DEFAULT_PORT: u16 = 16001;
+const PORT_CANDIDATES: u16 = 20;
+
+fn main() {
+    let shell_token = random_token().expect("random token");
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let files = shell_events::openable_files(args, Path::new(&cwd));
+            shell_events::queue_files(app, files);
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .manage(server_host::Host::default())
+        .manage(shell_events::Channel::new(shell_token))
+        .setup(|app| {
+            start(app.handle())?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build the app");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<shell_events::Channel>().stopping.store(true, Ordering::SeqCst);
+            server_host::stop(app);
+        }
+    });
+}
+
+fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let default_dir = data_dir(app)?;
+    fs::create_dir_all(&default_dir)?;
+    let config = data_location::read_config(&default_dir);
+    // The port record travels with the data; read it where the data will be.
+    let port_dir = match &config.pending {
+        Some(p) if p.mode == "use-existing" => p.target.clone(),
+        _ => config.current.clone().unwrap_or_else(|| default_dir.clone()),
+    };
+    let port = choose_port(&port_dir);
+    let origin = format!("http://127.0.0.1:{port}");
+    // Per-launch secret that signs this window in without the server
+    // password (/api/shell-login). It reaches only the server's environment
+    // and this window's pages on the server origin; never a URL.
+    let shell_token = app.state::<shell_events::Channel>().token.clone();
+    let shell_script = format!(
+        "if (location.origin === {origin}) window.__RISUPOST_SHELL__ = Object.freeze({{ token: {token} }});",
+        origin = serde_json::to_string(&origin)?,
+        token = serde_json::to_string(&shell_token)?,
+    );
+
+    let nav_origin = origin.clone();
+    let nav_app = app.clone();
+    let popup_origin = origin.clone();
+    let popup_app = app.clone();
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("RisuPost")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(360.0, 500.0)
+        .initialization_script(&shell_script)
+        .on_navigation(move |url| {
+            if is_internal(url, &nav_origin) {
+                return true;
+            }
+            let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+            false
+        })
+        .on_new_window(move |url, _features| {
+            if is_internal(&url, &popup_origin) {
+                return NewWindowResponse::Allow;
+            }
+            let _ = popup_app.opener().open_url(url.as_str(), None::<&str>);
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    if let Some(window) = app.get_webview_window("main") {
+        webview_watch::install(app, &window);
+        window.on_window_event(|event| {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                shell_events::WINDOW_FOCUSED.store(*focused, Ordering::SeqCst);
+            }
+        });
+    }
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    shell_events::queue_files(app, shell_events::openable_files(std::env::args(), &cwd));
+
+    let app = app.clone();
+    thread::spawn(move || {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let data_dir = match resolve_data_dir(&app, &window, &default_dir, config) {
+            Ok(dir) => dir,
+            Err(message) => {
+                show_error(&window, &message);
+                return;
+            }
+        };
+        // The folder the server runs in is live data now, whatever a move
+        // marker left there says (one cut off right after it was recorded,
+        // say); the server must never offer to clear it.
+        let _ = fs::remove_file(data_dir.join(data_location::MOVING_MARKER));
+        let _ = fs::write(data_dir.join("desktop-port"), port.to_string());
+        splash(&window, "showStatus", &serde_json::json!(["서버를 시작하는 중…"]));
+
+        let launch = server_host::Launch {
+            data_dir: &data_dir,
+            default_dir: &default_dir,
+            port,
+            shell_token: &shell_token,
+        };
+        match server_host::start(&app, launch) {
+            Ok(()) => {
+                let url: Url = format!("{origin}/").parse().expect("valid server url");
+                webview_watch::set_page_url(url.clone());
+                let _ = window.navigate(url);
+            }
+            Err(message) => {
+                let log = data_dir.join("logs").join("server.log");
+                show_error(&window, &format!("{message}\n\n{}", log.display()));
+            }
+        }
+    });
+    Ok(())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Carries out a data move the settings page asked for, then returns the
+/// folder the server should use. A failed move leaves the data where it was.
+fn resolve_data_dir(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    default_dir: &Path,
+    mut config: Config,
+) -> Result<PathBuf, String> {
+    let current = config.current.clone().unwrap_or_else(|| default_dir.to_path_buf());
+    if let Some(pending) = config.pending.take() {
+        let target = plain(pending.target.clone());
+        // Ok((message, warning)) or Err((message, code)).
+        let mut outcome: Result<(String, Option<String>), (String, Option<String>)> = Ok((String::new(), None));
+        let mut warning: Option<String> = None;
+        let result: Result<String, String> = if data_location::same_path(&target, &current) {
+            Ok("The data is already in that folder.".into())
+        } else if data_location::interrupted_move(&target) {
+            // A half copy from a move that was cut off; never used as data.
+            // Choosing the folder again clears it (server/node/app-shell.cjs).
+            outcome = Err((
+                format!(
+                    "An earlier move into {} was interrupted. The original data is unchanged and still in use.",
+                    target.display()
+                ),
+                Some("INTERRUPTED".into()),
+            ));
+            Err(String::new())
+        } else if pending.mode == "use-existing" {
+            if data_location::has_risupost_data(&target) {
+                Ok(format!("Using the RisuPost data in {}.", target.display()))
+            } else {
+                Err(format!("{} has no RisuPost data.", target.display()))
+            }
+        } else if data_location::has_risupost_data(&target) {
+            Err(format!(
+                "{} already has other RisuPost data; it was not overwritten.",
+                target.display()
+            ))
+        } else {
+            let mut exclude = vec![data_location::CONFIG_FILE, "data-location.json.tmp"];
+            // The release data folder also holds the debug build's dev/ folder.
+            if data_location::same_path(&current, default_dir) && !cfg!(debug_assertions) {
+                exclude.push("dev");
+            }
+            // Recorded before the originals are deleted (see move_data).
+            let mut committed = config.clone();
+            committed.current = if data_location::same_path(&target, default_dir) { None } else { Some(target.clone()) };
+            committed.last_result = Some(LastResult {
+                ok: true,
+                message: format!("Moved to {}.", target.display()),
+                at: now_ms(),
+                code: None,
+                warning: None,
+            });
+            data_location::move_data(
+                &current,
+                &target,
+                &exclude,
+                |percent, step| {
+                    let label = match step {
+                        Step::Scanning => "옮길 파일을 확인하는 중",
+                        Step::Copying => "데이터를 복사하는 중",
+                        Step::Verifying => "복사한 데이터를 확인하는 중",
+                        Step::Cleaning => "원래 위치를 정리하는 중",
+                    };
+                    let message = format!("{label}… 창을 닫지 마세요.");
+                    splash(window, "showProgress", &serde_json::json!([percent, message]));
+                },
+                || {
+                    data_location::write_config(default_dir, &committed)
+                        .map_err(|e| format!("Cannot save {}: {e}", data_location::CONFIG_FILE))
+                },
+            )
+            .map(|report| {
+                let message = format!("Moved {} files ({} bytes) to {}.", report.files, report.bytes, target.display());
+                if !report.leftovers.is_empty() {
+                    warning = Some(format!(
+                        "Some originals could not be deleted: {}",
+                        report.leftovers.join("; ")
+                    ));
+                }
+                message
+            })
+        };
+        if outcome.is_ok() {
+            outcome = match result {
+                Ok(message) => Ok((message, warning)),
+                Err(message) => Err((message, None)),
+            };
+        }
+        match outcome {
+            Ok((message, warning)) => {
+                config.current = if data_location::same_path(&target, default_dir) { None } else { Some(target) };
+                config.last_result = Some(LastResult { ok: true, message, at: now_ms(), code: None, warning });
+            }
+            Err((message, code)) => {
+                let headline = if code.as_deref() == Some("INTERRUPTED") {
+                    "지난번 데이터 옮기기가 중간에 멈췄습니다. 원래 데이터는 그대로이며 원래 위치에서 시작합니다.\n그 폴더를 다시 고르면 처음부터 다시 옮깁니다."
+                } else {
+                    "데이터를 옮기지 못했습니다. 원래 위치에서 그대로 시작합니다."
+                };
+                config.last_result = Some(LastResult { ok: false, message: message.clone(), at: now_ms(), code, warning: None });
+                app.dialog()
+                    .message(format!("{headline}\n\n{message}"))
+                    .title("RisuPost")
+                    .kind(MessageDialogKind::Error)
+                    .blocking_show();
+            }
+        }
+        if let Err(e) = data_location::write_config(default_dir, &config) {
+            return Err(format!("Cannot save {}: {e}", data_location::CONFIG_FILE));
+        }
+    }
+
+    let dir = config.current.clone().unwrap_or_else(|| default_dir.to_path_buf());
+    if dir.is_dir() {
+        return Ok(dir);
+    }
+    if data_location::same_path(&dir, default_dir) {
+        fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+        return Ok(dir);
+    }
+    // A chosen folder that is gone (an unplugged drive, say): never start
+    // with fresh empty data there without asking.
+    let use_default = app
+        .dialog()
+        .message(format!(
+            "데이터 폴더를 찾을 수 없습니다.\n{}\n\n드라이브가 연결되어 있는지 확인하세요. 이번에만 기본 위치로 시작할까요?",
+            dir.display()
+        ))
+        .title("RisuPost")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("기본 위치로 시작".into(), "취소".into()))
+        .blocking_show();
+    if use_default {
+        Ok(default_dir.to_path_buf())
+    } else {
+        Err(format!("The data folder was not found: {}", dir.display()))
+    }
+}
+
+/// True for the splash page, the embedded server, and in-page schemes.
+fn is_internal(url: &Url, origin: &str) -> bool {
+    match url.scheme() {
+        "tauri" | "about" | "blob" | "data" => true,
+        "http" | "https" => {
+            url.host_str() == Some("tauri.localhost") || url.origin().ascii_serialization() == origin
+        }
+        _ => false,
+    }
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, tauri::Error> {
+    let dir = plain(app.path().app_data_dir()?);
+    // A debug build must never open the data of an installed release build.
+    Ok(if cfg!(debug_assertions) {
+        dir.join("dev")
+    } else {
+        dir
+    })
+}
+
+/// Reuses the port of the previous run so the web UI keeps its origin (and
+/// with it the session cookie and browser-side caches).
+fn choose_port(data_dir: &Path) -> u16 {
+    let record = data_dir.join("desktop-port");
+    let previous = fs::read_to_string(&record)
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok());
+    let candidates = previous
+        .into_iter()
+        .chain(DEFAULT_PORT..DEFAULT_PORT + PORT_CANDIDATES);
+    let port = candidates
+        .into_iter()
+        .find(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok())
+        .or_else(|| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
+            Some(listener.local_addr().ok()?.port())
+        })
+        .unwrap_or(DEFAULT_PORT);
+    let _ = fs::write(&record, port.to_string());
+    port
+}
+
+fn random_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("Cannot generate a random token: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Calls a function of the splash page (splash/index.html), waiting for it to load.
+fn splash(window: &tauri::WebviewWindow, function: &str, args: &serde_json::Value) {
+    let args = args.to_string();
+    let call = format!("window.{function}.apply(null, {args})");
+    let _ = window.eval(format!(
+        "window.{function} ? {call} : document.addEventListener('DOMContentLoaded', () => {call})"
+    ));
+}
+
+fn show_error(window: &tauri::WebviewWindow, message: &str) {
+    splash(window, "showStartupError", &serde_json::json!([message]));
+}
+
+/// Node cannot `require` a `\\?\C:\...` path; Windows APIs often return one.
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(text) = path.to_str() {
+            if let Some(rest) = text.strip_prefix(r"\\?\") {
+                if !rest.starts_with("UNC\\") {
+                    return PathBuf::from(rest);
+                }
+            }
+        }
+    }
+    path
+}

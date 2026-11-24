@@ -15,7 +15,7 @@
 // the adapter's authoritative token usage (known only after the stream ends)
 // lands on the same row, then all of them are POSTed in one batch.
 
-import { getDatabase } from './storage/database.svelte'
+import { getDatabase, getCurrentCharacter } from './storage/database.svelte'
 import { getClientId } from './log'
 
 export type RequestLogCategory = 'llm' | 'tts' | 'image' | 'translate' | 'embedding' | 'other'
@@ -36,6 +36,9 @@ export interface RequestLogScopeInit {
     source: RequestLogSource
     /** Message/generation key the per-message log viewer looks up. */
     chatId?: string
+    /** Character / chat the request belongs to; defaults to the open chat. */
+    chaId?: string
+    chatUid?: string
     generationId?: string
     model?: string
     provider?: string
@@ -49,6 +52,8 @@ interface PendingEntry {
     category: RequestLogCategory
     source: RequestLogSource
     chatId?: string
+    chaId?: string
+    chatUid?: string
     generationId?: string
     model?: string
     provider?: string
@@ -109,6 +114,18 @@ export function stripInlineMedia(body: string): string {
         (match, type: string, subtype: string) =>
             `"[${type}/${subtype}: ${Math.round(match.length * 0.75 / 1024)} KB omitted]"`,
     )
+}
+
+// Attribution for the per-character cost summary: the chat open when the
+// request started. Requests issued with no character selected stay unclassified.
+function currentAttribution(): { chaId?: string, chatUid?: string } {
+    try {
+        const char = getCurrentCharacter()
+        if (!char?.chaId) return {}
+        return { chaId: char.chaId, chatUid: char.chats?.[char.chatPage]?.id }
+    } catch {
+        return {}
+    }
 }
 
 function numeric(value: unknown): number | undefined {
@@ -199,8 +216,18 @@ function headersToString(headers: unknown): string | undefined {
     }
 }
 
+// Local listeners (the generation info card reads token usage from here).
+// Called synchronously with the finished entries; a throwing listener is ignored.
+export type RequestLogObserved = Readonly<Pick<PendingEntry, 'chatId' | 'generationId' | 'model' | 'provider' | 'source' | 'category' | 'success' | 'aborted' | 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'reasoningTokens' | 'durationMs' | 'firstTokenMs' | 'errorMessage'>>
+const requestLogObservers = new Set<(entries: readonly RequestLogObserved[]) => void>()
+export function observeRequestLogs(fn: (entries: readonly RequestLogObserved[]) => void): () => void {
+    requestLogObservers.add(fn)
+    return () => { requestLogObservers.delete(fn) }
+}
+
 async function send(entries: PendingEntry[]): Promise<void> {
     if (entries.length === 0) return
+    for (const fn of requestLogObservers) { try { fn(entries) } catch { /* observers never affect logging */ } }
     try {
         const { forageStorage } = await import('./globalApi.svelte')
         const auth = await forageStorage.createAuth()
@@ -218,7 +245,7 @@ async function send(entries: PendingEntry[]): Promise<void> {
 /** Fire-and-forget single entry, for call sites that are not scope-shaped. */
 export function recordRequestLog(entry: Omit<PendingEntry, 'clientId'>): void {
     if (!requestLogEnabled()) return
-    void send([{ ...entry, clientId: getClientId() }])
+    void send([{ ...currentAttribution(), ...entry, clientId: getClientId() }])
 }
 
 // ─── Reading back ────────────────────────────────────────────────────────────
@@ -270,6 +297,9 @@ export interface UsageReport {
     daily: (UsageBucket & { day: string })[]
     byModel: (UsageBucket & { model: string | null, provider: string | null })[]
     bySource: (UsageBucket & { source: string })[]
+    /** chaId null = recorded before attribution existed, or no character open. */
+    byCharacter?: (UsageBucket & { chaId: string | null })[]
+    byChat?: (UsageBucket & { chaId: string | null, chatUid: string | null })[]
     dimensions: { models: string[], categories: string[], sources: string[] }
 }
 
@@ -420,6 +450,7 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
 
     const entries: PendingEntry[] = []
     const settling: Promise<void>[] = []
+    const attribution = init.chaId ? { chaId: init.chaId, chatUid: init.chatUid } : currentAttribution()
     let closed = false
 
     const wrap = (base: typeof fetch): typeof fetch => {
@@ -431,6 +462,8 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
                 category: init.category,
                 source: init.source,
                 chatId: init.chatId,
+                chaId: attribution.chaId,
+                chatUid: attribution.chatUid,
                 generationId: init.generationId,
                 model: init.model,
                 // A plugin's own fetch is attributed to the plugin, not a vendor.

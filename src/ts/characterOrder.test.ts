@@ -119,3 +119,36 @@ describe('characterOrder', () => {
         expect(pruneHiddenCharacterIds(['a', 'a', 'zz', 3 as unknown as string], new Set(['a']))).toEqual(['a'])
     })
 })
+
+import { moveCharactersToFolder, moveEntriesToEdge } from './characterOrder'
+
+describe('bulk organize helpers', () => {
+    const order = (): OrderEntry[] => ['a', { id: 'f1', name: 'One', color: '', data: ['b', 'c', 'd'] }, 'e', 'g']
+
+    it('moves several characters into a folder in the given order', () => {
+        const next = moveCharactersToFolder(order(), ['g', 'a'], 'f1')
+        expect(next).toEqual([{ id: 'f1', name: 'One', color: '', data: ['b', 'c', 'd', 'g', 'a'] }, 'e'])
+    })
+
+    it('moves characters out of a folder to the top level', () => {
+        const next = moveCharactersToFolder(order(), ['c'], undefined)
+        expect(next[1]).toEqual({ id: 'f1', name: 'One', color: '', data: ['b', 'd'] })
+        expect(next.at(-1)).toBe('c')
+    })
+
+    it('moves entries to the top within their own container', () => {
+        const next = moveEntriesToEdge(order(), ['g', 'd', 'e'], 'top')
+        expect(next).toEqual(['e', 'g', 'a', { id: 'f1', name: 'One', color: '', data: ['d', 'b', 'c'] }])
+    })
+
+    it('moves entries and folders to the bottom keeping relative order', () => {
+        const next = moveEntriesToEdge(order(), ['f1', 'a', 'b'], 'bottom')
+        expect(next).toEqual(['e', 'g', 'a', { id: 'f1', name: 'One', color: '', data: ['c', 'd', 'b'] }])
+    })
+
+    it('does not mutate the input', () => {
+        const input = order()
+        moveEntriesToEdge(input, ['b'], 'bottom')
+        expect(input).toEqual(order())
+    })
+})

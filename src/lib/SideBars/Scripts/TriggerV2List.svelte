@@ -2474,7 +2474,7 @@
                             class:hover:bg-gray-600={!isMobileScreen && !isDragging}
                             class:h-0.5={!isDragging || dragOverIndex !== i}
                             class:h-1={isDragging && dragOverIndex === i}
-                            class:bg-blue-500={isDragging && dragOverIndex === i}
+                            class:bg-primary={isDragging && dragOverIndex === i}
                             class:shadow-lg={isDragging && dragOverIndex === i}
                             role="listitem"
                             ondragover={handleTriggerDragOver}
@@ -2573,7 +2573,7 @@
                             class:hover:bg-gray-600={!isMobileScreen && !isDragging}
                             class:h-0.5={!isDragging || dragOverIndex !== value.length}
                             class:h-1={isDragging && dragOverIndex === value.length}
-                            class:bg-blue-500={isDragging && dragOverIndex === value.length}
+                            class:bg-primary={isDragging && dragOverIndex === value.length}
                             class:shadow-lg={isDragging && dragOverIndex === value.length}
                             role="listitem"
                             ondragover={(e) => {
@@ -2735,7 +2735,7 @@
                                 class:hover:bg-gray-600={!isMobileScreen && !isEffectDragging}
                                 class:h-0.5={!isEffectDragging || effectDragOverIndex !== i}
                                 class:h-1={isEffectDragging && effectDragOverIndex === i}
-                                class:bg-blue-500={isEffectDragging && effectDragOverIndex === i}
+                                class:bg-primary={isEffectDragging && effectDragOverIndex === i}
                                 class:shadow-lg={isEffectDragging && effectDragOverIndex === i}
                                 role="listitem"
                                 ondragover={handleEffectDragOver}
@@ -2853,7 +2853,7 @@
                             class:hover:bg-gray-600={!isMobileScreen && !isEffectDragging}
                             class:h-0.5={!isEffectDragging || effectDragOverIndex !== (value && value[selectedIndex] && value[selectedIndex].effect ? value[selectedIndex].effect.length : 0)}
                             class:h-1={isEffectDragging && effectDragOverIndex === (value && value[selectedIndex] && value[selectedIndex].effect ? value[selectedIndex].effect.length : 0)}
-                            class:bg-blue-500={isEffectDragging && effectDragOverIndex === (value && value[selectedIndex] && value[selectedIndex].effect ? value[selectedIndex].effect.length : 0)}
+                            class:bg-primary={isEffectDragging && effectDragOverIndex === (value && value[selectedIndex] && value[selectedIndex].effect ? value[selectedIndex].effect.length : 0)}
                             class:shadow-lg={isEffectDragging && effectDragOverIndex === (value && value[selectedIndex] && value[selectedIndex].effect ? value[selectedIndex].effect.length : 0)}
                             role="listitem"
                             ondragover={handleEffectDragOver}

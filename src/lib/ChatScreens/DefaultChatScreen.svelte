@@ -36,10 +36,11 @@ import { isMobile } from 'src/ts/platform'
     import { processMultiCommand } from 'src/ts/process/command';
     import { postChatFile } from 'src/ts/process/files/multisend';
     import { getInlayAsset } from 'src/ts/process/files/inlays';
-    import { quickMenu } from 'src/ts/hotkey';
+    import { CONTINUE_RESPONSE_EVENT, quickMenu } from 'src/ts/hotkey';
     import { loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft } from 'src/ts/storage/chatDraft';
 
     import Chats from './Chats.svelte';
+    import { suspendScrollAnchor } from 'src/ts/gui/scrollAnchor';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
 
@@ -271,6 +272,7 @@ import { isMobile } from 'src/ts/platform'
     async function scrollToMessage(index: number){
         // Forces the loading of past messages not rendered on the screen
         isScrollingToMessage = true
+        const releaseScrollAnchor = suspendScrollAnchor()
         try {
             const totalMessages = currentChat.length
             const neededLoadPages = totalMessages - index + 5
@@ -325,13 +327,14 @@ import { isMobile } from 'src/ts/platform'
                     scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
                 }
 
-                element.classList.add('ring-2', 'ring-blue-500')
+                element.classList.add('ring-2', 'ring-primary')
                 setTimeout(() => {
-                    element.classList.remove('ring-2', 'ring-blue-500')
+                    element.classList.remove('ring-2', 'ring-primary')
                 }, 2000)
             }
         } finally {
             isScrollingToMessage = false
+            releaseScrollAnchor()
         }
     }
 
@@ -341,6 +344,17 @@ import { isMobile } from 'src/ts/platform'
     async function sendContinue(){
         return sendMain(true)
     }
+
+    // Multi-finger tap shortcut "continue response": same guard as the menu item.
+    $effect(() => {
+        const onContinue = () => {
+            const msgs = DBState.db.characters[$selectedCharID]?.chats[DBState.db.characters[$selectedCharID].chatPage]?.message
+            if (!msgs || msgs.length < 2 || msgs[msgs.length - 1].role !== 'char') return
+            void sendContinue()
+        }
+        window.addEventListener(CONTINUE_RESPONSE_EVENT, onContinue)
+        return () => window.removeEventListener(CONTINUE_RESPONSE_EVENT, onContinue)
+    })
 
     async function sendMain(continueResponse:boolean) {
         let selectedChar = $selectedCharID
@@ -1517,13 +1531,13 @@ import { isMobile } from 'src/ts/platform'
 <style>
 
     .chat-process-stage-1{
-        border-top: 0.4rem solid #60a5fa;
-        border-left: 0.4rem solid #60a5fa;
+        border-top: 0.4rem solid var(--risu-theme-primary);
+        border-left: 0.4rem solid var(--risu-theme-primary);
     }
 
     .chat-process-stage-2{
-        border-top: 0.4rem solid #db2777;
-        border-left: 0.4rem solid #db2777;
+        border-top: 0.4rem solid #fbbf24;
+        border-left: 0.4rem solid #fbbf24;
     }
 
     .chat-process-stage-3{

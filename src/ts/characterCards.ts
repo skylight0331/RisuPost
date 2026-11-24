@@ -18,6 +18,7 @@ import { CharXImporter, CharXSkippableChecker, CharXWriter } from "./process/pro
 import { exportModuleLegacy, readModule, type RisuModule } from "./process/modules"
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
+import { runBatchImport } from "./batchImport"
 
 
 const EXTERNAL_HUB_URL = 'https://sv.risuai.xyz';
@@ -30,19 +31,36 @@ export async function importCharacter() {
         if(!files){
             return
         }
-
-        for(const f of files){
-            await importCharacterProcess({
-                name: f.name,
-                data: f
-            })
-            checkCharOrder()
-        }
+        await importCharacterFiles(files)
     } catch (error) {
         alertError(error)
         return null
     }
 }
+
+/** Imports character files one by one; success = a character was added. */
+export async function importCharacterFiles(files: readonly File[]) {
+    return runBatchImport(files, async (f) => {
+        const before = getDatabase().characters.length
+        lowLevelAccessDeclined = false
+        try {
+            await importCharacterProcess({
+                name: f.name,
+                data: f
+            })
+        } finally {
+            checkCharOrder()
+        }
+        if(getDatabase().characters.length > before){
+            return true
+        }
+        // The user said "no" to the low-level access prompt: a choice, not a failure.
+        return lowLevelAccessDeclined ? 'skipped' as const : false
+    })
+}
+
+/** Set when the user declines the low-level access prompt in importCharacterCardSpec. */
+let lowLevelAccessDeclined = false
 
 export async function importCharacterProcess<T extends boolean = false>(f:{
     name: string;
@@ -386,10 +404,16 @@ export async function importFileByName(name:string, data:Uint8Array):Promise<boo
         // importCharacterProcess returns the last index even when the user
         // declines the card, so count the characters instead.
         const before = getDatabase().characters.length
-        await importCharacterProcess({
-            name: name,
-            data: data
-        })
+        try {
+            await importCharacterProcess({
+                name: name,
+                data: data
+            })
+        } finally {
+            // Like importCharacterFiles: without this the new character is
+            // missing from characterOrder (the list) until the next start.
+            checkCharOrder()
+        }
         return getDatabase().characters.length > before
     }
     if(name.endsWith('.risupreset') || name.endsWith('.risup')){
@@ -658,7 +682,7 @@ export async function exportChar(charaID:number):Promise<string> {
         char.image = await saveAsset(data)
     }
 
-    const option = await alertCardExport()
+    const option = await alertCardExport('', char)
     if(option.type === ''){
         exportCharacterCard(char, option.type2 === 'json' ? 'json' : (option.type2 === 'charx' ? 'charx' : option.type2 === 'charxJpeg' ? 'charxJpeg' : 'png'), {spec: 'v3'})
     }
@@ -893,6 +917,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
     if(risuext && risuext?.lowLevelAccess){
         const conf = await alertConfirm(language.lowLevelAccessConfirm)
         if(!conf){
+            lowLevelAccessDeclined = true
             return false
         }
     }
@@ -1821,7 +1846,10 @@ export async function getHubResources(id:string) {
     return Buffer.from(await (res).arrayBuffer())
 }
 
-export function isCharacterHasAssets(char:character){
+export function isCharacterHasAssets(char:character | null | undefined){
+    if(!char){
+        return false
+    }
     if(char.additionalAssetManifest && char.additionalAssetManifest.count > 0){
         return true
     }

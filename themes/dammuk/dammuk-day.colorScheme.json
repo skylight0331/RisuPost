@@ -1,0 +1,13 @@
+{
+  "bgcolor": "#f7f5f1",
+  "darkbg": "#eeebe5",
+  "borderc": "#8a857c",
+  "selected": "#e3dfd6",
+  "draculared": "#b3261e",
+  "textcolor": "#22211f",
+  "textcolor2": "#66625b",
+  "darkBorderc": "#d8d3c9",
+  "darkbutton": "#e7e3db",
+  "primary": "#2f6f73",
+  "type": "light"
+}

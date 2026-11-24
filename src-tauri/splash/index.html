@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RisuPost</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: #1b1718; color: #f6f1f1;
+    font: 15px/1.5 system-ui, "Segoe UI", "Malgun Gothic", sans-serif;
+  }
+  .spinner {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 3px solid #3b3134; border-top-color: #e0566f;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #progress { display: none; width: 280px; height: 6px; border-radius: 3px; background: #3b3134; overflow: hidden; }
+  #bar { width: 0; height: 100%; background: #e0566f; transition: width 0.2s; }
+  .moving #progress { display: block; }
+  #error { display: none; max-width: 640px; padding: 0 24px; text-align: center; }
+  #error h1 { font-size: 17px; margin: 0 0 8px; }
+  #detail { color: #958a8d; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+  .failed .spinner, .failed #status, .failed #progress { display: none; }
+  .failed #error { display: block; }
+</style>
+</head>
+<body>
+  <div class="spinner"></div>
+  <div id="status">서버를 시작하는 중…</div>
+  <div id="progress"><div id="bar"></div></div>
+  <div id="error">
+    <h1>서버를 시작하지 못했습니다</h1>
+    <div id="detail"></div>
+  </div>
+  <script>
+    // Called by the shell (window.eval) when the embedded server fails to start.
+    window.showStartupError = function (message) {
+      document.getElementById('detail').textContent = message;
+      document.body.classList.add('failed');
+    };
+    // Data folder move (src/data_location.rs): percent 0..100.
+    window.showProgress = function (percent, message) {
+      document.body.classList.add('moving');
+      document.getElementById('bar').style.width = percent + '%';
+      document.getElementById('status').textContent = message + ' ' + percent + '%';
+    };
+    window.showStatus = function (message) {
+      document.body.classList.remove('moving');
+      document.getElementById('status').textContent = message;
+    };
+  </script>
+</body>
+</html>

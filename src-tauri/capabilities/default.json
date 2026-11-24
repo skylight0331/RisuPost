@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The window only shows the splash page and the embedded server's UI; neither needs IPC.",
+  "windows": ["main"],
+  "permissions": []
+}

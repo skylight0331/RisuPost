@@ -1,0 +1,274 @@
+//! Assets: kv rows under `assets/` (and the rest of the kv namespace that
+//! `/api/asset/:hexKey` can serve) — MIME rules, size-only listing/stats and
+//! streaming reads. server.cjs 2116-2133 (detectMime, ASSET_EXT_MIME),
+//! 4124-4155 (resolveAssetPayload), 4247-4265 (kv branch of /api/asset).
+//!
+//! **Public API (확정, PORTING.md 0절 "에셋·인레이 API")**:
+//! - [`list`] — `(key, bytes)` of every `assets/` row without reading a value
+//!   (`kvListWithSizes('assets/')`); [`stats`] — count + bytes in one query.
+//! - [`read`] / [`write`] / [`write_if_missing`] / [`delete`] — whole values
+//!   (plain kv rows; assets are never CDC-chunked).
+//! - [`open_stream`] — a kv value as an HTTP body without loading it whole
+//!   (own read-only connection + one read transaction, 256 KiB pieces).
+//! - [`mime_for_key`], [`detect_mime`], [`ext_mime`] — the Node MIME rules.
+//!
+//! The asset row format is unchanged from Node: raw bytes, key
+//! `assets/<name>`, `updated_at` ms (used as the HTTP ETag).
+
+use crate::kv::{Kv, KvResult};
+use axum::body::Body;
+use bytes::Bytes;
+use rusqlite::{params, OpenFlags, OptionalExtension};
+use std::path::{Path, PathBuf};
+
+pub const PREFIX: &str = "assets/";
+/// Values at least this big are streamed instead of read into memory.
+pub const STREAM_MIN_BYTES: i64 = 2 * 1024 * 1024;
+const STREAM_PIECE: usize = 256 * 1024;
+
+/// `ASSET_EXT_MIME[ext]`.
+pub fn ext_mime(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => return None,
+    })
+}
+
+/// `detectMime(buf)` — magic bytes; needs only the first 12 bytes, but the
+/// `length < 12` rule looks at the whole value, so pass `total_len`.
+pub fn detect_mime(head: &[u8], total_len: usize) -> &'static str {
+    let b = head;
+    if total_len < 12 || b.len() < 12 {
+        return "application/octet-stream";
+    }
+    if b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47 {
+        return "image/png";
+    }
+    if b[0] == 0xff && b[1] == 0xd8 {
+        return "image/jpeg";
+    }
+    if b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 {
+        return "image/gif";
+    }
+    if &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if b[0] == 0x1a && b[1] == 0x45 {
+        return "video/webm";
+    }
+    if &b[4..8] == b"ftyp" {
+        return "video/mp4";
+    }
+    "application/octet-stream"
+}
+
+/// Content type of a kv value served by `/api/asset` (non-inlay keys):
+/// `ASSET_EXT_MIME[key.split('.').pop().toLowerCase()] || detectMime(value)`.
+/// A TEXT row is a JS string in Node: magic bytes never match and
+/// `res.send(string)` appends `; charset=utf-8`.
+pub fn mime_for_key(key: &str, head: &[u8], total_len: usize, is_text: bool) -> String {
+    let ext = key.rsplit('.').next().unwrap_or("").to_lowercase();
+    let base = match ext_mime(&ext) {
+        Some(m) => m,
+        None if is_text => "application/octet-stream",
+        None => detect_mime(head, total_len),
+    };
+    if is_text {
+        format!("{base}; charset=utf-8")
+    } else {
+        base.to_string()
+    }
+}
+
+/// Every `assets/` row as `(key, bytes)`, values not read.
+pub fn list(kv: &Kv) -> KvResult<Vec<(String, i64)>> {
+    kv.list_with_sizes(PREFIX)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Stats {
+    pub count: i64,
+    pub bytes: i64,
+}
+
+/// Count and total bytes of `assets/` rows (one indexed range scan, no values read).
+pub fn stats(kv: &Kv) -> KvResult<Stats> {
+    let c = kv.lock();
+    let r = c
+        .prepare_cached("SELECT COUNT(*), COALESCE(SUM(LENGTH(value)), 0) FROM kv WHERE key >= ? AND key < ?")?
+        .query_row(params!["assets/", "assets0"], |r| Ok(Stats { count: r.get(0)?, bytes: r.get(1)? }));
+    r
+}
+
+pub fn read(kv: &Kv, key: &str) -> KvResult<Option<Vec<u8>>> {
+    kv.get(key)
+}
+
+pub fn write(kv: &Kv, key: &str, value: &[u8]) -> KvResult<()> {
+    kv.set(key, value)
+}
+
+/// Store only when the key is absent (sync union: never replace). True = written.
+pub fn write_if_missing(kv: &Kv, key: &str, value: &[u8]) -> KvResult<bool> {
+    let c = kv.lock();
+    let n = c
+        .prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+        .execute(params![key, value, crate::auth::now_ms()])?;
+    Ok(n > 0)
+}
+
+pub fn delete(kv: &Kv, key: &str) -> KvResult<()> {
+    kv.del(key)
+}
+
+/// Row facts needed to answer `/api/asset` without reading the value.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    pub updated_at: i64,
+    pub len: i64,
+    pub is_text: bool,
+    pub is_blob: bool,
+    /// First 12 bytes (magic sniffing).
+    pub head: Vec<u8>,
+}
+
+pub fn probe(kv: &Kv, key: &str) -> KvResult<Option<Probe>> {
+    // LENGTH(blob) and typeof() come from the record header; casting or
+    // substr() would load the whole (possibly huge) value.
+    let c = kv.lock();
+    let row = c
+        .prepare_cached("SELECT rowid, updated_at, typeof(value), CASE typeof(value) WHEN 'blob' THEN LENGTH(value) ELSE LENGTH(CAST(value AS BLOB)) END FROM kv WHERE key = ?")?
+        .query_row([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0))))
+        .optional()?;
+    let Some((rowid, updated_at, t, len)) = row else { return Ok(None) };
+    let head = if t == "blob" {
+        let n = (len.max(0) as usize).min(12);
+        let mut buf = vec![0u8; n];
+        if n > 0 {
+            let blob = c.blob_open(rusqlite::MAIN_DB, "kv", "value", rowid, true)?;
+            blob.read_at_exact(&mut buf, 0)?;
+        }
+        buf
+    } else {
+        c.prepare_cached("SELECT substr(CAST(value AS BLOB), 1, 12) FROM kv WHERE rowid = ?")?
+            .query_row([rowid], |r| r.get::<_, Option<Vec<u8>>>(0))?
+            .unwrap_or_default()
+    };
+    Ok(Some(Probe { updated_at, len, is_text: t == "text", is_blob: t == "blob", head }))
+}
+
+/// Stream a blob row as an HTTP body. The value is read in 256 KiB pieces
+/// on the blocking pool from a separate read-only connection that holds one
+/// read transaction (WAL snapshot), so the body is consistent even if the
+/// row is replaced meanwhile and the shared kv connection is never held.
+/// Err = the row vanished / changed size since `expected_len` was probed.
+pub fn open_stream(db_path: &Path, key: &str, expected_len: i64) -> Result<Body, String> {
+    let conn = rusqlite::Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| e.to_string())?;
+    conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+    let row: Option<(i64, i64)> = conn
+        .query_row("SELECT rowid, LENGTH(value) FROM kv WHERE key = ? AND typeof(value) = 'blob'", [key], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((rowid, len)) = row else { return Err("asset row vanished".into()) };
+    if len != expected_len {
+        return Err("asset row changed".into());
+    }
+    // One reader thread per stream keeps the blob handle open (SQLite walks
+    // the overflow-page chain once; reopening per piece is quadratic). The
+    // bounded channel gives back-pressure; a dropped body ends the thread.
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+    std::thread::Builder::new()
+        .name("asset-stream".into())
+        .spawn(move || {
+            let blob = match conn.blob_open(rusqlite::MAIN_DB, "kv", "value", rowid, true) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(std::io::Error::other(e.to_string())));
+                    return;
+                }
+            };
+            let len = len as usize;
+            let mut off = 0;
+            while off < len {
+                let n = STREAM_PIECE.min(len - off);
+                let mut buf = vec![0u8; n];
+                let r = blob.read_at_exact(&mut buf, off).map(|_| Bytes::from(buf)).map_err(|e| std::io::Error::other(e.to_string()));
+                let failed = r.is_err();
+                if tx.blocking_send(r).is_err() || failed {
+                    return;
+                }
+                off += n;
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|r| (r, rx)) });
+    Ok(Body::from_stream(stream))
+}
+
+/// Stream a file as an HTTP body (256 KiB reads on the blocking pool).
+pub fn file_stream(path: PathBuf) -> Body {
+    use tokio::io::AsyncReadExt;
+    let stream = futures_util::stream::unfold((None::<tokio::fs::File>, path, false), |(file, path, done)| async move {
+        if done {
+            return None;
+        }
+        let mut f = match file {
+            Some(f) => f,
+            None => match tokio::fs::File::open(&path).await {
+                Ok(f) => f,
+                Err(e) => return Some((Err(e), (None, path, true))),
+            },
+        };
+        let mut buf = vec![0u8; STREAM_PIECE];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), (Some(f), path, false)))
+            }
+            Err(e) => Some((Err(e), (None, path, true))),
+        }
+    });
+    Body::from_stream(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mime_rules() {
+        let png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d];
+        assert_eq!(detect_mime(&png, 12), "image/png");
+        assert_eq!(detect_mime(&png, 11), "application/octet-stream");
+        assert_eq!(detect_mime(b"RIFF\0\0\0\0WEBPVP8 ", 16), "image/webp");
+        assert_eq!(detect_mime(b"\0\0\0\x18ftypmp42", 12), "video/mp4");
+        assert_eq!(mime_for_key("assets/a.PNG", b"", 0, false), "image/png");
+        assert_eq!(mime_for_key("assets/abc", &png, 100, false), "image/png");
+        assert_eq!(mime_for_key("assets/abc", &png, 100, true), "application/octet-stream; charset=utf-8");
+        assert_eq!(mime_for_key("assets/a.svg", b"<svg", 4, false), "application/octet-stream");
+    }
+    #[test]
+    fn stats_and_union_write() {
+        let kv = Kv::open_in_memory(1 << 24).unwrap();
+        kv.set("assets/a.png", &[1, 2, 3]).unwrap();
+        kv.set("assets/b", &[1; 10]).unwrap();
+        kv.set("assetsX", &[1; 99]).unwrap();
+        kv.set("inlay/x", &[1; 99]).unwrap();
+        assert_eq!(stats(&kv).unwrap(), Stats { count: 2, bytes: 13 });
+        assert!(!write_if_missing(&kv, "assets/a.png", &[9]).unwrap());
+        assert!(write_if_missing(&kv, "assets/c", &[9]).unwrap());
+        assert_eq!(read(&kv, "assets/a.png").unwrap().unwrap(), vec![1, 2, 3]);
+        let p = probe(&kv, "assets/b").unwrap().unwrap();
+        assert_eq!((p.len, p.is_blob, p.head.len()), (10, true, 10));
+    }
+}

@@ -2,10 +2,11 @@ import { get, writable } from "svelte/store"
 import { toast } from "svelte-sonner"
 import { sleep } from "./util"
 import { language } from "../lang"
-import { getDatabase, nodeOnlyVer, type MessageGenerationInfo } from "./storage/database.svelte"
+import { getDatabase, nodeOnlyVer, type MessageGenerationInfo, type character } from "./storage/database.svelte"
 import { alertStore as alertStoreImported, togglePresetsOpenStore } from "./stores.svelte"
 import { addLog } from "./log"
 import { nativeConsoleError } from "./log-capture"
+import { forwardNotice } from "./notifications/bridge"
 import type { ShButtonVariant } from "../lib/UI/GUI/ShButton.svelte"
 
 /**
@@ -29,6 +30,8 @@ export interface alertData{
     stackTrace?: string;
     defaultValue?: string
     actions?: AlertAction[]
+    /** cardexport: the character being exported (not necessarily the selected one). */
+    exportChar?: character
 }
 
 export interface NotifyOptions {
@@ -247,6 +250,7 @@ export function notifyError(msg: unknown, opts?: NotifyOptions) {
     const { message, stack } = normalizeErrorMessage(msg)
     const description = opts?.description ?? stack
     addLog({ level: 'error', message, description, source: opts?.source })
+    forwardNotice({ level: 'error', message, description, source: opts?.source })
     toast.error(message, description ? { description } : undefined)
 }
 
@@ -255,6 +259,7 @@ export function notifyWarning(msg: unknown, opts?: NotifyOptions) {
     const { message, stack } = normalizeErrorMessage(msg)
     const description = opts?.description ?? stack
     addLog({ level: 'warning', message, description, source: opts?.source })
+    forwardNotice({ level: 'warning', message, description, source: opts?.source })
     toast.warning(message, description ? { description } : undefined)
 }
 
@@ -355,12 +360,13 @@ export async function alertPluginConfirm(msg:string){
     return get(alertStoreImported).msg === 'yes'
 }
 
-export async function alertCardExport(type:string = ''){
+export async function alertCardExport(type:string = '', exportChar?: character){
 
     alertStoreImported.set({
         'type': 'cardexport',
         'msg': '',
-        'submsg': type
+        'submsg': type,
+        exportChar,
     })
 
     await waitAlert()

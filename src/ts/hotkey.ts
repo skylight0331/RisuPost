@@ -11,6 +11,8 @@ import { endAllGenerations } from "./process/generationState"
 import { RISU_SIDEBAR_DRAG_TYPE } from "./dragTypes"
 import { openSettings, SettingsRoute, SystemTab } from "./routing"
 import { deselectCharacter } from "./characters"
+import { globalSearchOpen } from "src/lib/Search/globalSearch"
+import { installMultiFingerTap } from "./gui/multiFingerTap"
 
 export function initHotkey(){
     document.addEventListener('keydown', async (ev) => {
@@ -189,6 +191,10 @@ export function initHotkey(){
                     QuickSettings.index = 0
                     break
                 }
+                case 'globalSearch':{
+                    globalSearchOpen.update((v) => !v)
+                    break
+                }
                 case 'scrollToActiveChar':{
                     if(database.enableScrollToActiveChar !== false){
                         window.dispatchEvent(new CustomEvent('scrollToActiveCharacter'))
@@ -248,6 +254,11 @@ export function initHotkey(){
                 return
             }
             touchs = 0
+            // A 3/4-finger tap shortcut the user assigned replaces this legacy quick menu.
+            const tapActions = getDatabase()?.multiFingerTapActions
+            if(tapActions?.['3'] || tapActions?.['4']){
+                return
+            }
             if(doingAlert()){
                 return
             }
@@ -261,6 +272,8 @@ export function initHotkey(){
         touchs = 0
     })
     
+    installMultiFingerTap(runMultiFingerTap)
+
     let lastScrollTime = 0
     const SCROLL_COOLDOWN = 500
     
@@ -281,6 +294,63 @@ export function initHotkey(){
             }
         }
     }, true)
+}
+
+/** Actions a 2-4 finger tap can be assigned (Settings > Hotkeys). Nothing is assigned by default. */
+export const MULTI_FINGER_TAP_ACTIONS = [
+    'reroll', 'unreroll', 'continue', 'translate', 'edit', 'copy', 'send', 'focusInput',
+    'quickMenu', 'modelSelect', 'presets', 'persona', 'quickSettings', 'globalSearch',
+] as const
+
+/** Window event the chat screen answers with "continue response". */
+export const CONTINUE_RESPONSE_EVENT = 'risupost:continue-response'
+
+function runMultiFingerTap(fingers: number, target: EventTarget | null): boolean {
+    const action = getDatabase()?.multiFingerTapActions?.[String(fingers) as '2' | '3' | '4']
+    if(!action){
+        return false
+    }
+    // Chat screen only (Classic and New UI share ChatScreen), and never while
+    // typing or with a dialog open.
+    if(get(selectedCharID) < 0 || get(settingsOpen) || doingAlert()){
+        return false
+    }
+    if(document.querySelector('[aria-modal="true"][data-state="open"]')){
+        return false
+    }
+    if(isTypingTarget(document.activeElement)){
+        return false
+    }
+    if(target instanceof Element && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')){
+        return false
+    }
+    switch(action){
+        case 'reroll': clickQuery('.button-icon-reroll'); break
+        case 'unreroll': clickQuery('.button-icon-unreroll'); break
+        case 'continue': window.dispatchEvent(new CustomEvent(CONTINUE_RESPONSE_EVENT)); break
+        case 'translate': clickQuery('.button-icon-translate'); break
+        case 'edit':
+            clickQuery('.button-icon-edit')
+            setTimeout(() => { focusQuery('.message-edit-area') }, 100)
+            break
+        case 'copy': clickQuery('.button-icon-copy'); break
+        case 'send': clickQuery('.button-icon-send'); break
+        case 'focusInput': focusQuery('.text-input-area'); break
+        case 'quickMenu': void quickMenu(); break
+        case 'modelSelect': openModelPresetList.set(!get(openModelPresetList)); break
+        case 'presets': openPresetList.set(!get(openPresetList)); break
+        case 'persona':
+            openPersonaList.set(!get(openPersonaList))
+            personaSelectCallback.set(null)
+            break
+        case 'quickSettings':
+            QuickSettings.open = !QuickSettings.open
+            QuickSettings.index = 0
+            break
+        case 'globalSearch': globalSearchOpen.update((v) => !v); break
+        default: return false
+    }
+    return true
 }
 
 export async function quickMenu(){

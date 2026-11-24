@@ -33,7 +33,7 @@
         <div class="flex justify-between items-center">
             <div class="flex items-center justify-start">
                 {#if file.type !== 'NOTSUPPORTED'}
-                    <span class="bg-blue-500 rounded-md text-white mr-2 font-bold px-2 py-1">{file.type}</span>
+                    <span class="bg-primary rounded-md text-white mr-2 font-bold px-2 py-1">{file.type}</span>
                 {:else}
                     <span class="bg-red-500 rounded-md text-white mr-2 font-bold px-2 py-1">NOTSUPPORTED</span>
                 {/if}

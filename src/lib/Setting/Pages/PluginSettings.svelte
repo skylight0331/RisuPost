@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon } from "@lucide/svelte";
+    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon } from "@lucide/svelte";
     import { protonImportDialogOpen } from "src/ts/proton/protonImport";
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
@@ -11,8 +11,9 @@
     import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
 
     import { DBState, hotReloading } from "src/ts/stores.svelte";
-    import { checkPluginUpdate, importPlugin, loadPlugins, updatePlugin } from "src/ts/plugins/plugins.svelte";
-    import { requestImmediateSave } from "src/ts/globalApi.svelte";
+    import { checkPluginUpdate, importPlugin, importPluginFiles, loadPlugins, updatePlugin } from "src/ts/plugins/plugins.svelte";
+    import { downloadFile, requestImmediateSave } from "src/ts/globalApi.svelte";
+    import { pluginExportFileName } from "src/ts/plugins/pluginExport";
     import { resetPluginPermission } from "src/ts/plugins/apiV3/v3.svelte";
     import TextInput from "src/lib/UI/GUI/TextInput.svelte";
     import NumberInput from "src/lib/UI/GUI/NumberInput.svelte";
@@ -68,6 +69,14 @@
         notifySuccess(language.resetPluginPermissionDone.replace("{}", label))
     }
 
+    // The installed script only (arguments and storage stay out), re-importable as .js.
+    async function downloadPlugin(index: number) {
+        const plugin = DBState.db.plugins[index]
+        if (!plugin?.script) return
+        await downloadFile(pluginExportFileName(plugin.name), plugin.script)
+        notifySuccess(language.successExport)
+    }
+
     async function removePlugin(index: number) {
         const plugin = DBState.db.plugins[index]
         if (!plugin) return
@@ -89,6 +98,22 @@
         void requestImmediateSave()
     }
 
+    // Dropped .js/.ts files install as plugins, one by one through importPlugin's checks.
+    let pluginDropActive = $state(false)
+    function isFileDrag(e: DragEvent) {
+        return !!e.dataTransfer?.types.includes('Files')
+    }
+    async function onPluginFilesDrop(e: DragEvent) {
+        if (!isFileDrag(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        pluginDropActive = false
+        const files = Array.from(e.dataTransfer.files).filter(f => /\.(js|ts)$/i.test(f.name))
+        if (files.length === 0) return
+        const read = await Promise.all(files.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
+        await importPluginFiles(read)
+    }
+
     async function openDevTools() {
         const v = parseInt(await alertSelect([
             "Import plugin with hot reload",
@@ -107,6 +132,27 @@
             }
         }
     }
+
+    // Device-only plugin data (bottom section).
+    import { runDeviceStorageExport, runDeviceStorageImport, type DeviceStorageImportSummary } from "src/ts/plugins/deviceStorageTransfer";
+    import { notifyError as notifyDeviceDataError } from "src/ts/alert";
+    let deviceDataResult = $state<DeviceStorageImportSummary | null>(null)
+    let deviceDataBusy = $state(false)
+    async function deviceDataRun(kind: 'export' | 'import') {
+        if (deviceDataBusy) return
+        deviceDataBusy = true
+        try {
+            if (kind === 'export') await runDeviceStorageExport()
+            else {
+                const result = await runDeviceStorageImport((DBState.db.plugins ?? []).map((p) => p.name))
+                if (result) deviceDataResult = result
+            }
+        } catch (error) {
+            notifyDeviceDataError(error)
+        } finally {
+            deviceDataBusy = false
+        }
+    }
 </script>
 
 <SettingPage title={language.plugin}>
@@ -115,6 +161,14 @@
     {language.pluginWarn}
 </ShAlert>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="rounded-md {pluginDropActive ? 'ring-2 ring-primary' : ''}"
+    ondragover={(e) => { if (isFileDrag(e)) { e.preventDefault(); e.stopPropagation(); pluginDropActive = true } }}
+    ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) pluginDropActive = false }}
+    ondrop={onPluginFilesDrop}>
+{#if pluginDropActive}
+    <div class="text-sm text-textcolor2 text-center py-2">{language.organize.dropPlugins}</div>
+{/if}
 <FolderedList
     folders={DBState.db.pluginFolders ?? []}
     itemFolderIds={(DBState.db.plugins ?? []).map(p => p.folderId)}
@@ -138,6 +192,9 @@
                 <span class="text-textcolor truncate">{plugin.displayName ?? plugin.name}</span>
                 {#if hotReloading.includes(plugin.name)}
                     <span class="text-xs rounded bg-amber-700 px-2 py-0.5 text-white shrink-0">Hot</span>
+                {/if}
+                {#if DBState.db.bundledPlugins?.[plugin.name]?.state === 'installed'}
+                    <span class="text-xs rounded border border-darkborderc px-2 py-0.5 text-textcolor2 shrink-0" title={language.notifications.bundledPluginHint}>{language.notifications.bundledPlugin}</span>
                 {/if}
                 <span class="grow"></span>
                 {#if plugin.version === 2 || plugin.version === "2.1"}
@@ -193,7 +250,7 @@
                 </div>
                 <span class="mt-1 text-sm text-textcolor2">
                     {language.pluginFullStorageAccessDesc.replace('{}', storageSizeText(storageBytes))}
-                    <a href={fullStorageGuideUrl()} target="_blank" rel="nofollow noopener noreferrer" class="text-blue-400 hover:underline">{language.pluginFullStorageAccessGuide}</a>
+                    <a href={fullStorageGuideUrl()} target="_blank" rel="nofollow noopener noreferrer" class="text-link hover:underline">{language.pluginFullStorageAccessGuide}</a>
                 </span>
                 {#if storageBytes >= FULL_STORAGE_WARN_BYTES}
                     <span class="mt-1 text-sm text-draculared">{language.pluginFullStorageAccessLarge}</span>
@@ -304,10 +361,33 @@
         </div>
     {/snippet}
     {#snippet itemMenu(index)}
+        <ShDropdownMenuItem onSelect={() => downloadPlugin(index)}><Share2Icon /><span>{language.download}</span></ShDropdownMenuItem>
         <ShDropdownMenuItem onSelect={() => resetPermission(index)}><ShieldIcon /><span>{language.resetPluginPermission}</span></ShDropdownMenuItem>
     {/snippet}
 </FolderedList>
+</div>
 {#if !DBState.db.plugins || DBState.db.plugins.length === 0}
     <span class="text-textcolor2 p-3">{language.noPlugins}</span>
 {/if}
+<div class="mt-6 pt-3 border-t border-darkborderc flex flex-col gap-2">
+    <span class="text-textcolor font-semibold">{language.pluginDeviceData.title}</span>
+    <span class="text-textcolor2 text-sm">{language.pluginDeviceData.desc}</span>
+    <div class="flex gap-2">
+        <ShButton size="sm" variant="outline" disabled={deviceDataBusy} onclick={() => deviceDataRun('export')}>{language.pluginDeviceData.export}</ShButton>
+        <ShButton size="sm" variant="outline" disabled={deviceDataBusy} onclick={() => deviceDataRun('import')}>{language.pluginDeviceData.import}</ShButton>
+    </div>
+    {#if deviceDataResult}
+        <div class="text-textcolor2 text-sm flex flex-col">
+            <span class="text-textcolor">{language.pluginDeviceData.resultTitle}</span>
+            <span>{language.pluginDeviceData.written(deviceDataResult.written)}</span>
+            {#if deviceDataResult.skippedExisting}<span>{language.pluginDeviceData.skippedExisting(deviceDataResult.skippedExisting)}</span>{/if}
+            {#if deviceDataResult.skippedNotInstalled}<span>{language.pluginDeviceData.skippedNotInstalled(deviceDataResult.skippedNotInstalled)}</span>{/if}
+            {#if deviceDataResult.skippedDuplicate}<span>{language.pluginDeviceData.skippedDuplicate(deviceDataResult.skippedDuplicate)}</span>{/if}
+            {#if deviceDataResult.failed}<span class="text-draculared">{language.pluginDeviceData.failed(deviceDataResult.failed)}</span>{/if}
+            {#if deviceDataResult.notInstalled.length}
+                <span>{language.pluginDeviceData.notInstalledList} {deviceDataResult.notInstalled.map((p) => p ?? language.pluginDeviceData.unassigned).join(', ')}</span>
+            {/if}
+        </div>
+    {/if}
+</div>
 </SettingPage>

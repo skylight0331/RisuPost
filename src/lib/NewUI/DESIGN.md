@@ -1,0 +1,81 @@
+# New RisuPost UI — design contract
+
+New RisuPost UI is a second shell beside Classic UI. It is chosen per device
+(`localStorage` key `risupost-ui-mode`, default `classic`) and shares every
+store, the database, generation, import and sync with Classic. Only the frame
+around the chat is new; the message renderer and composer logic are Classic's.
+
+## Applied principles
+
+From the user's UI philosophy (summarized, adapted to a chat app):
+
+1. The work is the hero: the chat column is always the widest pane; chrome stays quiet.
+2. One primary action per screen (Home: "Continue chat"; chat: send, which lives in the composer).
+3. Frequency drives placement: continue > pick a character > switch/new chat > reroll/edit > prompt/model > manage > settings.
+4. No dead ends: empty states are one sentence plus one action; screens New UI has not rebuilt embed the Classic screen in place (settings pages, chat management, and the character editor, which lives in a chat panel tab and can be expanded to cover the chat).
+5. Borrow familiar conventions (list + detail, Ctrl+K palette, back closes the top layer); invent nothing.
+6. Dense but calm: 32px rows (44px on touch), hierarchy from weight, spacing and color before size.
+7. One system: colors, type, spacing, radius, motion are tokens in `newui.css`; components never use raw values.
+8. Accessible: visible focus ring, icon buttons have names and tooltips, state is never color alone (selected rows also get an indicator bar or weight), `prefers-reduced-motion` honored.
+9. Pane rules: at most three panes (navigator / chat / chat panel); each scrolls on its own; when space runs out the chat panel folds first, then the navigator, never the chat.
+10. Layout state is device-local and never part of bot data.
+11. Plain, short words: nouns for status, verbs for buttons, no marketing copy.
+
+From the reference material (impeccable.style slop catalog, Anthropic frontend-design skill, Refactoring UI):
+
+- No decorative gradients, glass, glows, neon shadows, gradient text, pulsing dots.
+- No cards around everything, no nested cards, no identical icon-card grids, no hero block, no eyebrow labels above headings.
+- Lists look like lists: rows with an avatar, a title and right-aligned metadata in tabular numbers.
+- Related items close, groups farther apart (4px grid, uneven gaps on purpose).
+- Borders or shadow, not both: panes separate by background step + 1px line; shadow only on floating layers (drawer, palette).
+- Motion only on state changes (drawer, sheet, palette), 80–160ms, transform/opacity only.
+
+## Tokens (see `newui.css`)
+
+| Role | Token | Source |
+| --- | --- | --- |
+| Background 0/1/2/3 | `--nu-bg-0..3` | darkbg, bgcolor, bgcolor mixed toward text |
+| Text 1/2/3 | `--nu-text-1..3` | textcolor; textcolor2 mixed 35% / 15% toward textcolor (all >= 4.5:1 in default and light) |
+| Lines | `--nu-line`, `--nu-line-strong` | text at 9% / 18% |
+| Accent | `--nu-accent`, `--nu-accent-text`, `--nu-accent-soft`, `--nu-on-accent` | primary |
+| Status | `--nu-danger`, `--nu-success`, `--nu-warning`, `--nu-info` | theme status colors |
+| Type | 12/16, 13/18, 14/20, 16/22, 20/26; weights 400/500/600 | system UI font |
+| Spacing | 4, 8, 12, 16, 24, 32, 48 | |
+| Radius | 6 controls, 8 panes, 12 composer and dialogs, pill for status only | |
+| Sizes | control 32 (44 touch), row 32/44, top bar 48, navigator 272, chat panel 328 | |
+| Motion | hover 80ms, overlay 140ms, pane 160ms, ease-out-expo | 0 with reduced motion |
+
+## Layout
+
+- Wide (>= 1024px): navigator (characters, folders, search) | chat | chat panel (docked from 1280px, toggled; overlay below).
+- Narrow (720–1023px): chat only; navigator opens as a drawer from the top bar; chat panel as an overlay.
+- Phone (< 720px): one pane. Home and Characters tabs with a bottom tab bar; a chat takes the full screen with the composer at the bottom and a back button; the chat panel is a full-screen sheet. Every layer owns a history entry, so the Android back button closes the top layer.
+
+## Compatibility rules
+
+- The chat host renders Classic `ChatScreen` unchanged. Class names and DOM inside the message area stay as they are, because character CSS and plugins target them.
+- The composer is restyled from outside (`.nu-chat-host .plugin-compat-items-stretch`) without changing its DOM.
+- Everything here is scoped under `.nu-root`; Classic UI never loads a visible rule from this folder.
+
+## Theme and plugin contract
+
+Stable hooks for themes, custom CSS and plugins (0.5.0). Find elements by these, not by position or Tailwind classes. Existing classes and attributes are never removed.
+
+| Where | Hook |
+| --- | --- |
+| Chat message (both UIs) | `.risu-chat[data-chat-index]` with `data-chat-id` (message id), `data-role="user"` or `"char"` (the first message has index -1). Plain `.risu-chat` also matches the Classic chat list, so select on the attribute |
+| Classic sidebar rail | character cell `data-rail-cha-id` (and `data-drag-folder` inside folders); folder cell `data-rail-folder-id` |
+| New UI character list | character row `data-cha-id`; folder row `data-folder-id` (a character may appear in two folders) |
+| New UI chat list (chat panel) | row `data-chat-id` (chat id; may repeat after a copy), `data-chat-index` |
+| New UI plugin buttons | container `[data-nu-plugin-buttons]`, each button `data-plugin-button-id` |
+
+Colors:
+
+- The color scheme, text theme (`--FontColor*`) and `--risu-font-family` are one `:root{…}` rule in `<style id="risu-colorscheme">` near the top of `<head>`; `styles.css` keeps zero-specificity fallbacks (`:where(:root)`). Any later plain `:root { --risu-theme-bgcolor: … }` (custom CSS, plugin style, theme preset) wins without `!important`. Code reads the values with `getComputedStyle`, never `<html style>`.
+- Every `--nu-*` color is computed from `--risu-theme-*` (table above), so overriding `--risu-theme-*` recolors the navigator, panels, palette and notification panel too. Only `--nu-on-accent` (white) and the scrim/shadow (black mixes) are fixed.
+
+Plugin buttons:
+
+- `registerButton({ location: 'hamburger' })`: Classic sidebar rail; New UI navigator section "Plugin" (folds, scrolls after ~5 rows), the puzzle menu in the phone top bar, and the command palette.
+- `location: 'chat'`: the composer menu inside the chat (same in both UIs, Classic component) and the command palette while a chat is open.
+- `location: 'action'`: floating buttons in the chat screen (Classic component in both UIs). Classic pins them to the window's top-right; New UI moves them to the chat column's top-right so they don't cover the top bar or the chat panel.

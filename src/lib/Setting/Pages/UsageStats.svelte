@@ -2,10 +2,14 @@
     import ShButton from 'src/lib/UI/GUI/ShButton.svelte'
     import ShBadge from 'src/lib/UI/GUI/ShBadge.svelte'
     import ShToggle from 'src/lib/UI/GUI/ShToggle.svelte'
+    import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
+    import { estimateGroupCosts, estimateUsageCost, formatUsd, type CostEstimate, type PriceTable } from 'src/ts/model/usagePricing'
+    import { loadUsagePriceTable } from 'src/ts/model/usagePricingCatalog'
     import { Collapsible } from 'bits-ui'
     import { ChevronDownIcon, FilterIcon, RefreshCwIcon, Trash2Icon, ChartColumnIcon } from '@lucide/svelte'
     import { alertConfirm, notifyError } from 'src/ts/alert'
     import { language } from 'src/lang'
+    import { DBState } from 'src/ts/stores.svelte'
     import {
         fetchUsage, clearRequestLogs,
         type UsageReport, type RequestLogSource,
@@ -32,7 +36,135 @@
         { key: 'all', label: language.usagePeriodAll, days: 0 },
     ] as const
 
+    const costText = language.costSummary
+
     let report = $state<UsageReport | null>(null)
+    let view = $state<'overview' | 'character'>('overview')
+    let expandedChars = $state<Set<string>>(new Set())
+
+    // Names come from the live database: the usage table only stores ids, so
+    // a renamed character shows its current name and a deleted one is labeled.
+    const characterRows = $derived.by(() => {
+        if (!report?.byCharacter) return []
+        const names = new Map<string, { name: string, chats: Map<string, string> }>()
+        for (const c of DBState.db.characters ?? []) {
+            if (!c?.chaId) continue
+            names.set(c.chaId, { name: c.name, chats: new Map((c.chats ?? []).map(h => [h.id, h.name])) })
+        }
+        for (const a of DBState.db.nodeOnlyArchivedCharacters ?? []) {
+            if (a?.chaId && !names.has(a.chaId)) names.set(a.chaId, { name: a.name, chats: new Map() })
+        }
+        return report.byCharacter.map(row => {
+            const info = row.chaId ? names.get(row.chaId) : undefined
+            const chats = (report.byChat ?? [])
+                .filter(c => c.chaId === row.chaId && row.chaId !== null)
+                .map(c => ({
+                    ...c,
+                    label: (c.chatUid && info?.chats.get(c.chatUid)) || (c.chatUid ? costText.deletedChat : costText.unclassified),
+                }))
+            return {
+                ...row,
+                key: row.chaId ?? '',
+                label: row.chaId === null ? costText.unclassified : (info?.name || costText.deletedCharacter),
+                chats,
+            }
+        })
+    })
+
+    // ─── Estimated cost ─────────────────────────────────────────────────────
+    // The price list is fetched only while this page is open and the switch
+    // is on; without it (off, offline, blocked) the page stays tokens-only.
+    let priceTable = $state<PriceTable | null>(null)
+    let priceLoading = $state(false)
+    const costOn = $derived(DBState.db.usageCostEstimate !== false)
+    const pricingActive = $derived(costOn && !!priceTable)
+
+    $effect(() => {
+        if (!costOn || priceTable) return
+        priceLoading = true
+        loadUsagePriceTable()
+            .then((t) => { priceTable = t })
+            .finally(() => { priceLoading = false })
+    })
+
+    // The usage API sums characters across models, but a price is per model,
+    // so the character view asks once per recorded model (filtered by model).
+    let perModel = $state<{ model: string, report: UsageReport }[] | null>(null)
+    let perModelGen = 0
+    $effect(() => {
+        const r = report
+        const q = query
+        if (!r || view !== 'character' || !pricingActive) return
+        const gen = ++perModelGen
+        const models = Array.from(new Set(r.byModel.map(m => m.model).filter((m): m is string => !!m)))
+        Promise.all(models.map(async (model) => ({ model, report: await fetchUsage({ ...q, models: [model] }) })))
+            .then((list) => {
+                if (gen !== perModelGen) return
+                perModel = list.filter((e): e is { model: string, report: UsageReport } => !!e.report)
+            })
+            .catch(() => { if (gen === perModelGen) perModel = null })
+    })
+
+    function providerShares(model: string) {
+        return (report?.byModel ?? []).filter(m => m.model === model).map(m => ({ provider: m.provider, requests: m.requests }))
+    }
+
+    const charCosts = $derived.by(() => {
+        if (!pricingActive || !perModel || !report?.byCharacter) return null
+        return estimateGroupCosts(
+            priceTable,
+            perModel.map(e => ({
+                model: e.model,
+                providers: providerShares(e.model),
+                groups: (e.report.byCharacter ?? []).map(g => ({ ...g, key: g.chaId ?? '' })),
+            })),
+            report.byCharacter.map(g => ({ key: g.chaId ?? '', requests: g.requests })),
+        )
+    })
+
+    const chatCosts = $derived.by(() => {
+        if (!pricingActive || !perModel || !report?.byChat) return null
+        const chatKey = (g: { chaId: string | null, chatUid: string | null }) => `${g.chaId ?? ''}|${g.chatUid ?? ''}`
+        return estimateGroupCosts(
+            priceTable,
+            perModel.map(e => ({
+                model: e.model,
+                providers: providerShares(e.model),
+                groups: (e.report.byChat ?? []).map(g => ({ ...g, key: chatKey(g) })),
+            })),
+            report.byChat.map(g => ({ key: chatKey(g), requests: g.requests })),
+        )
+    })
+
+    const charTotal = $derived.by((): CostEstimate | null => {
+        if (!charCosts) return null
+        const sum = { usd: 0, pricedRequests: 0, totalRequests: 0 }
+        for (const c of charCosts.values()) {
+            sum.usd += c.usd
+            sum.pricedRequests += c.pricedRequests
+            sum.totalRequests += c.totalRequests
+        }
+        return sum
+    })
+
+    function modelCost(row: { model: string | null, provider: string | null } & UsageReport['total']): number | undefined {
+        if (!pricingActive) return undefined
+        return estimateUsageCost(priceTable, row.provider, row.model, row)
+    }
+
+    const modelTotal = $derived.by((): CostEstimate | null => {
+        if (!pricingActive || !report) return null
+        const sum = { usd: 0, pricedRequests: 0, totalRequests: 0 }
+        for (const row of report.byModel) {
+            sum.totalRequests += row.requests
+            const usd = modelCost(row)
+            if (usd === undefined) continue
+            sum.usd += usd
+            sum.pricedRequests += row.requests
+        }
+        return sum
+    })
+
     let loading = $state(false)
     let loadError = $state<string | null>(null)
 
@@ -166,9 +298,32 @@
     })
 </script>
 
+{#snippet costCell(c: CostEstimate | undefined | null)}
+    {#if !c || c.pricedRequests === 0}
+        <span class="text-textcolor2">{costText.noPrice}</span>
+    {:else}
+        <span title={c.pricedRequests < c.totalRequests ? costText.partialTotal : costText.costNote}>~{formatUsd(c.usd)}</span>
+        {#if c.pricedRequests < c.totalRequests}<span class="text-textcolor2"> ({costText.partialMark})</span>{/if}
+    {/if}
+{/snippet}
+
 <p class="text-textcolor2 text-sm mb-4">{language.usageDesc}</p>
 
+<div class="flex items-center justify-between gap-3 mb-4">
+    <div class="flex flex-col gap-0.5 min-w-0">
+        <span class="text-sm text-textcolor">{costText.costToggle}</span>
+        <span class="text-xs text-textcolor2">{costText.costToggleDesc}</span>
+    </div>
+    <div class="shrink-0">
+        <ShSwitch checked={costOn} onCheckedChange={(v) => { DBState.db.usageCostEstimate = v }} />
+    </div>
+</div>
+
 <div class="flex flex-col gap-3 mb-4">
+    <div class="flex flex-wrap gap-1">
+        <ShButton size="xs" variant={view === 'overview' ? 'default' : 'outline'} onclick={() => view = 'overview'}>{costText.viewOverview}</ShButton>
+        <ShButton size="xs" variant={view === 'character' ? 'default' : 'outline'} onclick={() => view = 'character'}>{costText.viewByCharacter}</ShButton>
+    </div>
     <div class="flex gap-2 items-stretch flex-wrap">
         <div class="flex flex-wrap gap-1 flex-1">
             <!-- ShButton, not ShToggle: the period is single-select, and
@@ -234,6 +389,73 @@
         <ChartColumnIcon size={48} class="text-textcolor2 mb-3 opacity-50" />
         <div class="text-textcolor font-medium mb-1">{language.usageEmpty}</div>
         <div class="text-textcolor2 text-sm">{language.usageEmptyDesc}</div>
+    </div>
+{:else if report && view === 'character'}
+    <div class="border border-darkborderc rounded-md bg-darkbg/30 overflow-hidden">
+        <div class="px-3 py-2 border-b border-darkborderc/50 text-textcolor text-sm font-semibold">{costText.title}</div>
+        {#if pricingActive}
+            <div class="px-3 py-2 text-textcolor2 text-xs border-b border-darkborderc/50 flex flex-wrap gap-x-3 gap-y-1 justify-between">
+                <span>{costText.costNote}</span>
+                {#if charTotal}
+                    <span class="text-textcolor">{costText.total}: {@render costCell(charTotal)}</span>
+                {/if}
+            </div>
+        {:else}
+            <div class="px-3 py-2 text-textcolor2 text-xs border-b border-darkborderc/50">{costOn && priceLoading ? costText.costLoading : costText.tokensOnly}</div>
+        {/if}
+        {#if characterRows.length === 0}
+            <div class="text-textcolor2 text-sm py-8 text-center">{costText.empty}</div>
+        {:else}
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead class="text-textcolor2">
+                        <tr class="border-b border-darkborderc/50">
+                            <th class="text-left font-normal px-3 py-2">{costText.character}</th>
+                            <th class="text-right font-normal px-3 py-2">{language.usageRequests}</th>
+                            <th class="text-right font-normal px-3 py-2">{language.usageInputTokens}</th>
+                            <th class="text-right font-normal px-3 py-2">{language.usageOutputTokens}</th>
+                            <th class="text-right font-normal px-3 py-2 hidden sm:table-cell">{language.usageCachedTokens}</th>
+                            {#if pricingActive}<th class="text-right font-normal px-3 py-2">{costText.costColumn}</th>{/if}
+                        </tr>
+                    </thead>
+                    <tbody class="text-textcolor">
+                        {#each characterRows as row (row.key)}
+                            {@const open = expandedChars.has(row.key)}
+                            <tr class="border-b border-darkborderc/30 last:border-0">
+                                <td class="px-3 py-2">
+                                    {#if row.chats.length > 0}
+                                        <button type="button" class="flex items-center gap-1 text-left hover:text-textcolor2" onclick={() => expandedChars = toggleSet(expandedChars, row.key)}>
+                                            <ChevronDownIcon size={12} class="shrink-0 transition-transform {open ? '' : '-rotate-90'}" />
+                                            <span class="truncate">{row.label}</span>
+                                            <span class="text-textcolor2 shrink-0">({costText.chatCount(row.chats.length)})</span>
+                                        </button>
+                                    {:else}
+                                        <span title={row.chaId === null ? costText.unclassifiedDesc : undefined} class:text-textcolor2={row.chaId === null}>{row.label}</span>
+                                    {/if}
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.requests)}</td>
+                                <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.inputTokens)}</td>
+                                <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.outputTokens)}</td>
+                                <td class="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{formatTokens(row.cachedTokens)}</td>
+                                {#if pricingActive}<td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">{#if charCosts}{@render costCell(charCosts.get(row.key))}{:else}<span class="text-textcolor2">…</span>{/if}</td>{/if}
+                            </tr>
+                            {#if open}
+                                {#each row.chats as c (`${c.chatUid}`)}
+                                    <tr class="border-b border-darkborderc/30 text-textcolor2">
+                                        <td class="pl-8 pr-3 py-1.5 truncate max-w-48">{c.label}</td>
+                                        <td class="px-3 py-1.5 text-right tabular-nums">{formatTokens(c.requests)}</td>
+                                        <td class="px-3 py-1.5 text-right tabular-nums">{formatTokens(c.inputTokens)}</td>
+                                        <td class="px-3 py-1.5 text-right tabular-nums">{formatTokens(c.outputTokens)}</td>
+                                        <td class="px-3 py-1.5 text-right tabular-nums hidden sm:table-cell">{formatTokens(c.cachedTokens)}</td>
+                                        {#if pricingActive}<td class="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">{#if chatCosts}{@render costCell(chatCosts.get(`${c.chaId ?? ''}|${c.chatUid ?? ''}`))}{:else}<span class="text-textcolor2">…</span>{/if}</td>{/if}
+                                    </tr>
+                                {/each}
+                            {/if}
+                        {/each}
+                    </tbody>
+                </table>
+            </div>
+        {/if}
     </div>
 {:else if report}
     <!-- Summary cards -->
@@ -304,6 +526,12 @@
             <div class="px-3 py-2 border-b border-darkborderc/50 text-textcolor text-sm font-semibold">
                 {language.usageByModel}
             </div>
+            {#if pricingActive && modelTotal}
+                <div class="px-3 py-2 text-textcolor2 text-xs border-b border-darkborderc/50 flex flex-wrap gap-x-3 gap-y-1 justify-between">
+                    <span>{costText.costNote}</span>
+                    <span class="text-textcolor">{costText.total}: {@render costCell(modelTotal)}</span>
+                </div>
+            {/if}
             <div class="overflow-x-auto">
                 <table class="w-full text-xs">
                     <thead class="text-textcolor2">
@@ -314,6 +542,7 @@
                             <th class="text-right font-normal px-3 py-2">{language.usageOutputTokens}</th>
                             <th class="text-right font-normal px-3 py-2 hidden sm:table-cell">{language.usageCachedTokens}</th>
                             <th class="text-right font-normal px-3 py-2 hidden md:table-cell">{language.usageAvgDuration}</th>
+                            {#if pricingActive}<th class="text-right font-normal px-3 py-2">{costText.costColumn}</th>{/if}
                         </tr>
                     </thead>
                     <tbody class="text-textcolor">
@@ -330,6 +559,12 @@
                                 <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.outputTokens)}</td>
                                 <td class="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{formatTokens(row.cachedTokens)}</td>
                                 <td class="px-3 py-2 text-right tabular-nums hidden md:table-cell">{formatDuration(row.avgDurationMs)}</td>
+                                {#if pricingActive}
+                                    {@const usd = modelCost(row)}
+                                    <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                                        {@render costCell(usd === undefined ? null : { usd, pricedRequests: row.requests || 1, totalRequests: row.requests || 1 })}
+                                    </td>
+                                {/if}
                             </tr>
                         {/each}
                     </tbody>

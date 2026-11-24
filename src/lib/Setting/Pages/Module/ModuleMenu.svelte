@@ -20,7 +20,9 @@
     import { selectMultipleFile } from "src/ts/util";
     import { openAssetViewer, hasImageAssets } from "src/ts/assetViewer.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
-    
+    import { openAssetEditor } from "src/ts/assetEditor/open";
+    import { Layers } from "@lucide/svelte";
+
     import { DBState } from 'src/ts/stores.svelte';
   import { v4 } from "uuid";
 
@@ -342,6 +344,7 @@
 {/if}
 
 {#if submenu === 5 && (Array.isArray(currentModule.assets) || currentModule.assetManifest)}
+    <ShButton className="w-full mb-3" data-ae-open onclick={() => openAssetEditor({ kind: 'module', module: currentModule }, () => { if (currentModule.assetManifest) void loadManifestPage(0) })}><Layers size={16} /><span>{language.assetEditor.open}</span></ShButton>
     {#if currentModule.assetManifest || hasImageAssets(currentModule.assets)}
         <ShButton
             className="w-full mb-3"

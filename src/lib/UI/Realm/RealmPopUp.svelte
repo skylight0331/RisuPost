@@ -31,7 +31,7 @@
                 <span class="text-borderc">Made by {openedData.authorname}</span>
             {/if}
             {#if openedData.original}
-                <button class="text-blue-400 text-start" onclick={() => {
+                <button class="text-link text-start" onclick={() => {
                     const original = openedData.original
                     openedData = null
                     getRealmInfo(original)
@@ -51,7 +51,7 @@
 
             <div class="flex justify-start gap-2  mt-2">
                 {#each openedData.tags as tag, i}
-                    <div class="text-xs p-1 text-blue-400">{tag}</div>
+                    <div class="text-xs p-1 text-link">{tag}</div>
                 {/each}
             </div>
             <div class="flex flex-wrap w-full flex-row gap-1 mt-2">

@@ -9,10 +9,12 @@
     import FolderSettingsDialog from './lib/CharacterManager/FolderSettingsDialog.svelte';
     import BookmarkList from './lib/Others/BookmarkList.svelte';
     import Settings from './lib/Setting/Settings.svelte';
+    import NewApp from './lib/NewUI/NewApp.svelte';
+    import { uiMode } from './lib/NewUI/uiMode.svelte';
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
-    import { showRealmInfoStore, importCharacterProcess } from './ts/characterCards';
+    import { showRealmInfoStore, importCharacterFiles } from './ts/characterCards';
     import { importPreset, getDatabase, setDatabase } from './ts/storage/database.svelte';
-    import { readModule } from './ts/process/modules';
+    import { importModuleFiles } from './ts/process/modules';
     import { notifySuccess } from './ts/alert';
     import { language } from './lang';
     import SavePopupIconComp from './lib/Others/SavePopupIcon.svelte';
@@ -38,10 +40,14 @@
     import SupportDialog from './lib/Others/SupportDialog.svelte';
     import ProtonImportDialog from './lib/Others/ProtonImportDialog.svelte';
     import BootBackupPrompt from './lib/Others/BootBackupPrompt.svelte';
+    import FirstRunDialog from './lib/Others/FirstRunDialog.svelte';
+    import DeviceSyncPrompts from './lib/Others/DeviceSyncPrompts.svelte';
     import PopupList from './lib/UI/PopupList.svelte';
     import LoadingOverlay from './lib/Others/LoadingOverlay.svelte';
     import Toaster from './lib/UI/GUI/Toaster.svelte';
     import RequestStatusToaster from './lib/UI/GUI/RequestStatusToaster.svelte';
+    import NotificationLayer from './lib/Notifications/NotificationLayer.svelte';
+    import GlobalSearch from './lib/Search/GlobalSearch.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
     import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './ts/dragTypes';
 
@@ -79,30 +85,28 @@
         e.preventDefault()
         return
     }
-    const file = e.dataTransfer.files[0]
-    if (!file) {
+    const files = Array.from(e.dataTransfer.files)
+    if (files.length === 0) {
         e.preventDefault()
         return
     }
     e.preventDefault()
-    const name = file.name.toLowerCase()
+    // Several files: presets and modules first, then characters, each kind in one batch.
+    const presets = files.filter(f => f.name.toLowerCase().endsWith('.risup'))
+    const modules = files.filter(f => f.name.toLowerCase().endsWith('.risum'))
+    const characters = files.filter(f => !presets.includes(f) && !modules.includes(f))
 
-    if (name.endsWith('.risup')) {
+    for (const file of presets) {
         const data = new Uint8Array(await file.arrayBuffer())
         await importPreset({ name: file.name, data })
         notifySuccess(language.successImport)
-    } else if (name.endsWith('.risum')) {
-        const data = new Uint8Array(await file.arrayBuffer())
-        const module = await readModule(Buffer.from(data))
-        const db = getDatabase()
-        db.modules.push(module)
-        notifySuccess(language.successImport)
-    } else {
-        await importCharacterProcess({
-            name: file.name,
-            data: file
-        })
-        checkCharOrder()
+    }
+    if (modules.length > 0) {
+        const read = await Promise.all(modules.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
+        await importModuleFiles(read)
+    }
+    if (characters.length > 0) {
+        await importCharacterFiles(characters)
     }
 }} onclick={() => {
     if(keepingSessionAlive){
@@ -130,7 +134,7 @@
             })
             if('mediaSession' in navigator){
                 navigator.mediaSession.metadata = new MediaMetadata({
-                    title: 'PocketRisu'
+                    title: 'RisuPost'
                 })
             }
             break
@@ -194,7 +198,7 @@
                     <p class="text-[#bbbbbb] mb-6">
                         <!-- svelte-ignore a11y_missing_attribute -->
                         <!-- svelte-ignore a11y_click_events_have_key_events -->
-                        Go to <a class="text-blue-500 cursor-pointer" onclick={() => {
+                        Go to <a class="text-link cursor-pointer" onclick={() => {
                             aprilFoolsPage = 0
                             aprilFools = false
                         }}>
@@ -210,7 +214,7 @@
     {:else if $accountImportBlocking}
         <RisuAccountImportScreen />
     {:else if !$loadedStore}
-        <div class="w-full h-full flex justify-center items-center text-textcolor text-xl bg-gray-900 flex-col">
+        <div class="w-full h-full flex justify-center items-center text-textcolor text-xl bg-darkbg flex-col">
             <div class="flex flex-row items-center">
                 <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -221,6 +225,9 @@
 
             <span class="text-sm mt-2 text-textcolor2">{LoadingStatusState.text}</span>
         </div>
+    {:else if uiMode.current === 'new'}
+        <!-- New RisuPost UI: independent shell, same stores and data (src/lib/NewUI) -->
+        <NewApp />
     {:else if $settingsOpen}
         <Settings />
     {:else if $MobileGUI}
@@ -282,6 +289,8 @@
     <SupportDialog />
     <ProtonImportDialog />
     <BootBackupPrompt />
+    <FirstRunDialog />
+    <DeviceSyncPrompts />
     {#if popupStore.children}
         <PopupList />
     {/if}
@@ -293,4 +302,6 @@
     {/if}
     <Toaster />
     <RequestStatusToaster />
+    <NotificationLayer />
+    <GlobalSearch />
 </main>

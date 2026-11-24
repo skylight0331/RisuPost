@@ -351,7 +351,7 @@
 </script>
 
 <div
-  class="flex flex-col p-2 border rounded-lg sm:p-4 border-zinc-700 bg-zinc-800/50 {isSelected() ? 'ring-2 ring-blue-500' : ''}"
+  class="flex flex-col p-2 border rounded-lg sm:p-4 border-zinc-700 bg-zinc-800/50 {isSelected() ? 'ring-2 ring-primary' : ''}"
 >
   <!-- Original Summary Header -->
   <div class="flex items-center justify-between">
@@ -361,7 +361,7 @@
       {#if bulkEditState?.isEnabled}
         <input
           type="checkbox"
-          class="w-4 h-4 text-blue-600 bg-zinc-900 border-zinc-600 rounded-sm focus:ring-blue-500"
+          class="w-4 h-4 text-primary bg-zinc-900 border-zinc-600 rounded-sm focus:ring-primary"
           checked={isSelected()}
           onchange={() => onToggleSummarySelection?.(summaryIndex)}
         />
@@ -412,7 +412,7 @@
           {/if}
           {#if hypaV3Data.metrics.lastRecentSummaries.includes(summaryIndex)}
             <span
-              class="px-1.5 py-0.5 rounded-full text-xs whitespace-nowrap text-blue-200 bg-blue-900/70"
+              class="px-1.5 py-0.5 rounded-full text-xs whitespace-nowrap text-link bg-primary/20"
             >
               Recent
             </span>

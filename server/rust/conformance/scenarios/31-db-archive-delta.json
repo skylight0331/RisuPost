@@ -1,0 +1,53 @@
+{
+  "group": "DB 문서·패치·대화",
+  "description": "character archive (deactivate → stub patch → inline → activate → return), purge/delete guards, chat delta GET/POST",
+  "vars": { "DB": "64617461626173652f64617461626173652e62696e" },
+  "compare_headers": ["x-chat-delta-base"],
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "name": "write", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "risusave": {
+        "characters": [
+          { "chaId": "cha-a", "name": "Arch", "image": "assets/arch.png", "tags": ["x", 1], "lastInteraction": 5, "chatFolders": [],
+            "additionalAssets": [["q", "assets/q.png", "png"]],
+            "chats": [ { "id": "ca-1", "name": "A1", "message": [ { "role": "user", "data": "see {{inlay::img1}} and {{inlayed::img2}}", "chatId": "x1" } ] } ] },
+          { "chaId": "cha-b", "name": "Bee", "chats": [ { "id": "cb-1", "name": "B1", "message": [
+            { "role": "user", "data": "one", "chatId": "b1" }, { "role": "char", "data": "two", "chatId": "b2" }, { "role": "user", "data": "three", "chatId": "b3" } ] } ] }
+        ],
+        "botPresets": [ { "id": "p1", "name": "P" } ], "botPresetsId": 0
+      },
+      "capture": { "H": "json.serverHash" } },
+    { "name": "archive missing character", "method": "POST", "path": "/api/characters/nope/archive", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "archive bad id", "method": "POST", "path": "/api/characters/%C2%A7temp/archive", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "archive", "method": "POST", "path": "/api/characters/cha-a/archive", "headers": { "risu-auth": "{{T}}" }, "json": {},
+      "capture": { "STUB": "json.stub", "AT": "json.stub.archivedAt" }, "compare": { "ignore": ["json.stub.archivedAt"] } },
+    { "name": "client moves it to the stub list", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "{{H}}", "patch": [ { "op": "remove", "path": "/characters/0" }, { "op": "add", "path": "/nodeOnlyArchivedCharacters", "value": ["{{json:STUB}}"] } ] } },
+    { "name": "read view", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave", "ignore": ["risusave.nodeOnlyArchivedCharacters.0.archivedAt"] } },
+    { "name": "archived inline", "path": "/api/characters/archived/inline", "headers": { "risu-auth": "{{T}}" }, "compare": { "body": "risusave" } },
+    { "name": "delete refused? (not active → allowed later)", "method": "POST", "path": "/api/characters/cha-b/archive", "headers": { "risu-auth": "{{T}}" }, "json": { "acceptLostChats": true },
+      "compare": { "ignore": ["json.stub.archivedAt"] } },
+    { "name": "activate active character 409", "method": "POST", "path": "/api/characters/cha-b/activate", "headers": { "risu-auth": "{{T}}" }, "json": {} },
+    { "name": "activate", "method": "POST", "path": "/api/characters/cha-a/activate", "headers": { "risu-auth": "{{T}}" }, "json": { "archivedAt": "{{json:AT}}" },
+      "capture": { "CHAR": "json.character" } },
+    { "name": "hash (409)", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "json": { "expectedHash": "0", "patch": [] }, "capture": { "H2": "json.serverHash" },
+      "compare": { "ignore": ["json.serverHash", "json.keyHashes.nodeOnlyArchivedCharacters"], "ignore_headers": ["etag"] } },
+    { "name": "client returns the character", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "{{H2}}", "patch": [ { "op": "add", "path": "/characters/1", "value": "{{json:CHAR}}" }, { "op": "replace", "path": "/nodeOnlyArchivedCharacters", "value": [] } ] } },
+    { "name": "chat body of returned character", "path": "/api/chat-content/cha-a/1", "headers": { "risu-auth": "{{T}}", "x-chat-id": "ca-1" }, "compare": { "body": "risusave" } },
+    { "name": "delete archive of an active character 409", "method": "DELETE", "path": "/api/characters/cha-a/archive", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "purge orphans (young rows kept)", "method": "POST", "path": "/api/db/archive/purge-orphans", "headers": { "risu-auth": "{{T}}" } },
+    { "name": "full chat", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1" }, "compare": { "body": "risusave" }, "capture": { "MSGS": "risusave.message" } },
+    { "name": "delta get (base 2)", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1", "x-chat-base-count": "2", "x-chat-base-fp": "{{prefixfp:2:MSGS}}" }, "compare": { "body": "risusave", "headers": ["x-chat-delta-base"] } },
+    { "name": "delta get wrong fp (full body)", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1", "x-chat-base-count": "2", "x-chat-base-fp": "0000000000000000" }, "compare": { "body": "risusave", "headers": ["x-chat-delta-base"] } },
+    { "name": "delta post", "method": "POST", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1", "x-chat-base-count": "3", "x-chat-base-fp": "{{prefixfp:3:MSGS}}" },
+      "risusave": { "id": "cb-1", "name": "B1", "message": [ { "role": "char", "data": "four", "chatId": "b4" } ] } },
+    { "name": "delta post mismatch 409", "method": "POST", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1", "x-chat-base-count": "9", "x-chat-base-fp": "{{prefixfp:3:MSGS}}" },
+      "risusave": { "id": "cb-1", "message": [] } },
+    { "name": "full chat after delta post", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1" }, "compare": { "body": "risusave" } },
+    { "action": "restart" },
+    { "name": "returned character persisted", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave", "ignore": ["risusave.nodeOnlyArchivedCharacters"] } },
+    { "name": "delta-posted chat persisted", "path": "/api/chat-content/cha-b/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "cb-1" }, "compare": { "body": "risusave" } }
+  ]
+}

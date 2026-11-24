@@ -113,7 +113,7 @@
         <div class="flex gap-2">
           <input
             type="text"
-            class="flex-1 px-3 py-2 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+            class="flex-1 px-3 py-2 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-primary"
             placeholder={language.hypaV3Modal.newTagName}
             bind:value={tagManagerState.editingTag}
             onkeydown={handleAddTagKeydown}
@@ -135,7 +135,7 @@
               {#if tagManagerState.editingTagIndex === tagIndex}
                 <input
                   type="text"
-                  class="flex-1 px-2 py-1 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                  class="flex-1 px-2 py-1 text-sm rounded-sm border border-zinc-600 bg-zinc-900 text-zinc-200 focus:outline-hidden focus:ring-2 focus:ring-primary"
                   bind:value={tagManagerState.editingTag}
                   onkeydown={handleEditTagKeydown}
                 />

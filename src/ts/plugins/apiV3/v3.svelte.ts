@@ -1,8 +1,9 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
-import { getCurrentChat, getDatabase, normalizeChat } from "src/ts/storage/database.svelte";
+import { getCurrentChat, getDatabase } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
-import { fetchChatFromServer, saveChatToServer } from "src/ts/storage/chatStorage";
+import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterChats, fillPluginDatabaseChats, loadPluginChat } from "../pluginChatAccess.svelte";
+import { tapProviderResponse } from "../../notifications/generationTracker.svelte";
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
 import { recordOwner, removeOwner, clearOwners } from "../pluginStorageMeta";
 import * as pluginStorageStore from "../pluginStorageStore";
@@ -21,7 +22,8 @@ import { getLLMCache, searchLLMCache } from "src/ts/translator/translator";
 import { hasher, risuChatParser, type CbsConditions } from "src/ts/parser/parser.svelte";
 import { LLMFlags, LLMFormat, LLMProvider, LLMTokenizer, type LLMModel } from "src/ts/model/types";
 import { readPersistentJson, removePersistentKey, writePersistentJson } from "src/ts/storage/persistentKv";
-import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPermission, type PluginPermissionState } from "./pluginPermissionCache";
+import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPermission, type PluginPermissionAnswer, type PluginPermissionPrompt, type PluginPermissionState } from "./pluginPermissionCache";
+import { mount, unmount } from "svelte";
 import { endAllGenerations } from "src/ts/process/generationState";
 import { sendChat as processSendChat, doingChat } from "src/ts/process/index.svelte";
 import { processScriptFull, type ScriptMode } from "src/ts/process/scripts";
@@ -263,7 +265,12 @@ class SafeElement {
     #eventIdMap = new Map<string, TrackedEventListener>()
 
     public async addEventListener(type:string, listener: (event: any) => void, options?: boolean | AddEventListenerOptions):Promise<string> {
-        const realOptions = typeof options === 'boolean' ? { capture: options } : options || {};
+        let realOptions: AddEventListenerOptions = typeof options === 'boolean' ? { capture: options } : options || {};
+        // The plugin gets a trimmed copy and cannot cancel the event: a
+        // passive wheel listener never holds up scrolling.
+        if(type === 'wheel'){
+            realOptions = { ...realOptions, passive: true };
+        }
 
         //allowed with unlimited
         const allowedDocumentEventListeners = [
@@ -284,7 +291,10 @@ class SafeElement {
             'pointerover',
             'pointerup',
             'scroll',
-            'scrollend'
+            'scrollend',
+            // RisuPost addition. A WheelEvent is a MouseEvent, so trimEvent
+            // hands over the same mouse fields only (no deltas).
+            'wheel'
         ]
 
         //allowed, but it has fingerprinting issues,
@@ -603,28 +613,64 @@ const unloadV3Plugin = async (pluginName: string) => {
 
 const pluginPermissionStateKey = 'cache/plugin-permissions/state.json';
 
-const pluginPermissionConsent = (permission: PluginPermission): string => {
-    const consent: Record<PluginPermission, string> = {
-        fetchLogs: language.fetchLogConsent,
-        db: language.getFullDatabaseConsent,
-        mainDom: language.mainDomAccessConsent,
-        replacer: language.replacerPermissionConsent,
-        provider: language.providerPermissionConsent,
-        sendChat: language.sendChatConsent,
-        inlay: language.inlayPermissionConsent,
+// Shows the batched permission dialog (one at a time; the gate serializes).
+let permissionPromptOpen = false
+const waitForAppAlertToClose = (signal: AbortSignal) => new Promise<void>((resolve) => {
+    let finished = false
+    let unsubscribe: (() => void) | undefined
+    const finish = () => {
+        if (finished) return
+        finished = true
+        unsubscribe?.()
+        signal.removeEventListener('abort', finish)
+        resolve()
     }
-    return consent[permission]
+    signal.addEventListener('abort', finish)
+    unsubscribe = alertStateStore.subscribe((alert) => { if (alert.type === 'none') finish() })
+    if (finished) unsubscribe()
+})
+const showPluginPermissionPrompt = async (prompt: PluginPermissionPrompt): Promise<PluginPermissionAnswer> => {
+    const { default: PluginPermissionDialog } = await import('src/lib/Others/PluginPermissionDialog.svelte')
+    // Let an open app alert (e.g. the duplicate-plugin question of a multi-file
+    // install) finish first; requests made meanwhile still join this dialog.
+    await waitForAppAlertToClose(prompt.signal)
+    if (prompt.signal.aborted) return null
+    permissionPromptOpen = true
+    refreshFullscreenFrameLayers()
+    try {
+        return await new Promise<PluginPermissionAnswer>((resolve) => {
+            const instance = mount(PluginPermissionDialog, {
+                target: document.body,
+                props: {
+                    prompt,
+                    onDone: (answer: PluginPermissionAnswer) => {
+                        resolve(answer)
+                        // Leave time for the close animation.
+                        setTimeout(() => { void unmount(instance) }, 300)
+                    },
+                },
+            })
+        })
+    } finally {
+        permissionPromptOpen = false
+        refreshFullscreenFrameLayers()
+    }
 }
 
 const pluginPermissionGate = createPluginPermissionGate({
     read: () => readPersistentJson<PluginPermissionState>(pluginPermissionStateKey),
     write: (state) => writePersistentJson(pluginPermissionStateKey, state),
     remove: () => removePersistentKey(pluginPermissionStateKey),
-    confirm: (pluginName, permission) => alertConfirm(pluginPermissionConsent(permission).replace("{}", pluginName)),
+    prompt: showPluginPermissionPrompt,
     // Denials are remembered, so tell the user how to undo a misclick.
-    // Awaited by the gate so the next queued permission dialog doesn't overwrite it.
-    onDenied: (pluginName) => alertNormalWait(language.pluginPermissionDenyGuide.replace("{}", pluginName)),
+    // Awaited by the gate so the next permission dialog doesn't overwrite it.
+    onDenied: (pluginNames) => alertNormalWait(language.pluginPermissionDenyGuide.replace("{}", pluginNames.join('", "'))),
 });
+
+// Leaving the page denies every waiting request, so no plugin waits forever.
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => pluginPermissionGate.cancelAll())
+}
 
 // A fullscreen plugin frame sits above the whole app (z-index 1000), which
 // also covered the app's own alerts — among them the permission prompt the
@@ -635,7 +681,11 @@ let appAlertOpen = false
 let alertLayerWatched = false
 
 function applyFullscreenFrameLayer(iframe: HTMLIFrameElement) {
-    iframe.style.zIndex = appAlertOpen ? "40" : "1000"
+    iframe.style.zIndex = (appAlertOpen || permissionPromptOpen) ? "40" : "1000"
+}
+
+function refreshFullscreenFrameLayers() {
+    for (const frame of fullscreenPluginFrames) applyFullscreenFrameLayer(frame)
 }
 
 function watchAlertLayer() {
@@ -686,9 +736,10 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     }
     // Same character as oldApis.getChar/setChar, but with lazy assets filled
     // on read and the manifest kept on an assets-unchanged write (#80).
+    // Unopened chats are filled from the server in the copy (pluginChatAccess).
     const getCharacterForPlugin = async () => {
         const char = DBState.db.characters?.[get(selectedCharID)]
-        return await hydratePluginCharacterSnapshot(char ? $state.snapshot(char) : char)
+        return await fillPluginCharacterChats(await hydratePluginCharacterSnapshot(char ? $state.snapshot(char) : char))
     }
     const setCharacterForPlugin = (char: any) => {
         oldApis.setChar(restorePluginCharacterManifest(char, DBState.db.characters?.[get(selectedCharID)]))
@@ -732,7 +783,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     console.warn(`Request contains potentially sensitive header '${headerName}'. handling of such headers may be changed to use server-side approch with write-only api access in the future for better security.`);
                 }
             }
-            return oldApis.nativeFetch(url, withPluginName(options));
+            // A provider plugin that hands back the whole reply at the end
+            // (no stream) still shows on the reply card that data arrives.
+            return oldApis.nativeFetch(url, withPluginName(options)).then(tapProviderResponse);
         },
         getChar: getCharacterForPlugin,
         setChar: setCharacterForPlugin,
@@ -869,6 +922,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             // modules (#80 follow-up) and characters — a plugin reading the
             // database instead of getCharacter* must see the same shape.
             await hydratePluginDatabaseSnapshot(liteDB);
+            // Unopened chats: filled within a read budget, the rest keep
+            // `_placeholder: true` (pluginChatAccess).
+            await fillPluginDatabaseChats(liteDB);
             // Plugin values live on the server, so the DB field is always {}.
             // Fill it with every stored value only when the user allowed it
             // for this plugin (see wantsFullPluginStorage); otherwise say once
@@ -976,7 +1032,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             const charIds = Object.keys(db.characters);
             const charId = charIds[index];
             if(charId){
-                return await hydratePluginCharacterSnapshot($state.snapshot(db.characters[charId]));
+                return await fillPluginCharacterChats(await hydratePluginCharacterSnapshot($state.snapshot(db.characters[charId])));
             }
             return null;
         },
@@ -985,7 +1041,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             const charIds = Object.keys(db.characters);
             const charId = charIds[index];
             if(charId){
-                DBState.db.characters[charId] = restorePluginCharacterManifest(char, db.characters[charId])
+                // Merges chats (placeholders never replace content) and queues
+                // the save even when this is not the selected character.
+                applyPluginCharacterWrite(Number(charId), restorePluginCharacterManifest(char, db.characters[charId]))
             }
         },
         getChatFromIndex: async (characterIndex:number, chatIndex:number) => {
@@ -1001,7 +1059,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     // it into the app, like exports do; a fetch error throws.
                     if(slot._placeholder){
                         if(!slot.id) return null;
-                        return await fetchChatFromServer(db.characters[charId].chaId, chatIndex, slot.id);
+                        return await loadPluginChat(db.characters[charId].chaId, chatIndex, $state.snapshot(slot));
                     }
                     return $state.snapshot(slot);
                 }
@@ -1052,33 +1110,15 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             return (await processScriptFull(char, parsed, 'editprocess', chatID, cbsConditions)).data;
         },
         setChatToIndex: async (characterIndex:number, chatIndex:number, chat:any) => {
-            // A placeholder (an unopened chat taken from getCharacter* or
-            // getDatabase) has no messages: writing it back would empty the
-            // chat. Its contents come from getChatFromIndex.
-            if(chat?._placeholder === true){
-                throw new Error('setChatToIndex: this chat is not loaded; read it with getChatFromIndex first');
-            }
+            // pluginChatAccess: a placeholder only updates the chat's name and
+            // folder fields (a changed body throws, as before); a write while
+            // the chat is generating is applied after the reply, keeping it;
+            // any chat other than the open one is saved directly.
             const db = DBState.db
             const charIds = Object.keys(db.characters);
             const charId = charIds[characterIndex];
             if(charId){
-                const chats = db.characters[charId].chats;
-                if(chats && chats[chatIndex]){
-                    // A chat built from scratch keeps the slot's id: the
-                    // server stores chat bodies by id.
-                    if(chat && typeof chat === 'object' && !chat.id && chats[chatIndex].id){
-                        chat.id = chats[chatIndex].id
-                    }
-                    DBState.db.characters[charId].chats[chatIndex] = normalizeChat(chat)
-                    // Only the open chat is saved by change tracking; save any
-                    // other chat directly or the write is lost on reload.
-                    const char = DBState.db.characters[charId]
-                    const isOpen = Number(charId) === get(selectedCharID) && char.chatPage === chatIndex
-                    if(!isOpen){
-                        const saved = char.chats[chatIndex]
-                        await saveChatToServer(char.chaId, chatIndex, saved.id, $state.snapshot(saved) as any)
-                    }
-                }
+                await applyPluginChatWrite(Number(charId), chatIndex, chat)
             }
         },
         getCurrentCharacterIndex: () => {
@@ -1087,7 +1127,22 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         getCurrentChatIndex: () => {
             const db = DBState.db
             const charId = get(selectedCharID)
-            return db.characters[charId].chatPage
+            // No character selected (home, settings): -1, like an unknown index.
+            const chatPage = db.characters?.[charId]?.chatPage
+            return typeof chatPage === 'number' ? chatPage : -1
+        },
+        // RisuPost addition: ids of deactivated characters. They leave
+        // `characters` (plugins see them as gone) but keep their place in
+        // characterOrder, so a plugin can tell them from deleted ones.
+        // Characters in the trash are not listed (they leave characterOrder).
+        getDeactivatedCharacterIds: async (): Promise<string[] | null> => {
+            const conf = await getPermission('db', 'periodically');
+            if(!conf){
+                return null;
+            }
+            return (DBState.db.nodeOnlyArchivedCharacters ?? [])
+                .filter((stub) => stub?.chaId && !stub.trashedAt)
+                .map((stub) => stub.chaId)
         },
         getCurrentLorebookEntries: () => {
             const charId = get(selectedCharID)

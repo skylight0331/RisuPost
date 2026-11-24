@@ -66,22 +66,20 @@ let specialDay = $state('')
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <h2 class="text-4xl text-textcolor mb-0 mt-6 font-black relative" class:text-bordered={specialDay === 'newYear'} onclick={onClick}>
     {#if specialDay === 'midAutumn'}
-        <span class="text-amber-400">🐉PocketRisu🐉</span>
+        <span class="text-amber-400">🐉RisuPost🐉</span>
     {:else if specialDay === 'chuseok'}
         <div class="flex">
-            <span class="text-blue-500">P</span>
-            <span class="text-red-500">o</span>
-            <span class="text-yellow-500">c</span>
-            <span class="text-white">k</span>
-            <span class="text-black">e</span>
-            <span class="text-blue-500">t</span>
-            <span class="text-red-500">R</span>
-            <span class="text-yellow-500">i</span>
-            <span class="text-white">s</span>
-            <span class="text-black">u</span>
+            <span class="text-blue-500">R</span>
+            <span class="text-red-500">i</span>
+            <span class="text-yellow-500">s</span>
+            <span class="text-white">u</span>
+            <span class="text-black">P</span>
+            <span class="text-blue-500">o</span>
+            <span class="text-red-500">s</span>
+            <span class="text-yellow-500">t</span>
         </div>
     {:else}
-        PocketRisu
+        RisuPost
     {/if}
     {#if specialDay === 'christmas'}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

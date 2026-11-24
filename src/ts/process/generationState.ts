@@ -212,3 +212,96 @@ export function abortGeneration(chatKey: string): boolean {
     }
     return aborted
 }
+
+// ─── Plugin code the app is awaiting (0.6.0) ────────────────────────────────
+// A plugin write to a generating chat (setChatToIndex) waits for the reply to
+// end (pluginChatAccess.applyChatAfterGeneration). If that write is made from
+// plugin code the send pipeline itself is awaiting (a beforeRequest /
+// afterRequest replacer, a script handler, a chat output listener), waiting
+// would be a cycle: the reply cannot end before the hook returns. The
+// pipeline marks those calls so such a write applies (or queues) without
+// waiting. One live send runs at a time, so a single counter is enough.
+let awaitedPluginHooks = 0
+// The reply is being streamed into its message by position: a write that
+// moves messages must not land now.
+const streamingReplies = new Set<string>()
+
+export async function runAwaitedPluginHook<T>(fn: () => T | Promise<T>): Promise<T> {
+    awaitedPluginHooks++
+    try {
+        return await fn()
+    } finally {
+        awaitedPluginHooks--
+    }
+}
+
+export function isInAwaitedPluginHook(): boolean {
+    return awaitedPluginHooks > 0
+}
+
+export function setReplyStreaming(chatKey: string, streaming: boolean): void {
+    if (streaming) streamingReplies.add(chatKey)
+    else streamingReplies.delete(chatKey)
+}
+
+export function isReplyStreaming(chatKey: string): boolean {
+    return streamingReplies.has(chatKey)
+}
+
+/**
+ * Settles with the promise, or rejects with an AbortError as soon as the
+ * signal aborts, whichever comes first. For plugin code that may ignore the
+ * signal: Stop must not wait for it.
+ */
+export function raceAbort<T>(promise: T | Promise<T>, signal?: AbortSignal | null): Promise<T> {
+    const p = Promise.resolve(promise)
+    if (!signal) return p
+    if (signal.aborted) {
+        p.catch(() => {})
+        return Promise.reject(abortError())
+    }
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => {
+            p.catch(() => {})
+            reject(abortError())
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        p.then(
+            (v) => { signal.removeEventListener('abort', onAbort); resolve(v) },
+            (e) => { signal.removeEventListener('abort', onAbort); reject(e) },
+        )
+    })
+}
+
+/**
+ * Like raceAbort, but after the signal aborts the promise still gets
+ * graceMs to settle: Stop keeps post-processing the partial reply (output
+ * scripts) when that is quick, and a handler that never returns cannot hold
+ * the stopped send.
+ */
+export function raceAbortAfterGrace<T>(promise: Promise<T>, signal: AbortSignal | null | undefined, graceMs: number): Promise<T> {
+    if (!signal) return promise
+    return new Promise<T>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const arm = () => {
+            timer = setTimeout(() => {
+                promise.catch(() => {})
+                reject(abortError())
+            }, graceMs)
+        }
+        const done = () => {
+            clearTimeout(timer)
+            signal.removeEventListener('abort', arm)
+        }
+        if (signal.aborted) arm()
+        else signal.addEventListener('abort', arm, { once: true })
+        promise.then((v) => { done(); resolve(v) }, (e) => { done(); reject(e) })
+    })
+}
+
+function abortError(): Error {
+    try { return new DOMException('The generation was stopped', 'AbortError') } catch { /* older engines */ }
+    const e = new Error('The generation was stopped')
+    e.name = 'AbortError'
+    return e
+}
