@@ -53,10 +53,60 @@ type Layer = { id: string, close: () => void }
 const layers: Layer[] = []
 let ignorePops = 0
 
+// The shell's back key goes through history.back() so the history entry and
+// the layer leave together. If our layers and the browser history have come
+// apart (history already at its first entry, say), history.back() does
+// nothing and no popstate ever comes; the key would then do nothing forever.
+// So each shell back waits a short while for its popstate and otherwise
+// closes the top layer itself.
+const SHELL_BACK_WAIT_MS = 350
+// A popstate that turns up after we gave up on it (or after the UI already
+// removed its layer) is swallowed, but only for this long: if it never comes,
+// a real back later on must still work.
+const LATE_POP_WINDOW_MS = 1000
+
+/** Shell backs whose history.back() popstate has not arrived yet. */
+let pendingShellBacks = 0
+let shellBackTimer: ReturnType<typeof setTimeout> | null = null
+/** Popstates that may still arrive for shell backs already settled. */
+let latePops = 0
+let latePopsUntil = 0
+
+function armShellBackTimer() {
+    if (shellBackTimer !== null) clearTimeout(shellBackTimer)
+    shellBackTimer = null
+    if (pendingShellBacks > 0) shellBackTimer = setTimeout(onShellBackTimeout, SHELL_BACK_WAIT_MS)
+}
+
+function expectLatePops(count: number) {
+    if (count <= 0) return
+    latePops += count
+    latePopsUntil = Date.now() + LATE_POP_WINDOW_MS
+}
+
+function onShellBackTimeout() {
+    shellBackTimer = null
+    const count = pendingShellBacks
+    pendingShellBacks = 0
+    for (let i = 0; i < count; i++) layers.pop()?.close()
+    expectLatePops(count)
+}
+
 function onPopState() {
     if (ignorePops > 0) {
         ignorePops--
         return
+    }
+    if (latePops > 0) {
+        if (Date.now() <= latePopsUntil) {
+            latePops--
+            return
+        }
+        latePops = 0
+    }
+    if (pendingShellBacks > 0) {
+        pendingShellBacks--
+        armShellBackTimer()
     }
     const top = layers.pop()
     top?.close()
@@ -74,21 +124,28 @@ export function stopBackHandling() {
     listening = false
     window.removeEventListener('popstate', onPopState)
     layers.length = 0
+    pendingShellBacks = 0
+    armShellBackTimer()
+    latePops = 0
 }
 
 /**
  * The Android back key (src/ts/native/backButton.ts): closes the top layer
- * through its own history entry, like the browser back gesture. False when
- * no layer is open, so the app shell sends the app to the background.
+ * through its own history entry, like the browser back gesture. If that
+ * entry's popstate does not come within SHELL_BACK_WAIT_MS, the top layer is
+ * closed directly. False when no layer is left to close, so the app shell
+ * sends the app to the background.
  */
 export function closeTopLayerFromShell(): boolean {
-    if (!listening || layers.length === 0) return false
+    if (!listening || layers.length - pendingShellBacks <= 0) return false
+    pendingShellBacks++
     try {
         history.back()
-        return true
     } catch {
-        return false
+        // No history to walk: the timer below closes the layer.
     }
+    armShellBackTimer()
+    return true
 }
 
 /** Keep one history entry per open layer. Call from an $effect. */
@@ -101,8 +158,20 @@ export function syncLayer(id: string, isOpen: boolean, close: () => void) {
         // Closed from the UI: drop its entry without running close() again.
         const removed = layers.length - index
         layers.splice(index)
-        // history.go(-n) fires a single popstate however far it travels.
-        ignorePops += 1
-        try { history.go(-removed) } catch { ignorePops -= 1 }
+        // A shell back still waiting for its popstate meant to close one of
+        // these layers; its history.back() already walks one entry, so it
+        // only needs swallowing when it arrives.
+        const covered = Math.min(pendingShellBacks, removed)
+        if (covered > 0) {
+            pendingShellBacks -= covered
+            armShellBackTimer()
+            expectLatePops(covered)
+        }
+        const rest = removed - covered
+        if (rest > 0) {
+            // history.go(-n) fires a single popstate however far it travels.
+            ignorePops += 1
+            try { history.go(-rest) } catch { ignorePops -= 1 }
+        }
     }
 }
