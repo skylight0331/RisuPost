@@ -22,6 +22,31 @@ import kotlin.concurrent.thread
 object ServerFlush {
     private const val TAG = "PocketRisu"
 
+    /** The same request, waited for (not on the main thread): true when the server answered 2xx. */
+    fun flushNow(port: Int): Boolean {
+        if (port <= 0) return false
+        val origin = "http://127.0.0.1:$port"
+        val cookie = try { CookieManager.getInstance().getCookie(origin) } catch (_: Exception) { null }
+        if (cookie.isNullOrEmpty() || !cookie.contains("risu-session=")) return false
+        return try {
+            val connection = URL("$origin/api/db/flush").openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Cookie", cookie)
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 30_000
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(0)
+            connection.outputStream.close()
+            val code = connection.responseCode
+            connection.disconnect()
+            Log.i(TAG, "Flush before update: HTTP $code")
+            code in 200..299
+        } catch (error: Exception) {
+            Log.w(TAG, "Flush before update failed: ${error.message}")
+            false
+        }
+    }
+
     fun request(port: Int) {
         if (port <= 0) return
         val origin = "http://127.0.0.1:$port"

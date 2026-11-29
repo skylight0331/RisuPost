@@ -13,6 +13,11 @@ export async function openNotificationTarget(target: NotificationTarget | undefi
             stores.settingsOpen.set(true)
             return true
         }
+        if (target.type === 'appUpdate') {
+            const { openAppUpdateDialog } = await import('../native/appUpdate.svelte')
+            openAppUpdateDialog()
+            return true
+        }
         if (target.type === 'syncQuestion') {
             const { openSyncQuestion } = await import('../sync/deviceSyncStatus.svelte')
             openSyncQuestion(target.signature)

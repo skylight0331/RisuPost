@@ -92,6 +92,20 @@ Var RisuPostDataSeen
   Call RisuPostRemoveNodeLayout
 !macroend
 
+; In-app update (src/updater.rs) runs this installer with /P /UPDATE /R: it
+; installs over the program files and never runs the old uninstaller
+; (PageLeaveReinstall jumps to reinst_done in update mode), and the
+; uninstaller's "delete app data" step also skips update mode. This only makes
+; sure an uninstaller started without its confirmation page (passive or
+; update mode, where the checkbox was never shown) can never delete the app
+; data, whatever the variable holds.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode = 1
+  ${OrIf} $PassiveMode = 1
+    StrCpy $DeleteAppDataCheckboxState 0
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   Call un.RisuPostRemoveNodeLayout
   ; Tauri's own RMDir ran before the leftovers were gone; both only when empty.

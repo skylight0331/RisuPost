@@ -13,6 +13,10 @@
         appApi, fetchAppInfo, appShellKind, androidNotificationPermission,
         requestAndroidNotificationPermission, type AppInfo,
     } from "src/ts/native/shell";
+    import ShSwitch from "src/lib/UI/GUI/ShSwitch.svelte";
+    import {
+        appUpdate, appUpdateSupported, checkForAppUpdate, openAppUpdateDialog, refreshUpdateStatus, setAutoUpdateCheck,
+    } from "src/ts/native/appUpdate.svelte";
 
     const text = language.appShell;
     const kind = appShellKind();
@@ -85,6 +89,10 @@
     }
 
     onMount(refresh);
+
+    const u = language.appUpdate;
+    const canUpdate = appUpdateSupported();
+    onMount(() => { if (canUpdate) void refreshUpdateStatus(); });
 </script>
 
 <SettingPage title={text.title}>
@@ -145,6 +153,37 @@
                 {/if}
             </section>
 
+            {#if canUpdate}
+                <section class="flex flex-col gap-3" data-app-update-settings>
+                    <h3 class="font-semibold">{u.sectionTitle}</h3>
+                    {#if appUpdate.status}
+                        <p class="text-sm">{u.currentVersion(appUpdate.status.current)}{#if appUpdate.status.testBuild} ({u.testBuild}){/if}</p>
+                    {/if}
+                    <label class="flex items-center justify-between gap-3">
+                        <span class="flex flex-col">
+                            <span>{u.autoCheck}</span>
+                            <span class="text-sm text-textcolor2">{u.autoCheckDesc}</span>
+                        </span>
+                        <ShSwitch checked={appUpdate.auto} onCheckedChange={(v) => setAutoUpdateCheck(v)} />
+                    </label>
+                    <div class="flex gap-2 items-center flex-wrap">
+                        <ShButton variant="outline" onclick={() => void checkForAppUpdate(true)} disabled={appUpdate.manualCheck || appUpdate.status?.phase === 'checking'}>
+                            {#if appUpdate.manualCheck || appUpdate.status?.phase === 'checking'}<LoaderCircleIcon class="animate-spin" size={16} />{u.checking}{:else}{u.checkNow}{/if}
+                        </ShButton>
+                        {#if appUpdate.status?.available}
+                            <span class="text-sm text-green-400">{u.availableLine(appUpdate.status.available.version)}</span>
+                            <ShButton onclick={openAppUpdateDialog}>{u.showDetails}</ShButton>
+                        {:else if appUpdate.status?.phase === 'upToDate'}
+                            <span class="text-sm text-textcolor2">{u.upToDate}</span>
+                        {:else if appUpdate.status?.error && !appUpdate.manualCheck}
+                            <span class="text-sm text-red-400">{(u.errors as Record<string, string>)[appUpdate.status.error.code] ?? u.errorUnknown}</span>
+                        {/if}
+                    </div>
+                    {#if appUpdate.status?.checkedAt}
+                        <p class="text-xs text-textcolor2">{u.lastChecked(new Date(appUpdate.status.checkedAt).toLocaleString())}</p>
+                    {/if}
+                </section>
+            {/if}
             <section class="flex flex-col gap-3">
                 <h3 class="font-semibold">{text.notifications}</h3>
                 <p class="text-sm text-textcolor2">{text.notificationsDesc}</p>

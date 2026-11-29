@@ -9,6 +9,7 @@
 mod data_location;
 mod server_host;
 mod shell_events;
+mod updater;
 mod webview_watch;
 
 use std::fs;
@@ -28,7 +29,25 @@ use data_location::{Config, LastResult, Step};
 const DEFAULT_PORT: u16 = 16001;
 const PORT_CANDIDATES: u16 = 20;
 
+/// Update test builds only (`update-test`, test identifier; build.rs): nothing
+/// may leave the machine while they run, including after the installer
+/// restarted them (a fresh environment): the server's outgoing requests go to
+/// a dead proxy, the window's to nowhere but loopback. Not in other builds.
+#[cfg(feature = "update-test")]
+const TEST_BROWSER_ARGS: &str = "--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\" --remote-debugging-port=9334";
+
+#[cfg(feature = "update-test")]
+fn isolate_test_build() {
+    for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+        std::env::set_var(key, "http://127.0.0.1:9");
+    }
+    std::env::set_var("NO_PROXY", "127.0.0.1");
+    std::env::set_var("no_proxy", "127.0.0.1");
+}
+
 fn main() {
+    #[cfg(feature = "update-test")]
+    isolate_test_build();
     let shell_token = random_token().expect("random token");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -43,6 +62,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // Used from Rust only (updater.rs); the window has no IPC permissions.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::State::default())
         .manage(server_host::Host::default())
         .manage(shell_events::Channel::new(shell_token))
         .setup(|app| {
@@ -85,14 +107,27 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let nav_app = app.clone();
     let popup_origin = origin.clone();
     let popup_app = app.clone();
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+    #[cfg(feature = "update-test")]
+    let builder = builder.additional_browser_args(TEST_BROWSER_ARGS);
+    builder
         .title("RisuPost")
         .inner_size(1200.0, 800.0)
         .min_inner_size(360.0, 500.0)
         .initialization_script(&shell_script)
+        // Tauri's own drop handler turns WebView2's external drops off
+        // (SetAllowExternalDrop(false)) to emit native DragDropEvents, which
+        // nothing here uses. Off, files dragged onto the window reach the
+        // page as HTML5 drop events (App.svelte imports them).
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             if is_internal(url, &nav_origin) {
                 return true;
+            }
+            // A file dropped where no page handles it (the splash page, say)
+            // navigates to its file:// URL; never hand that to the OS to open.
+            if url.scheme() == "file" {
+                return false;
             }
             let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
             false

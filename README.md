@@ -1,3 +1,19 @@
+# RisuPost
+
+> **RisuPost** is an unofficial fork of [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0, which is itself a fork of [RisuAI](https://github.com/kwaroran/Risuai). It is not affiliated with either project.
+>
+> What this fork changes: every device's app carries its own server (rewritten in Rust), devices on the same network sync with each other, and it ships as a Windows app and an Android app with in-app updates.
+>
+> **RisuPost**는 [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0의 비공식 포크입니다(PocketRisu는 [RisuAI](https://github.com/kwaroran/Risuai)의 포크). 기기마다 앱 안에 서버(Rust)를 내장하고, 같은 네트워크의 기기끼리 동기화하며, Windows 앱과 Android 앱으로 배포합니다.
+>
+> - Downloads / 내려받기: [Releases](https://github.com/skylight0331/RisuPost/releases/latest)
+> - License: GPL-3.0 (same as upstream). Third-party plugins are not part of this repository.
+> - Experimental and maintained by one person. Back up your data before updating.
+
+The original PocketRisu README follows.
+
+---
+
 <p align="center">
   <img src="assets/pocketrisu-banner-1024.png" alt="PocketRisu — Self-hosted AI Roleplay Chat Platform" width="900" />
 </p>

@@ -1563,7 +1563,7 @@ async function requestPlugin(arg:RequestDataArgumentExtended):Promise<requestDat
         }
         providerArgForLog = providerArg
         // A provider that ignores the signal must not hold a stopped send.
-        const d = await raceAbort(runAwaitedPluginHook(() => v2Function ? v2Function(providerArg as any, arg.abortSignal) : pluginProcess(providerArg)), arg.abortSignal)
+        const d = await raceAbort(runAwaitedPluginHook(() => v2Function ? v2Function(providerArg as any, arg.abortSignal) : pluginProcess(providerArg), { generationId: arg.chatId }), arg.abortSignal)
     
         if(!d){
             writeLog(model, providerArg, language.errors.unknownModel, false, false)

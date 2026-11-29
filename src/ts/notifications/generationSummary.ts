@@ -1,6 +1,7 @@
 // Generation info card: the record kept per main-model request and the
 // numbers shown on its summary. Pure, so the card and its tests agree.
 import { estimateUsageCost, type PriceTable } from '../model/usagePricing'
+import { countReply } from './replyCounter'
 
 export type GenerationPhase =
     | 'preparing'    // building the prompt / plugin hooks, request not sent yet
@@ -30,10 +31,12 @@ export interface GenerationRecord {
     phase: GenerationPhase
     /** Characters of the reply received so far (streaming). */
     receivedChars: number
-    /** Words of the reply so far (Korean: eojeol, space separated). */
+    /** Words of the answer so far (Korean: eojeol, space separated), thinking excluded. */
     words?: number
-    /** Live output token estimate from the text (no provider count yet). */
-    estimatedTokens?: number
+    /** Words of the thinking (reasoning) text so far, when the reply carries it. */
+    thinkingWords?: number
+    /** Where the live words come from: the reply text, or the model response a plugin fetched. */
+    wordSource?: 'reply' | 'upstream'
     /** Bytes a provider plugin has received so far (whole-at-the-end providers). */
     receivedBytes?: number
     /** Request detail while preparing / waiting ("plugin hooks", "memory"...). */
@@ -197,17 +200,15 @@ export function shortModelName(model: string): string {
     return displayModelName(model)
 }
 
-// Han and kana have no spaces between words: each character counts as one.
-const WORD_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]|[^\s\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g
-
-/** Words of a reply: space separated runs (Korean eojeol, English words); markup tags are not words. */
+/**
+ * Words of a text, answer and thinking together (rules in replyCounter.ts:
+ * space separated runs, Han/kana one a character, markup and symbol-only
+ * runs are not words).
+ */
 export function countWords(text: unknown): number {
     if (typeof text !== 'string' || !text) return 0
-    const plain = text.replace(/<[^<>\n]{1,200}>/g, ' ')
-    let n = 0
-    WORD_RE.lastIndex = 0
-    while (WORD_RE.exec(plain)) n++
-    return n
+    const c = countReply(text)
+    return c.bodyWords + c.thinkingWords
 }
 
 /**

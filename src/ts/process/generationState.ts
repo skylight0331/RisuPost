@@ -226,17 +226,31 @@ let awaitedPluginHooks = 0
 // moves messages must not land now.
 const streamingReplies = new Set<string>()
 
-export async function runAwaitedPluginHook<T>(fn: () => T | Promise<T>): Promise<T> {
+// Provider calls among them (0.6.3), with the generation each one serves (or
+// undefined for a request that is not a chat reply). The reply card reads the
+// model response a provider fetches meanwhile, and only when exactly one
+// provider call is awaited can that response be tied to its reply.
+const awaitedProviders = new Map<symbol, string | undefined>()
+
+export async function runAwaitedPluginHook<T>(fn: () => T | Promise<T>, provider?: { generationId?: string }): Promise<T> {
     awaitedPluginHooks++
+    const token = provider ? Symbol('provider') : undefined
+    if (token) awaitedProviders.set(token, provider?.generationId)
     try {
         return await fn()
     } finally {
         awaitedPluginHooks--
+        if (token) awaitedProviders.delete(token)
     }
 }
 
 export function isInAwaitedPluginHook(): boolean {
     return awaitedPluginHooks > 0
+}
+
+/** Generations whose plugin provider call the app is awaiting now. */
+export function awaitedProviderGenerations(): (string | undefined)[] {
+    return [...awaitedProviders.values()]
 }
 
 export function setReplyStreaming(chatKey: string, streaming: boolean): void {

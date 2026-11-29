@@ -1,6 +1,6 @@
 [package]
 name = "risupost-desktop"
-version = "0.6.1"
+version = "0.6.3"
 description = "Desktop shell that embeds the PocketRisu server"
 license = "GPL-3.0"
 edition = "2021"
@@ -24,6 +24,12 @@ log = "0.4"
 # The server, run inside this process (src/server_host.rs). Path dependency, not
 # a workspace member: server/rust keeps its own lockfile and target/.
 risupost-server = { path = "../server/rust/crates/server", optional = true }
+# In-app update (src/updater.rs): GitHub Releases, minisign-signed NSIS
+# installer. Pinned to a minor version: src/updater.rs hands it a reqwest
+# client policy (configure_client), and reqwest must be the same version.
+tauri-plugin-updater = { version = "~2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false }
+semver = "1"
 
 # The main window's WebView2 control (src/webview_watch.rs: ProcessFailed,
 # a ping script); the same versions wry uses.
@@ -41,6 +47,10 @@ windows-core = "0.62"
 default = ["rust-server"]
 rust-server = ["dep:risupost-server"]
 node-sidecar = ["dep:ureq"]
+# Test builds only (identifier app.risupost.verify): the update manifest comes
+# from RISUPOST_UPDATE_TEST_ENDPOINT (http://127.0.0.1:<port>/...) instead of
+# GitHub. build.rs refuses it for any other identifier.
+update-test = []
 
 # Same as server/rust: the server runs inside this process, so panic stays
 # "unwind" (a bug in one request fails that task, not the whole app).

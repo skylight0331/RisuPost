@@ -123,6 +123,77 @@ async fn in_process_hooks_replace_the_http_channel() {
     assert_eq!(v["events"], json!([]));
 }
 
+#[derive(Default)]
+struct UpdatingShell {
+    checks: Mutex<Vec<bool>>,
+    installs: Mutex<u32>,
+}
+impl ShellHooks for UpdatingShell {
+    fn notify(&self, _: &str, _: &str) {}
+    fn pick_folder(&self, _: &str, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn update_status(&self) -> Option<Value> {
+        Some(json!({"supported": true, "phase": "idle"}))
+    }
+    fn update_check(&self, force: bool) -> Option<Value> {
+        self.checks.lock().unwrap().push(force);
+        Some(json!({"supported": true, "phase": "available"}))
+    }
+    fn update_install(&self) -> Option<Value> {
+        *self.installs.lock().unwrap() += 1;
+        Some(json!({"status": "started"}))
+    }
+}
+
+/// The update routes reach the shell only with the page session, from
+/// loopback, AND the shell token; shells without update support answer 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_routes_need_the_shell_token() {
+    let dir = tmp("update");
+    let fake = Arc::new(UpdatingShell::default());
+    app_shell::bridge(&dir).set_hooks(fake.clone());
+    let s = start(dir.clone()).await;
+    let c = reqwest::Client::builder().no_proxy().build().unwrap();
+    let auth = [("risu-auth", s.token.as_str())];
+    let both = [("risu-auth", s.token.as_str()), ("x-risupost-shell", SHELL)];
+    let wrong = [("risu-auth", s.token.as_str()), ("x-risupost-shell", "not-the-token")];
+    for path in ["/api/app/update/check", "/api/app/update/install"] {
+        let url = format!("{}{path}", s.base);
+        let (st, _) = post(&c, &url, &[], json!({})).await;
+        assert!(st == 400 || st == 401, "{path} without a session: {st}");
+        let (st, _) = post(&c, &url, &auth, json!({})).await;
+        assert_eq!(st, 403, "{path} without the shell token");
+        let (st, _) = post(&c, &url, &wrong, json!({})).await;
+        assert_eq!(st, 403, "{path} with a wrong shell token");
+        let (st, _) = post(&c, &url, &[("x-risupost-shell", SHELL)], json!({})).await;
+        assert!(st == 400 || st == 401, "{path} with the token but no session: {st}");
+    }
+    let (st, _) = get(&c, &format!("{}/api/app/update", s.base), &auth).await;
+    assert_eq!(st, 403);
+    assert!(fake.checks.lock().unwrap().is_empty());
+    assert_eq!(*fake.installs.lock().unwrap(), 0);
+
+    let (st, v) = get(&c, &format!("{}/api/app/update", s.base), &both).await;
+    assert_eq!((st, v["phase"].clone()), (200, json!("idle")));
+    let (st, v) = post(&c, &format!("{}/api/app/update/check", s.base), &both, json!({"force": true})).await;
+    assert_eq!((st, v["phase"].clone()), (200, json!("available")));
+    let (st, _) = post(&c, &format!("{}/api/app/update/check", s.base), &both, json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(fake.checks.lock().unwrap().as_slice(), &[true, false]);
+    let (st, v) = post(&c, &format!("{}/api/app/update/install", s.base), &both, json!({})).await;
+    assert_eq!((st, v), (200, json!({"status": "started"})));
+    assert_eq!(*fake.installs.lock().unwrap(), 1);
+
+    // Hooks without update support (the trait defaults) and no hooks at all.
+    app_shell::bridge(&dir).set_hooks(Arc::new(FakeShell::default()));
+    let (st, v) = get(&c, &format!("{}/api/app/update", s.base), &both).await;
+    assert_eq!((st, v), (404, json!({"supported": false})));
+    app_shell::bridge(&dir).clear_hooks();
+    let (st, _) = post(&c, &format!("{}/api/app/update/install", s.base), &both, json!({})).await;
+    assert_eq!(st, 404);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_channel_pick_folder_round_trip() {
     let s = start(tmp("http")).await;

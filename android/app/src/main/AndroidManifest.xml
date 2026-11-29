@@ -9,6 +9,9 @@
          many Wi-Fi drivers drop those packets unless a multicast lock is held. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- In-app update (AppUpdater.kt): installs a newer RisuPost APK through
+         PackageInstaller; Android asks the user to allow this once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- The server ships as lib/<abi>/librisupost_android.so (NativeServer). -->
     <application
@@ -65,6 +68,15 @@
                 <data android:mimeType="image/png" />
             </intent-filter>
         </activity>
+
+        <!-- In-app update: install session results and "this app was updated". -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".ServerService"

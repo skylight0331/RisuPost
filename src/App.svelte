@@ -12,11 +12,12 @@
     import NewApp from './lib/NewUI/NewApp.svelte';
     import { uiMode } from './lib/NewUI/uiMode.svelte';
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
-    import { showRealmInfoStore, importCharacterFiles } from './ts/characterCards';
-    import { importPreset, getDatabase, setDatabase } from './ts/storage/database.svelte';
-    import { importModuleFiles } from './ts/process/modules';
-    import { notifySuccess } from './ts/alert';
+    import { showRealmInfoStore } from './ts/characterCards';
+    import { getDatabase, setDatabase } from './ts/storage/database.svelte';
     import { language } from './lang';
+    import FileDropOverlay from './lib/Others/FileDropOverlay.svelte';
+    import { isExternalFileDrag, type DropBlockReason } from './ts/fileDrop';
+    import { currentDropBlockReason, importDroppedFiles } from './ts/fileDropImport';
     import SavePopupIconComp from './lib/Others/SavePopupIcon.svelte';
     import Botpreset from './lib/Setting/botpreset.svelte';
     import Modelpreset from './lib/Setting/modelpreset.svelte';
@@ -47,6 +48,7 @@
     import Toaster from './lib/UI/GUI/Toaster.svelte';
     import RequestStatusToaster from './lib/UI/GUI/RequestStatusToaster.svelte';
     import NotificationLayer from './lib/Notifications/NotificationLayer.svelte';
+    import AppUpdateDialog from './lib/Others/AppUpdateDialog.svelte';
     import GlobalSearch from './lib/Search/GlobalSearch.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
     import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './ts/dragTypes';
@@ -71,44 +73,63 @@
         e.dataTransfer?.setData(RISU_APP_INTERNAL_DRAG_TYPE, 'true')
     }
 
+    // "Drop to import" overlay. dragover repeats while a drag is over the
+    // page, so the overlay stays while it keeps coming and hides shortly
+    // after it stops (left the window, cancelled, or over a drop zone of its
+    // own, which stops the event before <main>).
+    let fileDragActive = $state(false)
+    let fileDragBlocked = $state<DropBlockReason | null>(null)
+    let fileDragTimer: ReturnType<typeof setTimeout> | undefined
+    const keepFileDragOverlay = (blocked: DropBlockReason | null) => {
+        fileDragActive = true
+        fileDragBlocked = blocked
+        clearTimeout(fileDragTimer)
+        fileDragTimer = setTimeout(() => { fileDragActive = false }, 250)
+    }
+    const hideFileDragOverlay = () => {
+        clearTimeout(fileDragTimer)
+        fileDragActive = false
+    }
+
+    const onAppDragOver = (e: DragEvent) => {
+        let dropEffect = getMainDropEffect(e)
+        e.preventDefault()
+        if (isExternalFileDrag(e.dataTransfer?.types)) {
+            const blocked = currentDropBlockReason()
+            keepFileDragOverlay(blocked)
+            if (blocked) dropEffect = 'none'
+        }
+        if (e.dataTransfer) e.dataTransfer.dropEffect = dropEffect
+    }
+
+    const onAppDrop = async (e: DragEvent) => {
+        hideFileDragOverlay()
+        e.preventDefault()
+        if (!isExternalFileDrag(e.dataTransfer?.types)) {
+            return
+        }
+        // Presets, modules, then characters, each kind in one batch (fileDropImport.ts).
+        await importDroppedFiles(Array.from(e.dataTransfer?.files ?? []))
+    }
+
+    // Dialogs and popovers render outside <main> (portals), so drags over
+    // them reach only the window. Same handling, unless something already
+    // took the event (<main> or a drop zone that prevented the default);
+    // otherwise the browser would open the dropped file in place of the app.
+    const onWindowDragOver = (e: DragEvent) => {
+        if (!e.defaultPrevented && isExternalFileDrag(e.dataTransfer?.types)) onAppDragOver(e)
+    }
+    const onWindowDrop = (e: DragEvent) => {
+        if (!e.defaultPrevented && isExternalFileDrag(e.dataTransfer?.types)) void onAppDrop(e)
+    }
+
 </script>
+
+<svelte:window ondragover={onWindowDragOver} ondrop={onWindowDrop} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={(e) => {
-    const dropEffect = getMainDropEffect(e)
-    e.preventDefault()
-    e.dataTransfer.dropEffect = dropEffect
-}} ondragstart={markAppInternalDrag} ondrop={async (e) => {
-    const types = Array.from(e.dataTransfer.types ?? [])
-    if (types.includes(RISU_APP_INTERNAL_DRAG_TYPE) || types.includes(RISU_SIDEBAR_DRAG_TYPE)) {
-        e.preventDefault()
-        return
-    }
-    const files = Array.from(e.dataTransfer.files)
-    if (files.length === 0) {
-        e.preventDefault()
-        return
-    }
-    e.preventDefault()
-    // Several files: presets and modules first, then characters, each kind in one batch.
-    const presets = files.filter(f => f.name.toLowerCase().endsWith('.risup'))
-    const modules = files.filter(f => f.name.toLowerCase().endsWith('.risum'))
-    const characters = files.filter(f => !presets.includes(f) && !modules.includes(f))
-
-    for (const file of presets) {
-        const data = new Uint8Array(await file.arrayBuffer())
-        await importPreset({ name: file.name, data })
-        notifySuccess(language.successImport)
-    }
-    if (modules.length > 0) {
-        const read = await Promise.all(modules.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
-        await importModuleFiles(read)
-    }
-    if (characters.length > 0) {
-        await importCharacterFiles(characters)
-    }
-}} onclick={() => {
+<main class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={onAppDragOver} ondragstart={markAppInternalDrag} ondrop={onAppDrop} onclick={() => {
     if(keepingSessionAlive){
         return
     }
@@ -303,5 +324,9 @@
     <Toaster />
     <RequestStatusToaster />
     <NotificationLayer />
+    <AppUpdateDialog />
     <GlobalSearch />
+    {#if fileDragActive}
+        <FileDropOverlay blocked={fileDragBlocked} />
+    {/if}
 </main>

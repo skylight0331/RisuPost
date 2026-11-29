@@ -1172,7 +1172,7 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
                                 }
                                 else if(reasoningContent){
                                     control.enqueue({
-                                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"]}`
+                                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"] ?? ''}`
                                     })
                                 }
                                 else{
@@ -1264,7 +1264,8 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
                 }
                 else if(reasoningContent){
                     control.enqueue({
-                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"]}`
+                        // Only reasoning so far: no "undefined" after the block.
+                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"] ?? ''}`
                     })
                 }
                 else{

@@ -196,6 +196,7 @@ export async function loadData() {
             }
             loadedStore.set(true)
             void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
+            void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
 
             selectedCharID.set(-1)
 

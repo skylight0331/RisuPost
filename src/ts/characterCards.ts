@@ -68,7 +68,9 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     lightningRealmImport?:boolean
     returnCharacter?:T //note That this option only works with v3 charx
 }):Promise<T extends true ? character | number | null : number | null>{
-    if(f.name.endsWith('json')){
+    // Extensions in any case (Bot.CHARX, Card.PNG).
+    const lowerName = f.name.toLowerCase()
+    if(lowerName.endsWith('json')){
         if(f.data instanceof ReadableStream){
             return null
         }
@@ -93,7 +95,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     let db = getDatabase()
     db.statics.imports += 1
 
-    if(f.name.endsWith('charx') || f.name.endsWith('jpg') || f.name.endsWith('jpeg')){
+    if(lowerName.endsWith('charx') || lowerName.endsWith('jpg') || lowerName.endsWith('jpeg')){
         console.log('reading charx')
         alertStore.set({
             type: 'wait',
@@ -133,7 +135,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         return db.characters.length - 1
     }
 
-    if(!f.name.endsWith('png')){
+    if(!lowerName.endsWith('png')){
         alertError(language.errors.noData)
         return
     }

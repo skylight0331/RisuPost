@@ -14,6 +14,7 @@ export type NotificationTarget =
     | { type: 'chat', chaId: string, chatId?: string }
     | { type: 'settings', page: number }
     | { type: 'syncQuestion', signature?: string }
+    | { type: 'appUpdate' }
 
 export type NotificationMeta = Record<string, string | number | boolean | null>
 
@@ -243,6 +244,7 @@ function sanitizeTarget(raw: unknown): NotificationTarget | undefined {
     }
     if (t.type === 'settings' && typeof t.page === 'number' && Number.isFinite(t.page)) return { type: 'settings', page: t.page }
     if (t.type === 'syncQuestion') return { type: 'syncQuestion', signature: typeof t.signature === 'string' ? t.signature : undefined }
+    if (t.type === 'appUpdate') return { type: 'appUpdate' }
     return undefined
 }
 

@@ -3,6 +3,9 @@
 //! `data-location`, `pick-folder`, `notify`, `page-events` (long poll),
 //! `open-files/:id`. Shell side (`x-risupost-shell` + loopback):
 //! `shell-events` (long poll), `shell-events/reply`, `open-files`.
+//! In-app update (JWT + loopback + `x-risupost-shell`, RisuPost only):
+//! `GET /api/app/update`, `POST update/check`, `POST update/install`, passed
+//! to [`ShellHooks`] `update_*` (404 `{supported:false}` without them).
 //!
 //! **Shell hooks.** In Node the shell talks to the server over HTTP: it
 //! long-polls `/api/app/shell-events` for `notify` / `pick-folder` requests
@@ -67,6 +70,22 @@ pub trait ShellHooks: Send + Sync + 'static {
     /// Native folder dialog. Blocking is fine (called on the blocking pool,
     /// cut off after 10 minutes). `None` = cancelled.
     fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf>;
+    /// In-app update (`/api/app/update*`), for shells that update themselves
+    /// (Windows). `None` = not supported here (the default). The shell owns
+    /// everything: where updates come from, signature checks, the user's
+    /// confirmation; these only pass the page's request on. Blocking is fine
+    /// (called on the blocking pool).
+    fn update_status(&self) -> Option<J> {
+        None
+    }
+    /// Checks for a newer version; `force` = the user asked ("check now").
+    fn update_check(&self, _force: bool) -> Option<J> {
+        None
+    }
+    /// Asks the user (natively) and, when they agree, starts the update.
+    fn update_install(&self) -> Option<J> {
+        None
+    }
 }
 
 /// Per data folder channel between the shell and the app-shell routes.
@@ -490,6 +509,9 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/shell-events", get(shell_events))
             .route("/api/app/shell-events/reply", post(shell_reply))
             .route("/api/app/open-files", post(open_files_post))
+            .route("/api/app/update", get(update_status))
+            .route("/api/app/update/check", post(update_check))
+            .route("/api/app/update/install", post(update_install))
             .layer(axum::Extension(ctx)),
     )
 }
@@ -508,6 +530,67 @@ fn shell_guard(s: &AppState, addr: SocketAddr, req: &Request) -> Result<(), Resp
         return Err(express::json(403, &json!({"error": "Shell only"})));
     }
     Ok(())
+}
+
+/// The update routes: the page's session (JWT), loopback, and the shell token
+/// the shell gives only its own window's top document (main.rs
+/// `__RISUPOST_SHELL__`). Plugin iframes (sandboxed, opaque origin) have
+/// neither the session nor the token.
+fn update_guard(s: &AppState, addr: SocketAddr, req: &Request) -> Result<(), Resp> {
+    page_guard(s, addr, req, true)?;
+    let given = crate::state::header_str(req.headers(), "x-risupost-shell").unwrap_or("");
+    if given.is_empty() || !s.auth.shell_token_matches(given) {
+        return Err(express::json(403, &json!({"error": "Only the app window can do this"})));
+    }
+    Ok(())
+}
+
+fn update_unsupported() -> Resp {
+    express::json(404, &json!({"supported": false}))
+}
+
+async fn update_status(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = update_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else { return update_unsupported() };
+    match tokio::task::spawn_blocking(move || h.update_status()).await.ok().flatten() {
+        Some(v) => express::ok_json(v),
+        None => update_unsupported(),
+    }
+}
+
+async fn update_check(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = update_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else { return update_unsupported() };
+    let body = match json_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let force = body.get("force").truthy();
+    // The shell bounds its own request (30 s); this only guards against a hang.
+    let job = tokio::task::spawn_blocking(move || h.update_check(force));
+    match tokio::time::timeout(Duration::from_secs(90), job).await {
+        Ok(Ok(Some(v))) => express::ok_json(v),
+        Ok(Ok(None)) => update_unsupported(),
+        _ => express::json(504, &json!({"error": "The update check did not finish"})),
+    }
+}
+
+async fn update_install(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = update_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else { return update_unsupported() };
+    // Waits for the user's answer in the shell's dialog.
+    let job = tokio::task::spawn_blocking(move || h.update_install());
+    match tokio::time::timeout(PICK_TIMEOUT, job).await {
+        Ok(Ok(Some(v))) => express::ok_json(v),
+        Ok(Ok(None)) => update_unsupported(),
+        _ => express::json(504, &json!({"error": "No answer"})),
+    }
 }
 
 async fn json_body(req: Request) -> Result<crate::value::Value, Resp> {

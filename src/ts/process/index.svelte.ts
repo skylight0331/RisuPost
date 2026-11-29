@@ -34,7 +34,7 @@ import { pluginV2 } from "../plugins/plugins.svelte";
 import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, isChatGenerating, onDatabaseRebased, raceAbort, raceAbortAfterGrace, registerAbort, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
 import { clearPendingSend, registerPendingSend } from "./request/pendingSends";
 import { isTargetShown, locateSendTarget, type SendTargetRef } from "./sendTarget";
-import { trackGenerationChunk, trackGenerationPrepare, trackGenerationReceived, trackGenerationResponse, trackGenerationStart } from "../notifications/generationTracker.svelte";
+import { systemNoticeBody, trackGenerationChunk, trackGenerationPrepare, trackGenerationReceived, trackGenerationResponse, trackGenerationStart } from "../notifications/generationTracker.svelte";
 
 export interface OpenAIChat{
     role: 'system'|'user'|'assistant'|'function'
@@ -2112,11 +2112,13 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     }
 
     if(DBState.db.notification){
+        // "model · done · N words", then the reply (0.6.3).
+        const noticeText = systemNoticeBody(generationId, String(result ?? ''))
         void (async () => {
             // Native app shell (Windows/Android) first; false means a plain browser.
             try {
                 const { notifyGenerationDone } = await import('../native/shell')
-                if(await notifyGenerationDone(currentChar?.name || 'RisuPost', String(result ?? ''))){
+                if(await notifyGenerationDone(currentChar?.name || 'RisuPost', noticeText)){
                     return
                 }
             } catch {}
@@ -2153,7 +2155,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                 const permission = await Notification.requestPermission()
                 if(permission === 'granted'){
                     const noti = new Notification('Risuai', {
-                        body: result
+                        body: noticeText
                     })
                     noti.onclick = () => {
                         window.focus()

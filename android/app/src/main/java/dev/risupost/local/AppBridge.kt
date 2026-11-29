@@ -98,8 +98,27 @@ class AppBridge(private val activity: Activity, private val currentWebView: () -
     /** src/ts/native/shell.ts: true while a response is being generated. */
     @JavascriptInterface
     fun setBusy(busy: Boolean) {
+        pageBusy = busy
         main.post { onBusy?.invoke(busy) }
     }
+
+    @Volatile private var pageBusy = false
+
+    // ---- in-app update (src/ts/native/appUpdate.svelte.ts, AppUpdater) ----
+    // Every frame can call these (plugin frames included): they only read the
+    // status, start a check of the fixed address, or show the native
+    // confirmation; nothing installs without the user's answer there.
+
+    @JavascriptInterface
+    fun updateStatus(): String = AppUpdater.statusJson(activity)
+
+    @JavascriptInterface
+    fun checkUpdate(force: Boolean) {
+        AppUpdater.check(activity, force)
+    }
+
+    @JavascriptInterface
+    fun startUpdate(): String = AppUpdater.requestInstall(activity, pageBusy)
 
     @JavascriptInterface
     fun notificationPermission(): String = when {

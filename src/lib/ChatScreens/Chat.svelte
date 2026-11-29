@@ -13,7 +13,8 @@
     import { DBState, ReloadChatPointer, CurrentTriggerIdStore, popupStore } from 'src/ts/stores.svelte'
 
     import { capitalize, getUserIcon, getUserName, sleep } from "src/ts/util"
-    import { onDestroy, onMount } from "svelte"
+    import { onDestroy, onMount, untrack } from "svelte"
+    import { holdHeightWhileRerendering, watchForHold } from "src/ts/gui/bodyHeightHold"
     import { type Unsubscriber } from "svelte/store"
     import { v4 as uuidv4, v4 } from 'uuid'
     import { language } from "../../lang"
@@ -312,11 +313,37 @@
         updateDisplayedMessage()
     });
 
+    let bodyKey = $derived(`${(idx > totalLength - 6) ? totalLength : 0}|${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`)
+
+    // Rebuilding the body ({#key bodyKey}) renders it again asynchronously
+    // and leaves the message nearly empty meanwhile; on a ReloadGUIPointer
+    // every loaded message does that at once and the reader is thrown
+    // elsewhere in the chat. Hold the message's height until the new body
+    // caught up (src/ts/gui/bodyHeightHold.ts). From the store subscription:
+    // it runs synchronously on set(), while the old body is still laid out
+    // (the component's own update comes later, in the effect flush).
+    function holdBodyForReload() {
+        if (bodyRoot?.isConnected) holdHeightWhileRerendering(bodyRoot)
+    }
+    $effect(() => {
+        const el = bodyRoot
+        if (el) return watchForHold(el)
+    })
+
     const unsubscribers:Unsubscriber[] = []
 
     onMount(()=>{
+        let guiPointer: number | null = null
         unsubscribers.push(ReloadGUIPointer.subscribe((v) => {
+            if (guiPointer !== null && v !== guiPointer) holdBodyForReload()
+            guiPointer = v
             updateDisplayedMessage()
+        }))
+        let chatPointer: number | null = null
+        unsubscribers.push(ReloadChatPointer.subscribe((pointers) => {
+            const v = pointers[untrack(() => idx)] ?? 0
+            if (chatPointer !== null && v !== chatPointer) holdBodyForReload()
+            chatPointer = v
         }))
     })
 
@@ -571,8 +598,6 @@
             {language.noMessage}
         </div>
     {:else}
-        {@const chatReloadPointer = $ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}
-        {@const totalLengthPointer = (idx > totalLength - 6) ? totalLength : 0}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <span class="text chat-width chattext prose minw-0"
@@ -587,7 +612,7 @@
             style:font-size="{0.875 * (DBState.db.zoomsize / 100)}rem"
             style:line-height="{(DBState.db.lineHeight ?? 1.25) * (DBState.db.zoomsize / 100)}rem"
         >
-            {#key `${totalLengthPointer}|${chatReloadPointer}`}
+            {#key bodyKey}
                 <ChatBody
                     {character}
                     {firstMessage}

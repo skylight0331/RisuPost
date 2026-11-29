@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { BUNDLE_YUMI_PROVIDER, YUMI_PROVIDER_NAME, YUMI_PROVIDER_VERSION, decideBundledPlugin, nextBundledRecords } from './bundledPlugins'
@@ -38,8 +38,10 @@ describe('bundled Yumi Provider script', () => {
         expect(BUNDLE_YUMI_PROVIDER).toBe(false)
     })
 
-    it('(e) is the original byte for byte', () => {
-        const bytes = readFileSync(path.resolve(process.cwd(), 'src/ts/plugins/bundled/provider-manager.plugin.txt'))
+    // The script is third-party and kept out of the repository; a clone without it skips this.
+    const scriptPath = path.resolve(process.cwd(), 'src/ts/plugins/bundled/provider-manager.plugin.txt')
+    it.skipIf(!existsSync(scriptPath))('(e) is the original byte for byte', () => {
+        const bytes = readFileSync(scriptPath)
         expect(createHash('sha256').update(bytes).digest('hex')).toBe('077c0034975be672d4ccc204987ab6f25b3028f9fd423d614630b733bdd1c877')
         const head = bytes.subarray(0, 300).toString('utf8')
         expect(head).toContain(`//@name ${YUMI_PROVIDER_NAME}`)

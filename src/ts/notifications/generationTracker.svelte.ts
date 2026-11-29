@@ -14,12 +14,14 @@
 // no reactive writes, every one wrapped so it can never slow down or break a
 // generation. All reactive updates happen on this module's own timer.
 import {
-    countWords, displayModelName, estimateGenerationCost, estimateTokens, isFinished, summarizeError,
+    displayModelName, estimateGenerationCost, isFinished, summarizeError,
     formatCount, formatCost, formatDuration,
     type GenerationPhase, type GenerationRecord,
 } from './generationSummary'
 import { notificationState, notify, patchNotification } from './center.svelte'
-import { isInAwaitedPluginHook } from '../process/generationState'
+import { countReply, phaseFromCounts, ReplyCounter, type ReplyCounts } from './replyCounter'
+import { UpstreamReplyReader, type UpstreamCounts } from './upstreamReply'
+import { awaitedProviderGenerations, isInAwaitedPluginHook } from '../process/generationState'
 import { language } from '../../lang'
 import * as stores from '../stores.svelte'
 
@@ -27,7 +29,8 @@ import * as stores from '../stores.svelte'
 export const CARD_DONE_MS = 4500
 export const CARD_FAILED_MS = 12000
 export const CARD_ABORTED_MS = 1500
-const TICK_MS = 500
+/** Card refresh while replies are live: counts and phase are batched to this. */
+const TICK_MS = 150
 /** No sign of progress for this long: the card says the reply is not coming. */
 export const CARD_SILENT_MS = 3 * 60_000
 /** Streamed chunks stopped for this long after some arrived. */
@@ -49,10 +52,17 @@ interface Live {
     lastProgressAt: number
     /** Latest streamed text (a reference; counted on the tick, not per chunk). */
     text?: string
-    countedLength?: number
+    /** Incremental word counter over `text` (answer and thinking apart). */
+    counter: ReplyCounter
+    /** Counts at the previous tick: what grew since tells the phase. */
+    lastCounts?: ReplyCounts
+    /** Model responses a provider plugin fetched for this reply, read on the side. */
+    upstreams?: UpstreamReplyReader[]
 }
 
 const live = new Map<string, Live>()
+/** What the cards showed last; the tick publishes only on a change. */
+let publishedKey = ''
 
 /** What the toast layer renders: one card per tracked reply, oldest first. */
 export const generationCards = $state<{ items: GenerationRecord[] }>({ items: [] })
@@ -61,7 +71,17 @@ let timer: ReturnType<typeof setInterval> | null = null
 let started = false
 let unsubscribers: (() => void)[] = []
 
+function cardKey(): string {
+    let key = notificationState.settings.generationCard ? '1' : '0'
+    for (const l of live.values()) {
+        const r = l.rec
+        key += `|${r.id}:${l.hidden ? 1 : 0}:${r.phase}:${r.stageNote ?? ''}:${r.words ?? ''}:${r.thinkingWords ?? ''}:${r.receivedChars}:${r.receivedBytes ?? ''}:${r.outputTokens ?? ''}:${r.thinkingTokens ?? ''}:${r.liveTokPerSec ?? ''}:${r.retryAttempt ?? ''}:${r.costUsd ?? ''}:${r.model}`
+    }
+    return key
+}
+
 function publish(): void {
+    publishedKey = cardKey()
     generationCards.items = notificationState.settings.generationCard
         ? [...live.values()].filter(l => !l.hidden).map(l => ({ ...l.rec }))
         : []
@@ -78,11 +98,12 @@ function tick(): void {
         for (const [id, l] of live) {
             if (l.expireAt && !l.held && now >= l.expireAt) { live.delete(id); continue }
             if (isFinished(l.rec.phase)) continue
-            countText(l)
+            const counts = countText(l)
+            if (counts) applyTextPhase(l, counts)
             if (now - l.lastProgressAt > CARD_SILENT_MS) l.rec.phase = 'silent'
             else if (l.rec.phase === 'responding' && l.lastCharsAt && now - l.lastCharsAt > STALL_MS) l.rec.phase = 'stalled'
         }
-        publish()
+        if (cardKey() !== publishedKey) publish()
         if (live.size === 0 && timer) {
             clearInterval(timer)
             timer = null
@@ -90,14 +111,67 @@ function tick(): void {
     } catch { /* keep ticking */ }
 }
 
-// Words and a token estimate from the streamed text, at most once a tick
-// (the chunk hook only keeps a reference).
-function countText(l: Live): void {
+// Answer and thinking words, at most once a tick (the chunk hook only keeps a
+// reference; the counter rescans only the new tail). The reply text the
+// provider hands to the app comes first; while it has nothing, the words read
+// from the model response the provider fetched (a plugin that returns the
+// reply whole at the end, or keeps its thinking to itself) stand in.
+function countText(l: Live, final = false): ReplyCounts | undefined {
     const text = l.text
-    if (typeof text !== 'string' || text.length === l.countedLength) return
-    l.countedLength = text.length
-    l.rec.words = countWords(text)
-    l.rec.estimatedTokens = estimateTokens(text)
+    const reply = typeof text === 'string' ? l.counter.update(text, final) : undefined
+    const upstream = upstreamCounts(l, final)
+    const replyHas = !!reply && (reply.bodyChars > 0 || reply.thinkingChars > 0)
+    let counts: ReplyCounts | undefined
+    let thinkingWords: number
+    if (replyHas) {
+        counts = reply!
+        // Thinking the provider did not pass on (hidden by its settings) was still received.
+        thinkingWords = reply!.thinkingChars > 0 || !upstream ? reply!.thinkingWords : upstream.thinkingWords
+        l.rec.wordSource = 'reply'
+    } else if (upstream) {
+        counts = { ...upstream, thinkingOpen: upstream.thinkingOpen || !!reply?.thinkingOpen }
+        thinkingWords = upstream.thinkingWords
+        l.rec.wordSource = 'upstream'
+    } else {
+        counts = reply
+        thinkingWords = reply?.thinkingWords ?? 0
+    }
+    if (!counts) return undefined
+    l.rec.words = counts.bodyWords
+    l.rec.thinkingWords = thinkingWords > 0 ? thinkingWords : undefined
+    return counts
+}
+
+/** Sum of the readable model responses of this reply, or undefined if none was readable. */
+function upstreamCounts(l: Live, final: boolean): UpstreamCounts | undefined {
+    if (!l.upstreams?.length) return undefined
+    let sum: UpstreamCounts | undefined
+    for (const reader of l.upstreams) {
+        const c = reader.counts(final)
+        if (!c.known) continue
+        if (!sum) { sum = { ...c }; continue }
+        sum.bodyWords += c.bodyWords
+        sum.thinkingWords += c.thinkingWords
+        sum.bodyChars += c.bodyChars
+        sum.thinkingChars += c.thinkingChars
+        sum.thinkingOpen = c.thinkingOpen
+    }
+    return sum
+}
+
+// Live phase from the text itself (every provider path, plugins included):
+// the answer grew -> responding, only thinking grew -> thinking. Phases the
+// text does not decide (retrying, finishing...) are left alone.
+function applyTextPhase(l: Live, counts: ReplyCounts): void {
+    const phase = l.rec.phase
+    const prev = l.lastCounts
+    l.lastCounts = counts
+    if (phase !== 'waiting' && phase !== 'thinking' && phase !== 'responding' && phase !== 'stalled' && phase !== 'silent') return
+    const grew = !prev || counts.bodyChars !== prev.bodyChars || counts.thinkingChars !== prev.thinkingChars
+    const current = phase === 'thinking' || phase === 'responding' ? phase : 'waiting'
+    const next = phaseFromCounts(prev, counts, current)
+    if (grew && (counts.bodyChars > 0 || counts.thinkingChars > 0)) l.rec.phase = next
+    else if (phase === 'waiting' && next === 'thinking') l.rec.phase = 'thinking'
 }
 
 function progress(l: Live, phase?: GenerationPhase): void {
@@ -153,6 +227,7 @@ export function trackGenerationPrepare(info: Omit<GenerationStartInfo, 'model' |
             abortSignal: info.abortSignal,
             held: false,
             lastProgressAt: now,
+            counter: new ReplyCounter(),
         })
         ensureTimer()
     } catch { /* never affects the generation */ }
@@ -173,7 +248,7 @@ export function trackGenerationReceived(generationId: string): void {
     try {
         const l = live.get(generationId)
         if (!l || isFinished(l.rec.phase)) return
-        countText(l)
+        countText(l, true)
         progress(l, 'finishing')
     } catch { /* ignore */ }
 }
@@ -205,6 +280,7 @@ export function trackGenerationStart(info: GenerationStartInfo): void {
             hidden: prev?.hidden,
             notificationId: prev?.notificationId,
             lastProgressAt: now,
+            counter: new ReplyCounter(),
         })
         ensureTimer()
     } catch { /* never affects the generation */ }
@@ -223,7 +299,7 @@ export function trackGenerationChunk(generationId: string, text: unknown): void 
         l.lastCharsAt = now
         l.lastProgressAt = now
         l.rec.firstChunkAt ??= now
-        if (l.rec.phase === 'waiting' || l.rec.phase === 'stalled' || l.rec.phase === 'silent' || l.rec.phase === 'preparing') l.rec.phase = 'responding'
+        // Phase (thinking / responding) is read from the text on the tick.
     } catch { /* ignore */ }
 }
 
@@ -248,7 +324,7 @@ export function trackGenerationResponse(generationId: string, req: RequestResult
         l.rec.receivedChars = text.length
         l.text = text
         l.rec.firstChunkAt ??= Date.now()
-        countText(l)
+        countText(l, true)
         progress(l, 'finishing')
     } catch { /* ignore */ }
 }
@@ -258,7 +334,7 @@ export function trackGenerationResponse(generationId: string, req: RequestResult
 function finish(l: Live, phase: Extract<GenerationPhase, 'done' | 'failed' | 'aborted'>, error?: string): void {
     if (isFinished(l.rec.phase) || l.finalizing) return
     const now = Date.now()
-    countText(l)
+    countText(l, true)
     l.rec.phase = phase
     l.rec.endedAt = now
     if (error) l.rec.error = error
@@ -292,6 +368,7 @@ function buildNotice(rec: GenerationRecord) {
             outputTokens: rec.outputTokens ?? null,
             inputTokens: rec.inputTokens ?? null,
             costUsd: rec.costUsd ?? null,
+            words: rec.words ?? null,
         },
     }
 }
@@ -301,13 +378,30 @@ export function noticeBody(rec: GenerationRecord): string {
     const text = languageText()
     if (rec.phase === 'failed') return [displayModelName(rec.model), rec.error || ''].filter(Boolean).join(' · ')
     const parts = [displayModelName(rec.model)]
+    // Words first: the number people look for.
+    if (typeof rec.words === 'number' && rec.words > 0) parts.push(text.genWords(formatCount(rec.words)))
     if (rec.endedAt) parts.push(formatDuration(rec.endedAt - rec.startedAt))
     if (typeof rec.outputTokens === 'number' && rec.outputTokens > 0) parts.push(text.genTokensOut((rec.outputEstimated ? '~' : '') + formatCount(rec.outputTokens)))
     else if (rec.receivedChars > 0) parts.push(text.genReceived(formatCount(rec.receivedChars)))
-    if (typeof rec.words === 'number' && rec.words > 0) parts.push(text.genWords(formatCount(rec.words)))
     if (typeof rec.costUsd === 'number') parts.push(text.genCost(formatCost(rec.costUsd)))
     if (rec.chatName) parts.push(rec.chatName)
     return parts.filter(Boolean).join(' · ')
+}
+
+/**
+ * Body of the system notification for a finished reply (app hidden): a first
+ * line "gemini-4-argon · 완료 · 412단어", then the reply itself.
+ */
+export function systemNoticeBody(generationId: string | undefined, reply: string): string {
+    try {
+        const text = languageText()
+        const l = generationId ? live.get(generationId) : undefined
+        const words = countReply(reply).bodyWords
+        const head = [displayModelName(l?.rec.model ?? ''), text.genDone, words > 0 ? text.genWords(formatCount(words)) : ''].filter(Boolean).join(' · ')
+        return head ? `${head}\n${reply}` : reply
+    } catch {
+        return reply
+    }
 }
 
 // Async completion after the card switched to its summary: provider usage
@@ -321,7 +415,11 @@ async function finalize(l: Live): Promise<void> {
         const rec = l.rec
         const reply = rec.phase === 'done' ? lastReplyText(rec) : ''
         // Words of the reply as saved (after output scripts), when it is there.
-        if (reply) rec.words = countWords(reply)
+        if (reply) {
+            const counts = countReply(reply)
+            rec.words = counts.bodyWords
+            if (counts.thinkingWords > 0) rec.thinkingWords = counts.thinkingWords
+        }
         if (rec.phase === 'done' && typeof rec.outputTokens !== 'number') {
             if (reply) {
                 try {
@@ -465,30 +563,62 @@ export function holdGenerationCard(id: string, held: boolean): void {
     if (!held && l.expireAt && l.expireAt < Date.now() + 1500) l.expireAt = Date.now() + 1500
 }
 
+/** Response kinds that are never model text. */
+const NOT_TEXT = /^(?:image|audio|video|font)\/|application\/(?:octet-stream|pdf|zip|gzip)/i
+
+/** Which live reply a plugin response belongs to, and whether its text may be read. */
+function tapTarget(): { l: Live, read: boolean } | undefined {
+    const providers = awaitedProviderGenerations()
+    if (providers.length > 0) {
+        // A provider call is awaited: the response is its, if exactly one is
+        // (several at once, or a call for no reply: it cannot be told apart).
+        const id = providers.length === 1 ? providers[0] : undefined
+        const l = id ? live.get(id) : undefined
+        return l && !isFinished(l.rec.phase) ? { l, read: true } : undefined
+    }
+    // A hook (before / after the request): bytes only, to the one reply
+    // still waiting for text.
+    let found: Live | undefined
+    for (const l of live.values()) {
+        if (isFinished(l.rec.phase) || l.text) continue
+        if (found) return undefined
+        found = l
+    }
+    return found ? { l: found, read: false } : undefined
+}
+
 /**
  * A plugin's network response read while the app awaits that plugin's
  * provider (or hook) for a live reply: count the bytes so the card shows the
- * reply is arriving even when the provider returns it whole at the end.
+ * reply is arriving even when the provider returns it whole at the end, and
+ * (0.6.3) read the model's text out of it so the card can count its words.
  * Only the body is wrapped; what crosses to the plugin (body, status,
- * headers) is the same.
+ * headers) is the same, chunk for chunk: each chunk is passed on first, then
+ * looked at, and a failure to read only turns the reader off.
  */
 export function tapProviderResponse(res: Response): Response {
     try {
         if (!(res instanceof Response) || !res.body || !isInAwaitedPluginHook()) return res
-        let target: Live | undefined
-        for (const l of live.values()) {
-            if (!isFinished(l.rec.phase) && !l.text) target = l
-        }
+        const target = tapTarget()
         if (!target) return res
-        const l = target
+        const l = target.l
+        let reader: UpstreamReplyReader | undefined
+        if (target.read && res.ok && !NOT_TEXT.test(res.headers.get('content-type') ?? '')) {
+            reader = new UpstreamReplyReader()
+            ;(l.upstreams ??= []).push(reader)
+        }
         const counter = new TransformStream<Uint8Array, Uint8Array>({
             transform(chunk, controller) {
+                controller.enqueue(chunk)
                 try {
                     l.rec.receivedBytes = (l.rec.receivedBytes ?? 0) + (chunk?.byteLength ?? 0)
                     l.lastProgressAt = Date.now()
                     if (l.rec.phase === 'silent') l.rec.phase = 'waiting'
+                    if (reader?.active && !isFinished(l.rec.phase)) reader.feed(chunk)
                 } catch { /* counting only */ }
-                controller.enqueue(chunk)
+            },
+            flush() {
+                try { reader?.end() } catch { /* counting only */ }
             },
         })
         return new Response(res.body.pipeThrough(counter), { status: res.status, statusText: res.statusText, headers: res.headers })

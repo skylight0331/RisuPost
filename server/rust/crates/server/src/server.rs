@@ -151,7 +151,10 @@ struct InFlight {
 /// (the SPA always has a `page-events` poll open), and Node does not wait
 /// for them either.
 fn waits_outside(path: &str) -> bool {
-    matches!(path, "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/proxy" | "/proxy2")
+    matches!(
+        path,
+        "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/api/app/update/check" | "/api/app/update/install" | "/proxy" | "/proxy2"
+    )
         || path.starts_with("/hub-proxy/")
         || path == "/hub-proxy"
 }

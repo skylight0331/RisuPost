@@ -40,12 +40,14 @@
     const model = $derived(displayModelName(rec.model))
     const tooltip = $derived([rec.model ? t.genModelFull(rec.model) : '', rec.charName, rec.chatName].filter(Boolean).join('\n'))
 
-    // Output tokens: the provider's / status channel's count, else the text estimate (~).
+    // Output tokens, secondary: only a count the provider / status channel (or,
+    // after the end, the tokenizer) gave. No guess from the text length.
     const tokens = $derived.by(() => {
         if (typeof rec.outputTokens === 'number' && rec.outputTokens > 0) return { n: rec.outputTokens, est: !!rec.outputEstimated }
-        if (typeof rec.estimatedTokens === 'number' && rec.estimatedTokens > 0) return { n: rec.estimatedTokens, est: true }
         return null
     })
+    const words = $derived(typeof rec.words === 'number' ? rec.words : 0)
+    const thinkingWords = $derived(typeof rec.thinkingWords === 'number' ? rec.thinkingWords : 0)
     const rate = $derived.by(() => {
         if (!finished && typeof rec.liveTokPerSec === 'number') return rec.liveTokPerSec
         if (summary.tokensPerSec) return summary.tokensPerSec
@@ -57,12 +59,19 @@
     })
 
     const facts = $derived.by(() => {
-        const out: { text: string, strong?: boolean }[] = []
-        if (tokens) out.push({ text: t.genTokens((tokens.est ? '~' : '') + formatCount(tokens.n)), strong: true })
-        if (typeof rec.words === 'number' && rec.words > 0) out.push({ text: t.genWords(formatCount(rec.words)), strong: !tokens })
-        else if (!tokens && rec.receivedChars > 0) out.push({ text: t.genReceived(formatCount(rec.receivedChars)), strong: true })
-        // Whole-at-the-end provider: no text yet, but data is arriving.
-        if (!finished && !tokens && rec.receivedChars === 0 && (rec.receivedBytes ?? 0) > 0) out.push({ text: t.genBytes(formatBytes(rec.receivedBytes!)), strong: true })
+        const out: { text: string, strong?: boolean, kind?: string }[] = []
+        // Main number: words of the answer (thinking words apart). While only
+        // thinking arrives, the thinking words lead.
+        const thinkingLeads = rec.phase === 'thinking' && words === 0
+        if (thinkingLeads && thinkingWords > 0) out.push({ text: t.genThinkingWords(formatCount(thinkingWords)), strong: true, kind: 'thinking-words' })
+        if (words > 0 || (rec.receivedChars > 0 && thinkingWords === 0 && rec.phase !== 'thinking')) {
+            out.push({ text: t.genWords(formatCount(words)), strong: true, kind: 'words' })
+        }
+        if (!thinkingLeads && thinkingWords > 0) out.push({ text: t.genThinkingWords(formatCount(thinkingWords)), kind: 'thinking-words' })
+        if (tokens) out.push({ text: t.genTokens((tokens.est ? '~' : '') + formatCount(tokens.n)), kind: 'tokens' })
+        // No words to count (the response a plugin receives is not in a shape
+        // we can read): only the measured bytes, no word guess.
+        if (!finished && words === 0 && thinkingWords === 0 && rec.receivedChars === 0 && (rec.receivedBytes ?? 0) > 0) out.push({ text: t.genBytes(formatBytes(rec.receivedBytes!)), kind: 'bytes' })
         if (typeof rate === 'number' && rate > 0) out.push({ text: t.genRate(formatRate(rate), t.genTokenUnit) })
         if (finished && typeof rec.costUsd === 'number') out.push({ text: t.genCost(formatCost(rec.costUsd)) })
         if (detailed) {
@@ -93,7 +102,7 @@
         </span>
         {#if facts.length > 0}
             <span class="nt-card-meta">
-                {#each facts as f, i (i)}<span class:nt-strong={f.strong}>{f.text}</span>{/each}
+                {#each facts as f, i (i)}<span class:nt-strong={f.strong} data-fact={f.kind}>{f.text}</span>{/each}
             </span>
         {/if}
         {#if rec.phase === 'silent'}
