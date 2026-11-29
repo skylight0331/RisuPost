@@ -3362,6 +3362,13 @@ export const languageEnglish = {
         availableLine: (version: string) => `Version v${version} is available.`,
         showDetails: "Details",
         testBuild: "Test build",
+        homeCheck: "Check for updates",
+        homeInstall: "Update",
+        homeLoading: "Loading the update status…",
+        homeNotChecked: "Not checked for a new version yet.",
+        homeInstalling: "Updating…",
+        homeTooSoon: "Checked moments ago, so it did not check again. Try again in a little while.",
+        homeAutoOff: "Automatic check is off",
     },
     appShell: {
         title: "App",

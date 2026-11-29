@@ -3606,6 +3606,13 @@ export const languageKorean = {
     availableLine: (version: string) => `새 버전 v${version}이(가) 있습니다.`,
     showDetails: "자세히 보기",
     testBuild: "시험 빌드",
+    homeCheck: "업데이트 확인",
+    homeInstall: "업데이트하기",
+    homeLoading: "업데이트 상태를 불러오는 중…",
+    homeNotChecked: "아직 새 버전을 확인하지 않았습니다.",
+    homeInstalling: "업데이트를 진행하는 중…",
+    homeTooSoon: "방금 확인해서 이번에는 다시 확인하지 않았습니다. 잠시 뒤에 다시 눌러 보세요.",
+    homeAutoOff: "자동 확인 꺼짐",
   },
   appShell: {
     title: "앱",

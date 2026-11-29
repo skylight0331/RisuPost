@@ -7,7 +7,7 @@
     import SyncStatus from './SyncStatus.svelte'
     import { recentCharacters } from './data.svelte'
     import { nuState } from './nav.svelte'
-    import { appUpdate, openAppUpdateDialog } from 'src/ts/native/appUpdate.svelte'
+    import UpdateCard from './UpdateCard.svelte'
 
     interface Props { compact?: boolean }
     let { compact = false }: Props = $props()
@@ -37,13 +37,6 @@
 
 <div class="nu-scroll nu-chrome" style="flex:1">
     <div class="nu-page">
-        {#if appUpdate.status?.available}
-            <!-- RisuPost in-app update (src/ts/native/appUpdate.svelte.ts): the version and what is new. -->
-            <div class="nu-actions" style="margin:0 0 4px 0;align-items:center">
-                <span class="nu-faint">RisuPost v{appUpdate.status.current}</span>
-                <button class="nu-btn nu-btn-primary" data-app-update-badge onclick={openAppUpdateDialog}>{language.appUpdate.badge(appUpdate.status.available.version)}</button>
-            </div>
-        {/if}
         <section class="nu-section" aria-labelledby="nu-continue-h">
             <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
             {#if first}
@@ -93,6 +86,9 @@
             <h2 class="nu-h2" id="nu-sync-h">{language.newUi.syncTitle}</h2>
             <SyncStatus />
         </section>
+
+        <!-- RisuPost in-app update (src/ts/native/appUpdate.svelte.ts); only with an updating app shell. -->
+        <UpdateCard />
 
         {#if !compact}
             <div class="nu-actions">
