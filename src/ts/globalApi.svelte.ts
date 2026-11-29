@@ -3,7 +3,7 @@ import { v4 as uuidv4, v4 } from 'uuid';
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import streamSaver from 'streamsaver';
-import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, nodeOnlyVer, getCurrentCharacter, loadTogglesFromChat } from "./storage/database.svelte";
+import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, nodeOnlyVer, getShownCharacter, loadTogglesFromChat } from "./storage/database.svelte";
 import { checkRisuUpdate } from "./update";
 import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore, claimLoadingOverlay, chatDeselected } from "./stores.svelte";
 import { recordDbTransferSize } from "./transferSize";
@@ -824,20 +824,23 @@ export async function saveDb() {
     const onSyncDataArrived = async () => {
         if (gotChannel) return
         const { doingChat } = await import("./process/index.svelte")
+        const { isAnyGenerating } = await import("./process/generationState")
         const { doingAlert } = await import("./alert")
+        // Never reload over a reply generating, wherever the screen is.
+        const generating = get(doingChat) || get(isAnyGenerating)
         // On the home screen or the sync page (automatic sync runs only while
         // there), show the arrived data at once and quietly: nothing is open
         // to lose. Still never with unsaved edits or while typing.
         const { restingScreen, markSilentReload } = await import("./sync/screenPresence.svelte")
         const resting = restingScreen()
-        if (resting && !get(doingChat) && !saveInFlight && editSeq <= savedEditSeq && !doingAlert() && !isTyping()) {
+        if (resting && !generating && !saveInFlight && editSeq <= savedEditSeq && !doingAlert() && !isTyping()) {
             gotChannel = true
             markSilentReload(resting)
             suppressUnloadPrompt()
             location.reload()
             return
         }
-        const idle = !get(doingChat) && !saveInFlight && editSeq <= savedEditSeq && !doingAlert()
+        const idle = !generating && !saveInFlight && editSeq <= savedEditSeq && !doingAlert()
             && Date.now() - lastInputAt >= SYNC_RELOAD_IDLE_MS && !isTyping()
         if (!idle) {
             await showSyncArrivedToast()
@@ -1334,7 +1337,7 @@ export async function saveDb() {
                 merged = mergeLatest()
             }
             const { mergedDb, skippedArchivedCharIds } = merged
-            const selectedChaId = getCurrentCharacter()?.chaId
+            const selectedChaId = getShownCharacter()?.chaId
             setDatabase(mergedDb)
             // selectedCharID is an index into db.characters; the merged array
             // follows the server's order and may have gained or lost entries,
@@ -3563,7 +3566,7 @@ $effect.root(() => {
 export function foldChatToMessage(targetMessageIdOrIndex: string | number) {
     let targetMessageId = ''
     if (typeof targetMessageIdOrIndex === 'number') {
-        const char = getCurrentCharacter()
+        const char = getShownCharacter()
         const chat = char.chats[char.chatPage]
         const message = chat.message[targetMessageIdOrIndex]
         targetMessageId = message.chatId
@@ -3571,7 +3574,7 @@ export function foldChatToMessage(targetMessageIdOrIndex: string | number) {
     else{
         targetMessageId = targetMessageIdOrIndex
     }
-    const char = getCurrentCharacter()
+    const char = getShownCharacter()
     const chat = char.chats[char.chatPage]
     chatFoldedState.data = {
         targetCharacterId: char.chaId,
@@ -3587,7 +3590,7 @@ export function changeChatTo(IdOrIndex: string | number) {
     }
 
     if (typeof IdOrIndex === 'string') {
-        const currentCharacter = getCurrentCharacter()
+        const currentCharacter = getShownCharacter()
         index = currentCharacter.chats.findIndex((v) => {
             return v.id === IdOrIndex
         })
@@ -3629,7 +3632,7 @@ export function createChatCopyName(originalName: string,type:'Copy'|'Branch'): s
     let name = originalName.replaceAll(/\(((Copy|Branch)( \d+)?)\)$/g, '').trim()
     let copyIndex = 1
     let newName = `${name} (${type})`
-    const char = getCurrentCharacter()
+    const char = getShownCharacter()
     while (char.chats.find((v) => v.name === newName)) {
         copyIndex++
         newName = `${name} (${type} ${copyIndex})`

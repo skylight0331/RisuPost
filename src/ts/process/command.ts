@@ -1,6 +1,4 @@
-import { get } from "svelte/store";
 import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentChat, setDatabase } from "../storage/database.svelte";
-import { selectedCharID } from "../stores.svelte";
 import { alertInput, alertMd, alertNormal, alertSelect } from "../alert";
 import { sayTTS } from "./tts";
 import { risuChatParser } from "../parser/parser.svelte";
@@ -8,6 +6,7 @@ import { sendChat } from "./index.svelte";
 import { chatGenKey, endGeneration } from "./generationState";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { runTrigger } from "./triggers";
+import { activeCharIndex, activeChatIndexOf } from "./generationPin";
 
 export async function processMultiCommand(command:string) {
     let pipe = ''
@@ -42,8 +41,8 @@ export async function processMultiCommand(command:string) {
 
 async function processCommand(command:string, pipe:string):Promise<false | string>{
     const db = getDatabase()
-    const currentChar = db.characters[get(selectedCharID)]
-    const currentChat = currentChar.chats[currentChar.chatPage]
+    const currentChar = db.characters[activeCharIndex()]
+    const currentChat = currentChar.chats[activeChatIndexOf(currentChar)]
     let {commandName, arg, namedArg} = commandParser(command, pipe)
 
     if(!arg){
@@ -171,7 +170,8 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
                     role: 'user',
                     data: e
                 })
-                await sendChat(-1)
+                // Into this command's chat even if the screen moved meanwhile.
+                await sendChat(-1, { target: { chaId: currentChar.chaId, chatId: currentChat.id } })
                 // sendChat leaves its generation entry for the caller to release
                 // (DefaultChatScreen does the same after its own send). Without
                 // this the per-chat guard stays held and every later iteration
@@ -183,36 +183,36 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
         case 'setvar':{
             console.log(namedArg, arg)
             const db = getDatabase()
-            const selectedChar = get(selectedCharID)
+            const selectedChar = activeCharIndex()
             const char = db.characters[selectedChar]
-            const chat = char.chats[char.chatPage]
+            const chat = char.chats[activeChatIndexOf(char)]
             chat.scriptstate = chat.scriptstate ?? {}
             chat.scriptstate['$' + namedArg['key']] = arg
             console.log(chat.scriptstate)
 
-            char.chats[char.chatPage] = chat
+            char.chats[activeChatIndexOf(char)] = chat
             db.characters[selectedChar] = char
             setDatabase(db)
             return ''
         }
         case 'addvar':{
             const db = getDatabase()
-            const selectedChar = get(selectedCharID)
+            const selectedChar = activeCharIndex()
             const char = db.characters[selectedChar]
-            const chat = char.chats[char.chatPage]
+            const chat = char.chats[activeChatIndexOf(char)]
             chat.scriptstate = chat.scriptstate ?? {}
             chat.scriptstate['$' + namedArg['key']] = (Number(chat.scriptstate['$' + namedArg['key']]) + Number(arg)).toString()
 
-            char.chats[char.chatPage] = chat
+            char.chats[activeChatIndexOf(char)] = chat
             db.characters[selectedChar] = char
             setDatabase(db)
             return ''
         }
         case 'getvar':{
             const db = getDatabase()
-            const selectedChar = get(selectedCharID)
+            const selectedChar = activeCharIndex()
             const char = db.characters[selectedChar]
-            const chat = char.chats[char.chatPage]
+            const chat = char.chats[activeChatIndexOf(char)]
             chat.scriptstate = chat.scriptstate ?? {}
             pipe = (chat.scriptstate['$' + namedArg['key']]).toString() ?? 'null'
             return pipe

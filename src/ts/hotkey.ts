@@ -1,6 +1,6 @@
 import { get } from "svelte/store"
 import { alertClear, alertMd, alertSelect, alertWait, doingAlert } from "./alert"
-import { getDatabase, getCurrentCharacter, getCurrentChat } from "./storage/database.svelte"
+import { getDatabase, getShownCharacter, getShownChat } from "./storage/database.svelte"
 import { setChatMemoryPreset } from "./process/memory/memoryPresets"
 import { alertStore, DBState, MobileGUIStack, MobileSideBar, openPersonaList, personaSelectCallback, openPresetList, openModelPresetList, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, OpenRealmStore, PlaygroundStore, QuickSettings, SafeModeStore, selectedCharID, settingsOpen } from "./stores.svelte"
 import { language } from "src/lang"
@@ -144,7 +144,10 @@ export function initHotkey(){
                     break
                 }
                 case 'previewRequest':{
-                    if(get(doingChat) && get(selectedCharID) !== -1){
+                    // Any reply generating, wherever the screen is (0.7.2:
+                    // home and other chats are reachable meanwhile): a preview
+                    // is a second send and must not run beside it.
+                    if(get(doingChat)){
                         // Consumed (break → preventDefault below) so the key
                         // does not leak to the browser's default action.
                         break
@@ -355,7 +358,7 @@ function runMultiFingerTap(fingers: number, target: EventTarget | null): boolean
 
 export async function quickMenu(){
     const db = getDatabase()
-    const showHypaV3 = (db.memoryPresets?.length ?? 0) > 0 && !!getCurrentChat()
+    const showHypaV3 = (db.memoryPresets?.length ?? 0) > 0 && !!getShownChat()
 
     const options = [
         language.presets,
@@ -379,8 +382,8 @@ export async function quickMenu(){
     }
     else if(showHypaV3 && sel === idx++){
         memoryPresetSelectCallback.set((value) => {
-            const char = getCurrentCharacter()
-            const chat = getCurrentChat()
+            const char = getShownCharacter()
+            const chat = getShownChat()
             if (chat) setChatMemoryPreset(DBState.db, char, chat, value)
         })
         openMemoryPresetList.set(true)

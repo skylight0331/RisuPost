@@ -4,9 +4,10 @@
     import type MonacoEditorType from './MonacoEditor.svelte';
     import { language } from 'src/lang';
     import { risuChatParser } from "src/ts/parser/parser.svelte";
+    import { withShownScope } from "src/ts/process/generationPin";
     import { tokenize } from 'src/ts/tokenizer';
     import Toggles from '../SideBars/Toggles.svelte';
-    import { getCurrentCharacter } from 'src/ts/storage/database.svelte';
+    import { getShownCharacter } from 'src/ts/storage/database.svelte';
 
     let languageMode = $state(popUpEditorStore.language || 'markdown');
     let previewing = $state(false);
@@ -24,7 +25,7 @@
         } catch (error) {
 
         }
-        return risuChatParser(popUpEditorStore.value)
+        return withShownScope(() => risuChatParser(popUpEditorStore.value))
     })
 
     $effect(() => {
@@ -107,7 +108,7 @@
                     </div>
                     {#if showToggles}
                         <div class="w-64 border-l border-darkborderc overflow-y-auto p-2">
-                            <Toggles chara={getCurrentCharacter()} />
+                            <Toggles chara={getShownCharacter()} />
                         </div>
                     {/if}
                 </div>

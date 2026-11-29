@@ -1,5 +1,6 @@
 import { getCurrentCharacter } from "../../storage/database.svelte";
 import { NodeStorage } from "../../storage/nodeStorage";
+import { activeChatIndexOf } from '../generationPin'
 
 const INLAY_META_PREFIX = 'inlay_meta/'
 
@@ -107,7 +108,7 @@ export function buildInlayMeta(existingMeta?: InlayAssetMeta | null): InlayAsset
     const now = Date.now()
     const currentChar = getCurrentCharacter()
     const currentCharId = typeof currentChar?.chaId === 'string' ? currentChar.chaId : undefined
-    const currentChat = currentChar?.chats?.[currentChar?.chatPage ?? 0]
+    const currentChat = currentChar?.chats?.[activeChatIndexOf(currentChar)]
     const currentChatId = typeof currentChat?.id === 'string' ? currentChat.id : undefined
 
     return {

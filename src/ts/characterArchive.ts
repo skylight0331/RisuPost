@@ -15,7 +15,8 @@
  */
 import { get } from "svelte/store"
 import { language } from "src/lang"
-import { alertConfirm, alertError, notifyError, notifySuccess } from "./alert"
+import { alertConfirm, alertError, notifyError, notifySuccess, notifyWarning } from "./alert"
+import { isCharacterGenerating } from "./process/generationState"
 import { changeChar, deselectCharacter } from "./characters"
 import { checkCharOrder, flushSaves, forageStorage, requestImmediateSave, requiresFullEncoderReload, trackCharacterForSave } from "./globalApi.svelte"
 import { DBState, loadingOverlayStore, selectedCharID } from "./stores.svelte"
@@ -73,6 +74,12 @@ function bulletList(names: string[], max = 5): string {
 export async function archiveCharacter(index: number, arg: { skipConfirm?: boolean; trash?: boolean; trashedAt?: number; silent?: boolean } = {}): Promise<boolean> {
     const char = DBState.db.characters[index]
     if (!char?.chaId) return false
+    // A reply generating in one of its chats would be dropped (0.7.2: the
+    // character menu is reachable while a reply generates).
+    if (isCharacterGenerating(char)) {
+        notifyWarning(language.errors.deleteCharacterWhileGenerating)
+        return false
+    }
     const name = char.name || 'Unnamed'
     // skipConfirm: bulk callers (character manager) confirm once for the whole set.
     // trash: the trash is "deactivated + trashedAt marker" — same server row,
@@ -212,6 +219,11 @@ export async function archiveCharacters(chaIds: string[], arg: { trash?: boolean
         for (const chaId of new Set(chaIds)) {
             const char = DBState.db.characters.find((c) => c?.chaId === chaId)
             if (!char) continue
+            // A reply generating in it would be dropped: left out, reported as failed.
+            if (isCharacterGenerating(char)) {
+                outcome.failed.push({ chaId, name: char.name || 'Unnamed', reason: language.errors.deleteCharacterWhileGenerating })
+                continue
+            }
             names.set(chaId, char.name || 'Unnamed')
             targets.push(chaId)
             // Same as a single deactivation: a chat without an id is never

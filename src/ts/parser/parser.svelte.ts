@@ -9,7 +9,7 @@ import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
 import { processScriptFull } from '../process/scripts';
 import { get } from 'svelte/store';
 import css, { type CssAtRuleAST } from '@adobe/css-tools'
-import { selectedCharID } from '../stores.svelte';
+import { activeCharIndex, activeChatIndexOf, hasGenerationPin, inCharacterScope, pinnedGenerationRef, withCharacterScope, withShownScope } from '../process/generationPin';
 import { calcString } from '../process/infunctions';
 import { findCharacterbyId, getPersonaPrompt, getUserIcon, getUserName, pickHashRand, replaceAsync} from '../util';
 
@@ -479,7 +479,8 @@ $effect.root(() => {
 
         const charAssets = char.additionalAssets ?? []
         const emoAssets = char.emotionImages ?? []
-        const moduleAssets = getModuleAssets()
+        // The chat on screen, even while a reply generates elsewhere.
+        const moduleAssets = withShownScope(() => getModuleAssets())
 
         resetAssetsCache(charAssets, emoAssets, moduleAssets, char.chaId)
 
@@ -488,7 +489,7 @@ $effect.root(() => {
         // of waiting on the server mid-render.
         prefetchAssetManifests([
             char.additionalAssetManifest,
-            ...getModules().map((module) => module?.assetManifest),
+            ...withShownScope(() => getModules()).map((module) => module?.assetManifest),
         ])
     })
 })
@@ -504,13 +505,15 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
     // ownership; group members and selection races rebuild instead of reusing
     // the previous character's assets.
     if ((char.type === 'character' || char.type === 'simple') && (!assetsCache || !emoAssetsCache || assetsCacheCharacterId !== char.chaId)) {
-        resetAssetsCache(char.additionalAssets ?? [], char.emotionImages ?? [], getModuleAssets(), char.chaId)
+        // Rendering is for the screen: the open chat's modules, even while a
+        // reply generates elsewhere (process/generationPin.ts).
+        resetAssetsCache(char.additionalAssets ?? [], char.emotionImages ?? [], withShownScope(() => getModuleAssets()), char.chaId)
     }
 
     const assetPaths = assetsCache ?? {}
     const emoPaths = emoAssetsCache ?? {}
 
-    const moduleManifests = getModules()
+    const moduleManifests = withShownScope(() => getModules())
         .map((module) => module?.assetManifest)
         .filter((manifest) => !!manifest)
     if (moduleManifests.length > 0 || char.additionalAssetManifest) {
@@ -629,14 +632,17 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
     })
 
     if(needsSourceAccess){
-        const chara = getCurrentCharacter()
+        // The character being rendered; the current one only as a fallback
+        // (while a reply generates, "current" is the generating character).
+        const chara = (char && (char as character).chaId) ? char as character : withShownScope(() => getCurrentCharacter())
+        const userIcon = withShownScope(() => getUserIcon())
         if(chara.image){}
         data = data.replace(/\uE9b4CHAR\uE9b4/g,
             chara.image ? (await getFileSrc(chara.image)) : ''
         )
 
         data = data.replace(/\uE9b4USER\uE9b4/g,
-            getUserIcon() ? (await getFileSrc(getUserIcon())) : ''
+            userIcon ? (await getFileSrc(userIcon)) : ''
         )
     }
     
@@ -1050,7 +1056,7 @@ export async function ParseMarkdown(
         // CBS list functions are synchronous. Only when a prompt explicitly
         // asks for a complete asset list do we hydrate the corresponding full
         // manifests into the bounded compatibility cache.
-        await hydrateAssetListsForCbs(char, [data])
+        await hydrateAssetListsForCbs(char, [data], withShownScope(() => getModules()))
         data = await parseAdditionalAssets(data, char, additionalAssetMode, {
             ch: chatID
         })
@@ -1304,7 +1310,8 @@ function decodeStyleRule(rule:CssAtRuleAST){
 function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
     try {
         let text = Buffer.from(hexText, 'hex').toString('utf-8')
-        text = risuChatParser(text)
+        // Styles are drawn for the screen.
+        text = withShownScope(() => risuChatParser(text))
         const ast = css.parse(text)
         const rules = ast?.stylesheet?.rules
         if(rules){
@@ -1386,8 +1393,9 @@ function initMatcher(){
         getModuleLorebooks: getModuleLorebooks,
         pickHashRand: pickHashRand,
         getSelectedCharID: () => {
-            return get(selectedCharID)
+            return activeCharIndex()
         },
+        getSelectedChatIndex: (char) => activeChatIndexOf(char),
         getModelInfo: getModelInfo,
         callInternalFunction: function (args: string[]): string {
             return ''
@@ -1902,7 +1910,37 @@ function blockEndMatcher(p1:string,type:{type:blockMatch,type2?:string,mode?:str
     }
 }
 
-export function risuChatParser(da:string, arg:{
+type RisuChatParserArg = Parameters<typeof risuChatParserInner>[1]
+
+/**
+ * While a reply generates, "the current chat" is the generating one
+ * (process/generationPin.ts). Rendering a different character (the user
+ * opened another bot meanwhile) must still read that character's own chat
+ * variables and macros, so its parse runs scoped to it. The parse is
+ * synchronous, so the scope cannot leak.
+ */
+export function risuChatParser(da:string, arg:RisuChatParserArg = {}):string{
+    const chara = arg?.chara
+    // A scope already chosen by the caller (the screen, or this parser one
+    // level up) stays: nested parses read the same chat.
+    if(chara && typeof chara === 'object' && chara.chaId && hasGenerationPin() && !inCharacterScope()){
+        const pin = pinnedGenerationRef()
+        const chars = (arg.db ?? DBState.db)?.characters ?? []
+        if(pin?.chaId && chara.chaId !== pin.chaId){
+            const pinned = chars.find((c) => c?.chaId === pin.chaId)
+            // A group's members are parsed against the group's chat: no scope.
+            if((pinned as { type?: string } | undefined)?.type !== 'group'){
+                const idx = chars.findIndex((c) => c?.chaId === chara.chaId)
+                if(idx !== -1){
+                    return withCharacterScope(idx, () => risuChatParserInner(da, arg))
+                }
+            }
+        }
+    }
+    return risuChatParserInner(da, arg)
+}
+
+function risuChatParserInner(da:string, arg:{
     chatID?:number
     db?:Database
     chara?:string|character
@@ -1928,7 +1966,7 @@ export function risuChatParser(da:string, arg:{
     }
     if(arg.tokenizeAccurate){
         const db = arg.db ?? DBState.db
-        const selchar = chara ?? db.characters[get(selectedCharID)]
+        const selchar = chara ?? db.characters[activeCharIndex()]
         if(!selchar){
             chara = 'bot'
         }

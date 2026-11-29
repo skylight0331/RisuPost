@@ -1,6 +1,6 @@
 import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait, notifySuccess } from "../alert"
-import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
+import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
 import { AppendableBuffer, downloadFile, forageStorage, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "../globalApi.svelte"
 import { checkPersonaBinded, selectMultipleFile, sleep } from "../util"
 import { runBatchImport } from "../batchImport"
@@ -449,9 +449,11 @@ function deduplicateModuleById(modules:RisuModule[]){
 
 let lastModules = ''
 let lastModuleData:RisuModule[] = []
-export function getModules(){
-    const currentChat = getCurrentChat()
-    const character = getCurrentCharacter()
+// 'active' (default): the modules of "the current chat" — the generating one
+// while a reply runs (process/generationPin.ts). 'shown': the chat on screen.
+export function getModules(source: 'active' | 'shown' = 'active'){
+    const currentChat = source === 'shown' ? getShownChat() : getCurrentChat()
+    const character = source === 'shown' ? getShownCharacter() : getCurrentCharacter()
     const persona = checkPersonaBinded()
     const db = getDatabase()
     let ids = db.enabledModules ?? []
@@ -579,7 +581,7 @@ export async function applyModule() {
         return
     }
 
-    const currentChar = getCurrentCharacter()
+    const currentChar = getShownCharacter()
     if (!currentChar) {
         return
     }
@@ -599,8 +601,6 @@ export async function applyModule() {
         }
     }
 
-    setCurrentCharacter(currentChar)
-
     notifySuccess(language.successApplyModule)
 }
 
@@ -609,7 +609,7 @@ let lastModuleIds:string = ''
 export function moduleUpdate(){
 
 
-    const m = getModules()
+    const m = getModules('shown')
 
     const ids = m.map((m) => m.id).join('-')
     
@@ -631,7 +631,7 @@ export function moduleUpdate(){
     if(backgroundEmbedding){
         moduleBackgroundEmbedding.set(backgroundEmbedding)
     }
-    HideIconStore.set(getCurrentCharacter()?.hideChatIcon || moduleHideIcon)
+    HideIconStore.set(getShownCharacter()?.hideChatIcon || moduleHideIcon)
 
     if(lastModuleIds !== ids){
         ReloadGUIPointer.set(get(ReloadGUIPointer) + 1)

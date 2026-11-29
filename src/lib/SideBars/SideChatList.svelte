@@ -15,7 +15,8 @@
     import TextInput from "../UI/GUI/TextInput.svelte";
 
     import { exportChat, importChat, exportAllChats } from "src/ts/characters";
-    import { alertConfirm, alertError, alertSelect, alertStore, notifySuccess, notifyError } from "src/ts/alert";
+    import { alertConfirm, alertError, alertSelect, alertStore, notifySuccess, notifyError, notifyWarning } from "src/ts/alert";
+    import { isChatIdGenerating } from "src/ts/process/generationState";
     import { findCharacterbyId, sleep, sortableOptions } from "src/ts/util";
 
     import { bookmarkListOpen, openModuleListStore } from "src/ts/stores.svelte";
@@ -175,6 +176,10 @@
         if (count === 0) return
         if (count >= chara.chats.length) {
             notifyError(language.errors.onlyOneChat)
+            return
+        }
+        if (chara.chats.some((c, i) => selectedChats.has(i) && isChatIdGenerating(c?.id))) {
+            notifyWarning(language.errors.deleteChatWhileGenerating)
             return
         }
         if (!await alertConfirm(language.organize.removeConfirm(count))) return
@@ -505,6 +510,10 @@
                                     notifyError(language.errors.onlyOneChat)
                                     return
                                 }
+                                if(isChatIdGenerating(chat.id)){
+                                    notifyWarning(language.errors.deleteChatWhileGenerating)
+                                    return
+                                }
                                 const d = await alertConfirm(`${language.removeConfirm}${chat.name}`)
                                 if(d){
                                     changeChatTo(0)
@@ -596,6 +605,10 @@
                         e.stopPropagation()
                         if(chara.chats.length === 1){
                             notifyError(language.errors.onlyOneChat)
+                            return
+                        }
+                        if(isChatIdGenerating(chat.id)){
+                            notifyWarning(language.errors.deleteChatWhileGenerating)
                             return
                         }
                         const d = await alertConfirm(`${language.removeConfirm}${chat.name}`)

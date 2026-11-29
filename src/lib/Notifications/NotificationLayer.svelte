@@ -10,7 +10,7 @@
     import { installBundledPlugins } from 'src/ts/plugins/bundled/bundledPlugins'
     import NotificationPanel from './NotificationPanel.svelte'
     import NoticeToast from './NoticeToast.svelte'
-    import GenerationCard from './GenerationCard.svelte'
+    import GenerationStack from './GenerationStack.svelte'
 
     let width = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
     const phone = $derived(width < 720)
@@ -129,11 +129,7 @@
 
 <div class="nt-scope">
     {#if cards.length > 0}
-        <div class="nt-gen-stack" data-phone={phone} style={genPlacement || undefined} aria-live="polite" data-generation-cards>
-            {#each cards as rec (rec.id)}
-                <GenerationCard {rec} />
-            {/each}
-        </div>
+        <GenerationStack {cards} {phone} defaultStyle={genPlacement} />
     {/if}
     {#if notices.length > 0}
         <div class="nt-toasts" data-phone={phone} style={placement || undefined} aria-live="polite" data-notification-toasts>

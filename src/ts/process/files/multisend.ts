@@ -2,7 +2,9 @@ import { getDatabase, setDatabase } from 'src/ts/storage/database.svelte';
 import { selectedCharID } from 'src/ts/stores.svelte';
 import { get } from 'svelte/store';
 import { sendChat } from '../index.svelte';
-import { endAllGenerations } from '../generationState';
+import { chatGenKey, endGeneration, generationStates } from '../generationState';
+import { notifyInfo } from 'src/ts/alert';
+import { language } from 'src/lang';
 import { downloadFile } from 'src/ts/globalApi.svelte';
 import { HypaProcesser } from '../memory/hypamemory';
 import { BufferToText as BufferToText, selectMultipleFile } from 'src/ts/util';
@@ -20,9 +22,25 @@ async function sendPofile(arg:sendFileArg){
     let note = ''
     let speaker = ''
     let parseMode = 0
+    // Another chat may be generating while this one is open (0.7.2). Its
+    // send must neither be cut off nor run beside these (one "current chat"
+    // at a time, process/generationPin.ts).
+    if([...get(generationStates).values()].some((entry) => entry.kind === 'live')){
+        notifyInfo(language.errors.otherChatGenerating)
+        return
+    }
     const db = getDatabase()
     let currentChar = db.characters[get(selectedCharID)]
     let currentChat = currentChar.chats[currentChar.chatPage]
+    // The chat this file is sent into, by id: the screen may move while the
+    // replies generate (0.7.2).
+    const targetChaId = currentChar.chaId
+    const targetChatId = currentChat.id
+    const relocate = () => {
+        const char = db.characters.find((c) => c?.chaId === targetChaId)
+        const chat = char?.chats?.find((c) => c?.id === targetChatId) ?? null
+        return char && chat ? { char, chat } : null
+    }
     const lines = arg.file.split('\n')
     for(let i=0;i<lines.length;i++){
         console.log(i)
@@ -43,12 +61,16 @@ async function sendPofile(arg:sendFileArg){
                 role: 'user',
                 data: text
             })
-            currentChar.chats[currentChar.chatPage] = currentChat
-            db.characters[get(selectedCharID)] = currentChar
-            endAllGenerations()
-            await sendChat(-1);
-            currentChar = db.characters[get(selectedCharID)]
-            currentChat = currentChar.chats[currentChar.chatPage]
+            // Releases only this chat's previous send (sendChat leaves its
+            // generation entry for the caller), not another chat's reply.
+            endGeneration(chatGenKey(targetChatId))
+            await sendChat(-1, { target: { chaId: targetChaId, chatId: targetChatId } });
+            const target = relocate()
+            if(!target){
+                return
+            }
+            currentChar = target.char
+            currentChat = target.chat
             const res = currentChat.message[currentChat.message.length-1]
             const msgStr = res.data.split('\n').filter((a) => {
                 return a !== ''
@@ -106,7 +128,7 @@ async function sendPofile(arg:sendFileArg){
     }
     // The last sendChat above leaves its generation entry for the caller:
     // without this the chat stays "generating" (send locked) after the file.
-    endAllGenerations()
+    endGeneration(chatGenKey(targetChatId))
     await downloadFile('translated.po', result)
 }
 

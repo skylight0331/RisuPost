@@ -2,9 +2,10 @@ import { asBuffer } from 'src/ts/util';
 import { getChatVar, getChatVarOf, getGlobalChatVar, setChatVar, setChatVarOf } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
 import { LuaEngine, LuaFactory } from "wasmoon";
-import { getCurrentCharacter, getCurrentChat, getDatabase, setDatabase, type Chat, type character, type triggerscript } from "../storage/database.svelte";
+import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type Chat, type character, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
-import { ReloadChatPointer, ReloadGUIPointer, selectedCharID } from "../stores.svelte";
+import { ReloadChatPointer, ReloadGUIPointer } from "../stores.svelte";
+import { activeCharIndex, activeChatIndexOf, withCharacterScope, withShownScope } from "./generationPin";
 import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "../alert";
 import { HypaProcesser } from "./memory/hypamemory";
 import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
@@ -38,6 +39,52 @@ interface BasicScriptingEngineState {
      * the whole run is held under `mutex.runExclusive`.
      */
     moduleId?: string,
+    /**
+     * Character the running script belongs to (re-assigned per run, like
+     * chat). The Lua API reads and writes this character, found by id: the
+     * screen may show another one meanwhile (0.7.2: a reply keeps generating
+     * while the user opens another bot).
+     */
+    chaId?: string,
+}
+
+/** Index of the running script's character; the current one as a fallback. */
+function scriptCharIndex(state: BasicScriptingEngineState): number {
+    const chars = getDatabase().characters ?? []
+    if (state.chaId) {
+        const found = chars.findIndex((c) => c?.chaId === state.chaId)
+        if (found !== -1) return found
+    }
+    return activeCharIndex()
+}
+
+/**
+ * The running script's chat in the database: its character and that chat's
+ * index, found by the chat's id (the script may run for a chat that is not
+ * "the current" one: a button on screen while a reply generates elsewhere,
+ * or the screen's display script).
+ */
+function scriptChatTarget(state: BasicScriptingEngineState): { charIndex: number, chatIndex: number } | null {
+    const chars = getDatabase().characters ?? []
+    const charIndex = scriptCharIndex(state)
+    const chatId = state.chat?.id
+    if (chatId) {
+        const own = chars[charIndex]?.chats?.findIndex((c) => c?.id === chatId) ?? -1
+        if (own !== -1) return { charIndex, chatIndex: own }
+        for (let i = 0; i < chars.length; i++) {
+            const j = chars[i]?.chats?.findIndex((c) => c?.id === chatId) ?? -1
+            if (j !== -1) return { charIndex: i, chatIndex: j }
+        }
+        return null
+    }
+    const c = chars[charIndex]
+    return c ? { charIndex, chatIndex: activeChatIndexOf(c) } : null
+}
+
+/** Runs synchronous `fn` with "current" meaning the running script's chat. */
+function inScriptChat<T>(state: BasicScriptingEngineState, fn: () => T): T {
+    const target = scriptChatTarget(state)
+    return target ? withCharacterScope(target.charIndex, fn, target.chatIndex) : fn()
 }
 
 interface LuaScriptingEngineState extends BasicScriptingEngineState {
@@ -89,6 +136,7 @@ export async function runScripted(code:string, arg:{
     return await ScriptingEngineState.mutex.runExclusive(async () => {
         ScriptingEngineState.moduleId = arg.moduleId
         ScriptingEngineState.chat = chat
+        ScriptingEngineState.chaId = (char as character)?.chaId
         ScriptingEngineState.setVar = setVar
         ScriptingEngineState.getVar = getVar
         if (code !== ScriptingEngineState.code) {
@@ -287,7 +335,7 @@ export async function runScripted(code:string, arg:{
             })
 
             declareAPI('cbs', (value) => {
-                return risuChatParser(value, { chara: getCurrentCharacter() })
+                return inScriptChat(ScriptingEngineState, () => risuChatParser(value, { chara: getDatabase().characters[scriptCharIndex(ScriptingEngineState)] ?? getCurrentCharacter() }))
             })
             
             declareAPI('setFullChatMain', (id:string, value:string) => {
@@ -428,7 +476,7 @@ export async function runScripted(code:string, arg:{
             declareAPI('getCharacterImageMain', async (id:string) => {
                 try {
                     const db = getDatabase()
-                    const selectedChar = get(selectedCharID)
+                    const selectedChar = scriptCharIndex(ScriptingEngineState)
 
                     if (selectedChar < 0 || selectedChar >= db.characters.length) {
                         return ''
@@ -461,7 +509,7 @@ export async function runScripted(code:string, arg:{
 
             declareAPI('getPersonaImageMain', async (id:string) => {
                 try {
-                    const icon = getUserIcon()
+                    const icon = inScriptChat(ScriptingEngineState, () => getUserIcon())
 
                     if(!icon) {
                         return ''
@@ -669,7 +717,7 @@ export async function runScripted(code:string, arg:{
             
             declareAPI('getName', (id:string) => {
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
                 return char.name
             })
@@ -679,7 +727,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 if(typeof name !== 'string'){
                     throw('Invalid data type')
                 }
@@ -691,7 +739,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
                 return char.desc
             })
@@ -701,7 +749,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char =db.characters[selectedChar]
                 if(typeof data !== 'string'){
                     throw('Invalid data type')
@@ -712,7 +760,7 @@ export async function runScripted(code:string, arg:{
 
             declareAPI('getCharacterFirstMessage', (id:string) => {
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
                 return char.firstMessage
             })
@@ -722,7 +770,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
                 if(typeof data !== 'string'){
                     return false
@@ -733,15 +781,15 @@ export async function runScripted(code:string, arg:{
             })
 
             declareAPI('getPersonaName', (id:string) => {
-                return getUserName()
+                return inScriptChat(ScriptingEngineState, () => getUserName())
             })
 
             declareAPI('getPersonaDescription', (id:string) => {
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
 
-                return risuChatParser(getPersonaPrompt(), { chara: char })
+                return inScriptChat(ScriptingEngineState, () => risuChatParser(getPersonaPrompt(), { chara: char }))
             })
 
             declareAPI('getAuthorsNote', (id:string) => {
@@ -753,7 +801,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char = db.characters[selectedChar]
                 return char.backgroundHTML
             })
@@ -763,7 +811,7 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const db = getDatabase()
-                const selectedChar = get(selectedCharID)
+                const selectedChar = scriptCharIndex(ScriptingEngineState)
                 if(typeof data !== 'string'){
                     return false
                 }
@@ -774,22 +822,22 @@ export async function runScripted(code:string, arg:{
             // Lore books
             declareAPI('getLoreBooksMain', (id:string, search:string) => {
                 const db = getDatabase()
-                const selectedChar = db.characters[get(selectedCharID)]
+                const selectedChar = db.characters[scriptCharIndex(ScriptingEngineState)]
                 if (selectedChar.type !== 'character') {
                     return
                 }
 
                 const loreSources = [
-                    selectedChar.chats[selectedChar.chatPage]?.localLore ?? [],
+                    (ScriptingEngineState.chat ?? selectedChar.chats[activeChatIndexOf(selectedChar)])?.localLore ?? [],
                     selectedChar.globalLore,
-                    getModuleLorebooks()
+                    inScriptChat(ScriptingEngineState, () => getModuleLorebooks())
                 ]
 
                 const found = []
                 for (const source of loreSources) {
                     for (const b of source) {
                         if (b.comment === search) {
-                            found.push({ ...b, content: risuChatParser(b.content, { chara: selectedChar }) })
+                            found.push({ ...b, content: inScriptChat(ScriptingEngineState, () => risuChatParser(b.content, { chara: selectedChar })) })
                         }
                     }
                 }
@@ -822,7 +870,14 @@ export async function runScripted(code:string, arg:{
                     secondKey = '',
                 } = options
 
-                const currentChat = char.chats[char.chatPage]
+                // The script's own chat in the database (not the screen's).
+                const owner = getDatabase().characters[scriptCharIndex(ScriptingEngineState)]
+                const runningChatId = ScriptingEngineState.chat?.id
+                const currentChat = (runningChatId ? owner?.chats?.find((c) => c?.id === runningChatId) : undefined)
+                    ?? owner?.chats?.[activeChatIndexOf(owner)]
+                if (!currentChat) {
+                    return
+                }
 
                 const newLocalLoreBooks = currentChat.localLore.filter((book) => book.comment !== name)
                 newLocalLoreBooks.push({
@@ -846,13 +901,13 @@ export async function runScripted(code:string, arg:{
 
                 const db = getDatabase()
 
-                const selectedChar = db.characters[get(selectedCharID)]
+                const selectedChar = db.characters[scriptCharIndex(ScriptingEngineState)]
 
                 if (selectedChar.type !== 'character') {
                     return
                 }
 
-                const fullLoreBooks = (await loadLoreBookV3Prompt()).actives
+                const fullLoreBooks = (await loadLoreBookV3Prompt(scriptChatTarget(ScriptingEngineState) ?? undefined)).actives
                 const maxContext = db.maxContext - reserve
                 if (maxContext < 0) {
                     return JSON.stringify([])
@@ -862,7 +917,7 @@ export async function runScripted(code:string, arg:{
                 const loreBooks = []
 
                 for (const book of fullLoreBooks) {
-                    const parsed = risuChatParser(book.prompt, { chara: selectedChar }).trim()
+                    const parsed = inScriptChat(ScriptingEngineState, () => risuChatParser(book.prompt, { chara: selectedChar })).trim()
                     if (parsed.length === 0) {
                         continue
                     }
@@ -1009,7 +1064,7 @@ export async function runScripted(code:string, arg:{
                 }
 
                 const db = getDatabase()
-                const selchar = db.characters[get(selectedCharID)]
+                const selchar = db.characters[scriptCharIndex(ScriptingEngineState)]
 
                 let pointer = chat.message.length - 1
                 while (pointer >= 0) {
@@ -1048,7 +1103,7 @@ export async function runScripted(code:string, arg:{
                 }
 
                 const db = getDatabase()
-                const selchar = db.characters[get(selectedCharID)]
+                const selchar = db.characters[scriptCharIndex(ScriptingEngineState)]
 
                 let pointer = chat.message.length - 1
                 while (pointer >= 0) {
@@ -1481,11 +1536,23 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
 
     try {
         let data = content
+        // editDisplay draws the screen: its scripts read and write the chat on
+        // screen, also while a reply generates in another chat ("the current
+        // chat" is then the generating one, process/generationPin.ts). The
+        // other modes run inside a send and keep using the current chat.
+        const display = mode === 'editDisplay'
+        const displayChat = display ? getShownChat() : undefined
+        const displayDefaults = display ? getShownCharacter()?.defaultVariables : undefined
+        const displayVars = displayChat ? {
+            chat: displayChat,
+            getVar: (key:string) => getChatVarOf(displayChat, key, displayDefaults),
+            setVar: (key:string, value:string) => setChatVarOf(displayChat, key, value),
+        } : {}
 
         const triggers = char.triggerscript.map((v) => {
             v.lowLevelAccess = false
             return v
-        }).concat(getModuleTriggers())
+        }).concat(display ? withShownScope(() => getModuleTriggers()) : getModuleTriggers())
     
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
@@ -1495,6 +1562,7 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
                     mode: mode,
                     data,
                     meta,
+                    ...displayVars,
                 })
                 data = runResult.res ?? data
             }
@@ -1507,7 +1575,7 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
     }
 }
 
-export async function runLuaInteractionTrigger(type: 'button'|'form', char: character|simpleCharacterArgument, triggerKey: string, meta?: object, chat: Chat = getCurrentChat()): Promise<any> {
+export async function runLuaInteractionTrigger(type: 'button'|'form', char: character|simpleCharacterArgument, triggerKey: string, meta?: object, chat: Chat = getShownChat()): Promise<any> {
     const mode = type === 'button' ? 'onButtonClick' : 'onFormSubmit'
     // The caller awaits this while the user can open another chat, so every
     // script here works on, and keeps its variables in, the chat it started on.

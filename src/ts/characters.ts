@@ -1,7 +1,8 @@
 import { get, writable } from "svelte/store";
-import { saveImage, setDatabase, type character, type Chat, defaultSdDataFunc, type loreBook, getDatabase, getCharacterByIndex, setCharacterByIndex, getCurrentChat, loadTogglesFromChat, normalizeChat, newChatModelDefaults } from "./storage/database.svelte";
+import { saveImage, setDatabase, type character, type Chat, defaultSdDataFunc, type loreBook, getDatabase, getCharacterByIndex, setCharacterByIndex, getShownChat, loadTogglesFromChat, normalizeChat, newChatModelDefaults } from "./storage/database.svelte";
 import { ensureChatHydrated } from "./storage/chatStorage";
-import { alertAddCharacter, alertConfirm, alertError, alertSelect, alertStore, alertWait, notifySuccess, notifyInfo } from "./alert";
+import { alertAddCharacter, alertConfirm, alertError, alertSelect, alertStore, alertWait, notifySuccess, notifyInfo, notifyWarning } from "./alert";
+import { isCharacterGenerating } from "./process/generationState";
 import { archiveCharacter } from "./characterArchive";
 import { claimLoadingOverlay, chatDeselected } from "./stores.svelte";
 import { language } from "../lang";
@@ -13,7 +14,6 @@ import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, getFileSr
 import { updateInlayScreen } from "./process/inlayScreen";
 import { parseMarkdownSafe } from "./parser/parser.svelte";
 import { translateHTML } from "./translator/translator";
-import { doingChat } from "./process/index.svelte";
 import { importCharacter } from "./characterCards";
 import { importCharacterPackage } from "./characterPackage";
 import { protonImportDialogOpen } from "./proton/protonImport";
@@ -716,6 +716,13 @@ export function deselectCharacter() {
 
 export async function removeChar(identifier:string|number,name:string, type:'normal'|'permanent'|'permanentForce' = 'normal', arg:{ skipConfirm?: boolean } = {}){
     const db = getDatabase()
+    {
+        const target = typeof identifier === 'string' ? db.characters[findCharacterIndexbyId(identifier)] : db.characters[identifier]
+        if(isCharacterGenerating(target)){
+            notifyWarning(language.errors.deleteCharacterWhileGenerating)
+            return
+        }
+    }
     // skipConfirm: bulk callers (character manager) confirm once for the whole set.
     // Moving to the trash is reversible, so it asks once; permanent deletion asks twice.
     if(type !== 'permanentForce' && !arg.skipConfirm){
@@ -796,9 +803,8 @@ export function changeChar(index: number, arg:{
     reseter?:()=>any,
 } = {}) {
     const reseter = arg.reseter ?? (() => {})
-    if(get(doingChat)){
-      return
-    }
+    // Opening another character while a reply generates is fine (0.7.2): the
+    // send keeps writing to its own chat (process/generationPin.ts).
     const char = getDatabase().characters[index]
     reseter();
     chatDeselected.set(false)
@@ -815,7 +821,7 @@ export function changeChar(index: number, arg:{
         }
     } catch { /* best effort only */ }
 
-    const chat = getCurrentChat()
+    const chat = getShownChat()
     if(chat){
         if(chat._placeholder){
             const db = getDatabase()

@@ -29,12 +29,15 @@ export function mentionsAssetListCbs(texts: readonly (string | null | undefined)
 // `texts` is everything that can reach the parser in this pass: the message
 // itself plus the templates of scripts that may rewrite it (a display script
 // can introduce a list token that the original message never contained).
+// `modules`: the module list to read (display passes the screen's; see
+// process/generationPin.ts). Defaults to "the current chat"'s.
 export async function hydrateAssetListsForCbs(
     char: { additionalAssetManifest?: AssetManifestDescriptor } | null | undefined,
     texts: readonly (string | null | undefined)[],
+    modules?: readonly ({ assetManifest?: AssetManifestDescriptor } | null | undefined)[],
 ): Promise<void> {
     if (!mentionsAssetListCbs(texts)) return
-    const manifests = getModules()
+    const manifests = (modules ?? getModules())
         .map((module) => module?.assetManifest)
         .filter((manifest): manifest is AssetManifestDescriptor => !!manifest)
     if (char?.additionalAssetManifest) manifests.push(char.additionalAssetManifest)

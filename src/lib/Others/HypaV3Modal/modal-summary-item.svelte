@@ -19,6 +19,7 @@
     summarize,
     getCurrentHypaV3Preset,
   } from "src/ts/process/memory/hypav3";
+  import { withShownScope } from "src/ts/process/generationPin";
   import { type OpenAIChat } from "src/ts/process/index.svelte";
   import { type Message } from "src/ts/storage/database.svelte";
   import { translateHTML } from "src/ts/translator/translator";
@@ -196,7 +197,7 @@
   ): Promise<Message | null> {
     const char = DBState.db.characters[$selectedCharID];
     const chat = char.chats[DBState.db.characters[$selectedCharID].chatPage];
-    const shouldProcess = getCurrentHypaV3Preset().settings.processRegexScript;
+    const shouldProcess = withShownScope(() => getCurrentHypaV3Preset()).settings.processRegexScript;
 
     let msg = null;
     let msgIndex = -1;

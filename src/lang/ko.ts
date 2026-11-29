@@ -128,6 +128,12 @@ export const languageKorean = {
       "다른 채팅에서 3분 넘게 생성 중이라 멈췄을 수 있어요. 그 생성을 중지하고 여기서 보낼 수 있게 할까요?",
     generationForceReleased:
       "응답이 스스로 멈추지 않아 생성 상태를 강제로 정리했어요. 다시 보낼 수 있어요.",
+    deleteChatWhileGenerating:
+      "이 채팅은 아직 응답을 생성하는 중이에요. 완료되거나 중지한 뒤 지워주세요.",
+    deleteCharacterWhileGenerating:
+      "이 캐릭터의 채팅에서 아직 응답을 생성하는 중이에요. 완료되거나 중지한 뒤 다시 시도해주세요.",
+    pluginReloadAfterGeneration:
+      "응답을 생성하는 중이라 플러그인 변경은 생성이 끝난 뒤 적용돼요.",
     assetManifestConflictTitle: "다른 세션에서 에셋 목록이 변경되었습니다",
     assetManifestConflictDesc:
       "최신 에셋 페이지를 다시 불러왔습니다. 내용을 확인한 뒤 편집을 다시 시도해주세요.",
@@ -3320,6 +3326,11 @@ export const languageKorean = {
     genThinkingWords: (n: string) => `추론 ${n}단어`,
     genStop: "생성 멈추기",
     genModelFull: (model: string) => `모델: ${model}`,
+    genCollapse: "카드 접기",
+    genExpand: "카드 펼치기",
+    genMoveHandle: "끌어서 옮기기",
+    genMoveHint: "끌어서 옮기기 · 두 번 누르면 원래 자리(위쪽 가운데)로 · 키보드: 화살표로 옮기기, Home으로 원래 자리",
+    genMovedHome: "생성 카드를 원래 자리로 옮겼습니다",
     syncQuestionTitle: "동기화 방법을 골라 주세요",
     syncQuestionBody: (peer: string, conflicts: number) => `${peer || '다른 기기'}와(과) 합칠 방법을 기다리고 있습니다.` + (conflicts > 0 ? ` 양쪽에서 바뀐 항목 ${conflicts}개.` : ''),
     syncAppliedTitle: "다른 기기의 변경이 적용됨",

@@ -10,6 +10,7 @@ import {
     openPersonaList, openPresetList, openThemePresetList, selectedCharID, settingsOpen, SettingsMenuIndex,
 } from "../stores.svelte"
 import { openSettings, SettingsRoute } from "../routing"
+import { isAnyGenerating } from "../process/generationState"
 
 export type ScreenKind = 'home' | 'sync' | 'other'
 
@@ -23,11 +24,15 @@ const overlays = [openCharacterManager, openPresetList, openModelPresetList, ope
     openPersonaList, openMemoryPresetList, openThemePresetList, bookmarkListOpen]
 
 /**
- * Home: no character open, settings closed, no list or manager over it
+ * Home: no character open, settings closed, no list or manager over it,
+ * no reply generating
  * (Classic home and New UI home alike; New UI's phone "characters" tab is
  * part of home). Sync: the device sync settings page, in either UI.
  */
 export function currentScreen(): ScreenKind {
+    // A reply generating counts as busy wherever the screen is (0.7.2: the
+    // user can go home meanwhile): no sync exchange, no silent reload.
+    if (get(isAnyGenerating)) return 'other'
     if (get(settingsOpen)) return get(SettingsMenuIndex) === SettingsRoute.DeviceSync ? 'sync' : 'other'
     if (get(selectedCharID) >= 0) return 'other'
     if (overlays.some(store => get(store))) return 'other'
@@ -122,7 +127,7 @@ export function startScreenPresence() {
         if (sessionStorage.getItem(RELOAD_MARK) === 'sync') openSettings(SettingsRoute.DeviceSync)
         sessionStorage.removeItem(RELOAD_MARK)
     } catch { /* nothing to reopen */ }
-    for (const store of [settingsOpen, SettingsMenuIndex, selectedCharID, ...overlays]) {
+    for (const store of [settingsOpen, SettingsMenuIndex, selectedCharID, isAnyGenerating, ...overlays]) {
         unsubscribers.push((store as { subscribe: (fn: () => void) => () => void }).subscribe(() => queueMicrotask(onMove)))
     }
     document.addEventListener('visibilitychange', onVisibility)

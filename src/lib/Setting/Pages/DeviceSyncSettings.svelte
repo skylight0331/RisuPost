@@ -5,7 +5,8 @@
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import { requestImmediateSave, trackCharacterForSave } from "src/ts/globalApi.svelte";
-    import { alertConfirm, notifyError } from "src/ts/alert";
+    import { alertConfirm, notifyError, notifyWarning } from "src/ts/alert";
+    import { isChatIdGenerating } from "src/ts/process/generationState";
     import { changeChar } from "src/ts/characters";
     import { DBState, ReloadGUIPointer, selectedCharID, settingsOpen } from "src/ts/stores.svelte";
     import { deviceSyncState, formatBytes, openQuestions, openSyncQuestion, refreshDeviceSync, setSyncPaused, standbyReason, syncApi, type SyncPeer, type SyncProgress } from "src/ts/sync/deviceSyncStatus.svelte";
@@ -223,6 +224,10 @@
         if (!character) return;
         if (character.chats.length === 1) {
             notifyError(language.errors.onlyOneChat);
+            return;
+        }
+        if (isChatIdGenerating(copy.chatId)) {
+            notifyWarning(language.errors.deleteChatWhileGenerating);
             return;
         }
         if (!await alertConfirm(text.deleteCopyConfirm(copy.chatName))) return;

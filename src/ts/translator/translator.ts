@@ -14,6 +14,7 @@ import { applyMarkdownToNode, risuChatParser, type simpleCharacterArgument } fro
 import { selectedCharID } from "../stores.svelte"
 import { clearPersistentPrefix, listPersistentKeys, makeHashedStorageKey, readPersistentJson, writePersistentJson } from "../storage/persistentKv"
 import { getModuleRegexScripts } from "../process/modules"
+import { withShownScope } from "../process/generationPin"
 import { getNodetextToSentence, sleep } from "../util"
 import { processScriptFull } from "../process/scripts"
 import { playNotificationSound } from '../notificationSound'
@@ -713,7 +714,7 @@ export function applyEdittransRegex(
 
       const db = getDatabase()
       let scripts: customscript[] = []
-      scripts = (db.presetRegex ?? []).concat(getModuleRegexScripts() ?? []).concat(alwaysExistChar?.customscript ?? [])
+      scripts = (db.presetRegex ?? []).concat(withShownScope(() => getModuleRegexScripts()) ?? []).concat(alwaysExistChar?.customscript ?? [])
 
       const parsedScripts: pEdittransScript[] = []
       let orderChanged = false

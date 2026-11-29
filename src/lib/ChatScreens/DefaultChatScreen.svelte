@@ -16,6 +16,7 @@
     import { getCharImage } from "../../ts/characters";
     import { chatProcessStage, doingChat, sendChat } from "../../ts/process/index.svelte";
     import { chatGenKey, endGeneration, generationStates, registerAbort, stopGeneration } from "../../ts/process/generationState";
+    import { locateSendTarget } from "../../ts/process/sendTarget";
     import { claimPendingSend, clearPendingSend, markResumable, resumableSends, takeResumable } from "../../ts/process/request/pendingSends";
     import { chatLoadFailures, ensureCurrentChatReady } from "../../ts/storage/chatStorage";
     import { sleep } from "../../ts/util";
@@ -500,7 +501,10 @@ import { isMobile } from 'src/ts/platform'
     })
 
     function getLastCharMsg() {
-        const msgs = DBState.db.characters[$selectedCharID]?.chats[DBState.db.characters[$selectedCharID].chatPage]?.message
+        return lastCharMsgOf(DBState.db.characters[$selectedCharID]?.chats[DBState.db.characters[$selectedCharID].chatPage]?.message)
+    }
+
+    function lastCharMsgOf(msgs: Message[] | undefined) {
         if (!msgs || msgs.length === 0) return null
         for (let i = msgs.length - 1; i >= 0; i--) {
             if (msgs[i].role === 'char' && !msgs[i].isComment && !msgs[i].disabled) return msgs[i]
@@ -540,24 +544,33 @@ import { isMobile } from 'src/ts/platform'
             if(!msg) return
         }
         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message = cha
+        // The chat being rerolled, by id: the user may open another chat or
+        // character while the reply generates (0.7.2), so the finishing steps
+        // below must not read the selection again.
+        const rerollChar = DBState.db.characters[$selectedCharID]
+        const rerollRef = { chaId: rerollChar?.chaId, chatId: rerollChar?.chats?.[rerollChar.chatPage]?.id }
+        const rerollIndex = { charIndex: $selectedCharID, chatIndex: rerollChar?.chatPage ?? -1 }
         const generated = await sendChatMain()
 
-        const currentMsgs = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message
+        const found = locateSendTarget(DBState.db.characters ?? [], rerollRef, rerollIndex)
+        const rerolledChat = found ? DBState.db.characters[found.charIndex]?.chats?.[found.chatIndex] : null
+        if (!rerolledChat) return
+        const currentMsgs = rerolledChat.message
 
         // If generation failed, restore original messages
         if (!generated) {
-            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message = originalMessages
+            rerolledChat.message = originalMessages
             return
         }
 
         // Restore trailing comments after the new message
         if (trailingComments.length > 0) {
             currentMsgs.push(...trailingComments)
-            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message = currentMsgs
+            rerolledChat.message = currentMsgs
         }
 
         // Save new response to swipes
-        const newLastMsg = getLastCharMsg()
+        const newLastMsg = lastCharMsgOf(rerolledChat.message)
         if (newLastMsg && !newLastMsg.swipes) {
             newLastMsg.swipes = [...savedSwipes, newLastMsg.data]
             newLastMsg.swipeId = newLastMsg.swipes.length - 1
@@ -667,7 +680,9 @@ import { isMobile } from 'src/ts/platform'
     // server-side CLAIM must succeed — the atomic claim is what makes the
     // re-run at-most-once across devices, tabs and reloads.
     async function resumeInterruptedSend(chatId: string) {
-        if (currentChatGenKey() !== chatId || $generationStates.has(chatId)) {
+        // Also not while another chat's reply generates (one live send at a
+        // time; 0.7.2 lets the user open this chat meanwhile).
+        if (currentChatGenKey() !== chatId || $generationStates.has(chatId) || $doingChat) {
             // Not runnable right now (selection moved / something generating)
             // but not concluded either — restore the flag so returning to the
             // chat can retry without waiting for another discovery pass (and
@@ -680,7 +695,7 @@ import { isMobile } from 'src/ts/platform'
         const last = chat?.message?.[chat.message.length - 1]
         if (!last || last.role !== 'user') return        // tail changed — concluded
         if (!await claimPendingSend(chatId)) return      // another client won (or server unreachable)
-        if (currentChatGenKey() !== chatId || $generationStates.has(chatId)) return
+        if (currentChatGenKey() !== chatId || $generationStates.has(chatId) || $doingChat) return
         const abortController = new AbortController()
         registerAbort(chatId, abortController)
         try {
@@ -700,6 +715,8 @@ import { isMobile } from 'src/ts/platform'
         const chatId = char?.chats?.[char.chatPage]?.id
         if (!chatId || !$resumableSends.has(chatId)) return
         if ($generationStates.has(chatGenKey(chatId))) return
+        // Waits for a reply generating in another chat; re-runs when it ends.
+        if ($doingChat) return
         if (!takeResumable(chatId)) return
         setTimeout(() => { void resumeInterruptedSend(chatId) }, 0)
     })
@@ -1245,10 +1262,14 @@ import { isMobile } from 'src/ts/platform'
                     <Maximize2 size={18} />
                 </button>
 
-                {#if currentChatGenerating || doingChatInputTranslate}
+                {#if currentChatGenerating || $doingChat || doingChatInputTranslate}
+                    <!-- Spins while any reply generates (0.7.2: also in another chat
+                         opened meanwhile). Here it stops this chat's reply; for a reply
+                         in another chat it says so (and offers Stop once it has run long). -->
                     <button
                             aria-labelledby="cancel"
-                            class="order-2 shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor hover:bg-primary/20 transition-colors" onclick={abortChat}
+                            class="order-2 shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor hover:bg-primary/20 transition-colors"
+                            onclick={() => { if(currentChatGenerating || doingChatInputTranslate) abortChat(); else void send() }}
                     >
                         <div class="loadmove chat-process-stage-{$chatProcessStage}"></div>
                     </button>

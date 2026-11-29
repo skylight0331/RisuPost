@@ -26,6 +26,7 @@ import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPe
 import { mount, unmount } from "svelte";
 import { endAllGenerations } from "src/ts/process/generationState";
 import { sendChat as processSendChat, doingChat } from "src/ts/process/index.svelte";
+import { pluginCharIndex, pluginChatIndexOf, pluginWriteCharIndex, withCharacterScope } from "src/ts/process/generationPin";
 import { processScriptFull, type ScriptMode } from "src/ts/process/scripts";
 import { getModelInfo } from "src/ts/model/modellist";
 import type { ModelModeExtended } from "src/ts/process/request/shared";
@@ -738,11 +739,11 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     // on read and the manifest kept on an assets-unchanged write (#80).
     // Unopened chats are filled from the server in the copy (pluginChatAccess).
     const getCharacterForPlugin = async () => {
-        const char = DBState.db.characters?.[get(selectedCharID)]
+        const char = DBState.db.characters?.[pluginCharIndex()]
         return await fillPluginCharacterChats(await hydratePluginCharacterSnapshot(char ? $state.snapshot(char) : char))
     }
     const setCharacterForPlugin = (char: any) => {
-        oldApis.setChar(restorePluginCharacterManifest(char, DBState.db.characters?.[get(selectedCharID)]))
+        oldApis.setChar(restorePluginCharacterManifest(char, DBState.db.characters?.[pluginWriteCharIndex(char?.chaId)]))
     }
     const withPluginName = (options: any) => ({
         ...(options ?? {}),
@@ -1076,11 +1077,11 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             cbsConditions?: CbsConditions
         }) => {
             const db = DBState.db
-            const char = db.characters[get(selectedCharID)];
+            const char = db.characters[pluginCharIndex()];
             if(!char){
                 throw new Error('No character selected');
             }
-            const chat = char.chats?.[char.chatPage];
+            const chat = char.chats?.[pluginChatIndexOf(char)];
             if(!chat){
                 throw new Error('No active chat found');
             }
@@ -1121,14 +1122,16 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 await applyPluginChatWrite(Number(charId), chatIndex, chat)
             }
         },
+        // Inside a hook the send awaits: the generating chat (0.7.2), which
+        // may no longer be on screen. Otherwise the chat on screen.
         getCurrentCharacterIndex: () => {
-            return get(selectedCharID)
+            return pluginCharIndex()
         },
         getCurrentChatIndex: () => {
             const db = DBState.db
-            const charId = get(selectedCharID)
+            const charId = pluginCharIndex()
             // No character selected (home, settings): -1, like an unknown index.
-            const chatPage = db.characters?.[charId]?.chatPage
+            const chatPage = pluginChatIndexOf(db.characters?.[charId])
             return typeof chatPage === 'number' ? chatPage : -1
         },
         // RisuPost addition: ids of deactivated characters. They leave
@@ -1145,15 +1148,16 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 .map((stub) => stub.chaId)
         },
         getCurrentLorebookEntries: () => {
-            const charId = get(selectedCharID)
+            const charId = pluginCharIndex()
             const char = DBState.db.characters[charId]
             if(!char){
                 return []
             }
-            const page = char.chatPage
+            const page = pluginChatIndexOf(char)
             const characterLore = char.globalLore ?? []
             const chatLore = char.chats?.[page]?.localLore ?? []
-            const moduleLore = getModuleLorebooks()
+            // The same chat's modules as the lore above.
+            const moduleLore = withCharacterScope(charId, () => getModuleLorebooks(), page)
             return $state.snapshot(characterLore.concat(chatLore).concat(moduleLore))
         },
         //New names for character APIs, to match API naming conventions

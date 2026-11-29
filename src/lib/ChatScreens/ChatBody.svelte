@@ -7,7 +7,8 @@
     import { addMetadataToElement, getDistance, ParseMarkdown, postTranslationParse, resolveInlayPlaceholders, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, translateHTML } from "../../ts/translator/translator"
     import { getModuleAssets, getModules } from "src/ts/process/modules";
-    import { getCurrentCharacter } from "src/ts/storage/database.svelte";
+    import { withShownScope } from "src/ts/process/generationPin";
+    import { getShownCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc, resolvePrioritizedAssetManifestNames } from "src/ts/globalApi.svelte";
     import { get } from "svelte/store";
     import { doingChat } from "src/ts/process/generationState";
@@ -335,10 +336,10 @@
         const imgs = bodyRoot.querySelectorAll('img:not([src^="data:"]):not([src^="http:"]):not([src^="https:"]):not([src^="blob:"]):not([src^="file:"]):not([src^="tauri:"]):not([src^="/"]):not([noimage])') as NodeListOf<HTMLImageElement>
         
         if (imgs.length > 0) {
-            const currentCharacter = getCurrentCharacter()
+            const currentCharacter = getShownCharacter()
             const styl = currentCharacter.prebuiltAssetStyle
-            const assets = getModuleAssets().concat(currentCharacter.additionalAssets ?? [])
-            const moduleManifests = getModules()
+            const assets = withShownScope(() => getModuleAssets()).concat(currentCharacter.additionalAssets ?? [])
+            const moduleManifests = withShownScope(() => getModules())
                 .map((module) => module?.assetManifest)
                 .filter((manifest) => !!manifest)
             const normalizedAssets = assets.map((asset) => {

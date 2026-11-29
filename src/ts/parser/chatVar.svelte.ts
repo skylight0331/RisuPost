@@ -1,15 +1,21 @@
-import { get } from 'svelte/store'
-import { DBState, selectedCharID } from '../stores.svelte'
+import { DBState } from '../stores.svelte'
+import { activeCharIndex, activeChatIndexOf, pinnedToggleValue } from '../process/generationPin'
 import type { Chat } from '../storage/database.svelte'
 import { parseKeyValue } from '../util'
 
+// "The current chat" here is the generating chat while a reply runs
+// (process/generationPin.ts), so a send's variables never land in the chat
+// the user opened meanwhile.
 export function getChatVar(key:string): string {
-    const selectedChar = get(selectedCharID)
-    const char = DBState.db.characters[selectedChar]
+    const char = DBState.db.characters[activeCharIndex()]
     if(!char){
         return 'null'
     }
-    return getChatVarOf(char.chats[char.chatPage], key, char.defaultVariables)
+    const chat = char.chats[activeChatIndexOf(char)]
+    if(!chat){
+        return 'null'
+    }
+    return getChatVarOf(chat, key, char.defaultVariables)
 }
 
 /** getChatVar for a given chat instead of the open one. */
@@ -30,8 +36,12 @@ export function getChatVarOf(chat:Chat, key:string, defaultVariables?:string): s
 }
 
 export function setChatVar(key:string, value:string): boolean {
-    const selectedChar = get(selectedCharID)
-    return setChatVarOf(DBState.db.characters[selectedChar].chats[DBState.db.characters[selectedChar].chatPage], key, value)
+    const char = DBState.db.characters[activeCharIndex()]
+    const chat = char?.chats?.[activeChatIndexOf(char)]
+    if(!chat){
+        return false
+    }
+    return setChatVarOf(chat, key, value)
 }
 
 /** setChatVar for a given chat instead of the open one. */
@@ -48,5 +58,9 @@ export function setChatVarOf(chat:Chat, key:string, value:string): boolean {
 }
 
 export function getGlobalChatVar(key:string): string {
+    const pinned = pinnedToggleValue(key)
+    if(pinned !== undefined){
+        return pinned ?? 'null'
+    }
     return DBState.db.globalChatVariables[key] ?? 'null'
 }

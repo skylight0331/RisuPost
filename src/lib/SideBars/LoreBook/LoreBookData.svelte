@@ -2,7 +2,7 @@
     import { XIcon, LinkIcon, SunIcon, BookCopyIcon, FolderIcon, FolderOpen, PlusIcon } from "@lucide/svelte";
     import { v4 } from "uuid";
     import { language } from "../../../lang";
-    import { getCurrentCharacter, getCurrentChat, type loreBook } from "../../../ts/storage/database.svelte";
+    import { getShownCharacter, getShownChat, type loreBook } from "../../../ts/storage/database.svelte";
     import { alertConfirm, alertMd } from "../../../ts/alert";
     import Check from "../../UI/GUI/CheckInput.svelte";
     import Help from "../../Others/Help.svelte";
@@ -63,7 +63,7 @@
     })
 
     function isLocallyActivated(book: loreBook){
-        return book.id ? getCurrentChat()?.localLore.some(e => e.id === book.id) : false
+        return book.id ? getShownChat()?.localLore.some(e => e.id === book.id) : false
     }
     function activateLocally(book: loreBook){
         if(!book.id){
@@ -81,11 +81,11 @@
             selective: false,
             id: book.id,
         }
-        getCurrentChat().localLore.push(childLore)
+        getShownChat().localLore.push(childLore)
     }
     function deactivateLocally(book: loreBook){
         if(!book.id) return
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         const childLore = chat?.localLore?.find(e => e.id === book.id)
         if(childLore){
             chat.localLore = chat.localLore.filter(e => e.id !== book.id)
@@ -100,7 +100,7 @@
     }
     function getParentLoreName(book: loreBook){
         if(book.mode === 'child'){
-            const value = getCurrentCharacter()?.globalLore.find(e => e.id === book.id)
+            const value = getShownCharacter()?.globalLore.find(e => e.id === book.id)
             if(value){
                 return value.comment.length === 0 ? value.key.length === 0 ? "Unnamed Lore" : value.key : value.comment
             }
@@ -264,7 +264,7 @@
             <div class="flex items-center mt-4">
                 <Check bind:check={value.alwaysActive} name={language.alwaysActive}/>
             </div>
-            {#if !value.alwaysActive && getCurrentCharacter()?.globalLore?.includes(value) && DBState.db.localActivationInGlobalLorebook}
+            {#if !value.alwaysActive && getShownCharacter()?.globalLore?.includes(value) && DBState.db.localActivationInGlobalLorebook}
                 <div class="flex items-center mt-2">
                     <Check check={isLocallyActivated(value)} onChange={(check: boolean) => toggleLocalActive(check, value)} name={language.alwaysActiveInChat}/>
                 </div>

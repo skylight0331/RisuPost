@@ -3,6 +3,7 @@ import { processScriptFull, risuChatParser } from "src/ts/process/scripts";
 import { type Message } from "src/ts/storage/database.svelte";
 import { alertConfirm } from "src/ts/alert";
 import { DBState, selectedCharID } from "src/ts/stores.svelte";
+import { withShownScope } from "src/ts/process/generationPin";
 import { language } from "src/lang";
 
 export async function alertConfirmTwice(
@@ -107,10 +108,11 @@ export async function processMessageForPreview(
   applyRegexScripts: boolean = false
 ): Promise<Message> {
   const char = DBState.db.characters[get(selectedCharID)];
-  const parsed: string = risuChatParser(msg.data, {
+  // A preview of the chat on screen (also while a reply generates elsewhere).
+  const parsed: string = withShownScope(() => risuChatParser(msg.data, {
     chara: char,
     role: msg.role,
-  });
+  }));
 
   if (!applyRegexScripts) {
     return {

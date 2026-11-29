@@ -1,7 +1,9 @@
 import { get, writable } from "svelte/store";
 import { language } from "../../lang";
-import { getCurrentCharacter, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
-import { alertConfirm, alertError, alertPluginConfirm } from "../alert";
+import { getCharacterByIndex, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
+import { pluginCharIndex, pluginWriteCharIndex } from "../process/generationPin";
+import { alertConfirm, alertError, alertPluginConfirm, notifyInfo } from "../alert";
+import { generationStates } from "../process/generationState";
 import { selectMultipleFile, sleep } from "../util";
 import { runBatchImport } from "../batchImport";
 import type { OpenAIChat } from "../process/index.svelte";
@@ -493,7 +495,34 @@ let pluginTranslator = false
 
 let v2PreloadAlertShown = false
 
+// Reloading plugins tears down every running plugin, including a provider or
+// hook a reply being generated is waiting on (0.7.2: settings are reachable
+// while a reply generates). Such a reload waits for the reply to end.
+let deferredPluginLoad: Promise<void> | null = null
+
+function liveGenerationRunning(): boolean {
+    for (const entry of get(generationStates).values()) {
+        if (entry.kind === 'live') return true
+    }
+    return false
+}
+
 export async function loadPlugins() {
+    if (liveGenerationRunning()) {
+        if (!deferredPluginLoad) {
+            notifyInfo(language.errors.pluginReloadAfterGeneration)
+            deferredPluginLoad = new Promise<void>((resolve) => {
+                let unsubscribe: (() => void) | null = null
+                unsubscribe = generationStates.subscribe(() => {
+                    if (liveGenerationRunning()) return
+                    queueMicrotask(() => unsubscribe?.())
+                    deferredPluginLoad = null
+                    void loadPlugins().finally(resolve)
+                })
+            })
+        }
+        return deferredPluginLoad
+    }
     console.log('Loading plugins...')
     let db = getDatabase()
 
@@ -613,11 +642,14 @@ export const getV2PluginAPIs = () => {
         },
         getChar: () => {
             // Sync API: lazy asset manifests are filled from cache when possible.
-            return hydratePluginCharacterSnapshotSync(getCurrentCharacter({ snapshot: true }))
+            // The generating character inside a hook the send awaits (0.7.2).
+            return hydratePluginCharacterSnapshotSync(getCharacterByIndex(pluginCharIndex(), { snapshot: true }))
         },
         setChar: (char: any) => {
             const db = getDatabase()
-            const charid = get(selectedCharID)
+            // The character the plugin hands back (by chaId), not whatever
+            // sits at the current position (generationPin.pluginWriteCharIndex).
+            const charid = pluginWriteCharIndex(char?.chaId)
             const stored = db.characters[charid]
             const incoming = restorePluginCharacterManifest(char, stored)
             // Placeholders and unedited filled chats keep the stored chat;

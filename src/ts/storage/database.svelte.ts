@@ -21,6 +21,7 @@ import { applyModelPresetDefaults } from '../preset/dbDefaults';
 import type { ApiKeyPoolEntry, ModelBindingFields, ModelBindingSet, ModelPreset, ModelPresetMigrationSummary, RegistryCache } from '../preset/types';
 import { emptyModelBinding } from '../preset/types';
 import { isChatStub } from './chatStub';
+import { activeCharIndex, activeChatIndexOf } from '../process/generationPin';
 
 //APP_VERSION_POINT is to locate the app version in the database file for version bumping
 export let appVer = "2026.2.291" //<APP_VERSION_POINT>
@@ -852,15 +853,33 @@ export function getDatabase(options:getDatabaseOptions = {}):Database{
     return DBState.db as Database
 }
 
+/**
+ * "The current character": while a reply is generating, the character the
+ * send started in (process/generationPin.ts) even when the screen moved on;
+ * otherwise the one on screen. Screen code uses getShownCharacter.
+ */
 export function getCurrentCharacter(options:getDatabaseOptions = {}):character{
-    return getCharacterByIndex(get(selectedCharID), options)
+    return getCharacterByIndex(activeCharIndex(), options)
 }
 
 export function setCurrentCharacter(char:character){
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
-    DBState.db.characters[get(selectedCharID)] = char
+    const idx = activeCharIndex()
+    if(idx < 0) return
+    DBState.db.characters[idx] = char
+}
+
+/** The character on screen, whatever is generating. */
+export function getShownCharacter(options:getDatabaseOptions = {}):character{
+    return getCharacterByIndex(get(selectedCharID), options)
+}
+
+/** The chat on screen, whatever is generating. */
+export function getShownChat(){
+    const char = getShownCharacter()
+    return char?.chats[char.chatPage]
 }
 
 export function getCharacterByIndex(index:number,options:getDatabaseOptions = {}):character{
@@ -881,12 +900,12 @@ export function setCharacterByIndex(index:number,char:character){
 
 export function getCurrentChat(){
     const char = getCurrentCharacter()
-    return char?.chats[char.chatPage]
+    return char?.chats[activeChatIndexOf(char)]
 }
 
 export function setCurrentChat(chat:Chat){
     const char = getCurrentCharacter()
-    char.chats[char.chatPage] = normalizeChat(chat)
+    char.chats[activeChatIndexOf(char)] = normalizeChat(chat)
     setCurrentCharacter(char)
 }
 
@@ -977,7 +996,7 @@ export interface TogglePreset {
     promptPresetName?: string        // name of the prompt preset active when saved
 }
 
-export function getToggleKeys(db:Database = getDatabase(), char:character = getCurrentCharacter(), chat:Chat = getCurrentChat()):string[]{
+export function getToggleKeys(db:Database = getDatabase(), char:character = getShownCharacter(), chat:Chat = getShownChat()):string[]{
     const moduleToggleTemplate = getEnabledModuleDefinitions(db, char, chat)
         .map((module) => module.customModuleToggle ?? '')
         .filter(Boolean)
@@ -1054,7 +1073,7 @@ export function snapshotToggleBinding(db:Database = getDatabase()):{ values: Rec
 
 export function saveTogglesToChat():void{
     if(getDatabase().disableToggleBinding) return
-    const chat = getCurrentChat()
+    const chat = getShownChat()
     if(!chat) return
     const { values, unsetKeys } = snapshotToggleBinding()
     chat.savedToggleValues = values
@@ -2856,7 +2875,7 @@ export function changeToPreset(id =0, savecurrent = true){
     }
     db.botPresetsId = id
     db = setPreset(db, newPres)
-    const chat = getCurrentChat()
+    const chat = getShownChat()
     if(chat){
         loadTogglesFromChat(chat)
     }

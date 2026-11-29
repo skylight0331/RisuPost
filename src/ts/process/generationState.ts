@@ -70,6 +70,23 @@ export function isChatGenerating(chatKey: string): boolean {
     return get(generationStates).has(chatKey)
 }
 
+/** Whether the chat with this id has a reply generating (live or background). */
+export function isChatIdGenerating(chatId: string | undefined | null): boolean {
+    return !!chatId && get(generationStates).has(chatId)
+}
+
+/**
+ * Whether any chat of this character has a reply generating. Deleting or
+ * deactivating such a character (or chat) is refused until it ends: the
+ * reply would be dropped (0.7.2: the user can now reach those screens while
+ * a reply generates).
+ */
+export function isCharacterGenerating(char: { chats?: ({ id?: string } | null | undefined)[] } | null | undefined): boolean {
+    const states = get(generationStates)
+    if (states.size === 0 || !char?.chats) return false
+    return char.chats.some((c) => !!c?.id && states.has(c.id))
+}
+
 export function startGeneration(chatKey: string, generationId: string, kind: 'live' | 'background' = 'live'): void {
     const abortController = pendingAborts.get(chatKey)
     generationStates.update((m) => {

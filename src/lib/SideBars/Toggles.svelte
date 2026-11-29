@@ -1,11 +1,12 @@
 <script lang="ts">
     import { getModuleToggles } from "src/ts/process/modules";
+    import { withShownScope } from "src/ts/process/generationPin";
     import { DBState, selectedCharID } from "src/ts/stores.svelte";
     import { parseToggleSyntax, type sidebarToggle, type sidebarToggleGroup } from "src/ts/util";
     import { language } from "src/lang";
     import type { PromptItem } from "src/ts/process/prompt";
     import type { character } from "src/ts/storage/database.svelte";
-    import { getCurrentChat, getToggleUnsetValues, snapshotToggleBinding, snapshotToggleValues, saveTogglesToChat } from "src/ts/storage/database.svelte";
+    import { getShownChat, getToggleUnsetValues, snapshotToggleBinding, snapshotToggleValues, saveTogglesToChat } from "src/ts/storage/database.svelte";
     import { alertConfirm, alertConfirmMulti, alertTogglePresets, notifySuccess } from "src/ts/alert";
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
@@ -37,7 +38,7 @@
         void DBState.db.moduleIntergration
 
         return DBState.db.customPromptTemplateToggle + '\n' +
-            getModuleToggles() + '\n' +
+            withShownScope(() => getModuleToggles()) + '\n' +
             ((DBState.db?.characters?.[$selectedCharID] as character)?.customModuleToggle ?? '')
     })
     // An unset select reads as its first option ('0'); see getToggleUnsetValues.
@@ -59,7 +60,7 @@
     let isDirty = $derived(dirtyCount > 0)
 
     async function pinToChat() {
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         if (!chat) return
         if (chat.savedToggleValues) {
             const confirmed = await alertConfirm(language.togglePinRemove)

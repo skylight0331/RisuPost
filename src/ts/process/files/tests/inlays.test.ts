@@ -96,6 +96,9 @@ vi.mock(import('src/ts/storage/database.svelte'), () => ({
     getDatabase: getDatabaseMock,
     getCurrentCharacter: vi.fn(() => null),
     getCurrentChat: vi.fn(() => null),
+    // modules.ts (pulled in via the stores $effect) reads the shown chat
+    getShownCharacter: vi.fn(() => null),
+    getShownChat: vi.fn(() => null),
 }))
 
 vi.mock(

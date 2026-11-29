@@ -1,6 +1,6 @@
 import type { Tiktoken } from "@dqbd/tiktoken";
 import type { Tokenizer } from "@mlc-ai/web-tokenizers";
-import { type character, type Chat, getCurrentCharacter, getDatabase } from "./storage/database.svelte";
+import { type character, type Chat, getShownCharacter, getDatabase } from "./storage/database.svelte";
 import type { MultiModal, OpenAIChat } from "./process/index.svelte";
 import { supportsInlayImage } from "./process/files/inlays";
 import { risuChatParser } from "./parser/parser.svelte";
@@ -541,7 +541,7 @@ export async function getCharToken(char?:character|null){
     let dynamic = 0
 
     if(!char){
-        const c = getCurrentCharacter()
+        const c = getShownCharacter()
         char = c
     }
     const basicTokenize = async (data:string) => {

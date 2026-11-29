@@ -4,7 +4,7 @@ import { DBState } from '../stores.svelte';
 import { CharEmotion, selectedCharID } from "../stores.svelte";
 import { ChatTokenizer, tokenize, tokenizeNum } from "../tokenizer";
 import { language } from "../../lang";
-import { alertError, notifyError } from "../alert";
+import { alertError, notifyError, notifyInfo } from "../alert";
 import { parseChatML } from "../parser/chatML";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { findCharacterbyId, getAuthorNoteDefaultText, getPersonaPrompt, getUserName, isLastCharPunctuation, trimUntilPunctuation, parseToggleSyntax, prebuiltAssetCommand } from "../util";
@@ -29,9 +29,10 @@ import { getActiveHypaV3Preset } from "./memory/memoryPresets"
 import { resolveModelPresetContextBudget } from "./request/contextBudget"
 import { getModuleAssets, getModuleLorebooks, getModules, getModuleToggles, getModuleTriggers } from "./modules";
 import { hydrateAssetListsForCbs, serializeForCbsScan } from "../parser/assetListHydration";
-import { forageStorage, readImage, resolvePrioritizedAssetManifestNames } from "../globalApi.svelte";
+import { forageStorage, readImage, requestImmediateSave, resolvePrioritizedAssetManifestNames, trackCharacterForSave, trackChatForSave } from "../globalApi.svelte";
+import { activeCharIndex, activeChatIndexOf, conflictingGenerationPin, hasGenerationPin, pinGenerationTarget, releaseGenerationPin } from "./generationPin";
 import { pluginV2 } from "../plugins/plugins.svelte";
-import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, isChatGenerating, onDatabaseRebased, raceAbort, raceAbortAfterGrace, registerAbort, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
+import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, generationStates, isChatGenerating, onDatabaseRebased, raceAbort, raceAbortAfterGrace, registerAbort, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
 import { clearPendingSend, registerPendingSend } from "./request/pendingSends";
 import { isTargetShown, locateSendTarget, type SendTargetRef } from "./sendTarget";
 import { systemNoticeBody, trackGenerationChunk, trackGenerationPrepare, trackGenerationReceived, trackGenerationResponse, trackGenerationStart } from "../notifications/generationTracker.svelte";
@@ -134,7 +135,7 @@ function promptCbsSources(char:character, chat:Chat):string[] {
     ])]
 }
 
-export async function sendChat(chatProcessIndex = -1,arg:{
+type SendChatArg = {
     chatAdditonalTokens?:number,
     signal?:AbortSignal,
     continue?:boolean,
@@ -144,16 +145,112 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     responseStartedAt?:number
     /** Auto-continue / resend: the chat the first send wrote to. */
     target?:SendTargetRef
-} = {}):Promise<boolean> {
+}
 
-    // A follow-up send continues the chat it started in. The pipeline reads
-    // the displayed chat in many places (triggers, modules, memory, parser via
-    // getCurrentChat), so it only goes on while that chat is still the one on
-    // screen; otherwise (moved to another chat, or the chat is gone) it ends
-    // quietly rather than writing into another chat.
-    if(arg.target && !isTargetShown(DBState.db.characters ?? [], get(selectedCharID), arg.target)){
+// Prompt toggle values when a send starts: opening another chat mid-reply
+// applies that chat's toggles globally, and the running send keeps its own.
+function snapshotPromptToggles():Record<string, string> {
+    const out:Record<string, string> = {}
+    for(const [key, value] of Object.entries(DBState.db.globalChatVariables ?? {})){
+        if(key.startsWith('toggle_') && typeof value === 'string') out[key] = value
+    }
+    return out
+}
+
+/**
+ * Runs a send for the chat on screen (or, for auto-continue / resend, the
+ * chat the first send wrote to). The user may leave that chat while the
+ * reply generates (0.7.2): the send pins its chat (process/generationPin.ts)
+ * so every "current chat" read in the pipeline keeps meaning that chat, and
+ * the reply reaches the server even when the chat is no longer on screen.
+ */
+export async function sendChat(chatProcessIndex = -1,arg:SendChatArg = {}):Promise<boolean> {
+    const chars = DBState.db.characters ?? []
+    let ref:SendTargetRef
+    let at:{ charIndex:number, chatIndex:number }
+    if(arg.target){
+        // A follow-up send continues the chat it started in, on screen or
+        // not; it ends quietly when that chat is gone.
+        const lastChar = activeCharIndex()
+        const found = locateSendTarget(chars, arg.target, { charIndex: lastChar, chatIndex: activeChatIndexOf(chars[lastChar]) })
+        if(!found){
+            return false
+        }
+        ref = arg.target
+        at = found
+    }
+    else{
+        const charIndex = get(selectedCharID)
+        const shown = chars[charIndex]
+        ref = { chaId: shown?.chaId, chatId: shown?.chats?.[shown?.chatPage ?? -1]?.id }
+        at = { charIndex, chatIndex: shown?.chatPage ?? -1 }
+    }
+    // "The current chat" can mean one chat at a time: a second, unrelated
+    // send beside a live one (a chat file posted from another chat, a plugin)
+    // would make the first send read and write the second one's chat.
+    // Follow-ups of the same chat (auto-continue, resend, /send) are fine.
+    if(conflictingGenerationPin(ref, (other) => get(generationStates).get(chatGenKey(other.chatId))?.kind === 'live')){
+        notifyInfo(language.errors.otherChatGenerating)
         return false
     }
+    const token = pinGenerationTarget(ref, at, arg.target ? undefined : snapshotPromptToggles())
+    // Only the chat on screen is saved as it changes. While the user is
+    // elsewhere, the reply streaming into this chat is queued for saving
+    // every few seconds, so a crash keeps about as much of it as before.
+    const pinnedAt = Date.now()
+    const keepSaving = (!arg.preview && !arg.previewPrompt && ref.chaId && ref.chatId) ? setInterval(() => {
+        try{
+            // A send already released (Stop's force release) but still stuck
+            // in an await: nothing streams any more, stop saving.
+            if(Date.now() - pinnedAt > 10000 && !get(generationStates).has(chatGenKey(ref.chatId))){
+                clearInterval(keepSaving)
+                return
+            }
+            if(!isTargetShown(DBState.db.characters ?? [], get(selectedCharID), ref)){
+                trackChatForSave(ref.chaId, ref.chatId)
+                void requestImmediateSave()
+            }
+        }
+        catch{ /* best effort; the final save below still runs */ }
+    }, OFFSCREEN_SAVE_INTERVAL_MS) : null
+    try{
+        return await sendChatPinned(chatProcessIndex, arg)
+    }
+    finally{
+        if(keepSaving) clearInterval(keepSaving)
+        releaseGenerationPin(token)
+        if(!arg.preview && !arg.previewPrompt){
+            settleSentChat(ref)
+        }
+    }
+}
+
+const OFFSCREEN_SAVE_INTERVAL_MS = 4000
+
+// After a send: its chat body (and the character's own fields) is saved even
+// when it is not the chat on screen (only that one is tracked by itself), and
+// the screen re-reads anything it showed from the generating chat meanwhile.
+function settleSentChat(ref:SendTargetRef){
+    try{
+        if(ref.chaId){
+            trackCharacterForSave(ref.chaId)
+            if(ref.chatId) trackChatForSave(ref.chaId, ref.chatId)
+            void requestImmediateSave()
+        }
+        if(!hasGenerationPin()){
+            const shownIndex = get(selectedCharID)
+            const shown = DBState.db.characters?.[shownIndex]
+            if(shown && ref.chaId && !isTargetShown(DBState.db.characters ?? [], shownIndex, ref)){
+                shown.reloadKeys = (shown.reloadKeys ?? 0) + 1
+            }
+        }
+    }
+    catch(e){
+        console.error('[sendChat] settle failed', e)
+    }
+}
+
+async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<boolean> {
 
     chatProcessStage.set(0)
     // Callers without a signal (multisend, commands, dev tools) get an
@@ -237,13 +334,13 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             const db = DBState.db
 
             // Prefer already-resolved selection, but fall back to current store/db pointers.
-            const sc = selectedChar >= 0 ? selectedChar : get(selectedCharID)
+            const sc = selectedChar >= 0 ? selectedChar : activeCharIndex()
             const charRoom = db.characters?.[sc]
             if(!charRoom){
                 alertError(error)
                 return
             }
-            const st = selectedChat >= 0 ? selectedChat : charRoom.chatPage
+            const st = selectedChat >= 0 ? selectedChat : activeChatIndexOf(charRoom)
             const chatRoom = charRoom.chats?.[st]
             if(!chatRoom || !Array.isArray(chatRoom.message)){
                 alertError(error)
@@ -283,8 +380,9 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     // Concurrency guard, per chat: block a new send only when THIS chat is
     // already generating. Keyed by the real chat id (chat.id); legacy chats
     // without an id share one fallback key. See generationState.ts.
-    const guardChar = DBState.db.characters[get(selectedCharID)]
-    const realChatId = guardChar?.chats?.[guardChar.chatPage]?.id
+    // The pinned chat (see sendChat): the one on screen when the send began.
+    const guardChar = DBState.db.characters[activeCharIndex()]
+    const realChatId = guardChar?.chats?.[activeChatIndexOf(guardChar)]?.id
     const genKey = chatGenKey(realChatId)
 
     if(isChatGenerating(genKey)){
@@ -295,7 +393,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     const generationId = v4()
     if (internalAbort) registerAbort(genKey, internalAbort)
     startGeneration(genKey, generationId)
-    if (!arg.preview && !arg.previewPrompt) trackGenerationPrepare({ generationId, chatKey: genKey, chaId: guardChar?.chaId, chatId: realChatId, charName: guardChar?.name, chatName: guardChar?.chats?.[guardChar.chatPage]?.name, abortSignal })
+    if (!arg.preview && !arg.previewPrompt) trackGenerationPrepare({ generationId, chatKey: genKey, chaId: guardChar?.chaId, chatId: realChatId, charName: guardChar?.name, chatName: guardChar?.chats?.[activeChatIndexOf(guardChar)]?.name, abortSignal })
     // Resumable-send tombstone (pendingSends.ts): registered BEFORE the
     // pipeline so a tab death anywhere in it (translate → memory → request)
     // leaves the marker; cleared on every conclude path. Previews never
@@ -328,10 +426,15 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     }
 
     DBState.db.statics.messages += 1
-    selectedChar = get(selectedCharID)
+    selectedChar = activeCharIndex()
     const nowChatroom = DBState.db.characters[selectedChar]
+    if(!nowChatroom){
+        endGeneration(genKey, { generationId })
+        if (realChatId) clearPendingSend(realChatId)
+        return false
+    }
     nowChatroom.lastInteraction = Date.now()
-    selectedChat = nowChatroom.chatPage
+    selectedChat = activeChatIndexOf(nowChatroom)
     // The indices above address DBState.db for the rest of this send. A save
     // conflict rebase may replace the database (and reorder characters) while
     // streaming, so re-resolve them by id when that happens; the listener is
@@ -359,13 +462,13 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         })
     }
     // Block send if chat is still a placeholder (hydration not complete)
-    if (nowChatroom.chats[nowChatroom.chatPage]?._placeholder) {
+    if (nowChatroom.chats[selectedChat]?._placeholder) {
         alertError('Chat is still loading. Please wait a moment.')
         endGeneration(genKey, { generationId })
         if (realChatId) clearPendingSend(realChatId)
         return false
     }
-    nowChatroom.chats[nowChatroom.chatPage].message = nowChatroom.chats[nowChatroom.chatPage].message.map((v) => {
+    nowChatroom.chats[selectedChat].message = nowChatroom.chats[selectedChat].message.map((v) => {
         v.chatId = v.chatId ?? v4()
         return v
     })

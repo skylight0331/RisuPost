@@ -2,6 +2,7 @@ import { get, writable, type Writable } from "svelte/store"
 import type { Database, Message } from "./storage/database.svelte"
 import { getDatabase } from "./storage/database.svelte"
 import { selectedCharID } from "./stores.svelte"
+import { activeCharIndex, activeChatIndexOf } from "./process/generationPin"
 import { createBlankChar, getCharImage } from "./characters"
 import { isIOS } from "src/ts/platform"
 import PopupList from "src/lib/UI/PopupList.svelte"
@@ -74,9 +75,10 @@ export const replacePlaceholders = (msg:string, name:string) => {
 export function checkPersonaBinded(){
     try {
         let db = getDatabase()
-        const selectedChar = get(selectedCharID)
+        // The generating chat's persona while a reply runs (process/generationPin.ts).
+        const selectedChar = activeCharIndex()
         const character = db.characters[selectedChar]
-        const chat = character.chats[character.chatPage]
+        const chat = character.chats[activeChatIndexOf(character)]
         if(!chat.bindedPersona){
             return null
         }

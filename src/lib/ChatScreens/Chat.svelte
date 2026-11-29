@@ -13,6 +13,7 @@
     import { DBState, ReloadChatPointer, CurrentTriggerIdStore, popupStore } from 'src/ts/stores.svelte'
 
     import { capitalize, getUserIcon, getUserName, sleep } from "src/ts/util"
+    import { withShownScope } from "src/ts/process/generationPin"
     import { onDestroy, onMount, untrack } from "svelte"
     import { holdHeightWhileRerendering, watchForHold } from "src/ts/gui/bodyHeightHold"
     import { type Unsubscriber } from "svelte/store"
@@ -21,7 +22,7 @@
     import { alertClear, alertConfirm, alertConfirmMulti, alertInput, alertRequestData, alertWait, notifyInfo, notifySuccess, type AlertAction } from "../../ts/alert"
     import { ParseMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
-    import { getCurrentCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
+    import { getShownCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
     import { selectedCharID } from "../../ts/stores.svelte"
     import { HideIconStore, ReloadGUIPointer, selIdState } from "../../ts/stores.svelte"
     import AutoresizeArea from "../UI/GUI/TextAreaResizable.svelte"
@@ -286,7 +287,9 @@
     }
 
     function displaya(message:string){
-        msgDisplay = risuChatParser(message, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()})
+        // The message is drawn on screen: its chat variables and chat macros
+        // are the open chat's, also while a reply generates in another chat.
+        msgDisplay = withShownScope(() => risuChatParser(message, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()}))
     }
 
     const setStatusMessage = (message:string, timeout:number = 0)=>{
@@ -354,7 +357,7 @@
     function RenderGUIHtml(html:string){
         try {
             const parser = new DOMParser()
-            const doc = parser.parseFromString(risuChatParser(html ?? '', {cbsConditions: getCbsCondition()}), 'text/html')
+            const doc = parser.parseFromString(withShownScope(() => risuChatParser(html ?? '', {cbsConditions: getCbsCondition()})), 'text/html')
             return doc.body   
         } catch (error) {
             const placeholder = document.createElement('div')
@@ -363,7 +366,7 @@
     }
 
     async function handleButtonTriggerWithin(event: UIEvent) {
-        const currentChar = getCurrentCharacter()
+        const currentChar = getShownCharacter()
         if(!currentChar){
             return
         }
@@ -414,7 +417,7 @@
             event.preventDefault()
         }
 
-        const currentChar = getCurrentCharacter()
+        const currentChar = getShownCharacter()
         if (!currentChar) {
             return
         }
@@ -479,7 +482,7 @@
         } else {
             chat.bookmarks.push(messageId);
 
-            const msgSender = chat.message[idx]?.role === 'user' ? getUserName() : name;
+            const msgSender = chat.message[idx]?.role === 'user' ? withShownScope(getUserName) : name;
             const newName= await alertInput(language.bookmarkAskNameOrDefault, [], chat.bookmarkNames[messageId] || '');
 
             if (newName && newName.trim() !== '') {
@@ -707,7 +710,7 @@
     <button class="flex items-center hover:text-primary transition-colors button-icon-copy" onclick={async ()=>{
         await sleep(1)
         const copyText = renderRawStreaming
-            ? risuChatParser(rawStreamingText, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()})
+            ? withShownScope(() => risuChatParser(rawStreamingText, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()}))
             : msgDisplay
         if(window.navigator.clipboard.write){
             try {
@@ -718,7 +721,7 @@
 
                 const parser = new DOMParser()
                 const doc = parser.parseFromString(
-                    await ParseMarkdown(copyText, getCurrentCharacter(), 'normal', idx, getCbsCondition())
+                    await ParseMarkdown(copyText, getShownCharacter(), 'normal', idx, getCbsCondition())
                 , 'text/html')
                 
                 doc.querySelectorAll('mark').forEach((el) => {
@@ -844,7 +847,7 @@
                 }
 
                 const isUserMessage = role === 'user'
-                const displayName = isUserMessage ? getUserName() : name
+                const displayName = isUserMessage ? withShownScope(getUserName) : name
                 const modelInfo = messageGenerationInfo ? capitalize(getModelInfo(messageGenerationInfo.model).shortName) : (isUserMessage ? 'User' : 'AI')
                 
                 let finalIconDataUrl = iconDataUrl
@@ -852,7 +855,7 @@
                 
                 if (isUserMessage) {
                     finalHasValidImage = false
-                    const userIcon = getUserIcon()
+                    const userIcon = withShownScope(getUserIcon)
                     if (userIcon) {
                         try {
                             const userIconSrc = await getFileSrc(userIcon)
@@ -943,7 +946,7 @@
     {#if DBState.db.characters[selIdState.selId].ttsMode !== 'none' && (DBState.db.characters[selIdState.selId].ttsMode)}
         <button class="flex items-center hover:text-primary transition-colors button-icon-tts" onclick={async () => {
             await sleep(1)
-            return sayTTS(null, isOptimizedStreamingMessage ? rawStreamingText : message)
+            return sayTTS(getShownCharacter(), isOptimizedStreamingMessage ? rawStreamingText : message)
         }}>
             <Volume2Icon size={20}/>
             {#if showNames}

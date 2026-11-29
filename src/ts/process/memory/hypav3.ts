@@ -31,6 +31,7 @@ import { inlayTokenRegex } from "src/ts/util/inlayTokens";
 export { createHypaV3Preset, type HypaV3Preset, type HypaV3Settings } from "./hypav3Preset";
 import { type HypaV3Preset, type HypaV3Settings } from "./hypav3Preset";
 import { getActiveHypaV3Preset } from "./memoryPresets";
+import { activeChatIndexOf } from '../generationPin'
 
 interface HypaV3Data {
     summaries: Summary[];
@@ -1771,7 +1772,7 @@ export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolea
 export function getCurrentHypaV3Preset(): HypaV3Preset {
     const db = getDatabase();
     const char = getCurrentCharacter();
-    const preset = getActiveHypaV3Preset(db, char, char?.chats?.[char.chatPage]);
+    const preset = getActiveHypaV3Preset(db, char, char?.chats?.[activeChatIndexOf(char)]);
 
     if (!preset) {
         throw new Error("Preset not found. Please select a valid preset.");

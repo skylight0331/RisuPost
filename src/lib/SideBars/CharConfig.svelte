@@ -3,7 +3,7 @@
     import { untrack } from "svelte";
     import { language } from "../../lang";
     import { tokenizeAccurate } from "../../ts/tokenizer";
-    import { saveImage as saveAsset, type character, getCurrentCharacter } from "../../ts/storage/database.svelte";
+    import { saveImage as saveAsset, type character, getShownCharacter } from "../../ts/storage/database.svelte";
     import { convertCharacterToModule } from "src/ts/interchangeability";
     import { alertError, notifySuccess } from "src/ts/alert";
     import { DBState } from 'src/ts/stores.svelte';
@@ -857,7 +857,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         }
         converting = true
         try {
-            const char = getCurrentCharacter() as character
+            const char = getShownCharacter() as character
             // Hydrate first: copying the descriptor would make the new module
             // share the character's manifest, so editing one would change the
             // other until the next reload.

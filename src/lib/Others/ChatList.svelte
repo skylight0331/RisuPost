@@ -1,5 +1,6 @@
 <script>
-    import { alertConfirm, notifyError } from "../../ts/alert";
+    import { alertConfirm, notifyError, notifyWarning } from "../../ts/alert";
+    import { isChatIdGenerating } from "../../ts/process/generationState";
     import { language } from "../../lang";
     
     import { DBState } from 'src/ts/stores.svelte';
@@ -52,6 +53,10 @@
                         e.stopPropagation()
                         if(DBState.db.characters[$selectedCharID].chats.length === 1){
                             notifyError(language.errors.onlyOneChat)
+                            return
+                        }
+                        if(isChatIdGenerating(chat.id)){
+                            notifyWarning(language.errors.deleteChatWhileGenerating)
                             return
                         }
                         const d = await alertConfirm(`${language.removeConfirm}${chat.name}`)

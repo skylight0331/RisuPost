@@ -15,7 +15,7 @@
 // the adapter's authoritative token usage (known only after the stream ends)
 // lands on the same row, then all of them are POSTed in one batch.
 
-import { getDatabase, getCurrentCharacter } from './storage/database.svelte'
+import { getDatabase, getCurrentCharacter, getCurrentChat } from './storage/database.svelte'
 import { getClientId } from './log'
 
 export type RequestLogCategory = 'llm' | 'tts' | 'image' | 'translate' | 'embedding' | 'other'
@@ -122,7 +122,8 @@ function currentAttribution(): { chaId?: string, chatUid?: string } {
     try {
         const char = getCurrentCharacter()
         if (!char?.chaId) return {}
-        return { chaId: char.chaId, chatUid: char.chats?.[char.chatPage]?.id }
+        // The chat "current" means (the generating one while a reply runs).
+        return { chaId: char.chaId, chatUid: getCurrentChat()?.id }
     } catch {
         return {}
     }

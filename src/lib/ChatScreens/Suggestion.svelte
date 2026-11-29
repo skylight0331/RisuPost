@@ -10,6 +10,7 @@
     import { alertConfirm } from "src/ts/alert";
     import { language } from "src/lang";
     import { getUserName, replacePlaceholders } from "../../ts/util";
+    import { withShownScope } from "../../ts/process/generationPin";
     import { onDestroy } from 'svelte';
     import { ParseMarkdown } from "src/ts/parser/parser.svelte";
     import {defaultAutoSuggestPrompt} from "../../ts/storage/defaultPrompts.js";
@@ -62,7 +63,7 @@
             }
             ,{
                 role: 'user', 
-                content: lastMessages.map(b=>(b.role==='char'? currentChar.name : getUserName())+":"+b.data).reduce((a,b)=>a+','+b)
+                content: lastMessages.map(b=>(b.role==='char'? currentChar.name : withShownScope(getUserName))+":"+b.data).reduce((a,b)=>a+','+b)
             }
             ]
 

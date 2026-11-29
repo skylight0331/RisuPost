@@ -83,6 +83,94 @@
   width: auto;
   transform: none;
 }
+/* Moved by the user (0.7.2): pinned to the top-left corner and placed with a
+   transform only (no layout work while dragging). Same width as the default
+   place, so picking it up does not resize it. */
+.nt-gen-stack[data-placed="true"] {
+  top: 0;
+  left: 0;
+  right: auto;
+  width: min(420px, calc(100vw - 24px));
+  will-change: transform;
+}
+.nt-gen-stack[data-placed="true"][data-phone="true"] {
+  width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+}
+/* Folded: the stack is as wide as its widest pill. */
+.nt-gen-stack[data-collapsed="true"] {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  align-items: flex-start;
+}
+.nt-gen-stack[data-collapsed="true"][data-phone="true"]:not([data-placed="true"]) {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+.nt-gen-stack[data-collapsed="true"][data-placed="true"] { width: max-content; }
+/* Cards are dragged: no text selection, no page scroll or zoom from them. */
+.nt-gen-card, .nt-gen-pill-wrap {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.nt-gen-stack[data-dragging="true"] .nt-gen-card,
+.nt-gen-stack[data-dragging="true"] .nt-gen-pill-wrap { cursor: grabbing; box-shadow: 0 12px 32px color-mix(in srgb, black 38%, transparent); }
+.nt-gen-stack[data-dragging="true"] .nt-card-main { cursor: grabbing; }
+.nt-gen-grip {
+  flex: none;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  margin: -8px 0 -8px -10px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 0 0 6px;
+  background: none;
+  color: var(--nt-text-3);
+  cursor: grab;
+}
+.nt-gen-grip:hover { color: var(--nt-text-1); background: var(--nt-bg-2); }
+.nt-gen-pill-wrap {
+  pointer-events: auto;
+  display: flex;
+  animation: nt-in var(--nt-t) var(--nt-ease) both;
+}
+.nt-gen-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nt-line-strong);
+  background: var(--nt-bg-1);
+  box-shadow: var(--nt-shadow);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nt-gen-pill:hover { background: var(--nt-bg-2); }
+.nt-gen-pill-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.nt-gen-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--nt-text-3); }
+.nt-gen-dot[data-live="true"] { background: var(--nt-accent); animation: nt-pulse 1.2s ease-in-out infinite; }
+.nt-gen-pill-wrap[data-level="warning"] .nt-gen-dot { background: var(--nt-warning); animation: none; }
+.nt-gen-pill-wrap[data-level="success"] .nt-gen-dot { background: var(--nt-success); }
+.nt-gen-pill-wrap[data-level="error"] .nt-gen-dot { background: var(--nt-danger); }
+.nt-gen-pill-wrap[data-level="success"] .nt-gen-pill { border-color: color-mix(in srgb, var(--nt-success) 55%, var(--nt-line-strong)); }
+.nt-gen-pill-wrap[data-level="error"] .nt-gen-pill { border-color: var(--nt-danger); color: var(--nt-danger-text); }
+@media (prefers-reduced-motion: reduce) { .nt-gen-dot[data-live="true"] { animation: none; } }
+@media (pointer: coarse) {
+  .nt-gen-grip { width: 26px; }
+  .nt-gen-pill { height: 38px; padding: 0 14px 0 12px; font-size: 13px; }
+}
+.nt-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .nt-gen-card { padding: 8px 6px 8px 12px; gap: 4px; align-items: center; }
 .nt-gen-card .nt-card-title { align-items: center; }
 .nt-gen-model { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }

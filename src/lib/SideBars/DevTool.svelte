@@ -20,6 +20,14 @@
     import OptionInput from "../UI/GUI/OptionInput.svelte";
   import { loadLoreBookV3Prompt } from "src/ts/process/lorebook.svelte";
   import { getModules } from "src/ts/process/modules";
+  import { withShownScope } from "src/ts/process/generationPin";
+  // The dev tool looks at the chat on screen, also while a reply generates
+  // in another chat (process/generationPin.ts).
+  const shownLoreTarget = () => {
+      const charIndex = $selectedCharID
+      const chatIndex = DBState.db.characters?.[charIndex]?.chatPage ?? 0
+      return { charIndex, chatIndex }
+  }
 
     let previewMode = $state('chat')
     let previewJoin = $state('yes')
@@ -270,7 +278,7 @@
 
 <Accordion styled name={"Preview Lorebook"}>
     <Button className="mt-2" onclick={async () => {
-        const lorebookResult = await loadLoreBookV3Prompt()
+        const lorebookResult = await loadLoreBookV3Prompt(shownLoreTarget())
         const html = `
         ${lorebookResult.actives.map((v) => {
             return `## ${v.source}\n\n\`\`\`\n${v.prompt}\n\`\`\`\n`
@@ -279,7 +287,7 @@
         alertMd(html)
     }}>Test Lore</Button>
     <Button className="mt-2" onclick={async () => {
-        const lorebookResult = await loadLoreBookV3Prompt()
+        const lorebookResult = await loadLoreBookV3Prompt(shownLoreTarget())
         const html = `
         <table>
             <thead>
@@ -303,7 +311,7 @@
 </Accordion>
 
 <Button className="mt-2" onclick={() => {
-    const modules = getModules()
+    const modules = withShownScope(() => getModules())
     const html = `
     ${modules.map((v) => {
         return `## ${v.name}\n\n\`\`\`\n${v.description}\n\`\`\`\n`

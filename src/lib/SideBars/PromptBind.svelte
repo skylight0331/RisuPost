@@ -1,7 +1,7 @@
 <script lang="ts">
     import { DBState, selectedCharID, openPresetList, presetSelectCallback } from "src/ts/stores.svelte";
     import { language } from "src/lang";
-    import { changeToPreset, getCurrentChat } from "src/ts/storage/database.svelte";
+    import { changeToPreset, getShownChat } from "src/ts/storage/database.svelte";
     import { notifySuccess } from "src/ts/alert";
     import { ChevronDownIcon, ScrollTextIcon, SlidersHorizontalIcon } from "@lucide/svelte";
     import { v4 } from "uuid";
@@ -37,7 +37,7 @@
     })
 
     function bindPreset(presetIndex: number) {
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         if (!chat) return
         const preset = DBState.db.botPresets[presetIndex]
         if (!preset) return
@@ -47,7 +47,7 @@
     }
 
     function unbindPreset() {
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         if (!chat) return
         chat.bindedBotPreset = ''
         notifySuccess(language.promptUnbindedSuccess)

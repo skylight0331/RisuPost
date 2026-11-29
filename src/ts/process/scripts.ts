@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
-import { CharEmotion, selectedCharID } from "../stores.svelte";
+import { CharEmotion } from "../stores.svelte";
+import { activeCharIndex, activeChatIndexOf, withShownScope } from "./generationPin";
 import { runAwaitedPluginHook } from "./generationState";
-import { type character, type customscript, getDatabase, getCurrentCharacter, getCurrentChat } from "../storage/database.svelte";
+import { type character, type customscript, getDatabase, getShownCharacter, getShownChat } from "../storage/database.svelte";
 import { downloadFile, loadAssetManifestItems } from "../globalApi.svelte";
 import { alertError, notifySuccess } from "../alert";
 import { language } from "src/lang";
@@ -100,16 +101,32 @@ export function resetScriptCache(){
 
 export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}){
     let db = getDatabase()
+    // Display scripts draw the screen: they read (and @@inject writes) the
+    // chat on screen. The other modes run in a send and use "the current
+    // chat", which is the generating one while a reply runs even when the
+    // screen moved on (process/generationPin.ts).
+    const display = mode === 'editdisplay'
+    const inScope = <T>(fn: () => T): T => display ? withShownScope(fn) : fn()
+    const processedChat = () => inScope(() => {
+        const c = db.characters[activeCharIndex()]
+        return { char: c, chat: c?.chats?.[activeChatIndexOf(c)] }
+    })
+    const parse = (text:string, a:Parameters<typeof risuChatParser>[1]) => inScope(() => risuChatParser(text, a))
+    // Parse as this character, so its own chat variables are read even when
+    // another chat is generating (see risuChatParser).
+    const ownerChara = (char as character)?.chaId && (char as any).type !== 'group' ? { chara: char as character } : {}
     let emoChanged = false
     data = await runLuaEditTrigger(char, mode, data, { index:chatID })
 
     if(mode === 'editdisplay'){
-        const currentChar = getCurrentCharacter()
+        // Display is about the screen: while a reply generates elsewhere,
+        // "the current chat" is the generating one (process/generationPin.ts).
+        const currentChar = getShownCharacter()
         if(currentChar){
             try{
                 const perf = performance.now()
                 const d = await runTrigger(currentChar, 'display', {
-                    chat: getCurrentChat(),
+                    chat: getShownChat(),
                     displayMode: true,
                     displayData: data
                 })
@@ -133,15 +150,15 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         }
     }
 
-    const scripts = (db.presetRegex ?? []).concat(char.customscript).concat(getModuleRegexScripts())
+    const scripts = (db.presetRegex ?? []).concat(char.customscript).concat(inScope(() => getModuleRegexScripts()))
     // Scripts below run the synchronous parser on their own output, so a list
     // token introduced by a script template needs its manifests loaded now.
     await hydrateAssetListsForCbs(char, [
         data,
         ...scripts.filter((script) => script.type === mode).flatMap((script) => [script.in, script.out]),
-    ])
-    data = risuChatParser(data, { chatID: chatID, cbsConditions })
-    const hash = generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions)
+    ], inScope(() => getModules()))
+    data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
+    const hash = inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
     const cached = getScriptCache(hash)
     if(cached){
         return {data: cached, emoChanged: false}
@@ -184,7 +201,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
 
             let input = script.in
             if(pscript.actions.includes('cbs')){
-                input = risuChatParser(input, { chatID: chatID, cbsConditions })
+                input = parse(input, { chatID: chatID, cbsConditions, ...ownerChara })
             }
 
             const reg = new RegExp(input, flag)
@@ -214,8 +231,8 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                         }
                     }
                     else if((outScript.startsWith('@@inject') || pscript.actions.includes('inject')) && chatID !== -1){
-                        const selchar = db.characters[get(selectedCharID)]
-                        selchar.chats[selchar.chatPage].message[chatID].data = data
+                        const injectChat = processedChat().chat
+                        if(injectChat?.message?.[chatID]) injectChat.message[chatID].data = data
                         data = data.replace(reg, "")
                     }
                     else if(
@@ -252,17 +269,17 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                                 }
                             }
                         }
-                        data = risuChatParser(data, { chatID: chatID, cbsConditions })
+                        data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
                     }
                     else{
-                        data = risuChatParser(data.replace(reg, outScript), { chatID: chatID, cbsConditions })
+                        data = parse(data.replace(reg, outScript), { chatID: chatID, cbsConditions, ...ownerChara })
                     }
                 }
                 else{
                     if((outScript.startsWith('@@repeat_back') || pscript.actions.includes('repeat_back'))  && chatID !== -1){
                         const v = outScript.split(' ', 2)[1]
-                        const selchar = db.characters[get(selectedCharID)]
-                        const chat = selchar.chats[selchar.chatPage]
+                        const { char: selchar, chat } = processedChat()
+                        if(!selchar || !chat) return
                         let lastChat = chat.fmIndex === -1 ? selchar.firstMessage : selchar.alternateGreetings[chat.fmIndex]
                         let pointer = chatID - 1
                         while(pointer >= 0){
@@ -298,7 +315,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 }
             }
             else{
-                data = risuChatParser(data.replace(reg, outScript), { chatID: chatID, cbsConditions })
+                data = parse(data.replace(reg, outScript), { chatID: chatID, cbsConditions, ...ownerChara })
             }
         }
     }
@@ -366,13 +383,13 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
             assetNames.push(...items.map((item) => item[0]))
         }
 
-        const moduleAssets = getModuleAssets()
+        const moduleAssets = inScope(() => getModuleAssets())
         if(moduleAssets.length > 0){
             for(const asset of moduleAssets){
                 assetNames.push(asset[0])
             }
         }
-        for (const module of getModules()) {
+        for (const module of inScope(() => getModules())) {
             if (!module?.assetManifest) continue
             const items = await loadAssetManifestItems(module.assetManifest)
             assetNames.push(...items.map((item) => item[0]))

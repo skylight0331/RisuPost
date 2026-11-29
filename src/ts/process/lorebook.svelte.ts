@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import { getChatVar, setChatVar } from '../parser/chatVar.svelte';
+import { getChatVarOf, setChatVarOf } from '../parser/chatVar.svelte';
 import {selectedCharID} from '../stores.svelte'
 import { type Message, type loreBook } from "../storage/database.svelte";
 import { DBState } from '../stores.svelte';
@@ -10,6 +10,7 @@ import { alertError, notifySuccess } from "../alert";
 import { language } from "../../lang";
 import { downloadFile } from "../globalApi.svelte";
 import { getModuleLorebooks } from "./modules";
+import { activeCharIndex, activeChatIndexOf, withCharacterScope } from "./generationPin";
 import { CCardLib } from "@risuai/ccardlib";
 import { v4 } from "uuid";
 
@@ -102,13 +103,24 @@ export function addLorebookFolder(type:number) {
     }
 }
 
-export async function loadLoreBookV3Prompt(){
-    const selectedID = get(selectedCharID)
+/**
+ * `target`: the chat to activate lore for (a script button on screen, the dev
+ * tool). Default: "the current chat", the generating one while a reply runs
+ * (process/generationPin.ts). The chat is resolved once here; its activation
+ * variables are read from and written to that chat even across the awaits
+ * below.
+ */
+export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatIndex: number }){
+    const selectedID = target ? target.charIndex : activeCharIndex()
     const char = DBState.db.characters[selectedID]
-    const page = char.chatPage
+    const page = target ? target.chatIndex : activeChatIndexOf(char)
+    const loreChat = char.chats[page]
+    const inChat = <T>(fn: () => T): T => target ? withCharacterScope(target.charIndex, fn, target.chatIndex) : fn()
+    const getChatVar = (key:string) => getChatVarOf(loreChat, key, char.defaultVariables)
+    const setChatVar = (key:string, value:string) => setChatVarOf(loreChat, key, value)
     const characterLore = char.globalLore ?? []
-    const chatLore = char.chats[page].localLore ?? []
-    const moduleLorebook = getModuleLorebooks()
+    const chatLore = loreChat.localLore ?? []
+    const moduleLorebook = inChat(() => getModuleLorebooks())
     const fullLore = safeStructuredClone(characterLore.concat(chatLore).concat(moduleLorebook))
     const currentChat = char.chats[page].message
     const loreDepth = char.loreSettings?.scanDepth ?? DBState.db.loreBookDepth
@@ -608,7 +620,7 @@ export async function loadLoreBookV3Prompt(){
                     // so cutoff reflects what actually reaches the context, not the unevaluated source.
                     // runVar is left false (matching the output path in index.svelte.ts), so this
                     // evaluation has no side effects like setvar.
-                    tokens: await tokenize(risuChatParser(content, {chara: char})),
+                    tokens: await tokenize(inChat(() => risuChatParser(content, {chara: char}))),
                     priority: priority,
                     source: fullLore[i].comment || `lorebook ${i}`,
                     inject: inject ?? null

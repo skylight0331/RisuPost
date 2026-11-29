@@ -1,4 +1,4 @@
-import { getCurrentCharacter } from "../storage/database.svelte";
+import { getShownCharacter } from "../storage/database.svelte";
 
 type ChatBranch = {
     children: Map<string, ChatBranch>,
@@ -67,7 +67,7 @@ function renderBranch(branch: ChatBranch, x: number, y: number, connectX = -1, c
 }
 
 export function getChatBranches(){
-    const character = getCurrentCharacter()
+    const character = getShownCharacter()
 
     const mainBranch: ChatBranch = {
         children: new Map(),

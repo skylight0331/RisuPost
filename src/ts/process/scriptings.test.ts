@@ -31,6 +31,8 @@ vi.mock('../util', () => ({
 vi.mock('../storage/database.svelte', () => ({
   getCurrentCharacter: vi.fn(() => ({})),
   getCurrentChat: vi.fn(() => ({ message: [] })),
+  getShownCharacter: vi.fn(() => ({})),
+  getShownChat: vi.fn(() => ({ message: [] })),
   getDatabase: vi.fn(() => ({ characters: [] })),
   setDatabase: vi.fn(),
 }))
@@ -55,6 +57,7 @@ vi.mock('./stableDiff', () => ({ generateAIImage: vi.fn() }))
 
 let runScripted: typeof import('./scriptings').runScripted
 let runLuaInteractionTrigger: typeof import('./scriptings').runLuaInteractionTrigger
+let runLuaEditTrigger: typeof import('./scriptings').runLuaEditTrigger
 
 beforeAll(async () => {
   const jsonLua = await readFile(resolve(process.cwd(), 'public/lua/json.lua'), 'utf8')
@@ -62,6 +65,7 @@ beforeAll(async () => {
   const scriptings = await import('./scriptings')
   runScripted = scriptings.runScripted
   runLuaInteractionTrigger = scriptings.runLuaInteractionTrigger
+  runLuaEditTrigger = scriptings.runLuaEditTrigger
 })
 
 test('does not stop generation when setStateChanged is a no-op', async () => {
@@ -263,4 +267,33 @@ test.each(['button', 'form'] as const)('keeps a %s script on the chat it started
   expect(started.message).toEqual([{ role: 'char', data: 'clicked' }])
   expect(opened).toEqual({ message: [], scriptstate: {} })
   expect(result.chat).toBe(started)
+})
+
+// 0.7.2 pin review: while a reply generates in chat A, "the current chat" is A
+// (process/generationPin.ts). The screen's display script for chat B must
+// still read and write B's variables, never A's.
+test('editDisplay scripts keep their variables in the chat on screen', async () => {
+  const generating = { id: 'a', message: [], scriptstate: { $__seen: '"A"' } }
+  const shown = { id: 'b', message: [], scriptstate: { $__seen: '"B0"' } }
+  const db = await import('../storage/database.svelte')
+  vi.mocked(db.getCurrentChat).mockReturnValue(generating as never)
+  vi.mocked(db.getShownChat).mockReturnValue(shown as never)
+  vi.mocked(db.getShownCharacter).mockReturnValue({ defaultVariables: '' } as never)
+  const code = `
+    listenEdit('editDisplay', function(id, value)
+      local before = getState(id, 'seen')
+      setState(id, 'seen', 'B1')
+      return value .. ':' .. tostring(before)
+    end)
+  `
+  const char = {
+    type: 'character',
+    triggerscript: [{ comment: '', type: 'manual', conditions: [], effect: [{ type: 'triggerlua', code }] }],
+  }
+
+  const out = await runLuaEditTrigger(char as never, 'editdisplay', 'text')
+
+  expect(out).toBe('text:B0')
+  expect(shown.scriptstate).toEqual({ $__seen: '"B1"' })
+  expect(generating.scriptstate).toEqual({ $__seen: '"A"' })
 })

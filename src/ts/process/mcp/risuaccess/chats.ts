@@ -1,6 +1,7 @@
 import { type MCPTool, MCPToolHandler, type RPCToolCallContent } from '../mcplib'
 import { getCharacter } from './utils'
 import { type character } from 'src/ts/storage/database.svelte'
+import { activeChatIndexOf } from '../../generationPin'
 
 export class ChatHandler extends MCPToolHandler {
   getTools(): MCPTool[] {
@@ -54,7 +55,7 @@ export class ChatHandler extends MCPToolHandler {
     if (offset < 0) offset = 0
 
     // To get "newest first", we must reverse the array.
-    const reversedMessages = [...char.chats[char.chatPage].message].reverse()
+    const reversedMessages = [...char.chats[activeChatIndexOf(char)].message].reverse()
 
     // Now that the array is sorted from newest to oldest, we can slice it
     const history = reversedMessages.slice(offset, offset + count)

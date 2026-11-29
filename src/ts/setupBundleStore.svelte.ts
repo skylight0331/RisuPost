@@ -6,7 +6,7 @@ import { get } from 'svelte/store'
 import { v4 } from 'uuid'
 import { language } from 'src/lang'
 import { DBState } from './stores.svelte'
-import { changeToPreset, getCurrentChat } from './storage/database.svelte'
+import { changeToPreset, getShownChat } from './storage/database.svelte'
 import { changeUserPersona } from './persona'
 import { syncMemoryMirror } from './process/memory/memoryPresets'
 import { loadPlugins } from './plugins/plugins.svelte'
@@ -235,7 +235,7 @@ export function applySetupBundle(id: string): SetupBundleApplyResult {
         notifyWarning(language.setupBundle.skipped, { description: plan.skipped.map(skippedLabel).join('\n') })
     }
     // A chat-level binding still wins over the global choice in this chat.
-    const chat = getCurrentChat()
+    const chat = getShownChat()
     const areas = bundle.areas
     const boundPreset = areas.prompt && chat?.bindedBotPreset && DBState.db.botPresets.some(p => p.id === chat.bindedBotPreset)
         && chat.bindedBotPreset !== bundle.promptPreset?.id

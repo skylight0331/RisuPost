@@ -3,6 +3,7 @@
 // between preview and apply never redirects a change to another chat.
 import { v4 } from 'uuid'
 import type { Chat, ChatFolder, character } from 'src/ts/storage/database.svelte'
+import { isChatIdGenerating } from 'src/ts/process/generationState'
 import { downloadFile, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { fetchChatFromServer } from 'src/ts/storage/chatStorage'
 import { setPinned, type MonthPlan, type RenameStep } from './chatManage'
@@ -67,10 +68,11 @@ export function applyMonthFolders(chara: character, plan: MonthPlan, chatIds: re
     return moved
 }
 
-/** Remove chats by id. Never removes the open chat or the last chat. */
+/** Remove chats by id. Never removes the open chat, a generating chat or the last chat. */
 export function deleteChats(chara: character, ids: ReadonlySet<string>): number {
     const current = chara.chats[chara.chatPage]
-    const next = chara.chats.filter((c) => !(c?.id && ids.has(c.id) && c !== current))
+    // A chat generating a reply is kept too (its reply would be dropped).
+    const next = chara.chats.filter((c) => !(c?.id && ids.has(c.id) && c !== current && !isChatIdGenerating(c.id)))
     if (next.length === 0) return 0
     const removed = chara.chats.length - next.length
     if (!removed) return 0

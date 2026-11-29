@@ -1,7 +1,7 @@
 <script lang="ts">
     import { DBState, selectedCharID } from "src/ts/stores.svelte";
     import { language } from "src/lang";
-    import { getCurrentChat } from "src/ts/storage/database.svelte";
+    import { getShownChat } from "src/ts/storage/database.svelte";
     import { notifySuccess } from "src/ts/alert";
     import { ContactIcon } from "@lucide/svelte";
     import { openPersonaList, personaSelectCallback } from "src/ts/stores.svelte";
@@ -19,7 +19,7 @@
     let isPersonaBound = $derived(!!boundPersona)
 
     function bindPersona(personaIndex: number) {
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         if (!chat) return
         const persona = DBState.db.personas[personaIndex]
         if (!persona.id) persona.id = v4()
@@ -28,7 +28,7 @@
     }
 
     function unbindPersona() {
-        const chat = getCurrentChat()
+        const chat = getShownChat()
         if (!chat) return
         chat.bindedPersona = ''
         notifySuccess(language.personaUnbindedSuccess)

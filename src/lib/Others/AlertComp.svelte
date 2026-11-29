@@ -33,7 +33,7 @@
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme";
     import Help from "./Help.svelte";
     import { getChatBranches } from "src/ts/gui/branches";
-    import { getCurrentCharacter, type TogglePreset, applyToggleValues, snapshotCurrentToggleValues } from "src/ts/storage/database.svelte";
+    import { getShownCharacter, type TogglePreset, applyToggleValues, snapshotCurrentToggleValues } from "src/ts/storage/database.svelte";
     import { alertInput, alertConfirm, alertError, alertNormalWait, notifySuccess, RISU_TOS_ACCEPT_RESULT } from "src/ts/alert";
     import { selectSingleFile } from "src/ts/util";
     import { translateStackTrace } from "../../ts/sourcemap";
@@ -83,7 +83,7 @@
     // rest map to message[y-1]. Indexing message[-1] for the first row threw
     // a TypeError on every hover.
     function branchNodeContent(obj: { chatId: number, y: number }): string {
-        const char = getCurrentCharacter()
+        const char = getShownCharacter()
         const chat = char.chats[obj.chatId]
         if(obj.y === 0){
             return (chat.fmIndex === -1 ? char.firstMessage : char.alternateGreetings?.[chat.fmIndex ?? 0]) ?? ''

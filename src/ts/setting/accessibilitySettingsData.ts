@@ -5,7 +5,7 @@
  */
 
 import type { SettingItem } from './types';
-import { getCurrentChat, getDatabase, loadTogglesFromChat } from '../storage/database.svelte';
+import { getShownChat, getDatabase, loadTogglesFromChat } from '../storage/database.svelte';
 
 export const accessibilitySettingsItems: SettingItem[] = [
     // Checkboxes
@@ -350,7 +350,7 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['toggle', 'binding', 'chat', 'disable'],
         onChange: () => {
             if (!getDatabase().disableToggleBinding) {
-                const chat = getCurrentChat();
+                const chat = getShownChat();
                 if (chat) loadTogglesFromChat(chat);
             }
         }

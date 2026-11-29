@@ -7,6 +7,7 @@
     import CharacterList from './CharacterList.svelte'
     import SyncStatus from './SyncStatus.svelte'
     import PluginButtons from './PluginButtons.svelte'
+    import SettingsShortcuts from './SettingsShortcuts.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
     import { nuState } from './nav.svelte'
 
@@ -35,6 +36,7 @@
             <HomeIcon size={16} aria-hidden="true" />
             <span class="nu-row-title">{language.newUi.home}</span>
         </button>
+        <SettingsShortcuts {onPick} />
         <PluginButtons {onPick} />
     </div>
     <CharacterList {onPick} />

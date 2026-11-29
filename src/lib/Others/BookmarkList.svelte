@@ -4,6 +4,7 @@
     import Chat from "../ChatScreens/Chat.svelte";
     import { getCharImage } from "src/ts/characters";
     import { findCharacterbyId, getUserName, getUserIcon } from "src/ts/util";
+    import { withShownScope } from "src/ts/process/generationPin";
     import { createSimpleCharacter, bookmarkListOpen, DBState, selectedCharID, ScrollToMessageStore } from "src/ts/stores.svelte";
     import { language } from "src/lang";
     import { alertInput } from "src/ts/alert";
@@ -180,8 +181,8 @@
                                     <Chat
                                         idx={msg.originalIndex}
                                         message={msg.data}
-                                        name={msg.role === 'user' ? getUserName() : (msg.speaker?.name ?? chara.name)}
-                                        img={msg.role === 'user' ? getCharImage(getUserIcon(), 'css') : getCharImage(msg.speaker?.image ?? chara.image, 'css')}
+                                        name={msg.role === 'user' ? withShownScope(getUserName) : (msg.speaker?.name ?? chara.name)}
+                                        img={msg.role === 'user' ? getCharImage(withShownScope(getUserIcon), 'css') : getCharImage(msg.speaker?.image ?? chara.image, 'css')}
                                         role={msg.role}
                                         messageGenerationInfo={msg.generationInfo}
                                         rerollIcon={false}

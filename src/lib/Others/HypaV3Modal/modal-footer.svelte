@@ -3,6 +3,7 @@
     type SerializableHypaV3Data,
     getCurrentHypaV3Preset,
   } from "src/ts/process/memory/hypav3";
+  import { withShownScope } from "src/ts/process/generationPin";
   import { type Message } from "src/ts/storage/database.svelte";
   import { DBState, selectedCharID } from "src/ts/stores.svelte";
   import { language } from "src/lang";
@@ -17,7 +18,7 @@
   async function getNextSummarizationTarget(): Promise<Message | null> {
     const char = DBState.db.characters[$selectedCharID];
     const chat = char.chats[DBState.db.characters[$selectedCharID].chatPage];
-    const shouldProcess = getCurrentHypaV3Preset().settings.processRegexScript;
+    const shouldProcess = withShownScope(() => getCurrentHypaV3Preset()).settings.processRegexScript;
 
     // Summaries exist
     if (hypaV3Data.summaries.length > 0) {

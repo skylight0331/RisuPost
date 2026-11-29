@@ -13,6 +13,7 @@
     import CharacterList from './CharacterList.svelte'
     import CommandPalette from './CommandPalette.svelte'
     import PluginButtons from './PluginButtons.svelte'
+    import SettingsShortcuts from './SettingsShortcuts.svelte'
     import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
 
@@ -88,6 +89,10 @@
                 {/if}
                 {#if layout === 'phone' && nuState.mobileTab === 'characters'}
                     <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:var(--nu-s-3);background:var(--nu-bg-0)">
+                        <!-- Phone: no navigator, so its settings shortcuts lead this tab. -->
+                        <div class="nu-list" style="flex:none;padding-bottom:var(--nu-s-2)">
+                            <SettingsShortcuts />
+                        </div>
                         <CharacterList />
                     </div>
                 {:else}
