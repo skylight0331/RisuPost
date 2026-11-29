@@ -76,6 +76,21 @@ export function stopBackHandling() {
     layers.length = 0
 }
 
+/**
+ * The Android back key (src/ts/native/backButton.ts): closes the top layer
+ * through its own history entry, like the browser back gesture. False when
+ * no layer is open, so the app shell sends the app to the background.
+ */
+export function closeTopLayerFromShell(): boolean {
+    if (!listening || layers.length === 0) return false
+    try {
+        history.back()
+        return true
+    } catch {
+        return false
+    }
+}
+
 /** Keep one history entry per open layer. Call from an $effect. */
 export function syncLayer(id: string, isOpen: boolean, close: () => void) {
     const index = layers.findIndex(l => l.id === id)

@@ -2031,6 +2031,7 @@ export const languageEnglish = {
     scrollButtonTypeOff: "Off",
     nodeOnlyServerSideRequests: "Server-Side Requests",
     pendingSendNotice: "Unfinished send: {chars} — opening the chat will resume it.",
+    interruptedSendNotice: "{chars}: the reply was cut off because the screen was closed or reloaded while it was coming in. Your message is still there; press Send to get a reply again.",
     seperateParametersByModel: "Separate Parameters by Model",
     disableSeperateParameterChangeOnPresetChange: "Disable Separate Parameter Change on Preset Change",
     keepSessionAlive: "Keep Session Alive",

@@ -184,6 +184,8 @@ export function startAppShell() {
     if (kind === 'android') {
         (globalThis as { __risupostIncoming?: () => void }).__risupostIncoming = () => { void drainAndroidIncoming() }
         void drainAndroidIncoming()
+        // The back key: MainActivity asks window.__risupostBack first (0.7.3).
+        void import('./backButton').then((m) => m.installShellBack()).catch(() => {})
         // Hidden and idle, the shell pauses this page's timers; never while generating.
         const bridge = androidBridge()
         if (bridge?.setBusy) isAnyGenerating.subscribe((busy) => { try { bridge.setBusy!(busy) } catch {} })

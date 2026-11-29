@@ -2315,6 +2315,7 @@ export const languageKorean = {
   scrollButtonTypeOff: "사용 안 함",
   nodeOnlyServerSideRequests: "서버 사이드 요청",
   pendingSendNotice: "완료되지 못한 전송: {chars} — 해당 채팅을 열면 이어서 보냅니다.",
+  interruptedSendNotice: "{chars}: 응답을 받는 중에 화면이 닫히거나 다시 열려서 응답이 중단되었습니다. 보낸 메시지는 남아 있으니 보내기 버튼으로 다시 받을 수 있습니다.",
   searchSettingsPlaceholder: "설정 검색...",
   searchSettingsNoResults: "일치하는 설정이 없습니다",
   searchSettingsHint: "설정 이름이나 키워드로 검색하세요",

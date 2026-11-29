@@ -188,7 +188,7 @@ export function decodeJsonJournalDetailed(kind: string | null | undefined, text:
 
 type DbCharacter = Database['characters'][number]
 
-interface LocatedChat {
+export interface LocatedChat {
     char: DbCharacter
     chat: Chat
 }
@@ -197,7 +197,7 @@ interface LocatedChat {
 // Placeholder chats (lazy loading) are hydrated first — both the idempotency
 // scan and the insert need the real message array. A failed hydration throws
 // so the job stays unclaimed and the next boot retries.
-async function locateChat(chatId: string): Promise<LocatedChat | null> {
+export async function locateChat(chatId: string): Promise<LocatedChat | null> {
     const characters = getDatabase()?.characters ?? []
     for (const char of characters) {
         const idx = char?.chats?.findIndex((c) => c?.id === chatId) ?? -1

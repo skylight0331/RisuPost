@@ -238,6 +238,10 @@ export async function loadData() {
             // Installs the return triggers (visibility / online) and runs the
             // first pass. Fire-and-forget — never throws, no-op without jobs.
             initModelJobRecovery()
+            // A reply this page was generating when it was last closed or
+            // reloaded (a plugin's request, a direct one) cannot be recovered:
+            // say so instead of leaving the user's message unanswered.
+            void import('./process/interruptedSends').then((m) => m.initInterruptedSendCheck()).catch(() => {})
         } catch (error) {
             alertError(error)
         }

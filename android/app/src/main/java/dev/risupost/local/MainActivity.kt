@@ -71,6 +71,11 @@ class MainActivity : Activity() {
         private const val PAUSE_TIMERS_WHEN_HIDDEN = false
         /** How long "Starting the local server..." may show before it offers a retry. */
         private const val START_TIMEOUT_MS = 30_000L
+        /** A page that has not said what back means this long gets the default: the app goes to the background. */
+        private const val BACK_ANSWER_MS = 800L
+        /** src/ts/native/backButton.ts; anything but true (older page, error) means "nothing to close". */
+        private const val BACK_JS =
+            "(function(){try{return typeof window.__risupostBack==='function'&&window.__risupostBack()===true}catch(e){return false}})()"
 
         // Process-wide, like pauseTimers() itself: an activity can be destroyed
         // and another created while this process (kept by ServerService) lives on.
@@ -127,6 +132,9 @@ class MainActivity : Activity() {
     private val pauseWhenIdle = Runnable { pauseIfIdle() }
     private val startTimedOut = Runnable { onStartTimeout() }
     private var destroyed = false
+    /** A back press waiting for the page's answer (see [onBackPressed]). */
+    private var backPending = false
+    private var backSerial = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -636,8 +644,49 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    /**
+     * Back asks the page what it means (window.__risupostBack, see
+     * src/ts/native/backButton.ts): close a panel, leave the chat, ...
+     * Nothing to close there, an older page that does not answer, or a page
+     * that does not answer in time: the app goes to the background, never
+     * finished, so the page and a reply it is generating keep running.
+     *
+     * Never WebView.goBack(): that walks the WebView's session history, which
+     * skips entries a script added without a tap and so could reach an older
+     * document of the page. Leaving it runs the page's leave check (a dialog
+     * that blocks the page until answered) or reloads the page, dropping a
+     * reply in progress (0.7.3: "back during a reply froze the card").
+     */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
+        if (backPending || loadedPort == 0 || webView.visibility != View.VISIBLE) {
+            // A second press while the page has not answered, or no page yet.
+            backPending = false
+            backSerial++
+            moveTaskToBack(true)
+            return
+        }
+        backPending = true
+        val serial = ++backSerial
+        val leave = {
+            if (serial == backSerial && backPending) {
+                backPending = false
+                moveTaskToBack(true)
+            }
+        }
+        ui.postDelayed(leave, BACK_ANSWER_MS)
+        try {
+            webView.evaluateJavascript(BACK_JS) { result ->
+                if (serial != backSerial || !backPending) return@evaluateJavascript
+                ui.removeCallbacks(leave)
+                backPending = false
+                if (result != "true") moveTaskToBack(true)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Asking the page about back failed", error)
+            ui.removeCallbacks(leave)
+            backPending = false
+            moveTaskToBack(true)
+        }
     }
 }
