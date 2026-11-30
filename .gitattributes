@@ -1,0 +1,3 @@
+
+# Golden fixtures and snapshots are compared byte for byte: no end-of-line conversion.
+test/golden/** -text
