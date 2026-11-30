@@ -16,6 +16,7 @@ import { deselectCharacter } from "../characters"
 import { uiMode } from "src/lib/NewUI/uiMode.svelte"
 import { closeTopLayerFromShell } from "src/lib/NewUI/nav.svelte"
 import type { alertData } from "../alert"
+import { backToPluginOverlay } from "../plugins/apiV3/pluginOverlays"
 
 // App dialogs the back key closes like their own close button / outside tap
 // (AlertComp's onOpenChange): the answer a dismissed dialog gives.
@@ -35,6 +36,11 @@ export function handleShellBack(): boolean {
         alertStore.set({ type: 'none', msg: answer })
         return true
     }
+    // A plugin's permission dialog, then a plugin's fullscreen screen (S2D.VN's
+    // player opens over the chat after each reply): back goes to it, never to
+    // the app screen hidden under it (0.7.4: back closed the chat under the
+    // player, so on screen nothing happened).
+    if (backToPluginOverlay()) return true
     if (uiMode.current === 'new') return closeTopLayerFromShell()
     // Classic: the same steps as the phone header's back arrow (MobileHeader).
     // Moving away from a chat while it generates is allowed (0.7.2); the

@@ -1,4 +1,6 @@
 import { v4 } from "uuid";
+import { hideFullscreenPluginFrame } from "./pluginOverlays";
+import { guestHandleBack } from "./guestBack";
 
 type MsgType =
     | 'CALL_ROOT'
@@ -331,6 +333,22 @@ await (async function() {
             send(response);
         }
 
+        else if (data.type === 'RISUPOST_BACK') {
+            // The Android back key while this plugin's fullscreen container
+            // covers the app (pluginOverlays.ts). A plugin can take it itself
+            // (window 'risupostback', preventDefault()); otherwise it gets the
+            // Escape key, which plugins already use to close or skip, and the
+            // app hides the container at the next press if it is still shown.
+            const handled = (${guestHandleBack.toString()})(window, document);
+            try { send({ type: 'RISUPOST_BACK_RESULT', id: data.id, handled: handled }); } catch (_) {}
+        }
+
+        else if (data.type === 'RISUPOST_CONTAINER_HIDDEN') {
+            // The app hid this plugin's fullscreen container itself (back
+            // pressed again while it stayed). A plugin may listen to reset.
+            try { window.dispatchEvent(new CustomEvent('risupostcontainerhidden')); } catch (_) {}
+        }
+
         else if (data.type === 'ABORT_SIGNAL' && data.abortId) {
             const controller = abortControllers.get(data.abortId);
             if (controller) {
@@ -491,8 +509,20 @@ export class SandboxHost {
     // active stream would wait forever once the iframe is gone.
     private activeStreamCleanups = new Set<() => void>();
 
+    /** Guest calls into the app that have not returned yet. */
+    private callsInFlight = 0;
+
     constructor(apiFactory: any) {
         this.apiFactory = apiFactory;
+    }
+
+    /**
+     * The plugin is in the middle of something with the app: a call of
+     * its own (a request, a translation), a callback the app is waiting on
+     * (a provider, a hook), or a stream. A restart now would cut it off.
+     */
+    public busy(): boolean {
+        return this.callsInFlight > 0 || this.pendingCallbacks.size > 0 || this.activeStreamCleanups.size > 0;
     }
 
     public executeInIframe(code: string): Promise<any> {
@@ -878,6 +908,7 @@ export class SandboxHost {
 
             if (data.type === 'CALL_ROOT' || data.type === 'CALL_INSTANCE') {
                 const response: RpcMessage = { type: 'RESPONSE', reqId: data.reqId };
+                this.callsInFlight++;
                 const usedAbortIds: string[] = [];
                 let transferables: Transferable[] = [];
                 let streamCleanups: (() => void)[] = [];
@@ -919,6 +950,7 @@ export class SandboxHost {
                     response.error = err?.message || String(err || "Host execution error");
                 } finally {
                     for (const id of usedAbortIds) this.abortControllers.delete(id);
+                    this.callsInFlight--;
                 }
 
                 console.log("Original request:", data);
@@ -984,6 +1016,8 @@ export class SandboxHost {
             this.messageHandlerRef = null;
         }
         if (this.iframe) {
+            // A fullscreen frame leaves the back key's list with it.
+            if (this.iframe instanceof HTMLIFrameElement) hideFullscreenPluginFrame(this.iframe);
             this.iframe.remove();
         }
         this.closeActiveStreams();

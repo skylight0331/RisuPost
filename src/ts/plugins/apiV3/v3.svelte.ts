@@ -24,7 +24,9 @@ import { LLMFlags, LLMFormat, LLMProvider, LLMTokenizer, type LLMModel } from "s
 import { readPersistentJson, removePersistentKey, writePersistentJson } from "src/ts/storage/persistentKv";
 import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPermission, type PluginPermissionAnswer, type PluginPermissionPrompt, type PluginPermissionState } from "./pluginPermissionCache";
 import { mount, unmount } from "svelte";
-import { endAllGenerations } from "src/ts/process/generationState";
+import { fullscreenPluginFrames, hideFullscreenPluginFrame, isFullscreenPluginFrameShown, noteFullscreenPluginFrameShown, setForceHideRecovery, setPermissionPromptDismiss } from "./pluginOverlays";
+import { createRestartScheduler } from "./restartAfterBack";
+import { endAllGenerations, generationStates } from "src/ts/process/generationState";
 import { sendChat as processSendChat, doingChat } from "src/ts/process/index.svelte";
 import { pluginCharIndex, pluginChatIndexOf, pluginWriteCharIndex, withCharacterScope } from "src/ts/process/generationPin";
 import { processScriptFull, type ScriptMode } from "src/ts/process/scripts";
@@ -640,19 +642,24 @@ const showPluginPermissionPrompt = async (prompt: PluginPermissionPrompt): Promi
     refreshFullscreenFrameLayers()
     try {
         return await new Promise<PluginPermissionAnswer>((resolve) => {
+            let done = false
+            const finish = (answer: PluginPermissionAnswer) => {
+                if (done) return
+                done = true
+                setPermissionPromptDismiss(null)
+                resolve(answer)
+                // Leave time for the close animation.
+                setTimeout(() => { void unmount(instance) }, 300)
+            }
             const instance = mount(PluginPermissionDialog, {
                 target: document.body,
-                props: {
-                    prompt,
-                    onDone: (answer: PluginPermissionAnswer) => {
-                        resolve(answer)
-                        // Leave time for the close animation.
-                        setTimeout(() => { void unmount(instance) }, 300)
-                    },
-                },
+                props: { prompt, onDone: finish },
             })
+            // The back key dismisses it like its close button (no answer).
+            setPermissionPromptDismiss(() => finish(null))
         })
     } finally {
+        setPermissionPromptDismiss(null)
         permissionPromptOpen = false
         refreshFullscreenFrameLayers()
     }
@@ -677,7 +684,7 @@ if (typeof window !== 'undefined') {
 // also covered the app's own alerts — among them the permission prompt the
 // plugin itself is waiting on, so it could hang forever. While an alert is
 // open the frame drops below the alert layer (z-50).
-const fullscreenPluginFrames = new Set<HTMLIFrameElement>()
+// (The set lives in pluginOverlays.ts: the Android back key reads it too.)
 let appAlertOpen = false
 let alertLayerWatched = false
 
@@ -1168,6 +1175,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             //more types may be added in future
             type: 'fullscreen' = 'fullscreen'
         ) => {
+            const wasShown = isFullscreenPluginFrameShown(iframe);
             iframe.style.display = "block";
             
             switch(type) {
@@ -1184,7 +1192,14 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     iframe.style.width = "100%";
                     iframe.style.height = "100%";
                     iframe.style.border = "none";
-                    fullscreenPluginFrames.add(iframe);
+                    // Hidden -> shown starts the back answers over; re-showing a
+                    // frame already shown does not (pluginOverlays.ts).
+                    noteFullscreenPluginFrameShown(iframe, wasShown);
+                    setForceHideRecovery(iframe, () => restartAfterBack.schedule(plugin.name));
+                    // The plugin opened its screen itself: a restart still
+                    // waiting from an earlier back would kill what it just
+                    // opened (S2D.VN's player at the end of a reply).
+                    restartAfterBack.cancel(plugin.name);
                     watchAlertLayer();
                     applyFullscreenFrameLayer(iframe);
                     break;
@@ -1195,8 +1210,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
         },
         hideContainer: () => {
-            iframe.style.display = "none";
-            fullscreenPluginFrames.delete(iframe);
+            hideFullscreenPluginFrame(iframe);
         },
         getRootDocument: async () => {
             const conf = await getPermission('mainDom');
@@ -1689,6 +1703,20 @@ export async function reloadV3Plugin(plugin:RisuPlugin){
     await unloadV3Plugin(plugin.name);
     await executePluginV3(plugin);
 }
+
+// The back key hid a plugin's fullscreen screen that would not close
+// (pluginOverlays.ts): restart the plugin once the app and the plugin are
+// quiet (restartAfterBack.ts has the rules).
+const restartAfterBack = createRestartScheduler({
+    live: () => [...get(generationStates).values()].some(entry => entry.kind === 'live'),
+    busy: (pluginName) => v3PluginInstances.find(p => p.name === pluginName)?.host?.busy() ?? false,
+    restart: async (pluginName) => {
+        const plugin = DBState.db.plugins?.find(p => p.name === pluginName)
+        if (!plugin || plugin.enabled === false || !v3PluginInstances.some(p => p.name === pluginName)) return
+        console.warn(`[RisuAI Plugin: ${pluginName}] Restarting after the back key hid its screen.`)
+        await reloadV3Plugin(plugin)
+    },
+})
 
 export async function executePluginV3(plugin:RisuPlugin){
 

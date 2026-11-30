@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { get } from 'svelte/store'
 
-const mocks = vi.hoisted(() => ({ mode: 'classic', layerClosed: false, hasLayer: false }))
+const mocks = vi.hoisted(() => ({ mode: 'classic', layerClosed: false, hasLayer: false, pluginOverlay: false, pluginBacks: 0 }))
 
 vi.mock('../stores.svelte', async () => {
     const { writable } = await import('svelte/store')
@@ -16,6 +16,9 @@ vi.mock('../characters', async () => {
     return { deselectCharacter: () => stores.selectedCharID.set(-1) }
 })
 vi.mock('../routing', () => ({ SettingsRoute: { None: -1 } }))
+vi.mock('../plugins/apiV3/pluginOverlays', () => ({
+    backToPluginOverlay: () => { if (!mocks.pluginOverlay) return false; mocks.pluginBacks++; return true },
+}))
 vi.mock('src/lib/NewUI/uiMode.svelte', () => ({ uiMode: { get current() { return mocks.mode } } }))
 vi.mock('src/lib/NewUI/nav.svelte', () => ({
     closeTopLayerFromShell: () => { if (!mocks.hasLayer) return false; mocks.layerClosed = true; return true },
@@ -25,7 +28,7 @@ import { handleShellBack, installShellBack } from './backButton'
 import { alertStore, DynamicGUI, MobileGUI, MobileGUIStack, MobileSideBar, selectedCharID, settingsOpen, SettingsMenuIndex, sideBarClosing, sideBarStore } from '../stores.svelte'
 
 beforeEach(() => {
-    mocks.mode = 'classic'; mocks.layerClosed = false; mocks.hasLayer = false
+    mocks.mode = 'classic'; mocks.layerClosed = false; mocks.hasLayer = false; mocks.pluginOverlay = false; mocks.pluginBacks = 0
     DynamicGUI.set(false); sideBarStore.set(false); sideBarClosing.set(false); MobileGUI.set(false); MobileGUIStack.set(0); MobileSideBar.set(0); selectedCharID.set(-1); settingsOpen.set(false); SettingsMenuIndex.set(-1)
     alertStore.set({ type: 'none', msg: '' })
 })
@@ -70,6 +73,25 @@ describe('Android back key', () => {
         mocks.mode = 'new'
         mocks.hasLayer = true
         expect((globalThis as any).__risupostBack()).toBe(true)
+    })
+
+    test('a plugin screen over the app takes back, never the chat under it (0.7.4, S2D.VN player)', () => {
+        mocks.mode = 'new'; mocks.hasLayer = true; mocks.pluginOverlay = true
+        expect(handleShellBack()).toBe(true)
+        expect(mocks.pluginBacks).toBe(1)
+        expect(mocks.layerClosed).toBe(false)
+        // An app dialog above the plugin screen still goes first.
+        alertStore.set({ type: 'error', msg: 'x' })
+        expect(handleShellBack()).toBe(true)
+        expect(mocks.pluginBacks).toBe(1)
+        // Plugin screen gone: the chat closes as before.
+        mocks.pluginOverlay = false
+        expect(handleShellBack()).toBe(true)
+        expect(mocks.layerClosed).toBe(true)
+        // Classic phone likewise keeps the chat.
+        mocks.mode = 'classic'; mocks.pluginOverlay = true; MobileGUI.set(true); selectedCharID.set(2)
+        expect(handleShellBack()).toBe(true)
+        expect(get(selectedCharID)).toBe(2)
     })
 
     test('an open app dialog is closed first, never the screen under it (0.7.4)', () => {
