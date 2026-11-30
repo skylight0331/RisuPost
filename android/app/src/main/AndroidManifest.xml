@@ -50,12 +50,31 @@
                 <data android:scheme="content" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
+                <!-- pathPattern is case-sensitive and has no character
+                     classes: lower, UPPER and Capitalized spellings are listed
+                     (X.CHARX, Card.Risum). pathAdvancedPattern (API 31+)
+                     takes any mix of cases. AppBridge.fileName and the page's
+                     import (cardImportRules.ts) already ignore case. -->
                 <data android:pathPattern=".*\\.charx" />
                 <data android:pathPattern=".*\\..*\\.charx" />
+                <data android:pathPattern=".*\\.CHARX" />
+                <data android:pathPattern=".*\\..*\\.CHARX" />
+                <data android:pathPattern=".*\\.Charx" />
+                <data android:pathPattern=".*\\..*\\.Charx" />
                 <data android:pathPattern=".*\\.risum" />
                 <data android:pathPattern=".*\\..*\\.risum" />
+                <data android:pathPattern=".*\\.RISUM" />
+                <data android:pathPattern=".*\\..*\\.RISUM" />
+                <data android:pathPattern=".*\\.Risum" />
+                <data android:pathPattern=".*\\..*\\.Risum" />
                 <data android:pathPattern=".*\\.risup" />
                 <data android:pathPattern=".*\\..*\\.risup" />
+                <data android:pathPattern=".*\\.RISUP" />
+                <data android:pathPattern=".*\\..*\\.RISUP" />
+                <data android:pathPattern=".*\\.Risup" />
+                <data android:pathPattern=".*\\..*\\.Risup" />
+                <data android:pathAdvancedPattern=".*\\.[cC][hH][aA][rR][xX]" />
+                <data android:pathAdvancedPattern=".*\\.[rR][iI][sS][uU][mMpP]" />
             </intent-filter>
             <!-- Sharing; a PNG only means something as a character card, so
                  PNGs are a share target only, never "open with". -->
