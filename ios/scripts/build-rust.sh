@@ -8,6 +8,8 @@
 # Needs macOS with Xcode (the C parts: sqlite, ring, zstd, libwebp are built
 # with the iOS SDK's clang through the cc crate) and `rustup target add <target>`.
 # FAST=1: no fat LTO, more codegen units (CI simulator build, quicker).
+# NO_IMAGES=1: without thumbnails/inlay compression (no libwebp), a fallback
+# if that C library ever fails to build for iOS.
 set -euo pipefail
 
 target="${1:?target triple}"
@@ -28,7 +30,7 @@ cd "$repo/server/rust"
 started=$(date +%s)
 # --print native-static-libs: the system libraries the app must link (CI log).
 RUSTFLAGS="${RUSTFLAGS:-} --print native-static-libs" \
-  cargo build --locked --release -p risupost-ios --target "$target"
+  cargo build --locked --release -p risupost-ios --target "$target" ${NO_IMAGES:+--no-default-features}
 echo "cargo build ($target): $(( $(date +%s) - started )) s"
 
 lib="$CARGO_TARGET_DIR/$target/release/librisupost_ios.a"

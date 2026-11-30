@@ -13,9 +13,17 @@ name = "risupost_ios"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-risupost-server.workspace = true
+# Path, not workspace = true: the `images` switch below needs default-features off here.
+risupost-server = { path = "../server", default-features = false }
 log = "0.4"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt"] }
 # The update check (new-version notice only): same client and TLS stack as the server.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+[features]
+default = ["images"]
+# Thumbnails and inlay compression (image + libwebp, C). Build with
+# --no-default-features if libwebp ever fails for iOS; those routes then
+# answer 500 / skip, as documented in the server crate.
+images = ["risupost-server/images"]
