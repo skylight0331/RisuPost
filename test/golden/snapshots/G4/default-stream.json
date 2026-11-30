@@ -1,0 +1,110 @@
+{
+  "requests": [
+    {
+      "frequency_penalty": 0.7,
+      "max_tokens": 500,
+      "messages": [
+        {
+          "content": "1. This is role-playing. You play the roles of actor and novelist. You should actively research and utilize the various cultural contents of various countries, such as history, myth, literature, visual media, games, etc.\n\n2. You are never User. Only I have the authority to control User. Write only from the point of view of the characters.\n\n3. You create compelling and imaginative stories that reflect the latest trends and appeal to young male readers. Choose a genre flexibly or mix multiple genres depending on the situation. Based on clichéd plots, make fresh twists.\n\n4. Write from the third-person omniscient author's point of view. Focus the character's descriptions on the five senses, thoughts, emotions, actions, and reactions. Make it immersive and realistic in diary form.\n\n5. Write a 3+ paragraph response with detailed dialogue.\n\n6. Leave room for User interaction. Don't rush through the scene, but write it very slowly. Remove the pre-text and post-text.\n\n[로어:설명 앞]\n\n조립이의 설명. 사용자는 User. 기분=차분. 계산=2.5\n\nDescription of 조립이: 꼼꼼함\n\nCircumstances and context of the dialogue: 시험 무대\n\n[로어:설명 뒤]",
+          "role": "system"
+        },
+        {
+          "content": "[로어:깊이1] 대화 깊이 1에 들어감",
+          "role": "system"
+        },
+        {
+          "content": "예시 질문",
+          "name": "example_user",
+          "role": "user"
+        },
+        {
+          "content": "예시 대답",
+          "name": "example_assistant",
+          "role": "assistant"
+        },
+        {
+          "content": "첫 인사입니다, User.",
+          "role": "assistant"
+        },
+        {
+          "content": "안녕 사과 이야기",
+          "role": "user"
+        },
+        {
+          "content": "**좋아요** 고양이도 있어요 foo",
+          "role": "assistant"
+        },
+        {
+          "content": "오렌지 하나 포도 하나 모듈",
+          "role": "user"
+        },
+        {
+          "content": "[로어:상시] 상시 항목 조립이\n\n모듈이 넣는 내용\n\n[로어:정규식 키] 고양이 언급\n\n[로어:확률100] 항상 나옴\n\n[로어:바나나] 재귀 검색으로 켜짐\n\n[로어:사과] 사과는 빨갛다. 바나나도 함께 있다.",
+          "role": "system"
+        },
+        {
+          "content": "[로어:깊이0 user]",
+          "role": "user"
+        },
+        {
+          "content": "[Lua editRequest] 메시지 12개",
+          "role": "system"
+        }
+      ],
+      "min_p": 0,
+      "model": "golden-model",
+      "presence_penalty": 0.7,
+      "repetition_penalty": 1,
+      "stream": true,
+      "temperature": 0.8,
+      "top_a": 0,
+      "top_k": 0,
+      "top_p": 1
+    }
+  ],
+  "chat": {
+    "message": [
+      {
+        "role": "user",
+        "data": "안녕 사과 이야기 [OOC] 이 줄은 요청에서 지워져야 함",
+        "chatId": "<uuid:1>"
+      },
+      {
+        "role": "char",
+        "data": "**좋아요** 고양이도 있어요 foo",
+        "chatId": "<uuid:2>"
+      },
+      {
+        "role": "user",
+        "data": "오렌지 하나 포도 하나 모듈",
+        "time": "<time>",
+        "name": null,
+        "chatId": "<uuid:3>"
+      },
+      {
+        "role": "char",
+        "data": "<b>스트림</b>\n 답변 bar",
+        "saying": "<uuid:4>",
+        "time": "<time>",
+        "generationInfo": {
+          "model": "custom-golden-model",
+          "generationId": "<uuid:5>",
+          "inputTokens": 488,
+          "outputTokens": 500,
+          "maxContext": 4000,
+          "stageTiming": "<ms>"
+        },
+        "promptInfo": {},
+        "chatId": "<uuid:5>"
+      }
+    ],
+    "scriptstate": {
+      "$lua_input": "들어옴",
+      "$lua_input_seen": "yes",
+      "$lua_start": "nullS",
+      "$turns": "1",
+      "$lua_output": "나감",
+      "$lua_output_seen": "yes"
+    }
+  }
+}

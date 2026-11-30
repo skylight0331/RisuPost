@@ -1,0 +1,147 @@
+{
+  "logs": {
+    "golden-v3-a": [
+      {
+        "step": "initial-args",
+        "golden_setting": "",
+        "golden_count": 0
+      },
+      {
+        "step": "args-after-set",
+        "golden_setting": "플러그인이 저장한 값",
+        "golden_count": 7
+      },
+      {
+        "step": "local-storage",
+        "value": {
+          "a": 1,
+          "한글": "값",
+          "list": [
+            1,
+            2,
+            3
+          ]
+        },
+        "keys": [
+          "golden-key"
+        ]
+      },
+      {
+        "step": "container-shown"
+      },
+      {
+        "step": "init-done"
+      }
+    ],
+    "golden-v3-b": [
+      {
+        "step": "init-done"
+      }
+    ],
+    "golden-v3-c": []
+  },
+  "host": {
+    "plugins": [
+      {
+        "name": "golden-v3-a",
+        "arguments": {
+          "golden_setting": "string",
+          "golden_count": "int",
+          "golden_log": "string"
+        },
+        "displayName": "Golden V3 A",
+        "version": "3.0",
+        "customLink": [],
+        "argMeta": {
+          "golden_setting": {
+            "description": "골든 설정 값"
+          }
+        },
+        "versionOfPlugin": "1.0.0",
+        "updateURL": "",
+        "allowedIPC": [],
+        "enabled": true,
+        "realArg": {
+          "golden_setting": "플러그인이 저장한 값",
+          "golden_count": 7
+        },
+        "scriptLength": 2668
+      },
+      {
+        "name": "golden-v3-b",
+        "arguments": {
+          "golden_log": "string"
+        },
+        "displayName": "Golden V3 B",
+        "version": "3.0",
+        "customLink": [],
+        "argMeta": {},
+        "versionOfPlugin": "0.2.0",
+        "updateURL": "",
+        "allowedIPC": [],
+        "enabled": true,
+        "realArg": {},
+        "scriptLength": 1268
+      },
+      {
+        "name": "golden-v3-c",
+        "arguments": {
+          "golden_log": "string"
+        },
+        "displayName": "Golden V3 C",
+        "version": "3.0",
+        "customLink": [],
+        "argMeta": {},
+        "versionOfPlugin": "0.0.1",
+        "updateURL": "",
+        "allowedIPC": [],
+        "enabled": true,
+        "realArg": {},
+        "scriptLength": 562
+      }
+    ],
+    "chatPanels": [
+      {
+        "id": "golden-panel",
+        "pluginName": "golden-v3-a",
+        "html": "<b>골든 패널</b> <span class=\"x-risu-x\">A</span><img src=\"x\" loading=\"lazy\" decoding=\"async\">",
+        "className": "golden-panel-class"
+      }
+    ],
+    "settingsMenu": [
+      {
+        "id": "golden-setting-entry",
+        "name": "골든 설정"
+      }
+    ],
+    "chatMenu": [
+      {
+        "id": "golden-button",
+        "name": "골든 버튼"
+      }
+    ],
+    "providers": [
+      "golden-provider"
+    ],
+    "iframes": [
+      {
+        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "display": "none",
+        "position": "fixed",
+        "inBody": true
+      },
+      {
+        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "display": "none",
+        "position": "",
+        "inBody": true
+      },
+      {
+        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "display": "none",
+        "position": "",
+        "inBody": true
+      }
+    ]
+  }
+}

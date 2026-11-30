@@ -21,5 +21,20 @@ import { handleShellBack } from './native/backButton'
     /** The Android back key's page side (MainActivity asks window.__risupostBack). */
     shellBack: () => handleShellBack(),
     selectedChar: () => get(selectedCharID),
+    /** Boot timing marks/measures (bootstrap.ts) plus navigation and resource timing, read-only. */
+    bootTimings: () => {
+        const pick = (e: PerformanceEntry) => ({ name: e.name, start: e.startTime, duration: e.duration })
+        return {
+            marks: performance.getEntriesByType('mark').filter((e) => e.name.startsWith('rp:boot:')).map(pick),
+            measures: performance.getEntriesByType('measure').filter((e) => e.name.startsWith('rp:boot:')).map(pick),
+            navigation: performance.getEntriesByType('navigation').map((e) => (e as PerformanceNavigationTiming).toJSON()),
+            resources: performance.getEntriesByType('resource').map((e) => {
+                const r = e as PerformanceResourceTiming
+                return { name: r.name, start: r.startTime, responseEnd: r.responseEnd, duration: r.duration, transferSize: r.transferSize, decodedBodySize: r.decodedBodySize, initiatorType: r.initiatorType }
+            }),
+        }
+    },
     generating: () => [...get(generationStates).entries()].map(([k, v]) => ({ key: k, id: v.generationId, kind: v.kind })),
+    /** W2 golden tests (test/golden): the real import/export/render modules, read-only access, nothing replaced. */
+    golden: async () => ({ cards: await import('./characterCards'), modules: await import('./process/modules'), database: await import('./storage/database.svelte'), globalApi: await import('./globalApi.svelte'), interchange: await import('./interchangeability'), parser: await import('./parser/parser.svelte'), scripts: await import('./process/scripts'), lorebook: await import('./process/lorebook.svelte'), process: await import('./process/index.svelte'), alert: await import('./alert'), stores: await import('./stores.svelte'), characters: await import('./characters') }),
 }

@@ -1,0 +1,218 @@
+{
+  "fixture": {
+    "name": "golden.risup",
+    "sha": "894e064e084bbb4f",
+    "size": 1678
+  },
+  "import": {
+    "added": 1,
+    "alerts": []
+  },
+  "preset": {
+    "id": "<uuid:1>",
+    "name": "골든 프리셋 ⚙️",
+    "apiType": "gpt35",
+    "openAIKey": "",
+    "localNetworkMode": false,
+    "localNetworkTimeoutSec": 600,
+    "mainPrompt": "메인 프롬프트 {{char}}",
+    "jailbreak": "탈옥 프롬프트",
+    "globalNote": "글로벌 노트",
+    "temperature": 70,
+    "maxContext": 8000,
+    "maxResponse": 300,
+    "frequencyPenalty": 10,
+    "PresensePenalty": 20,
+    "formatingOrder": [
+      "main",
+      "description",
+      "personaPrompt",
+      "chats",
+      "lastChat",
+      "jailbreak",
+      "lorebook",
+      "globalNote",
+      "authorNote"
+    ],
+    "aiModel": "reverse_proxy",
+    "subModel": "reverse_proxy",
+    "currentPluginProvider": "",
+    "textgenWebUIStreamURL": "",
+    "textgenWebUIBlockingURL": "",
+    "forceReplaceUrl": "http://127.0.0.1:1/golden-placeholder",
+    "forceReplaceUrl2": "",
+    "promptPreprocess": false,
+    "proxyKey": "golden-placeholder-not-a-key",
+    "bias": [
+      [
+        "토큰",
+        3
+      ]
+    ],
+    "ooba": {
+      "max_new_tokens": 180,
+      "do_sample": true,
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "typical_p": 1,
+      "repetition_penalty": 1.15,
+      "encoder_repetition_penalty": 1,
+      "top_k": 20,
+      "min_length": 0,
+      "no_repeat_ngram_size": 0,
+      "num_beams": 1,
+      "penalty_alpha": 0,
+      "length_penalty": 1,
+      "early_stopping": false,
+      "seed": -1,
+      "add_bos_token": true,
+      "truncation_length": 4096,
+      "ban_eos_token": false,
+      "skip_special_tokens": true,
+      "top_a": 0,
+      "tfs": 1,
+      "epsilon_cutoff": 0,
+      "eta_cutoff": 0,
+      "formating": {
+        "header": "Below is an instruction that describes a task. Write a response that appropriately completes the request.",
+        "systemPrefix": "### Instruction:",
+        "userPrefix": "### Input:",
+        "assistantPrefix": "### Response:",
+        "seperator": "",
+        "useName": false
+      }
+    },
+    "ainconfig": {
+      "top_p": 0.7,
+      "rep_pen": 1.0625,
+      "top_a": 0.08,
+      "rep_pen_slope": 1.7,
+      "rep_pen_range": 1024,
+      "typical_p": 1,
+      "badwords": "",
+      "stoptokens": "",
+      "top_k": 140
+    },
+    "reverseProxyOobaArgs": {
+      "mode": "instruct"
+    },
+    "top_p": 0.9,
+    "useInstructPrompt": false,
+    "verbosity": 1,
+    "proxyRequestModel": "custom",
+    "customProxyRequestModel": "golden-model",
+    "promptTemplate": [
+      {
+        "type": "plain",
+        "type2": "main",
+        "text": "[메인] {{char}}와 {{user}}의 대화. 변수 mood={{getvar::mood}}",
+        "role": "system"
+      },
+      {
+        "type": "description",
+        "innerFormat": "[설명]\n{{slot}}"
+      },
+      {
+        "type": "persona",
+        "innerFormat": "[페르소나]\n{{slot}}"
+      },
+      {
+        "type": "lorebook"
+      },
+      {
+        "type": "chat",
+        "rangeStart": 0,
+        "rangeEnd": "end"
+      },
+      {
+        "type": "authornote",
+        "innerFormat": "[작가 노트] {{slot}}",
+        "defaultText": "기본 작가 노트"
+      },
+      {
+        "type": "plain",
+        "type2": "globalNote",
+        "text": "[글로벌] {{original}}",
+        "role": "system"
+      },
+      {
+        "type": "jailbreak",
+        "type2": "normal",
+        "text": "[탈옥] 계산 {{calc::1+2*3}}",
+        "role": "system"
+      },
+      {
+        "type": "postEverything"
+      }
+    ],
+    "promptSettings": {
+      "assistantPrefill": "",
+      "postEndInnerFormat": "",
+      "sendChatAsSystem": false,
+      "sendName": false,
+      "utilOverride": false,
+      "customChainOfThought": false,
+      "maxThoughtTagDepth": -1
+    },
+    "top_k": 40,
+    "repetition_penalty": 1.1,
+    "min_p": 0.05,
+    "top_a": 0,
+    "templateDefaultVariables": "presetVar=프리셋값",
+    "customPromptTemplateToggle": "",
+    "reasonEffort": 0,
+    "thinkingTokens": 0,
+    "regex": [
+      {
+        "comment": "프리셋 정규식(요청)",
+        "in": "\\[프리셋지움\\]",
+        "out": "",
+        "type": "editprocess",
+        "flag": "g"
+      }
+    ],
+    "localStopStrings": [
+      "\n사용자:"
+    ],
+    "seperateParametersEnabled": false
+  },
+  "exports": {
+    "risupreset": {
+      "alerts": [],
+      "files": [
+        "골든 프리셋 ⚙️_preset.risup"
+      ],
+      "decoded": {
+        "presetVersion": 2,
+        "type": "preset",
+        "diffFromImported": [
+          "forceReplaceUrl: \"http://127.0.0.1:1/golden-placeholder\" -> \"\"",
+          "proxyKey: \"golden-placeholder-not-a-key\" -> \"\""
+        ]
+      },
+      "reimport": {
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "forceReplaceUrl: \"http://127.0.0.1:1/golden-placeholder\" -> \"\"",
+        "proxyKey: \"golden-placeholder-not-a-key\" -> \"\""
+      ]
+    },
+    "json": {
+      "alerts": [],
+      "files": [
+        "골든 프리셋 ⚙️_preset.json"
+      ],
+      "decoded": "json",
+      "reimport": {
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "forceReplaceUrl: \"http://127.0.0.1:1/golden-placeholder\" -> \"\"",
+        "proxyKey: \"golden-placeholder-not-a-key\" -> \"\""
+      ]
+    }
+  }
+}

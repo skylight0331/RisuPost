@@ -1,0 +1,133 @@
+{
+  "name": "최대 🎭 카드",
+  "description": "만든이 메모",
+  "lorebook": [
+    {
+      "key": "모듈키",
+      "secondkey": "",
+      "insertorder": 4,
+      "comment": "모듈 로어",
+      "content": "모듈 로어 내용 {{char}}",
+      "mode": "normal",
+      "alwaysActive": false,
+      "selective": false,
+      "extentions": {
+        "risu_case_sensitive": false
+      },
+      "useRegex": false,
+      "bookVersion": 2
+    },
+    {
+      "key": "",
+      "secondkey": "",
+      "insertorder": 1,
+      "comment": "모듈 상시",
+      "content": "모듈 상시 내용",
+      "mode": "constant",
+      "alwaysActive": true,
+      "selective": false
+    },
+    {
+      "key": "",
+      "secondkey": "",
+      "insertorder": 0,
+      "comment": "From Character Description",
+      "content": "@@indicator character_desc\n\n{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+      "mode": "constant",
+      "alwaysActive": true,
+      "selective": false
+    },
+    {
+      "key": "",
+      "secondkey": "",
+      "insertorder": 0,
+      "comment": "From First Messages",
+      "content": "@@indicator character_first_message\n\n<FM>\n안녕하세요, {{user}}! 저는 {{char}}입니다.\n</FM>\n<FM_alt>\n두 번째 인사\n</FM_alt>\n<FM_alt>\n세 번째 인사 🎉\n</FM_alt>",
+      "mode": "constant",
+      "alwaysActive": false,
+      "selective": false
+    },
+    {
+      "key": "",
+      "secondkey": "",
+      "insertorder": 0,
+      "comment": "From Global Note Replacement",
+      "content": "@@indicator replace_global_note\n\n대화 뒤 지시",
+      "mode": "constant",
+      "alwaysActive": true,
+      "selective": false
+    }
+  ],
+  "regex": [
+    {
+      "comment": "모듈 정규식",
+      "in": "모듈",
+      "out": "MODULE",
+      "type": "editoutput",
+      "flag": "g"
+    }
+  ],
+  "trigger": [
+    {
+      "comment": "Lua 트리거",
+      "type": "manual",
+      "conditions": [],
+      "effect": [
+        {
+          "type": "triggerlua",
+          "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+        }
+      ],
+      "lowLevelAccess": false
+    }
+  ],
+  "lowLevelAccess": false,
+  "hideIcon": false,
+  "backgroundEmbedding": "<div class=\"golden-bg\">{{char}} 배경</div>",
+  "assets": [
+    [
+      "Background",
+      "<asset sha:662b3644f7dc736e 117b .png>",
+      "PNG"
+    ],
+    [
+      "dup",
+      "<asset sha:dbce850b3260d41f 74b .png>",
+      "png"
+    ],
+    [
+      "dup",
+      "<asset sha:e8bfa4d35bb02a61 74b .png>",
+      "png"
+    ],
+    [
+      "소리 🎵",
+      "<asset sha:1fe88d869d9afc96 210b .png>",
+      "mp3"
+    ],
+    [
+      "아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사",
+      "<asset sha:ed959828dd43fbb4 120b .png>",
+      "png"
+    ],
+    [
+      "meta",
+      "<asset sha:2f7a56da155d5605 150b .png>",
+      "png"
+    ],
+    [
+      "what",
+      "<asset sha:7a7bd0ac3d5a7e81 30b .png>",
+      "unknown"
+    ],
+    [
+      "ccdefault-ref",
+      "<asset sha:789b0ef3832dec69 153b .png>",
+      "png"
+    ]
+  ],
+  "namespace": "golden-ns",
+  "customModuleToggle": "",
+  "id": "<uuid:1>",
+  "icon": "<asset sha:789b0ef3832dec69 153b .png>"
+}

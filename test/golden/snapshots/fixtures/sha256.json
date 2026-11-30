@@ -1,0 +1,92 @@
+[
+  {
+    "group": "G1",
+    "name": "min.charx",
+    "size": 448,
+    "sha256": "d8c84d0b218300978c9a71c7251d39bae17185a36fd0cba490122da3d19861b0"
+  },
+  {
+    "group": "G1",
+    "name": "max.charx",
+    "size": 7873,
+    "sha256": "507bb6f0c987b5405e69cb38f04b4d5e8ad08419bfd12462f63ce1bf7b7d0237"
+  },
+  {
+    "group": "G1",
+    "name": "MAX-UPPER.CHARX",
+    "size": 7873,
+    "sha256": "507bb6f0c987b5405e69cb38f04b4d5e8ad08419bfd12462f63ce1bf7b7d0237"
+  },
+  {
+    "group": "G1",
+    "name": "v2-card.png",
+    "size": 5633,
+    "sha256": "21ea4fb0779c53c2db407d34ac31bb775228f37ac85bc9e4c0ac440b2f5447d1"
+  },
+  {
+    "group": "G1",
+    "name": "v3-card.PNG",
+    "size": 6513,
+    "sha256": "c31c80a4da405e9b460d3b2b99f3cb2284a1b37fc75e1c2e056420008cbe9085"
+  },
+  {
+    "group": "G1",
+    "name": "v1.json",
+    "size": 164,
+    "sha256": "6c2cefa7a6dfce2ba32d16e700385035aab69a4b42198688116c413076963bd3"
+  },
+  {
+    "group": "G1",
+    "name": "v2.json",
+    "size": 339,
+    "sha256": "f86c56b63904d83d5473a20b609116dce462e17dcb21b1c4b21c2bd2d6c4c219"
+  },
+  {
+    "group": "G1",
+    "name": "v3.json",
+    "size": 4197,
+    "sha256": "3cedc7dfc55eff2456e0b0b29433010967e7aec61f0e29ea2db16663ff54caf6"
+  },
+  {
+    "group": "G1",
+    "name": "v2-no-extensions.json",
+    "size": 145,
+    "sha256": "829c130369d927137c79473dc3c2552526ff91c2979d56f1dcfe489c2eb07c37"
+  },
+  {
+    "group": "G2",
+    "name": "no-assets.risum",
+    "size": 2624,
+    "sha256": "120432a843f2428821fb364aab312b9e833551ff07107a56a880a01a87a0a3ed"
+  },
+  {
+    "group": "G2",
+    "name": "with-assets.risum",
+    "size": 3157,
+    "sha256": "c670794a2f7c1c37412d52bc2852feee936e0816e31f3ec6fc8cd7cf8fcfb903"
+  },
+  {
+    "group": "G3",
+    "name": "golden.risup",
+    "size": 1678,
+    "sha256": "894e064e084bbb4f1ec21d74249ea813a44220d1354f61966e7d0f44342d1c78"
+  },
+  {
+    "group": "G3",
+    "name": "golden-old.risupreset",
+    "size": 1673,
+    "sha256": "dd49ca51b3c329a04a145c61bd7a13922e11bdb578e48efcd1676019808a6de2"
+  },
+  {
+    "group": "G3",
+    "name": "golden.json",
+    "size": 2496,
+    "sha256": "ea3e2c582e0df79393594cef6c053c59bca1d5610ff2a025a61e9a1337dab743"
+  },
+  {
+    "group": "G4",
+    "name": "assembly.json",
+    "size": 4884,
+    "sha256": "c5adb274949b0dfc1af999be3d429958b056a6528579af8bb42d34d0e76229c9"
+  }
+]

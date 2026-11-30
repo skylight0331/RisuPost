@@ -1,0 +1,21 @@
+{
+  "dom": [
+    "<p><b>강조된</b><br>\n답변 🐱 조립이 bar 기분=신남 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>오렌지 하나 포도 하나 모듈 계산 5  ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p><strong>좋아요</strong> 🐱도 있어요 foo ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>안녕 사과 이야기 [OOC] 이 줄은 요청에서 지워져야 함 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 인사입니다, User. ⟨lua 표시⟩ [lua-display]</p>\n"
+  ],
+  "direct": [
+    "<p>안녕 사과 이야기 [OOC] 이 줄은 요청에서 지워져야 함 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p><strong>좋아요</strong> 🐱도 있어요 foo ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>오렌지 하나 포도 하나 모듈 계산 5  ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p><b>강조된</b><br>\n답변 🐱 조립이 bar 기분=신남 ⟨lua 표시⟩ [lua-display]</p>\n",
+    {
+      "firstMessage": "<p>첫 인사입니다, User. ⟨lua 표시⟩ [lua-display]</p>\n"
+    },
+    {
+      "cbs": "조립이|User|신남|14|ABC|가X다|참|{{lua_output}}"
+    }
+  ]
+}

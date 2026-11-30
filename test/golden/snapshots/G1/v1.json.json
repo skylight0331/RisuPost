@@ -1,0 +1,726 @@
+{
+  "fixture": {
+    "name": "v1.json",
+    "sha": "6c2cefa7a6dfce2b",
+    "size": 164
+  },
+  "import": {
+    "returned": "undefined",
+    "added": 1,
+    "alerts": []
+  },
+  "character": {
+    "name": "unknown name",
+    "firstMessage": "unknown first message",
+    "desc": "",
+    "notes": "",
+    "chats": [
+      {
+        "message": [],
+        "note": "",
+        "name": "Chat 1",
+        "localLore": [],
+        "id": "<uuid:1>",
+        "memoryPresetId": "default"
+      }
+    ],
+    "chatPage": 0,
+    "emotionImages": [],
+    "bias": [],
+    "globalLore": [],
+    "viewScreen": "none",
+    "chaId": "<uuid:2>",
+    "sdData": [
+      [
+        "always",
+        "solo, 1girl"
+      ],
+      [
+        "negative",
+        ""
+      ],
+      [
+        "|character's appearance",
+        ""
+      ],
+      [
+        "current situation",
+        ""
+      ],
+      [
+        "$character's pose",
+        ""
+      ],
+      [
+        "$character's emotion",
+        ""
+      ],
+      [
+        "current location",
+        ""
+      ]
+    ],
+    "utilityBot": false,
+    "customscript": [],
+    "creatorNotes": "",
+    "systemPrompt": "",
+    "postHistoryInstructions": "",
+    "alternateGreetings": [],
+    "tags": [],
+    "creator": "",
+    "characterVersion": "",
+    "personality": "",
+    "scenario": "",
+    "firstMsgIndex": -1,
+    "replaceGlobalNote": "",
+    "triggerscript": [],
+    "additionalText": "",
+    "chatFolders": []
+  },
+  "exports": {
+    "charx-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "entries": [
+          {
+            "name": "x_meta/main.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/icon/image/main.png",
+            "bytes": "webp-lossy 128x128"
+          },
+          {
+            "name": "module.risum",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "card.json",
+            "bytes": "decoded below"
+          }
+        ],
+        "card": {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "unknown name",
+            "description": "",
+            "personality": "",
+            "scenario": "",
+            "first_mes": "unknown first message",
+            "mes_example": "",
+            "creator_notes": "",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "character_book": {
+              "extensions": {
+                "risu_fullWordMatching": false
+              },
+              "entries": []
+            },
+            "tags": [],
+            "creator": "",
+            "character_version": "undefined",
+            "extensions": {
+              "risuai": {
+                "bias": [],
+                "viewScreen": "none",
+                "utilityBot": false,
+                "sdData": [
+                  [
+                    "always",
+                    "solo, 1girl"
+                  ],
+                  [
+                    "negative",
+                    ""
+                  ],
+                  [
+                    "|character's appearance",
+                    ""
+                  ],
+                  [
+                    "current situation",
+                    ""
+                  ],
+                  [
+                    "$character's pose",
+                    ""
+                  ],
+                  [
+                    "$character's emotion",
+                    ""
+                  ],
+                  [
+                    "current location",
+                    ""
+                  ]
+                ],
+                "additionalText": "",
+                "virtualscript": "",
+                "vits": {},
+                "lowLevelAccess": false,
+                "defaultVariables": "",
+                "prebuiltAssetCommand": "",
+                "prebuiltAssetExclude": [],
+                "prebuiltAssetStyle": "",
+                "toggles": "",
+                "hideChatIcon": false
+              }
+            },
+            "group_only_greetings": [],
+            "nickname": "",
+            "source": [],
+            "creation_date": 0,
+            "modification_date": "<now>",
+            "assets": [
+              {
+                "type": "icon",
+                "uri": "embeded://assets/icon/image/main.png",
+                "name": "main",
+                "ext": "png"
+              }
+            ]
+          }
+        },
+        "module": {
+          "type": "risuModule",
+          "module": {
+            "name": "unknown name Module",
+            "description": "Module for unknown name",
+            "id": "<uuid:1>",
+            "trigger": [],
+            "regex": [],
+            "lorebook": [],
+            "assets": []
+          },
+          "assets": [],
+          "trailingBytes": 0
+        },
+        "x_meta": {
+          "x_meta/main.json": {
+            "type": "WEBP"
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "characterVersion: \"\" -> \"undefined\"",
+        "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
+        "exampleMessage: undefined -> \"\"",
+        "removedQuotes: undefined -> false",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalAssets: undefined -> []",
+        "private: undefined -> false",
+        "virtualscript: undefined -> \"\"",
+        "extentions: undefined -> {}",
+        "largePortrait: undefined -> false",
+        "inlayViewScreen: undefined -> false",
+        "vits: undefined -> null",
+        "ttsMode: undefined -> \"normal\"",
+        "imported: undefined -> true",
+        "source: undefined -> []",
+        "ccAssets: undefined -> []",
+        "lowLevelAccess: undefined -> false",
+        "defaultVariables: undefined -> \"\"",
+        "prebuiltAssetCommand: undefined -> \"\"",
+        "prebuiltAssetExclude: undefined -> []",
+        "prebuiltAssetStyle: undefined -> \"\"",
+        "customModuleToggle: undefined -> \"\"",
+        "hideChatIcon: undefined -> false",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 128,
+        "height": 128,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "ccv3": {
+            "spec": "chara_card_v3",
+            "spec_version": "3.0",
+            "data": {
+              "name": "unknown name",
+              "description": "",
+              "personality": "",
+              "scenario": "",
+              "first_mes": "unknown first message",
+              "mes_example": "",
+              "creator_notes": "",
+              "system_prompt": "",
+              "post_history_instructions": "",
+              "alternate_greetings": [],
+              "character_book": {
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": []
+              },
+              "tags": [],
+              "creator": "",
+              "character_version": "undefined",
+              "extensions": {
+                "risuai": {
+                  "bias": [],
+                  "viewScreen": "none",
+                  "customScripts": [],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "triggerscript": [],
+                  "additionalText": "",
+                  "virtualscript": "",
+                  "vits": {},
+                  "lowLevelAccess": false,
+                  "defaultVariables": "",
+                  "prebuiltAssetCommand": "",
+                  "prebuiltAssetExclude": [],
+                  "prebuiltAssetStyle": "",
+                  "toggles": "",
+                  "hideChatIcon": false
+                }
+              },
+              "group_only_greetings": [],
+              "nickname": "",
+              "source": [],
+              "creation_date": 0,
+              "modification_date": "<now>",
+              "assets": [
+                {
+                  "type": "icon",
+                  "uri": "ccdefault:",
+                  "name": "main",
+                  "ext": "png"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "characterVersion: \"\" -> \"undefined\"",
+        "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
+        "exampleMessage: undefined -> \"\"",
+        "removedQuotes: undefined -> false",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalAssets: undefined -> []",
+        "private: undefined -> false",
+        "virtualscript: undefined -> \"\"",
+        "extentions: undefined -> {}",
+        "largePortrait: undefined -> false",
+        "inlayViewScreen: undefined -> false",
+        "vits: undefined -> null",
+        "ttsMode: undefined -> \"normal\"",
+        "imported: undefined -> true",
+        "source: undefined -> []",
+        "ccAssets: undefined -> []",
+        "lowLevelAccess: undefined -> false",
+        "defaultVariables: undefined -> \"\"",
+        "prebuiltAssetCommand: undefined -> \"\"",
+        "prebuiltAssetExclude: undefined -> []",
+        "prebuiltAssetStyle: undefined -> \"\"",
+        "customModuleToggle: undefined -> \"\"",
+        "hideChatIcon: undefined -> false",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v2": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 128,
+        "height": 128,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara": {
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": {
+              "name": "unknown name",
+              "description": "",
+              "personality": "",
+              "scenario": "",
+              "first_mes": "unknown first message",
+              "mes_example": "",
+              "creator_notes": "",
+              "system_prompt": "",
+              "post_history_instructions": "",
+              "alternate_greetings": [],
+              "character_book": {
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": []
+              },
+              "tags": [],
+              "creator": "",
+              "character_version": "undefined",
+              "extensions": {
+                "risuai": {
+                  "bias": [],
+                  "viewScreen": "none",
+                  "customScripts": [],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "triggerscript": [],
+                  "additionalText": "",
+                  "virtualscript": "",
+                  "vits": {}
+                }
+              }
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "characterVersion: \"\" -> \"undefined\"",
+        "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
+        "exampleMessage: undefined -> \"\"",
+        "removedQuotes: undefined -> false",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalAssets: undefined -> []",
+        "private: undefined -> false",
+        "virtualscript: undefined -> \"\"",
+        "extentions: undefined -> {}",
+        "largePortrait: undefined -> false",
+        "inlayViewScreen: undefined -> false",
+        "vits: undefined -> null",
+        "ttsMode: undefined -> \"normal\"",
+        "imported: undefined -> true",
+        "source: undefined -> []",
+        "ccAssets: undefined -> []",
+        "lowLevelAccess: undefined -> false",
+        "defaultVariables: undefined -> \"\"",
+        "prebuiltAssetCommand: undefined -> \"\"",
+        "prebuiltAssetExclude: undefined -> []",
+        "prebuiltAssetStyle: undefined -> \"\"",
+        "customModuleToggle: undefined -> \"\"",
+        "hideChatIcon: undefined -> false"
+      ]
+    },
+    "json-v3": {
+      "alerts": [],
+      "fileName": "unknown name_export.json",
+      "container": {
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+          "name": "unknown name",
+          "description": "",
+          "personality": "",
+          "scenario": "",
+          "first_mes": "unknown first message",
+          "mes_example": "",
+          "creator_notes": "",
+          "system_prompt": "",
+          "post_history_instructions": "",
+          "alternate_greetings": [],
+          "character_book": {
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": []
+          },
+          "tags": [],
+          "creator": "",
+          "character_version": "undefined",
+          "extensions": {
+            "risuai": {
+              "bias": [],
+              "viewScreen": "none",
+              "customScripts": [],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "triggerscript": [],
+              "additionalText": "",
+              "virtualscript": "",
+              "vits": {},
+              "lowLevelAccess": false,
+              "defaultVariables": "",
+              "prebuiltAssetCommand": "",
+              "prebuiltAssetExclude": [],
+              "prebuiltAssetStyle": "",
+              "toggles": "",
+              "hideChatIcon": false
+            }
+          },
+          "group_only_greetings": [],
+          "nickname": "",
+          "source": [],
+          "creation_date": 0,
+          "modification_date": "<now>",
+          "assets": [
+            {
+              "type": "icon",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 128x128>",
+              "name": "main",
+              "ext": "png"
+            }
+          ]
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "characterVersion: \"\" -> \"undefined\"",
+        "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
+        "exampleMessage: undefined -> \"\"",
+        "removedQuotes: undefined -> false",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalAssets: undefined -> []",
+        "private: undefined -> false",
+        "virtualscript: undefined -> \"\"",
+        "extentions: undefined -> {}",
+        "largePortrait: undefined -> false",
+        "inlayViewScreen: undefined -> false",
+        "vits: undefined -> null",
+        "ttsMode: undefined -> \"normal\"",
+        "imported: undefined -> true",
+        "source: undefined -> []",
+        "ccAssets: undefined -> []",
+        "lowLevelAccess: undefined -> false",
+        "defaultVariables: undefined -> \"\"",
+        "prebuiltAssetCommand: undefined -> \"\"",
+        "prebuiltAssetExclude: undefined -> []",
+        "prebuiltAssetStyle: undefined -> \"\"",
+        "customModuleToggle: undefined -> \"\"",
+        "hideChatIcon: undefined -> false",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "json-v2": {
+      "alerts": [],
+      "fileName": "unknown name_export.json",
+      "container": {
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": {
+          "name": "unknown name",
+          "description": "",
+          "personality": "",
+          "scenario": "",
+          "first_mes": "unknown first message",
+          "mes_example": "",
+          "creator_notes": "",
+          "system_prompt": "",
+          "post_history_instructions": "",
+          "alternate_greetings": [],
+          "character_book": {
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": []
+          },
+          "tags": [],
+          "creator": "",
+          "character_version": "undefined",
+          "extensions": {
+            "risuai": {
+              "bias": [],
+              "viewScreen": "none",
+              "customScripts": [],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "triggerscript": [],
+              "additionalText": "",
+              "virtualscript": "",
+              "vits": {}
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "characterVersion: \"\" -> \"undefined\"",
+        "exampleMessage: undefined -> \"\"",
+        "removedQuotes: undefined -> false",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalAssets: undefined -> []",
+        "private: undefined -> false",
+        "virtualscript: undefined -> \"\"",
+        "extentions: undefined -> {}",
+        "largePortrait: undefined -> false",
+        "inlayViewScreen: undefined -> false",
+        "vits: undefined -> null",
+        "ttsMode: undefined -> \"normal\"",
+        "imported: undefined -> true",
+        "source: undefined -> []",
+        "ccAssets: undefined -> []",
+        "lowLevelAccess: undefined -> false",
+        "defaultVariables: undefined -> \"\"",
+        "prebuiltAssetCommand: undefined -> \"\"",
+        "prebuiltAssetExclude: undefined -> []",
+        "prebuiltAssetStyle: undefined -> \"\"",
+        "customModuleToggle: undefined -> \"\"",
+        "hideChatIcon: undefined -> false"
+      ]
+    }
+  }
+}

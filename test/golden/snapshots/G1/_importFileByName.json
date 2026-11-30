@@ -1,0 +1,44 @@
+{
+  "MAX-UPPER.CHARX": {
+    "returned": false,
+    "characters": 0,
+    "modules": 0,
+    "presets": 0,
+    "alerts": []
+  },
+  "v3-card.PNG": {
+    "returned": false,
+    "characters": 0,
+    "modules": 0,
+    "presets": 0,
+    "alerts": []
+  },
+  "max.charx": {
+    "returned": true,
+    "characters": 1,
+    "modules": 0,
+    "presets": 0,
+    "alerts": []
+  },
+  "v2-card.png": {
+    "returned": true,
+    "characters": 1,
+    "modules": 0,
+    "presets": 0,
+    "alerts": []
+  },
+  "v2.json": {
+    "returned": false,
+    "characters": 0,
+    "modules": 0,
+    "presets": 0,
+    "alerts": []
+  },
+  "no-assets.risum": {
+    "returned": true,
+    "characters": 0,
+    "modules": 1,
+    "presets": 0,
+    "alerts": []
+  }
+}

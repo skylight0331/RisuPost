@@ -1,0 +1,2323 @@
+{
+  "fixture": {
+    "name": "v2-card.png",
+    "sha": "21ea4fb0779c53c2",
+    "size": 5633
+  },
+  "import": {
+    "returned": "number",
+    "added": 1,
+    "alerts": []
+  },
+  "character": {
+    "name": "PNG 브이투",
+    "firstMessage": "반가워요!",
+    "desc": "V2 PNG 카드 {{char}}",
+    "notes": "",
+    "chats": [
+      {
+        "message": [],
+        "note": "",
+        "name": "Chat 1",
+        "localLore": [],
+        "id": "<uuid:1>",
+        "memoryPresetId": "default"
+      }
+    ],
+    "chatPage": 0,
+    "image": "<asset sha:01cce892690f15ca 123b .png>",
+    "emotionImages": [
+      [
+        "웃음",
+        "<asset sha:69ae2f7892647aff 83b .png>"
+      ],
+      [
+        "울음",
+        "<asset sha:3209cb4ebecce4bf 32b .png>"
+      ]
+    ],
+    "bias": [
+      [
+        "안녕",
+        5
+      ],
+      [
+        "😀",
+        -3
+      ]
+    ],
+    "globalLore": [
+      {
+        "key": "사과, apple",
+        "secondkey": "",
+        "insertorder": 10,
+        "comment": "사과",
+        "content": "v2: 사과 설명",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {
+          "risu_case_sensitive": false
+        },
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "상시",
+        "secondkey": "",
+        "insertorder": 5,
+        "comment": "상시",
+        "content": "v2: 항상 들어감",
+        "mode": "normal",
+        "alwaysActive": true,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "/정규(식|표현)/",
+        "secondkey": "",
+        "insertorder": 7,
+        "comment": "regex",
+        "content": "v2: 정규식 키",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": true
+      },
+      {
+        "key": "확률",
+        "secondkey": "",
+        "insertorder": 3,
+        "comment": "prob",
+        "content": "@@probability 50\nv2: 확률 50",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "깊이",
+        "secondkey": "",
+        "insertorder": 2,
+        "comment": "depth",
+        "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "둘",
+        "secondkey": "셋, 넷",
+        "insertorder": 1,
+        "comment": "sel",
+        "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {
+          "selectiveLogic": 2
+        },
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "늦게",
+        "secondkey": "",
+        "insertorder": 1,
+        "comment": "delay",
+        "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": false
+      },
+      {
+        "key": "폴더",
+        "secondkey": "",
+        "insertorder": 0,
+        "comment": "폴더 🗂️",
+        "content": "",
+        "mode": "folder",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {},
+        "loreCache": null,
+        "useRegex": false
+      }
+    ],
+    "viewScreen": "emotion",
+    "chaId": "<uuid:2>",
+    "sdData": [
+      [
+        "always",
+        "solo, 1girl"
+      ],
+      [
+        "negative",
+        ""
+      ],
+      [
+        "|character's appearance",
+        ""
+      ],
+      [
+        "current situation",
+        ""
+      ],
+      [
+        "$character's pose",
+        ""
+      ],
+      [
+        "$character's emotion",
+        ""
+      ],
+      [
+        "current location",
+        ""
+      ]
+    ],
+    "utilityBot": false,
+    "customscript": [
+      {
+        "comment": "입력: 사과→APPLE",
+        "in": "사과",
+        "out": "APPLE",
+        "type": "editinput",
+        "flag": "g"
+      },
+      {
+        "comment": "출력: 별표 강조",
+        "in": "\\*\\*(.+?)\\*\\*",
+        "out": "<b>$1</b>",
+        "type": "editoutput",
+        "flag": "g",
+        "ableFlag": true
+      },
+      {
+        "comment": "요청: [OOC] 지우기",
+        "in": "\\[OOC\\][^\\n]*",
+        "out": "",
+        "type": "editprocess",
+        "flag": "g"
+      },
+      {
+        "comment": "표시: 고양이 → 🐱",
+        "in": "고양이",
+        "out": "🐱{{char}}의 고양이",
+        "type": "editdisplay",
+        "flag": "g"
+      },
+      {
+        "comment": "번역 단계",
+        "in": "x",
+        "out": "y",
+        "type": "edittrans"
+      }
+    ],
+    "exampleMessage": "",
+    "creatorNotes": "v2 메모",
+    "systemPrompt": "",
+    "postHistoryInstructions": "",
+    "alternateGreetings": [
+      "v2 인사2"
+    ],
+    "tags": [
+      "v2"
+    ],
+    "creator": "golden-gen",
+    "characterVersion": "7",
+    "personality": "활발",
+    "scenario": "공원",
+    "firstMsgIndex": -1,
+    "removedQuotes": false,
+    "loreSettings": {
+      "tokenBudget": 900,
+      "scanDepth": 6,
+      "recursiveScanning": true,
+      "fullWordMatching": false
+    },
+    "loreExt": {
+      "risu_fullWordMatching": false
+    },
+    "additionalData": {
+      "tag": [
+        "v2"
+      ],
+      "creator": "golden-gen",
+      "character_version": "7"
+    },
+    "additionalAssets": [
+      [
+        "bgm",
+        "<asset sha:1fe88d869d9afc96 210b .png>",
+        "mp3"
+      ],
+      [
+        "배경",
+        "<asset sha:662b3644f7dc736e 117b .png>",
+        "png"
+      ]
+    ],
+    "replaceGlobalNote": "v2 PHI",
+    "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+    "license": "CC0-golden",
+    "triggerscript": [
+      {
+        "comment": "시작 트리거(변수)",
+        "type": "start",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "setvar",
+            "operator": "=",
+            "var": "turns",
+            "value": "1"
+          }
+        ]
+      },
+      {
+        "comment": "Lua 트리거",
+        "type": "manual",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "triggerlua",
+            "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+          }
+        ],
+        "lowLevelAccess": false
+      }
+    ],
+    "private": false,
+    "additionalText": "추가 텍스트",
+    "virtualscript": "",
+    "extentions": {
+      "world": "kept-ext"
+    },
+    "largePortrait": true,
+    "inlayViewScreen": false,
+    "vits": null,
+    "ttsMode": "normal",
+    "imported": true,
+    "source": [
+      "golden-generator"
+    ],
+    "ccAssets": [],
+    "lowLevelAccess": false,
+    "defaultVariables": "mood=calm\ncount=0",
+    "chatFolders": [],
+    "prebuiltAssetCommand": "",
+    "prebuiltAssetExclude": [],
+    "prebuiltAssetStyle": "",
+    "customModuleToggle": "",
+    "moduleNamespace": "golden-ns",
+    "hideChatIcon": false
+  },
+  "exports": {
+    "charx-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "entries": [
+          {
+            "name": "x_meta/bgm.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/audio/bgm.mp3",
+            "bytes": "sha:1fe88d869d9afc96 210b"
+          },
+          {
+            "name": "x_meta/배경.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/배경.png",
+            "bytes": "webp-lossy 48x24"
+          },
+          {
+            "name": "x_meta/웃음.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/emotion/image/웃음.png",
+            "bytes": "webp-lossy 16x16"
+          },
+          {
+            "name": "x_meta/울음.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/emotion/image/울음.png",
+            "bytes": "sha:3209cb4ebecce4bf 32b"
+          },
+          {
+            "name": "x_meta/main.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/icon/image/main.png",
+            "bytes": "webp-lossy 24x24"
+          },
+          {
+            "name": "module.risum",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "card.json",
+            "bytes": "decoded below"
+          }
+        ],
+        "card": {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "PNG 브이투",
+            "description": "V2 PNG 카드 {{char}}",
+            "personality": "활발",
+            "scenario": "공원",
+            "first_mes": "반가워요!",
+            "mes_example": "",
+            "creator_notes": "v2 메모",
+            "system_prompt": "",
+            "post_history_instructions": "v2 PHI",
+            "alternate_greetings": [
+              "v2 인사2"
+            ],
+            "character_book": {
+              "scan_depth": 6,
+              "token_budget": 900,
+              "recursive_scanning": true,
+              "extensions": {
+                "risu_fullWordMatching": false
+              },
+              "entries": [
+                {
+                  "keys": [
+                    "사과",
+                    "apple"
+                  ],
+                  "content": "v2: 사과 설명",
+                  "extensions": {
+                    "risu_case_sensitive": false,
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 10,
+                  "constant": false,
+                  "selective": false,
+                  "name": "사과",
+                  "comment": "사과",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "상시"
+                  ],
+                  "content": "v2: 항상 들어감",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 5,
+                  "constant": true,
+                  "selective": false,
+                  "name": "상시",
+                  "comment": "상시",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "/정규(식|표현)/"
+                  ],
+                  "content": "v2: 정규식 키",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 7,
+                  "constant": false,
+                  "selective": false,
+                  "name": "regex",
+                  "comment": "regex",
+                  "case_sensitive": false,
+                  "use_regex": true,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "확률"
+                  ],
+                  "content": "@@probability 50\nv2: 확률 50",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 3,
+                  "constant": false,
+                  "selective": false,
+                  "name": "prob",
+                  "comment": "prob",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "깊이"
+                  ],
+                  "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 2,
+                  "constant": false,
+                  "selective": false,
+                  "name": "depth",
+                  "comment": "depth",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "둘"
+                  ],
+                  "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                  "extensions": {
+                    "selectiveLogic": 2,
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 1,
+                  "constant": false,
+                  "selective": false,
+                  "name": "sel",
+                  "comment": "sel",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "늦게"
+                  ],
+                  "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 1,
+                  "constant": false,
+                  "selective": false,
+                  "name": "delay",
+                  "comment": "delay",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    "폴더"
+                  ],
+                  "content": "",
+                  "extensions": {
+                    "risu_loreCache": null
+                  },
+                  "enabled": true,
+                  "insertion_order": 0,
+                  "constant": false,
+                  "selective": false,
+                  "name": "폴더 🗂️",
+                  "comment": "폴더 🗂️",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "folder"
+                }
+              ]
+            },
+            "tags": [
+              "v2"
+            ],
+            "creator": "golden-gen",
+            "character_version": "7",
+            "extensions": {
+              "risuai": {
+                "bias": [
+                  [
+                    "안녕",
+                    5
+                  ],
+                  [
+                    "😀",
+                    -3
+                  ]
+                ],
+                "viewScreen": "emotion",
+                "utilityBot": false,
+                "sdData": [
+                  [
+                    "always",
+                    "solo, 1girl"
+                  ],
+                  [
+                    "negative",
+                    ""
+                  ],
+                  [
+                    "|character's appearance",
+                    ""
+                  ],
+                  [
+                    "current situation",
+                    ""
+                  ],
+                  [
+                    "$character's pose",
+                    ""
+                  ],
+                  [
+                    "$character's emotion",
+                    ""
+                  ],
+                  [
+                    "current location",
+                    ""
+                  ]
+                ],
+                "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                "license": "CC0-golden",
+                "additionalText": "추가 텍스트",
+                "virtualscript": "",
+                "largePortrait": true,
+                "inlayViewScreen": false,
+                "vits": {},
+                "lowLevelAccess": false,
+                "defaultVariables": "mood=calm\ncount=0",
+                "prebuiltAssetCommand": "",
+                "prebuiltAssetExclude": [],
+                "prebuiltAssetStyle": "",
+                "toggles": "",
+                "moduleNamespace": "golden-ns",
+                "hideChatIcon": false
+              },
+              "world": "kept-ext"
+            },
+            "group_only_greetings": [],
+            "nickname": "",
+            "source": [
+              "golden-generator"
+            ],
+            "creation_date": 0,
+            "modification_date": "<now>",
+            "assets": [
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/audio/bgm.mp3",
+                "name": "bgm",
+                "ext": "mp3"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/배경.png",
+                "name": "배경",
+                "ext": "png"
+              },
+              {
+                "type": "emotion",
+                "uri": "embeded://assets/emotion/image/웃음.png",
+                "name": "웃음",
+                "ext": "png"
+              },
+              {
+                "type": "emotion",
+                "uri": "embeded://assets/emotion/image/울음.png",
+                "name": "울음",
+                "ext": "png"
+              },
+              {
+                "type": "icon",
+                "uri": "embeded://assets/icon/image/main.png",
+                "name": "main",
+                "ext": "png"
+              }
+            ]
+          }
+        },
+        "module": {
+          "type": "risuModule",
+          "module": {
+            "name": "PNG 브이투 Module",
+            "description": "Module for PNG 브이투",
+            "id": "<uuid:1>",
+            "trigger": [
+              {
+                "comment": "시작 트리거(변수)",
+                "type": "start",
+                "conditions": [],
+                "effect": [
+                  {
+                    "type": "setvar",
+                    "operator": "=",
+                    "var": "turns",
+                    "value": "1"
+                  }
+                ]
+              },
+              {
+                "comment": "Lua 트리거",
+                "type": "manual",
+                "conditions": [],
+                "effect": [
+                  {
+                    "type": "triggerlua",
+                    "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                  }
+                ],
+                "lowLevelAccess": false
+              }
+            ],
+            "regex": [
+              {
+                "comment": "입력: 사과→APPLE",
+                "in": "사과",
+                "out": "APPLE",
+                "type": "editinput",
+                "flag": "g"
+              },
+              {
+                "comment": "출력: 별표 강조",
+                "in": "\\*\\*(.+?)\\*\\*",
+                "out": "<b>$1</b>",
+                "type": "editoutput",
+                "flag": "g",
+                "ableFlag": true
+              },
+              {
+                "comment": "요청: [OOC] 지우기",
+                "in": "\\[OOC\\][^\\n]*",
+                "out": "",
+                "type": "editprocess",
+                "flag": "g"
+              },
+              {
+                "comment": "표시: 고양이 → 🐱",
+                "in": "고양이",
+                "out": "🐱{{char}}의 고양이",
+                "type": "editdisplay",
+                "flag": "g"
+              },
+              {
+                "comment": "번역 단계",
+                "in": "x",
+                "out": "y",
+                "type": "edittrans"
+              }
+            ],
+            "lorebook": [
+              {
+                "key": "사과, apple",
+                "secondkey": "",
+                "insertorder": 10,
+                "comment": "사과",
+                "content": "v2: 사과 설명",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {
+                  "risu_case_sensitive": false
+                },
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "상시",
+                "secondkey": "",
+                "insertorder": 5,
+                "comment": "상시",
+                "content": "v2: 항상 들어감",
+                "mode": "normal",
+                "alwaysActive": true,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "/정규(식|표현)/",
+                "secondkey": "",
+                "insertorder": 7,
+                "comment": "regex",
+                "content": "v2: 정규식 키",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": true
+              },
+              {
+                "key": "확률",
+                "secondkey": "",
+                "insertorder": 3,
+                "comment": "prob",
+                "content": "@@probability 50\nv2: 확률 50",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "깊이",
+                "secondkey": "",
+                "insertorder": 2,
+                "comment": "depth",
+                "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "둘",
+                "secondkey": "셋, 넷",
+                "insertorder": 1,
+                "comment": "sel",
+                "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {
+                  "selectiveLogic": 2
+                },
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "늦게",
+                "secondkey": "",
+                "insertorder": 1,
+                "comment": "delay",
+                "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": false
+              },
+              {
+                "key": "폴더",
+                "secondkey": "",
+                "insertorder": 0,
+                "comment": "폴더 🗂️",
+                "content": "",
+                "mode": "folder",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {},
+                "loreCache": null,
+                "useRegex": false
+              }
+            ],
+            "assets": []
+          },
+          "assets": [],
+          "trailingBytes": 0
+        },
+        "x_meta": {
+          "x_meta/bgm.json": {
+            "type": "Unknown"
+          },
+          "x_meta/배경.json": {
+            "type": "PNG"
+          },
+          "x_meta/웃음.json": {
+            "type": "PNG"
+          },
+          "x_meta/울음.json": {
+            "type": "WEBP"
+          },
+          "x_meta/main.json": {
+            "type": "PNG"
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:01cce892690f15ca 123b .png>\" -> \"<asset webp-lossy 24x24 .png>\"",
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "additionalAssets[1][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 24,
+        "height": 24,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara-ext-asset_:1": "sha:1fe88d869d9afc96 210b",
+          "chara-ext-asset_:2": "webp-lossy 48x24",
+          "chara-ext-asset_:3": "webp-lossy 16x16",
+          "chara-ext-asset_:4": "sha:3209cb4ebecce4bf 32b",
+          "ccv3": {
+            "spec": "chara_card_v3",
+            "spec_version": "3.0",
+            "data": {
+              "name": "PNG 브이투",
+              "description": "V2 PNG 카드 {{char}}",
+              "personality": "활발",
+              "scenario": "공원",
+              "first_mes": "반가워요!",
+              "mes_example": "",
+              "creator_notes": "v2 메모",
+              "system_prompt": "",
+              "post_history_instructions": "v2 PHI",
+              "alternate_greetings": [
+                "v2 인사2"
+              ],
+              "character_book": {
+                "scan_depth": 6,
+                "token_budget": 900,
+                "recursive_scanning": true,
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": [
+                  {
+                    "keys": [
+                      "사과",
+                      "apple"
+                    ],
+                    "content": "v2: 사과 설명",
+                    "extensions": {
+                      "risu_case_sensitive": false,
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 10,
+                    "constant": false,
+                    "selective": false,
+                    "name": "사과",
+                    "comment": "사과",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "상시"
+                    ],
+                    "content": "v2: 항상 들어감",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 5,
+                    "constant": true,
+                    "selective": false,
+                    "name": "상시",
+                    "comment": "상시",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "/정규(식|표현)/"
+                    ],
+                    "content": "v2: 정규식 키",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 7,
+                    "constant": false,
+                    "selective": false,
+                    "name": "regex",
+                    "comment": "regex",
+                    "case_sensitive": false,
+                    "use_regex": true,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "확률"
+                    ],
+                    "content": "@@probability 50\nv2: 확률 50",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 3,
+                    "constant": false,
+                    "selective": false,
+                    "name": "prob",
+                    "comment": "prob",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "깊이"
+                    ],
+                    "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 2,
+                    "constant": false,
+                    "selective": false,
+                    "name": "depth",
+                    "comment": "depth",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "둘"
+                    ],
+                    "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                    "extensions": {
+                      "selectiveLogic": 2,
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": false,
+                    "selective": false,
+                    "name": "sel",
+                    "comment": "sel",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "늦게"
+                    ],
+                    "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": false,
+                    "selective": false,
+                    "name": "delay",
+                    "comment": "delay",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "폴더"
+                    ],
+                    "content": "",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 0,
+                    "constant": false,
+                    "selective": false,
+                    "name": "폴더 🗂️",
+                    "comment": "폴더 🗂️",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "folder"
+                  }
+                ]
+              },
+              "tags": [
+                "v2"
+              ],
+              "creator": "golden-gen",
+              "character_version": "7",
+              "extensions": {
+                "risuai": {
+                  "bias": [
+                    [
+                      "안녕",
+                      5
+                    ],
+                    [
+                      "😀",
+                      -3
+                    ]
+                  ],
+                  "viewScreen": "emotion",
+                  "customScripts": [
+                    {
+                      "comment": "입력: 사과→APPLE",
+                      "in": "사과",
+                      "out": "APPLE",
+                      "type": "editinput",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "출력: 별표 강조",
+                      "in": "\\*\\*(.+?)\\*\\*",
+                      "out": "<b>$1</b>",
+                      "type": "editoutput",
+                      "flag": "g",
+                      "ableFlag": true
+                    },
+                    {
+                      "comment": "요청: [OOC] 지우기",
+                      "in": "\\[OOC\\][^\\n]*",
+                      "out": "",
+                      "type": "editprocess",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "표시: 고양이 → 🐱",
+                      "in": "고양이",
+                      "out": "🐱{{char}}의 고양이",
+                      "type": "editdisplay",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "번역 단계",
+                      "in": "x",
+                      "out": "y",
+                      "type": "edittrans"
+                    }
+                  ],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                  "license": "CC0-golden",
+                  "triggerscript": [
+                    {
+                      "comment": "시작 트리거(변수)",
+                      "type": "start",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "setvar",
+                          "operator": "=",
+                          "var": "turns",
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "comment": "Lua 트리거",
+                      "type": "manual",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "triggerlua",
+                          "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                        }
+                      ],
+                      "lowLevelAccess": false
+                    }
+                  ],
+                  "additionalText": "추가 텍스트",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {},
+                  "lowLevelAccess": false,
+                  "defaultVariables": "mood=calm\ncount=0",
+                  "prebuiltAssetCommand": "",
+                  "prebuiltAssetExclude": [],
+                  "prebuiltAssetStyle": "",
+                  "toggles": "",
+                  "moduleNamespace": "golden-ns",
+                  "hideChatIcon": false
+                },
+                "world": "kept-ext"
+              },
+              "group_only_greetings": [],
+              "nickname": "",
+              "source": [
+                "golden-generator"
+              ],
+              "creation_date": 0,
+              "modification_date": "<now>",
+              "assets": [
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:1",
+                  "name": "bgm",
+                  "ext": "mp3"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:2",
+                  "name": "배경",
+                  "ext": "png"
+                },
+                {
+                  "type": "emotion",
+                  "uri": "__asset:3",
+                  "name": "웃음",
+                  "ext": "png"
+                },
+                {
+                  "type": "emotion",
+                  "uri": "__asset:4",
+                  "name": "울음",
+                  "ext": "png"
+                },
+                {
+                  "type": "icon",
+                  "uri": "ccdefault:",
+                  "name": "main",
+                  "ext": "png"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "globalLore[0].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].extentions.risu_loreCache: undefined -> null",
+        "globalLore[2].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[3].extentions.risu_loreCache: undefined -> null",
+        "globalLore[3].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[4].extentions.risu_loreCache: undefined -> null",
+        "globalLore[4].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[5].secondkey: \"셋, 넷\" -> \"\"",
+        "globalLore[5].extentions.risu_loreCache: undefined -> null",
+        "globalLore[5].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[6].extentions.risu_loreCache: undefined -> null",
+        "globalLore[6].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[7].extentions.risu_loreCache: undefined -> null",
+        "globalLore[7].extentions.risu_case_sensitive: undefined -> false",
+        "additionalAssets[1][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v2": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 24,
+        "height": 24,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara": {
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": {
+              "name": "PNG 브이투",
+              "description": "V2 PNG 카드 {{char}}",
+              "personality": "활발",
+              "scenario": "공원",
+              "first_mes": "반가워요!",
+              "mes_example": "",
+              "creator_notes": "v2 메모",
+              "system_prompt": "",
+              "post_history_instructions": "v2 PHI",
+              "alternate_greetings": [
+                "v2 인사2"
+              ],
+              "character_book": {
+                "scan_depth": 6,
+                "token_budget": 900,
+                "recursive_scanning": true,
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": [
+                  {
+                    "keys": [
+                      "사과",
+                      "apple"
+                    ],
+                    "content": "v2: 사과 설명",
+                    "extensions": {
+                      "risu_case_sensitive": false,
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 10,
+                    "constant": false,
+                    "selective": false,
+                    "name": "사과",
+                    "comment": "사과",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "상시"
+                    ],
+                    "content": "v2: 항상 들어감",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 5,
+                    "constant": true,
+                    "selective": false,
+                    "name": "상시",
+                    "comment": "상시",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "/정규(식|표현)/"
+                    ],
+                    "content": "v2: 정규식 키",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 7,
+                    "constant": false,
+                    "selective": false,
+                    "name": "regex",
+                    "comment": "regex",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "확률"
+                    ],
+                    "content": "@@probability 50\nv2: 확률 50",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 3,
+                    "constant": false,
+                    "selective": false,
+                    "name": "prob",
+                    "comment": "prob",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "깊이"
+                    ],
+                    "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 2,
+                    "constant": false,
+                    "selective": false,
+                    "name": "depth",
+                    "comment": "depth",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "둘"
+                    ],
+                    "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                    "extensions": {
+                      "selectiveLogic": 2,
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": false,
+                    "selective": false,
+                    "name": "sel",
+                    "comment": "sel",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "늦게"
+                    ],
+                    "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": false,
+                    "selective": false,
+                    "name": "delay",
+                    "comment": "delay",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      "폴더"
+                    ],
+                    "content": "",
+                    "extensions": {
+                      "risu_loreCache": null
+                    },
+                    "enabled": true,
+                    "insertion_order": 0,
+                    "constant": false,
+                    "selective": false,
+                    "name": "폴더 🗂️",
+                    "comment": "폴더 🗂️",
+                    "case_sensitive": false,
+                    "mode": "folder"
+                  }
+                ]
+              },
+              "tags": [
+                "v2"
+              ],
+              "creator": "golden-gen",
+              "character_version": "7",
+              "extensions": {
+                "risuai": {
+                  "bias": [
+                    [
+                      "안녕",
+                      5
+                    ],
+                    [
+                      "😀",
+                      -3
+                    ]
+                  ],
+                  "viewScreen": "emotion",
+                  "customScripts": [
+                    {
+                      "comment": "입력: 사과→APPLE",
+                      "in": "사과",
+                      "out": "APPLE",
+                      "type": "editinput",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "출력: 별표 강조",
+                      "in": "\\*\\*(.+?)\\*\\*",
+                      "out": "<b>$1</b>",
+                      "type": "editoutput",
+                      "flag": "g",
+                      "ableFlag": true
+                    },
+                    {
+                      "comment": "요청: [OOC] 지우기",
+                      "in": "\\[OOC\\][^\\n]*",
+                      "out": "",
+                      "type": "editprocess",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "표시: 고양이 → 🐱",
+                      "in": "고양이",
+                      "out": "🐱{{char}}의 고양이",
+                      "type": "editdisplay",
+                      "flag": "g"
+                    },
+                    {
+                      "comment": "번역 단계",
+                      "in": "x",
+                      "out": "y",
+                      "type": "edittrans"
+                    }
+                  ],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                  "license": "CC0-golden",
+                  "triggerscript": [
+                    {
+                      "comment": "시작 트리거(변수)",
+                      "type": "start",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "setvar",
+                          "operator": "=",
+                          "var": "turns",
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "comment": "Lua 트리거",
+                      "type": "manual",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "triggerlua",
+                          "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                        }
+                      ],
+                      "lowLevelAccess": false
+                    }
+                  ],
+                  "additionalText": "추가 텍스트",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {}
+                },
+                "world": "kept-ext"
+              }
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "emotionImages[0]: [\"웃음\",\"<asset sha:69ae2f7892647aff 83b .png>\"] -> undefined",
+        "emotionImages[1]: [\"울음\",\"<asset sha:3209cb4ebecce4bf 32b .png>\"] -> undefined",
+        "globalLore[0].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].extentions.risu_loreCache: undefined -> null",
+        "globalLore[2].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].useRegex: true -> false",
+        "globalLore[3].extentions.risu_loreCache: undefined -> null",
+        "globalLore[3].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[4].extentions.risu_loreCache: undefined -> null",
+        "globalLore[4].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[5].secondkey: \"셋, 넷\" -> \"\"",
+        "globalLore[5].extentions.risu_loreCache: undefined -> null",
+        "globalLore[5].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[6].extentions.risu_loreCache: undefined -> null",
+        "globalLore[6].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[7].extentions.risu_loreCache: undefined -> null",
+        "globalLore[7].extentions.risu_case_sensitive: undefined -> false",
+        "additionalAssets[0]: [\"bgm\",\"<asset sha:1fe88d869d9afc96 210b .png>\",\"mp3\"] -> undefined",
+        "additionalAssets[1]: [\"배경\",\"<asset sha:662b3644f7dc736e 117b .png>\",\"png\"] -> undefined",
+        "source[0]: \"golden-generator\" -> undefined",
+        "defaultVariables: \"mood=calm\\ncount=0\" -> \"\"",
+        "moduleNamespace: \"golden-ns\" -> undefined"
+      ]
+    },
+    "json-v3": {
+      "alerts": [],
+      "fileName": "PNG 브이투_export.json",
+      "container": {
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+          "name": "PNG 브이투",
+          "description": "V2 PNG 카드 {{char}}",
+          "personality": "활발",
+          "scenario": "공원",
+          "first_mes": "반가워요!",
+          "mes_example": "",
+          "creator_notes": "v2 메모",
+          "system_prompt": "",
+          "post_history_instructions": "v2 PHI",
+          "alternate_greetings": [
+            "v2 인사2"
+          ],
+          "character_book": {
+            "scan_depth": 6,
+            "token_budget": 900,
+            "recursive_scanning": true,
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": [
+              {
+                "keys": [
+                  "사과",
+                  "apple"
+                ],
+                "content": "v2: 사과 설명",
+                "extensions": {
+                  "risu_case_sensitive": false,
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 10,
+                "constant": false,
+                "selective": false,
+                "name": "사과",
+                "comment": "사과",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "상시"
+                ],
+                "content": "v2: 항상 들어감",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 5,
+                "constant": true,
+                "selective": false,
+                "name": "상시",
+                "comment": "상시",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "/정규(식|표현)/"
+                ],
+                "content": "v2: 정규식 키",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 7,
+                "constant": false,
+                "selective": false,
+                "name": "regex",
+                "comment": "regex",
+                "case_sensitive": false,
+                "use_regex": true,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "확률"
+                ],
+                "content": "@@probability 50\nv2: 확률 50",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 3,
+                "constant": false,
+                "selective": false,
+                "name": "prob",
+                "comment": "prob",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "깊이"
+                ],
+                "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 2,
+                "constant": false,
+                "selective": false,
+                "name": "depth",
+                "comment": "depth",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "둘"
+                ],
+                "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                "extensions": {
+                  "selectiveLogic": 2,
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": false,
+                "selective": false,
+                "name": "sel",
+                "comment": "sel",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "늦게"
+                ],
+                "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": false,
+                "selective": false,
+                "name": "delay",
+                "comment": "delay",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "폴더"
+                ],
+                "content": "",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 0,
+                "constant": false,
+                "selective": false,
+                "name": "폴더 🗂️",
+                "comment": "폴더 🗂️",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "folder"
+              }
+            ]
+          },
+          "tags": [
+            "v2"
+          ],
+          "creator": "golden-gen",
+          "character_version": "7",
+          "extensions": {
+            "risuai": {
+              "bias": [
+                [
+                  "안녕",
+                  5
+                ],
+                [
+                  "😀",
+                  -3
+                ]
+              ],
+              "viewScreen": "emotion",
+              "customScripts": [
+                {
+                  "comment": "입력: 사과→APPLE",
+                  "in": "사과",
+                  "out": "APPLE",
+                  "type": "editinput",
+                  "flag": "g"
+                },
+                {
+                  "comment": "출력: 별표 강조",
+                  "in": "\\*\\*(.+?)\\*\\*",
+                  "out": "<b>$1</b>",
+                  "type": "editoutput",
+                  "flag": "g",
+                  "ableFlag": true
+                },
+                {
+                  "comment": "요청: [OOC] 지우기",
+                  "in": "\\[OOC\\][^\\n]*",
+                  "out": "",
+                  "type": "editprocess",
+                  "flag": "g"
+                },
+                {
+                  "comment": "표시: 고양이 → 🐱",
+                  "in": "고양이",
+                  "out": "🐱{{char}}의 고양이",
+                  "type": "editdisplay",
+                  "flag": "g"
+                },
+                {
+                  "comment": "번역 단계",
+                  "in": "x",
+                  "out": "y",
+                  "type": "edittrans"
+                }
+              ],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+              "license": "CC0-golden",
+              "triggerscript": [
+                {
+                  "comment": "시작 트리거(변수)",
+                  "type": "start",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "setvar",
+                      "operator": "=",
+                      "var": "turns",
+                      "value": "1"
+                    }
+                  ]
+                },
+                {
+                  "comment": "Lua 트리거",
+                  "type": "manual",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "triggerlua",
+                      "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                    }
+                  ],
+                  "lowLevelAccess": false
+                }
+              ],
+              "additionalText": "추가 텍스트",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {},
+              "lowLevelAccess": false,
+              "defaultVariables": "mood=calm\ncount=0",
+              "prebuiltAssetCommand": "",
+              "prebuiltAssetExclude": [],
+              "prebuiltAssetStyle": "",
+              "toggles": "",
+              "moduleNamespace": "golden-ns",
+              "hideChatIcon": false
+            },
+            "world": "kept-ext"
+          },
+          "group_only_greetings": [],
+          "nickname": "",
+          "source": [
+            "golden-generator"
+          ],
+          "creation_date": 0,
+          "modification_date": "<now>",
+          "assets": [
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 sha:1fe88d869d9afc96 210b>",
+              "name": "bgm",
+              "ext": "mp3"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 48x24>",
+              "name": "배경",
+              "ext": "png"
+            },
+            {
+              "type": "emotion",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 16x16>",
+              "name": "웃음",
+              "ext": "png"
+            },
+            {
+              "type": "emotion",
+              "uri": "data:application/octet-stream;base64,UklGRhgAAABXRUJQVlA4TAwAAAAvD8ADAChUUYrc/wA=",
+              "name": "울음",
+              "ext": "png"
+            },
+            {
+              "type": "icon",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 24x24>",
+              "name": "main",
+              "ext": "png"
+            }
+          ]
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:01cce892690f15ca 123b .png>\" -> \"<asset webp-lossy 24x24 .png>\"",
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "globalLore[0].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].extentions.risu_loreCache: undefined -> null",
+        "globalLore[2].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[3].extentions.risu_loreCache: undefined -> null",
+        "globalLore[3].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[4].extentions.risu_loreCache: undefined -> null",
+        "globalLore[4].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[5].secondkey: \"셋, 넷\" -> \"\"",
+        "globalLore[5].extentions.risu_loreCache: undefined -> null",
+        "globalLore[5].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[6].extentions.risu_loreCache: undefined -> null",
+        "globalLore[6].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[7].extentions.risu_loreCache: undefined -> null",
+        "globalLore[7].extentions.risu_case_sensitive: undefined -> false",
+        "additionalAssets[1][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "json-v2": {
+      "alerts": [],
+      "fileName": "PNG 브이투_export.json",
+      "container": {
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": {
+          "name": "PNG 브이투",
+          "description": "V2 PNG 카드 {{char}}",
+          "personality": "활발",
+          "scenario": "공원",
+          "first_mes": "반가워요!",
+          "mes_example": "",
+          "creator_notes": "v2 메모",
+          "system_prompt": "",
+          "post_history_instructions": "v2 PHI",
+          "alternate_greetings": [
+            "v2 인사2"
+          ],
+          "character_book": {
+            "scan_depth": 6,
+            "token_budget": 900,
+            "recursive_scanning": true,
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": [
+              {
+                "keys": [
+                  "사과",
+                  "apple"
+                ],
+                "content": "v2: 사과 설명",
+                "extensions": {
+                  "risu_case_sensitive": false,
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 10,
+                "constant": false,
+                "selective": false,
+                "name": "사과",
+                "comment": "사과",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "상시"
+                ],
+                "content": "v2: 항상 들어감",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 5,
+                "constant": true,
+                "selective": false,
+                "name": "상시",
+                "comment": "상시",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "/정규(식|표현)/"
+                ],
+                "content": "v2: 정규식 키",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 7,
+                "constant": false,
+                "selective": false,
+                "name": "regex",
+                "comment": "regex",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "확률"
+                ],
+                "content": "@@probability 50\nv2: 확률 50",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 3,
+                "constant": false,
+                "selective": false,
+                "name": "prob",
+                "comment": "prob",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "깊이"
+                ],
+                "content": "@@depth 4\n@@role user\nv2: depth 4 user",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 2,
+                "constant": false,
+                "selective": false,
+                "name": "depth",
+                "comment": "depth",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "둘"
+                ],
+                "content": "@@exclude_keys 넷\n@@exclude_keys 셋\nv2: 선택 키 논리 2",
+                "extensions": {
+                  "selectiveLogic": 2,
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": false,
+                "selective": false,
+                "name": "sel",
+                "comment": "sel",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "늦게"
+                ],
+                "content": "@@match_full_word\n@@activate_only_after 3\nv2: delay 3, 전체 단어",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": false,
+                "selective": false,
+                "name": "delay",
+                "comment": "delay",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  "폴더"
+                ],
+                "content": "",
+                "extensions": {
+                  "risu_loreCache": null
+                },
+                "enabled": true,
+                "insertion_order": 0,
+                "constant": false,
+                "selective": false,
+                "name": "폴더 🗂️",
+                "comment": "폴더 🗂️",
+                "case_sensitive": false,
+                "mode": "folder"
+              }
+            ]
+          },
+          "tags": [
+            "v2"
+          ],
+          "creator": "golden-gen",
+          "character_version": "7",
+          "extensions": {
+            "risuai": {
+              "bias": [
+                [
+                  "안녕",
+                  5
+                ],
+                [
+                  "😀",
+                  -3
+                ]
+              ],
+              "viewScreen": "emotion",
+              "customScripts": [
+                {
+                  "comment": "입력: 사과→APPLE",
+                  "in": "사과",
+                  "out": "APPLE",
+                  "type": "editinput",
+                  "flag": "g"
+                },
+                {
+                  "comment": "출력: 별표 강조",
+                  "in": "\\*\\*(.+?)\\*\\*",
+                  "out": "<b>$1</b>",
+                  "type": "editoutput",
+                  "flag": "g",
+                  "ableFlag": true
+                },
+                {
+                  "comment": "요청: [OOC] 지우기",
+                  "in": "\\[OOC\\][^\\n]*",
+                  "out": "",
+                  "type": "editprocess",
+                  "flag": "g"
+                },
+                {
+                  "comment": "표시: 고양이 → 🐱",
+                  "in": "고양이",
+                  "out": "🐱{{char}}의 고양이",
+                  "type": "editdisplay",
+                  "flag": "g"
+                },
+                {
+                  "comment": "번역 단계",
+                  "in": "x",
+                  "out": "y",
+                  "type": "edittrans"
+                }
+              ],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+              "license": "CC0-golden",
+              "triggerscript": [
+                {
+                  "comment": "시작 트리거(변수)",
+                  "type": "start",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "setvar",
+                      "operator": "=",
+                      "var": "turns",
+                      "value": "1"
+                    }
+                  ]
+                },
+                {
+                  "comment": "Lua 트리거",
+                  "type": "manual",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "triggerlua",
+                      "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                    }
+                  ],
+                  "lowLevelAccess": false
+                }
+              ],
+              "additionalText": "추가 텍스트",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {}
+            },
+            "world": "kept-ext"
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:01cce892690f15ca 123b .png>\" -> undefined",
+        "emotionImages[0]: [\"웃음\",\"<asset sha:69ae2f7892647aff 83b .png>\"] -> undefined",
+        "emotionImages[1]: [\"울음\",\"<asset sha:3209cb4ebecce4bf 32b .png>\"] -> undefined",
+        "globalLore[0].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_loreCache: undefined -> null",
+        "globalLore[1].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].extentions.risu_loreCache: undefined -> null",
+        "globalLore[2].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[2].useRegex: true -> false",
+        "globalLore[3].extentions.risu_loreCache: undefined -> null",
+        "globalLore[3].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[4].extentions.risu_loreCache: undefined -> null",
+        "globalLore[4].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[5].secondkey: \"셋, 넷\" -> \"\"",
+        "globalLore[5].extentions.risu_loreCache: undefined -> null",
+        "globalLore[5].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[6].extentions.risu_loreCache: undefined -> null",
+        "globalLore[6].extentions.risu_case_sensitive: undefined -> false",
+        "globalLore[7].extentions.risu_loreCache: undefined -> null",
+        "globalLore[7].extentions.risu_case_sensitive: undefined -> false",
+        "additionalAssets[0]: [\"bgm\",\"<asset sha:1fe88d869d9afc96 210b .png>\",\"mp3\"] -> undefined",
+        "additionalAssets[1]: [\"배경\",\"<asset sha:662b3644f7dc736e 117b .png>\",\"png\"] -> undefined",
+        "source[0]: \"golden-generator\" -> undefined",
+        "defaultVariables: \"mood=calm\\ncount=0\" -> \"\"",
+        "moduleNamespace: \"golden-ns\" -> undefined"
+      ]
+    }
+  }
+}

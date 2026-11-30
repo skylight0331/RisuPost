@@ -1,0 +1,1726 @@
+{
+  "fixture": {
+    "name": "max.charx",
+    "sha": "507bb6f0c987b540",
+    "size": 7873
+  },
+  "import": {
+    "returned": "number",
+    "added": 1,
+    "alerts": []
+  },
+  "character": {
+    "name": "최대 🎭 카드",
+    "firstMessage": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+    "desc": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+    "notes": "",
+    "chats": [
+      {
+        "message": [],
+        "note": "",
+        "name": "Chat 1",
+        "localLore": [],
+        "id": "<uuid:1>",
+        "memoryPresetId": "default"
+      }
+    ],
+    "chatPage": 0,
+    "image": "<asset sha:789b0ef3832dec69 153b .png>",
+    "emotionImages": [
+      [
+        "기쁨",
+        "<asset sha:69ae2f7892647aff 83b .png>"
+      ],
+      [
+        "슬픔",
+        "<asset sha:3209cb4ebecce4bf 32b .png>"
+      ]
+    ],
+    "bias": [
+      [
+        "안녕",
+        5
+      ],
+      [
+        "😀",
+        -3
+      ]
+    ],
+    "globalLore": [
+      {
+        "key": "모듈키",
+        "secondkey": "",
+        "insertorder": 4,
+        "comment": "모듈 로어",
+        "content": "모듈 로어 내용 {{char}}",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {
+          "risu_case_sensitive": false
+        },
+        "useRegex": false,
+        "bookVersion": 2
+      },
+      {
+        "key": "",
+        "secondkey": "",
+        "insertorder": 1,
+        "comment": "모듈 상시",
+        "content": "모듈 상시 내용",
+        "mode": "constant",
+        "alwaysActive": true,
+        "selective": false
+      }
+    ],
+    "viewScreen": "emotion",
+    "chaId": "<uuid:2>",
+    "sdData": [
+      [
+        "always",
+        "solo, 1girl"
+      ],
+      [
+        "negative",
+        ""
+      ],
+      [
+        "|character's appearance",
+        ""
+      ],
+      [
+        "current situation",
+        ""
+      ],
+      [
+        "$character's pose",
+        ""
+      ],
+      [
+        "$character's emotion",
+        ""
+      ],
+      [
+        "current location",
+        ""
+      ]
+    ],
+    "utilityBot": false,
+    "customscript": [
+      {
+        "comment": "모듈 정규식",
+        "in": "모듈",
+        "out": "MODULE",
+        "type": "editoutput",
+        "flag": "g"
+      }
+    ],
+    "exampleMessage": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+    "creatorNotes": "만든이 메모",
+    "systemPrompt": "시스템 프롬프트 {{char}}",
+    "postHistoryInstructions": "",
+    "alternateGreetings": [
+      "두 번째 인사",
+      "세 번째 인사 🎉"
+    ],
+    "tags": [
+      "시험",
+      "golden",
+      "한글"
+    ],
+    "creator": "golden-gen",
+    "characterVersion": "1.2.3",
+    "personality": "침착함",
+    "scenario": "시험실",
+    "firstMsgIndex": -1,
+    "removedQuotes": false,
+    "loreSettings": {
+      "tokenBudget": 900,
+      "scanDepth": 6,
+      "recursiveScanning": true,
+      "fullWordMatching": false
+    },
+    "loreExt": {
+      "risu_fullWordMatching": false
+    },
+    "additionalData": {
+      "tag": [
+        "시험",
+        "golden",
+        "한글"
+      ],
+      "creator": "golden-gen",
+      "character_version": "1.2.3"
+    },
+    "additionalAssets": [
+      [
+        "Background",
+        "<asset sha:662b3644f7dc736e 117b .png>",
+        "PNG"
+      ],
+      [
+        "dup",
+        "<asset sha:dbce850b3260d41f 74b .png>",
+        "png"
+      ],
+      [
+        "dup",
+        "<asset sha:e8bfa4d35bb02a61 74b .png>",
+        "png"
+      ],
+      [
+        "소리 🎵",
+        "<asset sha:1fe88d869d9afc96 210b .png>",
+        "mp3"
+      ],
+      [
+        "아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사",
+        "<asset sha:ed959828dd43fbb4 120b .png>",
+        "png"
+      ],
+      [
+        "meta",
+        "<asset sha:2f7a56da155d5605 150b .png>",
+        "png"
+      ],
+      [
+        "what",
+        "<asset sha:7a7bd0ac3d5a7e81 30b .png>",
+        "unknown"
+      ],
+      [
+        "ccdefault-ref",
+        "<asset sha:789b0ef3832dec69 153b .png>",
+        "png"
+      ]
+    ],
+    "replaceGlobalNote": "대화 뒤 지시",
+    "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+    "license": "CC0-golden",
+    "triggerscript": [
+      {
+        "comment": "Lua 트리거",
+        "type": "manual",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "triggerlua",
+            "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+          }
+        ],
+        "lowLevelAccess": false
+      }
+    ],
+    "private": false,
+    "additionalText": "추가 텍스트",
+    "virtualscript": "",
+    "extentions": {
+      "other_tool": {
+        "keep": true,
+        "n": 1
+      }
+    },
+    "largePortrait": true,
+    "inlayViewScreen": false,
+    "vits": null,
+    "ttsMode": "normal",
+    "imported": true,
+    "source": [
+      "golden-source"
+    ],
+    "ccAssets": [
+      {
+        "type": "background",
+        "uri": "<asset sha:662b3644f7dc736e 117b .png>",
+        "name": "bg",
+        "ext": "png"
+      },
+      {
+        "type": "user_icon",
+        "uri": "<asset sha:06bef1c5073d5349 32b .png>",
+        "name": "me",
+        "ext": "webp"
+      },
+      {
+        "type": "other",
+        "uri": "<asset sha:1213dc3d5aa1602d 64b .png>",
+        "name": "font",
+        "ext": "ttf"
+      }
+    ],
+    "lowLevelAccess": false,
+    "defaultVariables": "mood=calm\ncount=0",
+    "chatFolders": [],
+    "prebuiltAssetCommand": "",
+    "prebuiltAssetExclude": [],
+    "prebuiltAssetStyle": "",
+    "customModuleToggle": "",
+    "moduleNamespace": "golden-ns",
+    "hideChatIcon": false,
+    "group_only_greetings": [
+      "그룹 인사"
+    ],
+    "nickname": "최대 🎭 카드 별명",
+    "creation_date": 1700000000,
+    "modification_date": 1700000500
+  },
+  "exports": {
+    "charx-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "entries": [
+          {
+            "name": "x_meta/bg.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/background/image/bg.png",
+            "bytes": "webp-lossy 48x24"
+          },
+          {
+            "name": "x_meta/me.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/user_icon/image/me.webp",
+            "bytes": "sha:06bef1c5073d5349 32b"
+          },
+          {
+            "name": "x_meta/font.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/fonts/font.ttf",
+            "bytes": "sha:1213dc3d5aa1602d 64b"
+          },
+          {
+            "name": "x_meta/Background.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/other/Background.PNG",
+            "bytes": "webp-lossy 48x24"
+          },
+          {
+            "name": "x_meta/dup.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/dup.png",
+            "bytes": "webp-lossy 2x2"
+          },
+          {
+            "name": "x_meta/dup_1.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/dup_1.png",
+            "bytes": "webp-lossy 2x2"
+          },
+          {
+            "name": "x_meta/소리 🎵.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/audio/소리 🎵.mp3",
+            "bytes": "sha:1fe88d869d9afc96 210b"
+          },
+          {
+            "name": "x_meta/아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사.png",
+            "bytes": "webp-lossy 8x8"
+          },
+          {
+            "name": "x_meta/meta.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/meta.png",
+            "bytes": "webp-lossy 8x8"
+          },
+          {
+            "name": "x_meta/what.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/what.png",
+            "bytes": "sha:7a7bd0ac3d5a7e81 30b"
+          },
+          {
+            "name": "x_meta/ccdefault-ref.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/ccdefault-ref.png",
+            "bytes": "webp-lossy 32x32"
+          },
+          {
+            "name": "x_meta/기쁨.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/emotion/image/기쁨.png",
+            "bytes": "webp-lossy 16x16"
+          },
+          {
+            "name": "x_meta/슬픔.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/emotion/image/슬픔.png",
+            "bytes": "sha:3209cb4ebecce4bf 32b"
+          },
+          {
+            "name": "x_meta/main.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/icon/image/main.png",
+            "bytes": "webp-lossy 32x32"
+          },
+          {
+            "name": "module.risum",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "card.json",
+            "bytes": "decoded below"
+          }
+        ],
+        "card": {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "최대 🎭 카드",
+            "description": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+            "personality": "침착함",
+            "scenario": "시험실",
+            "first_mes": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+            "mes_example": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+            "creator_notes": "만든이 메모",
+            "system_prompt": "시스템 프롬프트 {{char}}",
+            "post_history_instructions": "대화 뒤 지시",
+            "alternate_greetings": [
+              "두 번째 인사",
+              "세 번째 인사 🎉"
+            ],
+            "character_book": {
+              "scan_depth": 6,
+              "token_budget": 900,
+              "recursive_scanning": true,
+              "extensions": {
+                "risu_fullWordMatching": false
+              },
+              "entries": [
+                {
+                  "keys": [
+                    "모듈키"
+                  ],
+                  "content": "모듈 로어 내용 {{char}}",
+                  "extensions": {
+                    "risu_case_sensitive": false
+                  },
+                  "enabled": true,
+                  "insertion_order": 4,
+                  "constant": false,
+                  "selective": false,
+                  "name": "모듈 로어",
+                  "comment": "모듈 로어",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    ""
+                  ],
+                  "content": "모듈 상시 내용",
+                  "extensions": {},
+                  "enabled": true,
+                  "insertion_order": 1,
+                  "constant": true,
+                  "selective": false,
+                  "name": "모듈 상시",
+                  "comment": "모듈 상시",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "constant"
+                }
+              ]
+            },
+            "tags": [
+              "시험",
+              "golden",
+              "한글"
+            ],
+            "creator": "golden-gen",
+            "character_version": "1.2.3",
+            "extensions": {
+              "risuai": {
+                "bias": [
+                  [
+                    "안녕",
+                    5
+                  ],
+                  [
+                    "😀",
+                    -3
+                  ]
+                ],
+                "viewScreen": "emotion",
+                "utilityBot": false,
+                "sdData": [
+                  [
+                    "always",
+                    "solo, 1girl"
+                  ],
+                  [
+                    "negative",
+                    ""
+                  ],
+                  [
+                    "|character's appearance",
+                    ""
+                  ],
+                  [
+                    "current situation",
+                    ""
+                  ],
+                  [
+                    "$character's pose",
+                    ""
+                  ],
+                  [
+                    "$character's emotion",
+                    ""
+                  ],
+                  [
+                    "current location",
+                    ""
+                  ]
+                ],
+                "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                "license": "CC0-golden",
+                "additionalText": "추가 텍스트",
+                "virtualscript": "",
+                "largePortrait": true,
+                "inlayViewScreen": false,
+                "vits": {},
+                "lowLevelAccess": false,
+                "defaultVariables": "mood=calm\ncount=0",
+                "prebuiltAssetCommand": "",
+                "prebuiltAssetExclude": [],
+                "prebuiltAssetStyle": "",
+                "toggles": "",
+                "moduleNamespace": "golden-ns",
+                "hideChatIcon": false
+              },
+              "other_tool": {
+                "keep": true,
+                "n": 1
+              }
+            },
+            "group_only_greetings": [
+              "그룹 인사"
+            ],
+            "nickname": "최대 🎭 카드 별명",
+            "source": [
+              "golden-source"
+            ],
+            "creation_date": 1700000000,
+            "modification_date": "<now>",
+            "assets": [
+              {
+                "type": "background",
+                "uri": "embeded://assets/background/image/bg.png",
+                "name": "bg",
+                "ext": "png"
+              },
+              {
+                "type": "user_icon",
+                "uri": "embeded://assets/user_icon/image/me.webp",
+                "name": "me",
+                "ext": "webp"
+              },
+              {
+                "type": "other",
+                "uri": "embeded://assets/other/fonts/font.ttf",
+                "name": "font",
+                "ext": "ttf"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/other/Background.PNG",
+                "name": "Background",
+                "ext": "PNG"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/dup.png",
+                "name": "dup",
+                "ext": "png"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/dup_1.png",
+                "name": "dup",
+                "ext": "png"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/audio/소리 🎵.mp3",
+                "name": "소리 🎵",
+                "ext": "mp3"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사.png",
+                "name": "아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사",
+                "ext": "png"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/meta.png",
+                "name": "meta",
+                "ext": "png"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/what.png",
+                "name": "what",
+                "ext": "unknown"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/ccdefault-ref.png",
+                "name": "ccdefault-ref",
+                "ext": "png"
+              },
+              {
+                "type": "emotion",
+                "uri": "embeded://assets/emotion/image/기쁨.png",
+                "name": "기쁨",
+                "ext": "png"
+              },
+              {
+                "type": "emotion",
+                "uri": "embeded://assets/emotion/image/슬픔.png",
+                "name": "슬픔",
+                "ext": "png"
+              },
+              {
+                "type": "icon",
+                "uri": "embeded://assets/icon/image/main.png",
+                "name": "main",
+                "ext": "png"
+              }
+            ]
+          }
+        },
+        "module": {
+          "type": "risuModule",
+          "module": {
+            "name": "최대 🎭 카드 Module",
+            "description": "Module for 최대 🎭 카드",
+            "id": "<uuid:1>",
+            "trigger": [
+              {
+                "comment": "Lua 트리거",
+                "type": "manual",
+                "conditions": [],
+                "effect": [
+                  {
+                    "type": "triggerlua",
+                    "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                  }
+                ],
+                "lowLevelAccess": false
+              }
+            ],
+            "regex": [
+              {
+                "comment": "모듈 정규식",
+                "in": "모듈",
+                "out": "MODULE",
+                "type": "editoutput",
+                "flag": "g"
+              }
+            ],
+            "lorebook": [
+              {
+                "key": "모듈키",
+                "secondkey": "",
+                "insertorder": 4,
+                "comment": "모듈 로어",
+                "content": "모듈 로어 내용 {{char}}",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {
+                  "risu_case_sensitive": false
+                },
+                "useRegex": false,
+                "bookVersion": 2
+              },
+              {
+                "key": "",
+                "secondkey": "",
+                "insertorder": 1,
+                "comment": "모듈 상시",
+                "content": "모듈 상시 내용",
+                "mode": "constant",
+                "alwaysActive": true,
+                "selective": false
+              }
+            ],
+            "assets": []
+          },
+          "assets": [],
+          "trailingBytes": 0
+        },
+        "x_meta": {
+          "x_meta/bg.json": {
+            "type": "PNG"
+          },
+          "x_meta/me.json": {
+            "type": "WEBP"
+          },
+          "x_meta/font.json": {
+            "type": "Unknown"
+          },
+          "x_meta/Background.json": {
+            "type": "PNG"
+          },
+          "x_meta/dup.json": {
+            "type": "PNG"
+          },
+          "x_meta/dup_1.json": {
+            "type": "PNG"
+          },
+          "x_meta/소리 🎵.json": {
+            "type": "Unknown"
+          },
+          "x_meta/아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사.json": {
+            "type": "PNG"
+          },
+          "x_meta/meta.json": {
+            "golden": "meta chunk kept in x_meta",
+            "Software": "golden-gen"
+          },
+          "x_meta/what.json": {
+            "type": "Unknown"
+          },
+          "x_meta/ccdefault-ref.json": {
+            "type": "PNG"
+          },
+          "x_meta/기쁨.json": {
+            "type": "PNG"
+          },
+          "x_meta/슬픔.json": {
+            "type": "WEBP"
+          },
+          "x_meta/main.json": {
+            "type": "PNG"
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:789b0ef3832dec69 153b .png>\" -> \"<asset webp-lossy 32x32 .png>\"",
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "additionalAssets[0][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "additionalAssets[1][1]: \"<asset sha:dbce850b3260d41f 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[2][1]: \"<asset sha:e8bfa4d35bb02a61 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[4][1]: \"<asset sha:ed959828dd43fbb4 120b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[5][1]: \"<asset sha:2f7a56da155d5605 150b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[7][1]: \"<asset sha:789b0ef3832dec69 153b .png>\" -> \"<asset webp-lossy 32x32 .png>\"",
+        "ccAssets[0].uri: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "modification_date: 1700000500 -> \"<now>\""
+      ]
+    },
+    "png-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 32,
+        "height": 32,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara-ext-asset_:1": "webp-lossy 48x24",
+          "chara-ext-asset_:2": "sha:06bef1c5073d5349 32b",
+          "chara-ext-asset_:3": "sha:1213dc3d5aa1602d 64b",
+          "chara-ext-asset_:4": "webp-lossy 48x24",
+          "chara-ext-asset_:5": "webp-lossy 2x2",
+          "chara-ext-asset_:6": "webp-lossy 2x2",
+          "chara-ext-asset_:7": "sha:1fe88d869d9afc96 210b",
+          "chara-ext-asset_:8": "webp-lossy 8x8",
+          "chara-ext-asset_:9": "webp-lossy 8x8",
+          "chara-ext-asset_:10": "sha:7a7bd0ac3d5a7e81 30b",
+          "chara-ext-asset_:11": "webp-lossy 32x32",
+          "chara-ext-asset_:12": "webp-lossy 16x16",
+          "chara-ext-asset_:13": "sha:3209cb4ebecce4bf 32b",
+          "ccv3": {
+            "spec": "chara_card_v3",
+            "spec_version": "3.0",
+            "data": {
+              "name": "최대 🎭 카드",
+              "description": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+              "personality": "침착함",
+              "scenario": "시험실",
+              "first_mes": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+              "mes_example": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+              "creator_notes": "만든이 메모",
+              "system_prompt": "시스템 프롬프트 {{char}}",
+              "post_history_instructions": "대화 뒤 지시",
+              "alternate_greetings": [
+                "두 번째 인사",
+                "세 번째 인사 🎉"
+              ],
+              "character_book": {
+                "scan_depth": 6,
+                "token_budget": 900,
+                "recursive_scanning": true,
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": [
+                  {
+                    "keys": [
+                      "모듈키"
+                    ],
+                    "content": "모듈 로어 내용 {{char}}",
+                    "extensions": {
+                      "risu_case_sensitive": false
+                    },
+                    "enabled": true,
+                    "insertion_order": 4,
+                    "constant": false,
+                    "selective": false,
+                    "name": "모듈 로어",
+                    "comment": "모듈 로어",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      ""
+                    ],
+                    "content": "모듈 상시 내용",
+                    "extensions": {},
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": true,
+                    "selective": false,
+                    "name": "모듈 상시",
+                    "comment": "모듈 상시",
+                    "case_sensitive": false,
+                    "use_regex": false,
+                    "mode": "constant"
+                  }
+                ]
+              },
+              "tags": [
+                "시험",
+                "golden",
+                "한글"
+              ],
+              "creator": "golden-gen",
+              "character_version": "1.2.3",
+              "extensions": {
+                "risuai": {
+                  "bias": [
+                    [
+                      "안녕",
+                      5
+                    ],
+                    [
+                      "😀",
+                      -3
+                    ]
+                  ],
+                  "viewScreen": "emotion",
+                  "customScripts": [
+                    {
+                      "comment": "모듈 정규식",
+                      "in": "모듈",
+                      "out": "MODULE",
+                      "type": "editoutput",
+                      "flag": "g"
+                    }
+                  ],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                  "license": "CC0-golden",
+                  "triggerscript": [
+                    {
+                      "comment": "Lua 트리거",
+                      "type": "manual",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "triggerlua",
+                          "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                        }
+                      ],
+                      "lowLevelAccess": false
+                    }
+                  ],
+                  "additionalText": "추가 텍스트",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {},
+                  "lowLevelAccess": false,
+                  "defaultVariables": "mood=calm\ncount=0",
+                  "prebuiltAssetCommand": "",
+                  "prebuiltAssetExclude": [],
+                  "prebuiltAssetStyle": "",
+                  "toggles": "",
+                  "moduleNamespace": "golden-ns",
+                  "hideChatIcon": false
+                },
+                "other_tool": {
+                  "keep": true,
+                  "n": 1
+                }
+              },
+              "group_only_greetings": [
+                "그룹 인사"
+              ],
+              "nickname": "최대 🎭 카드 별명",
+              "source": [
+                "golden-source"
+              ],
+              "creation_date": 1700000000,
+              "modification_date": "<now>",
+              "assets": [
+                {
+                  "type": "background",
+                  "uri": "__asset:1",
+                  "name": "bg",
+                  "ext": "png"
+                },
+                {
+                  "type": "user_icon",
+                  "uri": "__asset:2",
+                  "name": "me",
+                  "ext": "webp"
+                },
+                {
+                  "type": "other",
+                  "uri": "__asset:3",
+                  "name": "font",
+                  "ext": "ttf"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:4",
+                  "name": "Background",
+                  "ext": "PNG"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:5",
+                  "name": "dup",
+                  "ext": "png"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:6",
+                  "name": "dup",
+                  "ext": "png"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:7",
+                  "name": "소리 🎵",
+                  "ext": "mp3"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:8",
+                  "name": "아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사",
+                  "ext": "png"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:9",
+                  "name": "meta",
+                  "ext": "png"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:10",
+                  "name": "what",
+                  "ext": "unknown"
+                },
+                {
+                  "type": "x-risu-asset",
+                  "uri": "__asset:11",
+                  "name": "ccdefault-ref",
+                  "ext": "png"
+                },
+                {
+                  "type": "emotion",
+                  "uri": "__asset:12",
+                  "name": "기쁨",
+                  "ext": "png"
+                },
+                {
+                  "type": "emotion",
+                  "uri": "__asset:13",
+                  "name": "슬픔",
+                  "ext": "png"
+                },
+                {
+                  "type": "icon",
+                  "uri": "ccdefault:",
+                  "name": "main",
+                  "ext": "png"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "globalLore[0].bookVersion: 2 -> undefined",
+        "globalLore[0].loreCache: undefined -> null",
+        "globalLore[1].extentions: undefined -> {\"risu_case_sensitive\":false}",
+        "globalLore[1].loreCache: undefined -> null",
+        "globalLore[1].useRegex: undefined -> false",
+        "additionalAssets[0][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "additionalAssets[1][1]: \"<asset sha:dbce850b3260d41f 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[2][1]: \"<asset sha:e8bfa4d35bb02a61 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[4][1]: \"<asset sha:ed959828dd43fbb4 120b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[5][1]: \"<asset sha:2f7a56da155d5605 150b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[7][1]: \"<asset sha:789b0ef3832dec69 153b .png>\" -> \"<asset webp-lossy 32x32 .png>\"",
+        "ccAssets[0].uri: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "modification_date: 1700000500 -> \"<now>\""
+      ]
+    },
+    "png-v2": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 32,
+        "height": 32,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara": {
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": {
+              "name": "최대 🎭 카드",
+              "description": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+              "personality": "침착함",
+              "scenario": "시험실",
+              "first_mes": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+              "mes_example": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+              "creator_notes": "만든이 메모",
+              "system_prompt": "시스템 프롬프트 {{char}}",
+              "post_history_instructions": "대화 뒤 지시",
+              "alternate_greetings": [
+                "두 번째 인사",
+                "세 번째 인사 🎉"
+              ],
+              "character_book": {
+                "scan_depth": 6,
+                "token_budget": 900,
+                "recursive_scanning": true,
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": [
+                  {
+                    "keys": [
+                      "모듈키"
+                    ],
+                    "content": "모듈 로어 내용 {{char}}",
+                    "extensions": {
+                      "risu_case_sensitive": false
+                    },
+                    "enabled": true,
+                    "insertion_order": 4,
+                    "constant": false,
+                    "selective": false,
+                    "name": "모듈 로어",
+                    "comment": "모듈 로어",
+                    "case_sensitive": false,
+                    "mode": "normal"
+                  },
+                  {
+                    "keys": [
+                      ""
+                    ],
+                    "content": "모듈 상시 내용",
+                    "extensions": {},
+                    "enabled": true,
+                    "insertion_order": 1,
+                    "constant": true,
+                    "selective": false,
+                    "name": "모듈 상시",
+                    "comment": "모듈 상시",
+                    "case_sensitive": false,
+                    "mode": "constant"
+                  }
+                ]
+              },
+              "tags": [
+                "시험",
+                "golden",
+                "한글"
+              ],
+              "creator": "golden-gen",
+              "character_version": "1.2.3",
+              "extensions": {
+                "risuai": {
+                  "bias": [
+                    [
+                      "안녕",
+                      5
+                    ],
+                    [
+                      "😀",
+                      -3
+                    ]
+                  ],
+                  "viewScreen": "emotion",
+                  "customScripts": [
+                    {
+                      "comment": "모듈 정규식",
+                      "in": "모듈",
+                      "out": "MODULE",
+                      "type": "editoutput",
+                      "flag": "g"
+                    }
+                  ],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+                  "license": "CC0-golden",
+                  "triggerscript": [
+                    {
+                      "comment": "Lua 트리거",
+                      "type": "manual",
+                      "conditions": [],
+                      "effect": [
+                        {
+                          "type": "triggerlua",
+                          "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                        }
+                      ],
+                      "lowLevelAccess": false
+                    }
+                  ],
+                  "additionalText": "추가 텍스트",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {}
+                },
+                "other_tool": {
+                  "keep": true,
+                  "n": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "emotionImages[0]: [\"기쁨\",\"<asset sha:69ae2f7892647aff 83b .png>\"] -> undefined",
+        "emotionImages[1]: [\"슬픔\",\"<asset sha:3209cb4ebecce4bf 32b .png>\"] -> undefined",
+        "globalLore[0].bookVersion: 2 -> undefined",
+        "globalLore[0].loreCache: undefined -> null",
+        "globalLore[1].extentions: undefined -> {\"risu_case_sensitive\":false}",
+        "globalLore[1].loreCache: undefined -> null",
+        "globalLore[1].useRegex: undefined -> false",
+        "additionalAssets[0]: [\"Background\",\"<asset sha:662b3644f7dc736e 117b .png>\",\"PNG\"] -> undefined",
+        "additionalAssets[1]: [\"dup\",\"<asset sha:dbce850b3260d41f 74b .png>\",\"png\"] -> undefined",
+        "additionalAssets[2]: [\"dup\",\"<asset sha:e8bfa4d35bb02a61 74b .png>\",\"png\"] -> undefined",
+        "additionalAssets[3]: [\"소리 🎵\",\"<asset sha:1fe88d869d9afc96 210b .png>\",\"mp3\"] -> undefined",
+        "additionalAssets[4]: [\"아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사\",\"<asset s... -> undefined",
+        "additionalAssets[5]: [\"meta\",\"<asset sha:2f7a56da155d5605 150b .png>\",\"png\"] -> undefined",
+        "additionalAssets[6]: [\"what\",\"<asset sha:7a7bd0ac3d5a7e81 30b .png>\",\"unknown\"] -> undefined",
+        "additionalAssets[7]: [\"ccdefault-ref\",\"<asset sha:789b0ef3832dec69 153b .png>\",\"png\"] -> undefined",
+        "source[0]: \"golden-source\" -> undefined",
+        "ccAssets[0]: {\"type\":\"background\",\"uri\":\"<asset sha:662b3644f7dc736e 117b .png>\",\"name\":\"bg\",\"ext\":\"png\"} -> undefined",
+        "ccAssets[1]: {\"type\":\"user_icon\",\"uri\":\"<asset sha:06bef1c5073d5349 32b .png>\",\"name\":\"me\",\"ext\":\"webp\"} -> undefined",
+        "ccAssets[2]: {\"type\":\"other\",\"uri\":\"<asset sha:1213dc3d5aa1602d 64b .png>\",\"name\":\"font\",\"ext\":\"ttf\"} -> undefined",
+        "defaultVariables: \"mood=calm\\ncount=0\" -> \"\"",
+        "moduleNamespace: \"golden-ns\" -> undefined",
+        "group_only_greetings: [\"그룹 인사\"] -> undefined",
+        "nickname: \"최대 🎭 카드 별명\" -> undefined",
+        "creation_date: 1700000000 -> undefined",
+        "modification_date: 1700000500 -> undefined"
+      ]
+    },
+    "json-v3": {
+      "alerts": [],
+      "fileName": "최대 🎭 카드_export.json",
+      "container": {
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+          "name": "최대 🎭 카드",
+          "description": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+          "personality": "침착함",
+          "scenario": "시험실",
+          "first_mes": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+          "mes_example": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+          "creator_notes": "만든이 메모",
+          "system_prompt": "시스템 프롬프트 {{char}}",
+          "post_history_instructions": "대화 뒤 지시",
+          "alternate_greetings": [
+            "두 번째 인사",
+            "세 번째 인사 🎉"
+          ],
+          "character_book": {
+            "scan_depth": 6,
+            "token_budget": 900,
+            "recursive_scanning": true,
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": [
+              {
+                "keys": [
+                  "모듈키"
+                ],
+                "content": "모듈 로어 내용 {{char}}",
+                "extensions": {
+                  "risu_case_sensitive": false
+                },
+                "enabled": true,
+                "insertion_order": 4,
+                "constant": false,
+                "selective": false,
+                "name": "모듈 로어",
+                "comment": "모듈 로어",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  ""
+                ],
+                "content": "모듈 상시 내용",
+                "extensions": {},
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": true,
+                "selective": false,
+                "name": "모듈 상시",
+                "comment": "모듈 상시",
+                "case_sensitive": false,
+                "use_regex": false,
+                "mode": "constant"
+              }
+            ]
+          },
+          "tags": [
+            "시험",
+            "golden",
+            "한글"
+          ],
+          "creator": "golden-gen",
+          "character_version": "1.2.3",
+          "extensions": {
+            "risuai": {
+              "bias": [
+                [
+                  "안녕",
+                  5
+                ],
+                [
+                  "😀",
+                  -3
+                ]
+              ],
+              "viewScreen": "emotion",
+              "customScripts": [
+                {
+                  "comment": "모듈 정규식",
+                  "in": "모듈",
+                  "out": "MODULE",
+                  "type": "editoutput",
+                  "flag": "g"
+                }
+              ],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+              "license": "CC0-golden",
+              "triggerscript": [
+                {
+                  "comment": "Lua 트리거",
+                  "type": "manual",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "triggerlua",
+                      "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                    }
+                  ],
+                  "lowLevelAccess": false
+                }
+              ],
+              "additionalText": "추가 텍스트",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {},
+              "lowLevelAccess": false,
+              "defaultVariables": "mood=calm\ncount=0",
+              "prebuiltAssetCommand": "",
+              "prebuiltAssetExclude": [],
+              "prebuiltAssetStyle": "",
+              "toggles": "",
+              "moduleNamespace": "golden-ns",
+              "hideChatIcon": false
+            },
+            "other_tool": {
+              "keep": true,
+              "n": 1
+            }
+          },
+          "group_only_greetings": [
+            "그룹 인사"
+          ],
+          "nickname": "최대 🎭 카드 별명",
+          "source": [
+            "golden-source"
+          ],
+          "creation_date": 1700000000,
+          "modification_date": "<now>",
+          "assets": [
+            {
+              "type": "background",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 48x24>",
+              "name": "bg",
+              "ext": "png"
+            },
+            {
+              "type": "user_icon",
+              "uri": "data:application/octet-stream;base64,UklGRhgAAABXRUJQVlA4TAsAAAAvA8AAEChylKyAAQA=",
+              "name": "me",
+              "ext": "webp"
+            },
+            {
+              "type": "other",
+              "uri": "<data:application/octet-stream;base64 sha:1213dc3d5aa1602d 64b>",
+              "name": "font",
+              "ext": "ttf"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 48x24>",
+              "name": "Background",
+              "ext": "PNG"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 2x2>",
+              "name": "dup",
+              "ext": "png"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 2x2>",
+              "name": "dup",
+              "ext": "png"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 sha:1fe88d869d9afc96 210b>",
+              "name": "소리 🎵",
+              "ext": "mp3"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 8x8>",
+              "name": "아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사",
+              "ext": "png"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 8x8>",
+              "name": "meta",
+              "ext": "png"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "data:application/octet-stream;base64,LS0gZ29sZGVuIGx1YSBhc3NldApyZXR1cm4gNDIK",
+              "name": "what",
+              "ext": "unknown"
+            },
+            {
+              "type": "x-risu-asset",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 32x32>",
+              "name": "ccdefault-ref",
+              "ext": "png"
+            },
+            {
+              "type": "emotion",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 16x16>",
+              "name": "기쁨",
+              "ext": "png"
+            },
+            {
+              "type": "emotion",
+              "uri": "data:application/octet-stream;base64,UklGRhgAAABXRUJQVlA4TAwAAAAvD8ADAChUUYrc/wA=",
+              "name": "슬픔",
+              "ext": "png"
+            },
+            {
+              "type": "icon",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 32x32>",
+              "name": "main",
+              "ext": "png"
+            }
+          ]
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:789b0ef3832dec69 153b .png>\" -> \"<asset webp-lossy 32x32 .png>\"",
+        "emotionImages[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "globalLore[0].bookVersion: 2 -> undefined",
+        "globalLore[0].loreCache: undefined -> null",
+        "globalLore[1].extentions: undefined -> {\"risu_case_sensitive\":false}",
+        "globalLore[1].loreCache: undefined -> null",
+        "globalLore[1].useRegex: undefined -> false",
+        "additionalAssets[0][1]: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "additionalAssets[1][1]: \"<asset sha:dbce850b3260d41f 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[2][1]: \"<asset sha:e8bfa4d35bb02a61 74b .png>\" -> \"<asset webp-lossy 2x2 .png>\"",
+        "additionalAssets[4][1]: \"<asset sha:ed959828dd43fbb4 120b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[5][1]: \"<asset sha:2f7a56da155d5605 150b .png>\" -> \"<asset webp-lossy 8x8 .png>\"",
+        "additionalAssets[7][1]: \"<asset sha:789b0ef3832dec69 153b .png>\" -> \"<asset webp-lossy 32x32 .png>\"",
+        "ccAssets[0].uri: \"<asset sha:662b3644f7dc736e 117b .png>\" -> \"<asset webp-lossy 48x24 .png>\"",
+        "modification_date: 1700000500 -> \"<now>\""
+      ]
+    },
+    "json-v2": {
+      "alerts": [],
+      "fileName": "최대 🎭 카드_export.json",
+      "container": {
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": {
+          "name": "최대 🎭 카드",
+          "description": "{{char}}는 시험용 캐릭터입니다. 😀 이모지와 한글.\n두 번째 줄 {{user}}",
+          "personality": "침착함",
+          "scenario": "시험실",
+          "first_mes": "안녕하세요, {{user}}! 저는 {{char}}입니다.",
+          "mes_example": "<START>\n{{user}}: 예시\n{{char}}: 예시 답변",
+          "creator_notes": "만든이 메모",
+          "system_prompt": "시스템 프롬프트 {{char}}",
+          "post_history_instructions": "대화 뒤 지시",
+          "alternate_greetings": [
+            "두 번째 인사",
+            "세 번째 인사 🎉"
+          ],
+          "character_book": {
+            "scan_depth": 6,
+            "token_budget": 900,
+            "recursive_scanning": true,
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": [
+              {
+                "keys": [
+                  "모듈키"
+                ],
+                "content": "모듈 로어 내용 {{char}}",
+                "extensions": {
+                  "risu_case_sensitive": false
+                },
+                "enabled": true,
+                "insertion_order": 4,
+                "constant": false,
+                "selective": false,
+                "name": "모듈 로어",
+                "comment": "모듈 로어",
+                "case_sensitive": false,
+                "mode": "normal"
+              },
+              {
+                "keys": [
+                  ""
+                ],
+                "content": "모듈 상시 내용",
+                "extensions": {},
+                "enabled": true,
+                "insertion_order": 1,
+                "constant": true,
+                "selective": false,
+                "name": "모듈 상시",
+                "comment": "모듈 상시",
+                "case_sensitive": false,
+                "mode": "constant"
+              }
+            ]
+          },
+          "tags": [
+            "시험",
+            "golden",
+            "한글"
+          ],
+          "creator": "golden-gen",
+          "character_version": "1.2.3",
+          "extensions": {
+            "risuai": {
+              "bias": [
+                [
+                  "안녕",
+                  5
+                ],
+                [
+                  "😀",
+                  -3
+                ]
+              ],
+              "viewScreen": "emotion",
+              "customScripts": [
+                {
+                  "comment": "모듈 정규식",
+                  "in": "모듈",
+                  "out": "MODULE",
+                  "type": "editoutput",
+                  "flag": "g"
+                }
+              ],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "backgroundHTML": "<div class=\"golden-bg\">{{char}} 배경</div>",
+              "license": "CC0-golden",
+              "triggerscript": [
+                {
+                  "comment": "Lua 트리거",
+                  "type": "manual",
+                  "conditions": [],
+                  "effect": [
+                    {
+                      "type": "triggerlua",
+                      "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                    }
+                  ],
+                  "lowLevelAccess": false
+                }
+              ],
+              "additionalText": "추가 텍스트",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {}
+            },
+            "other_tool": {
+              "keep": true,
+              "n": 1
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: \"<asset sha:789b0ef3832dec69 153b .png>\" -> undefined",
+        "emotionImages[0]: [\"기쁨\",\"<asset sha:69ae2f7892647aff 83b .png>\"] -> undefined",
+        "emotionImages[1]: [\"슬픔\",\"<asset sha:3209cb4ebecce4bf 32b .png>\"] -> undefined",
+        "globalLore[0].bookVersion: 2 -> undefined",
+        "globalLore[0].loreCache: undefined -> null",
+        "globalLore[1].extentions: undefined -> {\"risu_case_sensitive\":false}",
+        "globalLore[1].loreCache: undefined -> null",
+        "globalLore[1].useRegex: undefined -> false",
+        "additionalAssets[0]: [\"Background\",\"<asset sha:662b3644f7dc736e 117b .png>\",\"PNG\"] -> undefined",
+        "additionalAssets[1]: [\"dup\",\"<asset sha:dbce850b3260d41f 74b .png>\",\"png\"] -> undefined",
+        "additionalAssets[2]: [\"dup\",\"<asset sha:e8bfa4d35bb02a61 74b .png>\",\"png\"] -> undefined",
+        "additionalAssets[3]: [\"소리 🎵\",\"<asset sha:1fe88d869d9afc96 210b .png>\",\"mp3\"] -> undefined",
+        "additionalAssets[4]: [\"아주아주긴이름의캐릭터_ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사ㄱㄴㄷㄹ가나다라마바사\",\"<asset s... -> undefined",
+        "additionalAssets[5]: [\"meta\",\"<asset sha:2f7a56da155d5605 150b .png>\",\"png\"] -> undefined",
+        "additionalAssets[6]: [\"what\",\"<asset sha:7a7bd0ac3d5a7e81 30b .png>\",\"unknown\"] -> undefined",
+        "additionalAssets[7]: [\"ccdefault-ref\",\"<asset sha:789b0ef3832dec69 153b .png>\",\"png\"] -> undefined",
+        "source[0]: \"golden-source\" -> undefined",
+        "ccAssets[0]: {\"type\":\"background\",\"uri\":\"<asset sha:662b3644f7dc736e 117b .png>\",\"name\":\"bg\",\"ext\":\"png\"} -> undefined",
+        "ccAssets[1]: {\"type\":\"user_icon\",\"uri\":\"<asset sha:06bef1c5073d5349 32b .png>\",\"name\":\"me\",\"ext\":\"webp\"} -> undefined",
+        "ccAssets[2]: {\"type\":\"other\",\"uri\":\"<asset sha:1213dc3d5aa1602d 64b .png>\",\"name\":\"font\",\"ext\":\"ttf\"} -> undefined",
+        "defaultVariables: \"mood=calm\\ncount=0\" -> \"\"",
+        "moduleNamespace: \"golden-ns\" -> undefined",
+        "group_only_greetings: [\"그룹 인사\"] -> undefined",
+        "nickname: \"최대 🎭 카드 별명\" -> undefined",
+        "creation_date: 1700000000 -> undefined",
+        "modification_date: 1700000500 -> undefined"
+      ]
+    }
+  }
+}

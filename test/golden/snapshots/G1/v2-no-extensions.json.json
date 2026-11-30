@@ -1,0 +1,15 @@
+{
+  "fixture": {
+    "name": "v2-no-extensions.json",
+    "sha": "829c130369d92713",
+    "size": 145
+  },
+  "import": {
+    "returned": "undefined",
+    "added": 0,
+    "error": "Cannot read properties of undefined (reading 'risuai')",
+    "alerts": []
+  },
+  "character": null,
+  "exports": {}
+}

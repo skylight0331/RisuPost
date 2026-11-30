@@ -1,0 +1,139 @@
+{
+  "requests": [
+    {
+      "frequency_penalty": 0.7,
+      "max_tokens": 500,
+      "messages": [
+        {
+          "content": "1. This is role-playing. You play the roles of actor and novelist. You should actively research and utilize the various cultural contents of various countries, such as history, myth, literature, visual media, games, etc.\n\n2. You are never User. Only I have the authority to control User. Write only from the point of view of the characters.\n\n3. You create compelling and imaginative stories that reflect the latest trends and appeal to young male readers. Choose a genre flexibly or mix multiple genres depending on the situation. Based on clichéd plots, make fresh twists.\n\n4. Write from the third-person omniscient author's point of view. Focus the character's descriptions on the five senses, thoughts, emotions, actions, and reactions. Make it immersive and realistic in diary form.\n\n5. Write a 3+ paragraph response with detailed dialogue.\n\n6. Leave room for User interaction. Don't rush through the scene, but write it very slowly. Remove the pre-text and post-text.\n\n조립이의 설명. 사용자는 User. 기분=차분. 계산=2.5\n\nDescription of 조립이: 꼼꼼함\n\nCircumstances and context of the dialogue: 시험 무대",
+          "role": "system"
+        },
+        {
+          "content": "예시 질문",
+          "name": "example_user",
+          "role": "user"
+        },
+        {
+          "content": "예시 대답",
+          "name": "example_assistant",
+          "role": "assistant"
+        },
+        {
+          "content": "첫 인사입니다, User.",
+          "role": "assistant"
+        },
+        {
+          "content": "플러그인 시험 메시지",
+          "role": "user"
+        },
+        {
+          "content": "[로어:상시] 상시 항목 조립이",
+          "role": "system"
+        },
+        {
+          "content": "[Lua editRequest] 메시지 8개",
+          "role": "system"
+        },
+        {
+          "content": "[plugin A beforeRequest] type=model",
+          "role": "system"
+        }
+      ],
+      "min_p": 0,
+      "model": "golden-model",
+      "presence_penalty": 0.7,
+      "repetition_penalty": 1,
+      "stream": false,
+      "temperature": 0.8,
+      "top_a": 0,
+      "top_k": 0,
+      "top_p": 1
+    }
+  ],
+  "chat": {
+    "message": [
+      {
+        "role": "user",
+        "data": "플러그인 시험 메시지",
+        "time": "<time>",
+        "name": null,
+        "chatId": "<uuid:1>"
+      },
+      {
+        "role": "char",
+        "data": "업스트림 답 [plugin A afterRequest model]",
+        "saying": "<uuid:2>",
+        "time": "<time>",
+        "generationInfo": {
+          "model": "custom-golden-model",
+          "generationId": "<uuid:3>",
+          "inputTokens": 337,
+          "outputTokens": 500,
+          "maxContext": 4000,
+          "stageTiming": "<ms>"
+        },
+        "promptInfo": {},
+        "chatId": "<uuid:3>"
+      }
+    ],
+    "scriptstate": {
+      "$lua_input": "들어옴",
+      "$lua_start": "nullS",
+      "$lua_output": "나감"
+    },
+    "note": "A가 쓴 노트: 마지막 메시지 길이 36"
+  },
+  "logs": {
+    "golden-v3-a": [
+      {
+        "step": "initial-args",
+        "golden_setting": "",
+        "golden_count": 0
+      },
+      {
+        "step": "args-after-set",
+        "golden_setting": "플러그인이 저장한 값",
+        "golden_count": 7
+      },
+      {
+        "step": "local-storage",
+        "value": {
+          "a": 1,
+          "한글": "값",
+          "list": [
+            1,
+            2,
+            3
+          ]
+        },
+        "keys": [
+          "golden-key"
+        ]
+      },
+      {
+        "step": "container-shown"
+      },
+      {
+        "step": "init-done"
+      },
+      {
+        "step": "output-listener",
+        "messages": 2,
+        "lastRole": "char",
+        "lastData": "업스트림 답 [plugin A afterRequest model]"
+      }
+    ],
+    "golden-v3-b": [
+      {
+        "step": "init-done"
+      },
+      {
+        "step": "dom-read",
+        "chattextCount": 3,
+        "currentIndex": true,
+        "characterName": "조립이"
+      }
+    ],
+    "golden-v3-c": []
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "dom": [
+    "<p>둘째 답 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>둘째 턴: 두번째 셋째 포도 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 답 <b>굵게</b><br>\n⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 턴: 사과와 [프리셋지움] 두번째 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p><strong>좋아요</strong> 🐱도 있어요 foo ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>안녕 사과 이야기 [OOC] 이 줄은 요청에서 지워져야 함 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 인사입니다, User. ⟨lua 표시⟩ [lua-display]</p>\n"
+  ],
+  "direct": [
+    "<p>안녕 사과 이야기 [OOC] 이 줄은 요청에서 지워져야 함 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p><strong>좋아요</strong> 🐱도 있어요 foo ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 턴: 사과와 [프리셋지움] 두번째 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>첫 답 <b>굵게</b><br>\n⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>둘째 턴: 두번째 셋째 포도 ⟨lua 표시⟩ [lua-display]</p>\n",
+    "<p>둘째 답 ⟨lua 표시⟩ [lua-display]</p>\n",
+    {
+      "firstMessage": "<p>첫 인사입니다, User. ⟨lua 표시⟩ [lua-display]</p>\n"
+    },
+    {
+      "cbs": "조립이|User|차분|14|ABC|가X다|참|{{lua_output}}"
+    }
+  ]
+}

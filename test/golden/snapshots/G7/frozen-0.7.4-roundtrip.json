@@ -1,0 +1,82 @@
+{
+  "frozen": {
+    "sha": "a308927db8cb4461",
+    "size": 43683,
+    "frames": 14
+  },
+  "importResponse": {
+    "ok": true,
+    "assetsRestored": 13,
+    "coldStorageFailed": 0,
+    "pluginStorageColdFailed": 0
+  },
+  "frameNames": {
+    "onlyInFrozen": [],
+    "onlyInReexport": [],
+    "order": [
+      "01cce892690f15ca46319a70a84ae88501b6b353090101596f3565b860e1b440.png",
+      "06bef1c5073d534950bb8bc20fa7d38f623418689df6382b1e5aae2b82d160d9.png",
+      "1213dc3d5aa1602dd3f4d903a2bb7575fd7e8e3b393e7a4ea1ce31bfc2b658da.png",
+      "1fe88d869d9afc96f94e1e4b81d71f44646c95d1e18cc440b9fef15193456603.png",
+      "2f7a56da155d5605479917d21867e0d75e4a4301b122d09b2208600f91bf2ed6.png",
+      "3209cb4ebecce4bffe5e896db2c5f479439bbf4dfe2ba844dd96fc4896ae1ad4.png",
+      "662b3644f7dc736e8a7b6f33f6160301507de6cc526f2d3c71c8851fcfe64b86.png",
+      "69ae2f7892647affcef4085bf664c1cf9e85ddf3008f1c22a30867c87c3f6f9b.png",
+      "789b0ef3832dec69251c42f1ea810dc38d12b18324e14129626b82942d3d414d.png",
+      "7a7bd0ac3d5a7e81c50b1e242596a23437c2672246c05bc816172a10d1157501.png",
+      "dbce850b3260d41fbf463f25d1c1276a8abbb6ae2ae384399212bcaef9296e80.png",
+      "e8bfa4d35bb02a61923783846fc2708160408879f326dd32c1553d27dae977ac.png",
+      "ed959828dd43fbb4e19b0129e721b6dec9a9f8ebda69fccaaced1356d3bca4c9.png",
+      "database.risudat"
+    ]
+  },
+  "assetsChanged": [],
+  "database": {
+    "header": [
+      7,
+      7
+    ],
+    "characters": [
+      {
+        "name": "최대 🎭 카드",
+        "chats": 2,
+        "messages": [
+          0,
+          null
+        ]
+      },
+      {
+        "name": "PNG 브이투",
+        "chats": 1,
+        "messages": [
+          0
+        ]
+      },
+      {
+        "name": "JSON 브이쓰리",
+        "chats": 1,
+        "messages": [
+          0
+        ]
+      },
+      {
+        "name": "조립이",
+        "chats": 1,
+        "messages": [
+          0
+        ]
+      }
+    ],
+    "modules": [
+      "에셋 모듈 🖼️"
+    ],
+    "botPresets": [
+      "Default",
+      "골든 프리셋 ⚙️"
+    ],
+    "plugins": [
+      "golden-v3-b"
+    ],
+    "diffFromFrozen": []
+  }
+}

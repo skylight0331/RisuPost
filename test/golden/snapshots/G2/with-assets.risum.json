@@ -1,0 +1,756 @@
+{
+  "fixture": {
+    "name": "with-assets.risum",
+    "sha": "c670794a2f7c1c37",
+    "size": 3157
+  },
+  "import": {
+    "added": 1,
+    "alerts": []
+  },
+  "module": {
+    "name": "에셋 모듈 🖼️",
+    "description": "가져오기/내보내기 시험용",
+    "id": "<uuid:1>",
+    "lorebook": [
+      {
+        "key": "모듈, module",
+        "secondkey": "",
+        "insertorder": 3,
+        "comment": "모듈 로어",
+        "content": "모듈이 넣는 내용",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {
+          "risu_case_sensitive": false
+        },
+        "useRegex": false,
+        "bookVersion": 2,
+        "id": "lore-1"
+      },
+      {
+        "key": "",
+        "secondkey": "",
+        "insertorder": 1,
+        "comment": "폴더",
+        "content": "",
+        "mode": "folder",
+        "alwaysActive": false,
+        "selective": false,
+        "id": "folder-1"
+      },
+      {
+        "key": "폴더안",
+        "secondkey": "",
+        "insertorder": 2,
+        "comment": "폴더 안 로어",
+        "content": "폴더 안 내용",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "folder": "folder-1"
+      }
+    ],
+    "regex": [
+      {
+        "comment": "모듈 출력",
+        "in": "foo",
+        "out": "bar",
+        "type": "editoutput",
+        "flag": "g"
+      },
+      {
+        "comment": "모듈 입력",
+        "in": "hi",
+        "out": "HI",
+        "type": "editinput"
+      }
+    ],
+    "trigger": [
+      {
+        "comment": "시작 트리거(변수)",
+        "type": "start",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "setvar",
+            "operator": "=",
+            "var": "turns",
+            "value": "1"
+          }
+        ]
+      },
+      {
+        "comment": "Lua 트리거",
+        "type": "manual",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "triggerlua",
+            "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+          }
+        ],
+        "lowLevelAccess": false
+      }
+    ],
+    "namespace": "golden-module-ns",
+    "lowLevelAccess": false,
+    "hideIcon": true,
+    "customModuleToggle": "=모듈 토글=\ngoldenToggle=켜기",
+    "backgroundEmbedding": "<style>.golden{color:red}</style>",
+    "assets": [
+      [
+        "에셋1",
+        "<asset sha:69ae2f7892647aff 83b .png>",
+        "png"
+      ],
+      [
+        "에셋2",
+        "<asset sha:3209cb4ebecce4bf 32b .png>",
+        "webp"
+      ],
+      [
+        "소리",
+        "<asset sha:1fe88d869d9afc96 210b .png>",
+        "mp3"
+      ]
+    ]
+  },
+  "exports": {
+    "risum": {
+      "alerts": [],
+      "files": [
+        {
+          "name": "에셋 모듈 🖼️.risum"
+        }
+      ],
+      "container": {
+        "type": "risuModule",
+        "module": {
+          "name": "에셋 모듈 🖼️",
+          "description": "가져오기/내보내기 시험용",
+          "id": "<uuid:1>",
+          "lorebook": [
+            {
+              "key": "모듈, module",
+              "secondkey": "",
+              "insertorder": 3,
+              "comment": "모듈 로어",
+              "content": "모듈이 넣는 내용",
+              "mode": "normal",
+              "alwaysActive": false,
+              "selective": false,
+              "extentions": {
+                "risu_case_sensitive": false
+              },
+              "useRegex": false,
+              "bookVersion": 2,
+              "id": "lore-1"
+            },
+            {
+              "key": "",
+              "secondkey": "",
+              "insertorder": 1,
+              "comment": "폴더",
+              "content": "",
+              "mode": "folder",
+              "alwaysActive": false,
+              "selective": false,
+              "id": "folder-1"
+            },
+            {
+              "key": "폴더안",
+              "secondkey": "",
+              "insertorder": 2,
+              "comment": "폴더 안 로어",
+              "content": "폴더 안 내용",
+              "mode": "normal",
+              "alwaysActive": false,
+              "selective": false,
+              "folder": "folder-1"
+            }
+          ],
+          "regex": [
+            {
+              "comment": "모듈 출력",
+              "in": "foo",
+              "out": "bar",
+              "type": "editoutput",
+              "flag": "g"
+            },
+            {
+              "comment": "모듈 입력",
+              "in": "hi",
+              "out": "HI",
+              "type": "editinput"
+            }
+          ],
+          "trigger": [
+            {
+              "comment": "시작 트리거(변수)",
+              "type": "start",
+              "conditions": [],
+              "effect": [
+                {
+                  "type": "setvar",
+                  "operator": "=",
+                  "var": "turns",
+                  "value": "1"
+                }
+              ]
+            },
+            {
+              "comment": "Lua 트리거",
+              "type": "manual",
+              "conditions": [],
+              "effect": [
+                {
+                  "type": "triggerlua",
+                  "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                }
+              ],
+              "lowLevelAccess": false
+            }
+          ],
+          "namespace": "golden-module-ns",
+          "lowLevelAccess": false,
+          "hideIcon": true,
+          "customModuleToggle": "=모듈 토글=\ngoldenToggle=켜기",
+          "backgroundEmbedding": "<style>.golden{color:red}</style>",
+          "assets": [
+            [
+              "에셋1",
+              "",
+              "png"
+            ],
+            [
+              "에셋2",
+              "",
+              "webp"
+            ],
+            [
+              "소리",
+              "",
+              "mp3"
+            ]
+          ]
+        },
+        "assets": [
+          "webp-lossy 16x16",
+          "sha:3209cb4ebecce4bf 32b",
+          "sha:1fe88d869d9afc96 210b"
+        ],
+        "trailingBytes": 0
+      },
+      "reimport": {
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "assets[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\""
+      ]
+    },
+    "charx": {
+      "alerts": [],
+      "files": [
+        {
+          "name": "에셋 모듈 🖼️.module.charx"
+        }
+      ],
+      "container": {
+        "entries": [
+          {
+            "name": "x_meta/에셋1.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/에셋1.png",
+            "bytes": "webp-lossy 16x16"
+          },
+          {
+            "name": "x_meta/에셋2.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/image/에셋2.webp",
+            "bytes": "sha:3209cb4ebecce4bf 32b"
+          },
+          {
+            "name": "x_meta/소리.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/other/audio/소리.mp3",
+            "bytes": "sha:1fe88d869d9afc96 210b"
+          },
+          {
+            "name": "x_meta/main.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/icon/image/main.png",
+            "bytes": "webp-lossy 128x128"
+          },
+          {
+            "name": "module.risum",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "card.json",
+            "bytes": "decoded below"
+          }
+        ],
+        "card": {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "에셋 모듈 🖼️",
+            "description": "",
+            "personality": "",
+            "scenario": "",
+            "first_mes": "",
+            "mes_example": "",
+            "creator_notes": "가져오기/내보내기 시험용",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "character_book": {
+              "extensions": {
+                "risu_fullWordMatching": false
+              },
+              "entries": [
+                {
+                  "keys": [
+                    "모듈",
+                    "module"
+                  ],
+                  "content": "모듈이 넣는 내용",
+                  "extensions": {
+                    "risu_case_sensitive": false
+                  },
+                  "enabled": true,
+                  "insertion_order": 3,
+                  "constant": false,
+                  "selective": false,
+                  "name": "모듈 로어",
+                  "comment": "모듈 로어",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal"
+                },
+                {
+                  "keys": [
+                    ""
+                  ],
+                  "content": "",
+                  "extensions": {},
+                  "enabled": true,
+                  "insertion_order": 1,
+                  "constant": false,
+                  "selective": false,
+                  "name": "폴더",
+                  "comment": "폴더",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "folder"
+                },
+                {
+                  "keys": [
+                    "폴더안"
+                  ],
+                  "content": "폴더 안 내용",
+                  "extensions": {},
+                  "enabled": true,
+                  "insertion_order": 2,
+                  "constant": false,
+                  "selective": false,
+                  "name": "폴더 안 로어",
+                  "comment": "폴더 안 로어",
+                  "case_sensitive": false,
+                  "use_regex": false,
+                  "mode": "normal",
+                  "folder": "folder-1"
+                }
+              ]
+            },
+            "tags": [],
+            "creator": "",
+            "character_version": "undefined",
+            "extensions": {
+              "risuai": {
+                "bias": [],
+                "viewScreen": "none",
+                "utilityBot": false,
+                "sdData": [
+                  [
+                    "always",
+                    "solo, 1girl"
+                  ],
+                  [
+                    "negative",
+                    ""
+                  ],
+                  [
+                    "|character's appearance",
+                    ""
+                  ],
+                  [
+                    "current situation",
+                    ""
+                  ],
+                  [
+                    "$character's pose",
+                    ""
+                  ],
+                  [
+                    "$character's emotion",
+                    ""
+                  ],
+                  [
+                    "current location",
+                    ""
+                  ]
+                ],
+                "backgroundHTML": "<style>.golden{color:red}</style>",
+                "additionalText": "",
+                "virtualscript": "",
+                "vits": {},
+                "lowLevelAccess": false,
+                "defaultVariables": "",
+                "prebuiltAssetCommand": "",
+                "prebuiltAssetExclude": [],
+                "prebuiltAssetStyle": "",
+                "toggles": "=모듈 토글=\ngoldenToggle=켜기",
+                "moduleNamespace": "golden-module-ns",
+                "hideChatIcon": true
+              },
+              "moduleNoneImage": true
+            },
+            "group_only_greetings": [],
+            "nickname": "",
+            "source": [],
+            "creation_date": 0,
+            "modification_date": "<now>",
+            "assets": [
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/에셋1.png",
+                "name": "에셋1",
+                "ext": "png"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/image/에셋2.webp",
+                "name": "에셋2",
+                "ext": "webp"
+              },
+              {
+                "type": "x-risu-asset",
+                "uri": "embeded://assets/other/audio/소리.mp3",
+                "name": "소리",
+                "ext": "mp3"
+              },
+              {
+                "type": "icon",
+                "uri": "embeded://assets/icon/image/main.png",
+                "name": "main",
+                "ext": "png"
+              }
+            ]
+          }
+        },
+        "module": {
+          "type": "risuModule",
+          "module": {
+            "name": "에셋 모듈 🖼️ Module",
+            "description": "Module for 에셋 모듈 🖼️",
+            "id": "<uuid:1>",
+            "trigger": [
+              {
+                "comment": "시작 트리거(변수)",
+                "type": "start",
+                "conditions": [],
+                "effect": [
+                  {
+                    "type": "setvar",
+                    "operator": "=",
+                    "var": "turns",
+                    "value": "1"
+                  }
+                ]
+              },
+              {
+                "comment": "Lua 트리거",
+                "type": "manual",
+                "conditions": [],
+                "effect": [
+                  {
+                    "type": "triggerlua",
+                    "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+                  }
+                ],
+                "lowLevelAccess": false
+              }
+            ],
+            "regex": [
+              {
+                "comment": "모듈 출력",
+                "in": "foo",
+                "out": "bar",
+                "type": "editoutput",
+                "flag": "g"
+              },
+              {
+                "comment": "모듈 입력",
+                "in": "hi",
+                "out": "HI",
+                "type": "editinput"
+              }
+            ],
+            "lorebook": [
+              {
+                "key": "모듈, module",
+                "secondkey": "",
+                "insertorder": 3,
+                "comment": "모듈 로어",
+                "content": "모듈이 넣는 내용",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "extentions": {
+                  "risu_case_sensitive": false
+                },
+                "useRegex": false,
+                "bookVersion": 2,
+                "id": "lore-1"
+              },
+              {
+                "key": "",
+                "secondkey": "",
+                "insertorder": 1,
+                "comment": "폴더",
+                "content": "",
+                "mode": "folder",
+                "alwaysActive": false,
+                "selective": false,
+                "id": "folder-1"
+              },
+              {
+                "key": "폴더안",
+                "secondkey": "",
+                "insertorder": 2,
+                "comment": "폴더 안 로어",
+                "content": "폴더 안 내용",
+                "mode": "normal",
+                "alwaysActive": false,
+                "selective": false,
+                "folder": "folder-1"
+              }
+            ],
+            "assets": []
+          },
+          "assets": [],
+          "trailingBytes": 0
+        },
+        "x_meta": {
+          "x_meta/에셋1.json": {
+            "type": "PNG"
+          },
+          "x_meta/에셋2.json": {
+            "type": "WEBP"
+          },
+          "x_meta/소리.json": {
+            "type": "Unknown"
+          },
+          "x_meta/main.json": {
+            "type": "WEBP"
+          }
+        }
+      },
+      "reimport": {
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "assets[0][1]: \"<asset sha:69ae2f7892647aff 83b .png>\" -> \"<asset webp-lossy 16x16 .png>\"",
+        "icon: undefined -> \"<asset webp-lossy 128x128 .png>\""
+      ]
+    }
+  },
+  "toCharacter": {
+    "name": "에셋 모듈 🖼️",
+    "firstMessage": "",
+    "desc": "",
+    "notes": "",
+    "chats": [
+      {
+        "message": [],
+        "note": "",
+        "name": "Chat 1",
+        "localLore": [],
+        "id": "<uuid:1>",
+        "memoryPresetId": "default"
+      }
+    ],
+    "chatFolders": [],
+    "chatPage": 0,
+    "emotionImages": [],
+    "bias": [],
+    "viewScreen": "none",
+    "globalLore": [
+      {
+        "key": "모듈, module",
+        "secondkey": "",
+        "insertorder": 3,
+        "comment": "모듈 로어",
+        "content": "모듈이 넣는 내용",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "extentions": {
+          "risu_case_sensitive": false
+        },
+        "useRegex": false,
+        "bookVersion": 2,
+        "id": "lore-1"
+      },
+      {
+        "key": "",
+        "secondkey": "",
+        "insertorder": 1,
+        "comment": "폴더",
+        "content": "",
+        "mode": "folder",
+        "alwaysActive": false,
+        "selective": false,
+        "id": "folder-1"
+      },
+      {
+        "key": "폴더안",
+        "secondkey": "",
+        "insertorder": 2,
+        "comment": "폴더 안 로어",
+        "content": "폴더 안 내용",
+        "mode": "normal",
+        "alwaysActive": false,
+        "selective": false,
+        "folder": "folder-1"
+      }
+    ],
+    "chaId": "<uuid:2>",
+    "type": "character",
+    "sdData": [
+      [
+        "always",
+        "solo, 1girl"
+      ],
+      [
+        "negative",
+        ""
+      ],
+      [
+        "|character's appearance",
+        ""
+      ],
+      [
+        "current situation",
+        ""
+      ],
+      [
+        "$character's pose",
+        ""
+      ],
+      [
+        "$character's emotion",
+        ""
+      ],
+      [
+        "current location",
+        ""
+      ]
+    ],
+    "utilityBot": false,
+    "customscript": [
+      {
+        "comment": "모듈 출력",
+        "in": "foo",
+        "out": "bar",
+        "type": "editoutput",
+        "flag": "g"
+      },
+      {
+        "comment": "모듈 입력",
+        "in": "hi",
+        "out": "HI",
+        "type": "editinput"
+      }
+    ],
+    "exampleMessage": "",
+    "creatorNotes": "가져오기/내보내기 시험용",
+    "systemPrompt": "",
+    "postHistoryInstructions": "",
+    "alternateGreetings": [],
+    "tags": [],
+    "creator": "",
+    "characterVersion": "",
+    "personality": "",
+    "scenario": "",
+    "firstMsgIndex": -1,
+    "replaceGlobalNote": "",
+    "triggerscript": [
+      {
+        "comment": "시작 트리거(변수)",
+        "type": "start",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "setvar",
+            "operator": "=",
+            "var": "turns",
+            "value": "1"
+          }
+        ]
+      },
+      {
+        "comment": "Lua 트리거",
+        "type": "manual",
+        "conditions": [],
+        "effect": [
+          {
+            "type": "triggerlua",
+            "code": "function onInput(id)\n  setChatVar(id, \"lua_input_seen\", \"yes\")\nend\nfunction onOutput(id)\n  setChatVar(id, \"lua_output_seen\", \"yes\")\nend\nlistenEdit(\"editRequest\", function(id, value)\n  return value\nend)\nlistenEdit(\"editDisplay\", function(id, value)\n  return value .. \" [lua-display]\"\nend)"
+          }
+        ],
+        "lowLevelAccess": false
+      }
+    ],
+    "additionalText": "",
+    "lowLevelAccess": false,
+    "hideChatIcon": true,
+    "backgroundHTML": "<style>.golden{color:red}</style>",
+    "additionalAssets": [
+      [
+        "에셋1",
+        "assets/69ae2f7892647affcef4085bf664c1cf9e85ddf3008f1c22a30867c87c3f6f9b.png",
+        "png"
+      ],
+      [
+        "에셋2",
+        "assets/3209cb4ebecce4bffe5e896db2c5f479439bbf4dfe2ba844dd96fc4896ae1ad4.png",
+        "webp"
+      ],
+      [
+        "소리",
+        "assets/1fe88d869d9afc96f94e1e4b81d71f44646c95d1e18cc440b9fef15193456603.png",
+        "mp3"
+      ]
+    ],
+    "moduleNamespace": "golden-module-ns",
+    "customModuleToggle": "=모듈 토글=\ngoldenToggle=켜기",
+    "image": ""
+  },
+  "toCharacterAndBackDiff": [
+    "icon: undefined -> \"\""
+  ]
+}

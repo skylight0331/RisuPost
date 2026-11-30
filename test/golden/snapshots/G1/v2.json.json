@@ -1,0 +1,658 @@
+{
+  "fixture": {
+    "name": "v2.json",
+    "sha": "f86c56b63904d83d",
+    "size": 339
+  },
+  "import": {
+    "returned": "number",
+    "added": 1,
+    "alerts": []
+  },
+  "character": {
+    "name": "JSON 브이투",
+    "firstMessage": "첫 마디",
+    "desc": "설명",
+    "notes": "",
+    "chats": [
+      {
+        "message": [],
+        "note": "",
+        "name": "Chat 1",
+        "localLore": [],
+        "id": "<uuid:1>",
+        "memoryPresetId": "default"
+      }
+    ],
+    "chatPage": 0,
+    "emotionImages": [],
+    "bias": [],
+    "globalLore": [],
+    "viewScreen": "none",
+    "chaId": "<uuid:2>",
+    "sdData": [
+      [
+        "always",
+        "solo, 1girl"
+      ],
+      [
+        "negative",
+        ""
+      ],
+      [
+        "|character's appearance",
+        ""
+      ],
+      [
+        "current situation",
+        ""
+      ],
+      [
+        "$character's pose",
+        ""
+      ],
+      [
+        "$character's emotion",
+        ""
+      ],
+      [
+        "current location",
+        ""
+      ]
+    ],
+    "utilityBot": false,
+    "customscript": [],
+    "exampleMessage": "",
+    "creatorNotes": "",
+    "systemPrompt": "",
+    "postHistoryInstructions": "",
+    "alternateGreetings": [],
+    "tags": [],
+    "creator": "",
+    "characterVersion": "",
+    "personality": "",
+    "scenario": "",
+    "firstMsgIndex": -1,
+    "removedQuotes": false,
+    "additionalData": {
+      "tag": [],
+      "creator": "",
+      "character_version": ""
+    },
+    "additionalAssets": [],
+    "replaceGlobalNote": "",
+    "triggerscript": [],
+    "private": false,
+    "additionalText": "",
+    "virtualscript": "",
+    "extentions": {
+      "other": 1
+    },
+    "largePortrait": true,
+    "inlayViewScreen": false,
+    "vits": null,
+    "ttsMode": "normal",
+    "imported": true,
+    "source": [],
+    "ccAssets": [],
+    "lowLevelAccess": false,
+    "defaultVariables": "",
+    "chatFolders": [],
+    "prebuiltAssetCommand": "",
+    "prebuiltAssetExclude": [],
+    "prebuiltAssetStyle": "",
+    "customModuleToggle": "",
+    "hideChatIcon": false
+  },
+  "exports": {
+    "charx-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "entries": [
+          {
+            "name": "x_meta/main.json",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "assets/icon/image/main.png",
+            "bytes": "webp-lossy 128x128"
+          },
+          {
+            "name": "module.risum",
+            "bytes": "decoded below"
+          },
+          {
+            "name": "card.json",
+            "bytes": "decoded below"
+          }
+        ],
+        "card": {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "JSON 브이투",
+            "description": "설명",
+            "personality": "",
+            "scenario": "",
+            "first_mes": "첫 마디",
+            "mes_example": "",
+            "creator_notes": "",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "character_book": {
+              "extensions": {
+                "risu_fullWordMatching": false
+              },
+              "entries": []
+            },
+            "tags": [],
+            "creator": "",
+            "character_version": "",
+            "extensions": {
+              "risuai": {
+                "bias": [],
+                "viewScreen": "none",
+                "utilityBot": false,
+                "sdData": [
+                  [
+                    "always",
+                    "solo, 1girl"
+                  ],
+                  [
+                    "negative",
+                    ""
+                  ],
+                  [
+                    "|character's appearance",
+                    ""
+                  ],
+                  [
+                    "current situation",
+                    ""
+                  ],
+                  [
+                    "$character's pose",
+                    ""
+                  ],
+                  [
+                    "$character's emotion",
+                    ""
+                  ],
+                  [
+                    "current location",
+                    ""
+                  ]
+                ],
+                "additionalText": "",
+                "virtualscript": "",
+                "largePortrait": true,
+                "inlayViewScreen": false,
+                "vits": {},
+                "lowLevelAccess": false,
+                "defaultVariables": "",
+                "prebuiltAssetCommand": "",
+                "prebuiltAssetExclude": [],
+                "prebuiltAssetStyle": "",
+                "toggles": "",
+                "hideChatIcon": false
+              },
+              "other": 1
+            },
+            "group_only_greetings": [],
+            "nickname": "",
+            "source": [],
+            "creation_date": 0,
+            "modification_date": "<now>",
+            "assets": [
+              {
+                "type": "icon",
+                "uri": "embeded://assets/icon/image/main.png",
+                "name": "main",
+                "ext": "png"
+              }
+            ]
+          }
+        },
+        "module": {
+          "type": "risuModule",
+          "module": {
+            "name": "JSON 브이투 Module",
+            "description": "Module for JSON 브이투",
+            "id": "<uuid:1>",
+            "trigger": [],
+            "regex": [],
+            "lorebook": [],
+            "assets": []
+          },
+          "assets": [],
+          "trailingBytes": 0
+        },
+        "x_meta": {
+          "x_meta/main.json": {
+            "type": "WEBP"
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v3": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 128,
+        "height": 128,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "ccv3": {
+            "spec": "chara_card_v3",
+            "spec_version": "3.0",
+            "data": {
+              "name": "JSON 브이투",
+              "description": "설명",
+              "personality": "",
+              "scenario": "",
+              "first_mes": "첫 마디",
+              "mes_example": "",
+              "creator_notes": "",
+              "system_prompt": "",
+              "post_history_instructions": "",
+              "alternate_greetings": [],
+              "character_book": {
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": []
+              },
+              "tags": [],
+              "creator": "",
+              "character_version": "",
+              "extensions": {
+                "risuai": {
+                  "bias": [],
+                  "viewScreen": "none",
+                  "customScripts": [],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "triggerscript": [],
+                  "additionalText": "",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {},
+                  "lowLevelAccess": false,
+                  "defaultVariables": "",
+                  "prebuiltAssetCommand": "",
+                  "prebuiltAssetExclude": [],
+                  "prebuiltAssetStyle": "",
+                  "toggles": "",
+                  "hideChatIcon": false
+                },
+                "other": 1
+              },
+              "group_only_greetings": [],
+              "nickname": "",
+              "source": [],
+              "creation_date": 0,
+              "modification_date": "<now>",
+              "assets": [
+                {
+                  "type": "icon",
+                  "uri": "ccdefault:",
+                  "name": "main",
+                  "ext": "png"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "png-v2": {
+      "alerts": [],
+      "fileName": null,
+      "container": {
+        "width": 128,
+        "height": 128,
+        "chunkTypes": [
+          "IHDR",
+          "IDAT",
+          "IDAT",
+          "tEXt",
+          "IEND"
+        ],
+        "text": {
+          "chara": {
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": {
+              "name": "JSON 브이투",
+              "description": "설명",
+              "personality": "",
+              "scenario": "",
+              "first_mes": "첫 마디",
+              "mes_example": "",
+              "creator_notes": "",
+              "system_prompt": "",
+              "post_history_instructions": "",
+              "alternate_greetings": [],
+              "character_book": {
+                "extensions": {
+                  "risu_fullWordMatching": false
+                },
+                "entries": []
+              },
+              "tags": [],
+              "creator": "",
+              "character_version": "",
+              "extensions": {
+                "risuai": {
+                  "bias": [],
+                  "viewScreen": "none",
+                  "customScripts": [],
+                  "utilityBot": false,
+                  "sdData": [
+                    [
+                      "always",
+                      "solo, 1girl"
+                    ],
+                    [
+                      "negative",
+                      ""
+                    ],
+                    [
+                      "|character's appearance",
+                      ""
+                    ],
+                    [
+                      "current situation",
+                      ""
+                    ],
+                    [
+                      "$character's pose",
+                      ""
+                    ],
+                    [
+                      "$character's emotion",
+                      ""
+                    ],
+                    [
+                      "current location",
+                      ""
+                    ]
+                  ],
+                  "triggerscript": [],
+                  "additionalText": "",
+                  "virtualscript": "",
+                  "largePortrait": true,
+                  "inlayViewScreen": false,
+                  "vits": {}
+                },
+                "other": 1
+              }
+            }
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}"
+      ]
+    },
+    "json-v3": {
+      "alerts": [],
+      "fileName": "JSON 브이투_export.json",
+      "container": {
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+          "name": "JSON 브이투",
+          "description": "설명",
+          "personality": "",
+          "scenario": "",
+          "first_mes": "첫 마디",
+          "mes_example": "",
+          "creator_notes": "",
+          "system_prompt": "",
+          "post_history_instructions": "",
+          "alternate_greetings": [],
+          "character_book": {
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": []
+          },
+          "tags": [],
+          "creator": "",
+          "character_version": "",
+          "extensions": {
+            "risuai": {
+              "bias": [],
+              "viewScreen": "none",
+              "customScripts": [],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "triggerscript": [],
+              "additionalText": "",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {},
+              "lowLevelAccess": false,
+              "defaultVariables": "",
+              "prebuiltAssetCommand": "",
+              "prebuiltAssetExclude": [],
+              "prebuiltAssetStyle": "",
+              "toggles": "",
+              "hideChatIcon": false
+            },
+            "other": 1
+          },
+          "group_only_greetings": [],
+          "nickname": "",
+          "source": [],
+          "creation_date": 0,
+          "modification_date": "<now>",
+          "assets": [
+            {
+              "type": "icon",
+              "uri": "<data:application/octet-stream;base64 webp-lossy 128x128>",
+              "name": "main",
+              "ext": "png"
+            }
+          ]
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
+        "group_only_greetings: undefined -> []",
+        "nickname: undefined -> \"\"",
+        "creation_date: undefined -> 0",
+        "modification_date: undefined -> \"<now>\""
+      ]
+    },
+    "json-v2": {
+      "alerts": [],
+      "fileName": "JSON 브이투_export.json",
+      "container": {
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": {
+          "name": "JSON 브이투",
+          "description": "설명",
+          "personality": "",
+          "scenario": "",
+          "first_mes": "첫 마디",
+          "mes_example": "",
+          "creator_notes": "",
+          "system_prompt": "",
+          "post_history_instructions": "",
+          "alternate_greetings": [],
+          "character_book": {
+            "extensions": {
+              "risu_fullWordMatching": false
+            },
+            "entries": []
+          },
+          "tags": [],
+          "creator": "",
+          "character_version": "",
+          "extensions": {
+            "risuai": {
+              "bias": [],
+              "viewScreen": "none",
+              "customScripts": [],
+              "utilityBot": false,
+              "sdData": [
+                [
+                  "always",
+                  "solo, 1girl"
+                ],
+                [
+                  "negative",
+                  ""
+                ],
+                [
+                  "|character's appearance",
+                  ""
+                ],
+                [
+                  "current situation",
+                  ""
+                ],
+                [
+                  "$character's pose",
+                  ""
+                ],
+                [
+                  "$character's emotion",
+                  ""
+                ],
+                [
+                  "current location",
+                  ""
+                ]
+              ],
+              "triggerscript": [],
+              "additionalText": "",
+              "virtualscript": "",
+              "largePortrait": true,
+              "inlayViewScreen": false,
+              "vits": {}
+            },
+            "other": 1
+          }
+        }
+      },
+      "reimport": {
+        "returned": "number",
+        "added": 1,
+        "alerts": []
+      },
+      "diffFromFirstImport": [
+        "loreExt: undefined -> {\"risu_fullWordMatching\":false}"
+      ]
+    }
+  }
+}

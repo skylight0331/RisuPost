@@ -1,0 +1,122 @@
+{
+  "upstreamRequests": 0,
+  "chat": {
+    "message": [
+      {
+        "role": "user",
+        "data": "제공자에게 보내는 메시지",
+        "time": "<time>",
+        "name": null,
+        "chatId": "<uuid:1>"
+      },
+      {
+        "role": "char",
+        "data": "제공자 답: 메시지 11개 받음 [plugin A afterRequest model]",
+        "saying": "<uuid:2>",
+        "time": "<time>",
+        "generationInfo": {
+          "model": "pluginmodel:::golden-provider",
+          "generationId": "<uuid:3>",
+          "inputTokens": 368,
+          "outputTokens": 500,
+          "maxContext": 4000,
+          "stageTiming": "<ms>"
+        },
+        "promptInfo": {},
+        "chatId": "<uuid:3>"
+      }
+    ],
+    "scriptstate": {
+      "$lua_input": "들어옴",
+      "$lua_start": "nullS",
+      "$lua_output": "나감"
+    },
+    "note": "A가 쓴 노트: 마지막 메시지 길이 47"
+  },
+  "logs": {
+    "golden-v3-a": [
+      {
+        "step": "initial-args",
+        "golden_setting": "",
+        "golden_count": 0
+      },
+      {
+        "step": "args-after-set",
+        "golden_setting": "플러그인이 저장한 값",
+        "golden_count": 7
+      },
+      {
+        "step": "local-storage",
+        "value": {
+          "a": 1,
+          "한글": "값",
+          "list": [
+            1,
+            2,
+            3
+          ]
+        },
+        "keys": [
+          "golden-key"
+        ]
+      },
+      {
+        "step": "container-shown"
+      },
+      {
+        "step": "init-done"
+      },
+      {
+        "step": "output-listener",
+        "messages": 2,
+        "lastRole": "char",
+        "lastData": "업스트림 답 [plugin A afterRequest model]"
+      },
+      {
+        "step": "output-listener",
+        "messages": 2,
+        "lastRole": "char",
+        "lastData": "제공자 답: 메시지 11개 받음 [plugin A afterRequest model]"
+      }
+    ],
+    "golden-v3-b": [
+      {
+        "step": "init-done"
+      },
+      {
+        "step": "dom-read",
+        "chattextCount": 3,
+        "currentIndex": true,
+        "characterName": "조립이"
+      },
+      {
+        "step": "provider-called",
+        "mode": "v3",
+        "count": 11,
+        "roles": [
+          "system",
+          "system",
+          "system",
+          "user",
+          "assistant",
+          "system",
+          "assistant",
+          "user",
+          "system",
+          "system",
+          "system"
+        ],
+        "last": "[plugin A beforeRequest] type=model",
+        "temperature": 0.8,
+        "maxTokens": 500
+      },
+      {
+        "step": "dom-read",
+        "chattextCount": 3,
+        "currentIndex": true,
+        "characterName": "조립이"
+      }
+    ],
+    "golden-v3-c": []
+  }
+}
