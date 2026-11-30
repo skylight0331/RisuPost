@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Long chat rendering and save-side hash/patch cost (0.8.0 W1). Synthetic data.
 //
+//   node scripts/bench-chat.mjs --suite big [...]   (few very large messages; see bench-chat-big.mjs)
 //   node scripts/bench-chat.mjs [--app <hooks build root>] [--msgs 600] [--regex 12]
 //        [--runs 5] [--with-large] [--port 6431] [--cdp-port 6439] [--json out.json]
 //
@@ -23,6 +24,8 @@ import path from 'node:path'
 import { args, median, fmt, packr, RISUSAVE_MAGIC, startServer, shellLogin, writeDb, startBrowser, connect, shellInjection, summarizeProfile, mdTable, rmrf, W1, sleep } from './bench-lib.mjs'
 
 const { opt, flag } = args()
+// --suite big: few, very large messages (all on screen) — scripts/bench-chat-big.mjs
+if (opt('suite', '') === 'big') { await (await import('./bench-chat-big.mjs')).main(); process.exit(0) }
 const APP = path.resolve(opt('app', path.join(W1, 'app-hooks-dev')))
 const MSGS = Number(opt('msgs', '600'))
 const REGEX = Number(opt('regex', '12'))

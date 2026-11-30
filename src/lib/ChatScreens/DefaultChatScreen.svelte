@@ -42,6 +42,7 @@ import { isMobile } from 'src/ts/platform'
 
     import Chats from './Chats.svelte';
     import { suspendScrollAnchor } from 'src/ts/gui/scrollAnchor';
+    import { insideSkipped, revealMessage } from 'src/ts/gui/offscreenMessages';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
 
@@ -80,6 +81,8 @@ import { isMobile } from 'src/ts/platform'
     let showScrollNav = $state(false)
     let scrollNavTimer: ReturnType<typeof setTimeout> | null = null
     let chatsInstance: any = $state()
+    // Chats is still mounting the older messages of a freshly opened chat.
+    let chatsStaging = $state(false)
     let isScrollingToMessage = $state(false)
     let { openModuleList = $bindable(false), openChatList = $bindable(false), customStyle = '' }: Props = $props();
     let currentCharacter = $derived(DBState.db.characters[$selectedCharID])
@@ -274,6 +277,7 @@ import { isMobile } from 'src/ts/platform'
         // Forces the loading of past messages not rendered on the screen
         isScrollingToMessage = true
         const releaseScrollAnchor = suspendScrollAnchor()
+        let releaseReveal = () => {}
         try {
             const totalMessages = currentChat.length
             const neededLoadPages = totalMessages - index + 5
@@ -290,6 +294,9 @@ import { isMobile } from 'src/ts/platform'
                 if(element) break;
                 await sleep(100)
             }
+            // Real heights for the target and the messages around and below
+            // it until the jump is done (src/ts/gui/offscreenMessages.ts).
+            if(element) releaseReveal = revealMessage(element)
 
             const chatContainer = document.querySelector('.default-chat-screen') as HTMLElement | null;
             const preIndex = Math.max(0, index - 3)
@@ -306,7 +313,8 @@ import { isMobile } from 'src/ts/platform'
             if(element){
                 // Wait for images to load to prevent layout shift
                 if(chatContainer) {
-                    const images = Array.from(chatContainer.querySelectorAll('img'));
+                    // Not the ones in skipped far messages: they load only when near.
+                    const images = Array.from(chatContainer.querySelectorAll('img')).filter(img => !insideSkipped(img));
                     const promises = images.map(img => {
                         if (img.complete) return Promise.resolve();
                         return new Promise(resolve => {
@@ -336,6 +344,7 @@ import { isMobile } from 'src/ts/platform'
         } finally {
             isScrollingToMessage = false
             releaseScrollAnchor()
+            releaseReveal()
         }
     }
 
@@ -1390,7 +1399,7 @@ import { isMobile } from 'src/ts/platform'
             }
             //@ts-expect-error scrollHeight/clientHeight/scrollTop don't exist on EventTarget, but target is HTMLElement here
             const scrolled = (e.target.scrollHeight - e.target.clientHeight + e.target.scrollTop)
-            if(scrolled < 100 && currentChat.length > loadPages){
+            if(scrolled < 100 && currentChat.length > loadPages && !chatsStaging){
                 loadPages += getAdditionalChatLoadPages(DBState.db)
             }
             const chatTarget = e.target as HTMLElement;
@@ -1453,9 +1462,10 @@ import { isMobile } from 'src/ts/platform'
                 userIcon={userIcon}
                 userIconPortrait={userIconPortrait}
                 bind:hasNewUnreadMessage={showNewMessageButton}
+                bind:staging={chatsStaging}
             />
 
-            {#if currentChat.length <= loadPages}
+            {#if currentChat.length <= loadPages && !chatsStaging}
                 <Chat
                     character={createSimpleCharacter(DBState.db.characters[$selectedCharID])}
                     name={DBState.db.characters[$selectedCharID].name}

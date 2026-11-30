@@ -110,6 +110,10 @@ function tick() {
     const done: [HTMLElement, Hold][] = []
     for (const [el, hold] of holds) {
         if (!el.isConnected) { holds.delete(el); continue }
+        // A message whose rendering is skipped far off screen
+        // (offscreenMessages.ts) keeps its box anyway; measuring it would
+        // force its whole layout every frame.
+        if (el.closest('[data-offscreen-skip]')) { done.push([el, hold]); continue }
         const natural = contentHeight(el)
         if (Math.abs(natural - hold.lastNatural) > 0.5) {
             hold.lastNatural = natural
@@ -138,6 +142,7 @@ export function holdHeightWhileRerendering(body: Element) {
     if (typeof requestAnimationFrame === 'undefined') return
     const el = holdTarget(body)
     if (!el || !el.isConnected) return
+    if (el.closest('[data-offscreen-skip]')) return
     const now = performance.now()
     const existing = holds.get(el)
     // Already held (a second rebuild before the first caught up): keep the

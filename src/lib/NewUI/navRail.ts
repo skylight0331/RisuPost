@@ -58,7 +58,10 @@ export function keepChatReadingPosition(change: () => void, root: ParentNode | n
     while (scroller && scroller !== host && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
     if (!host || !scroller || scroller === host) { change(); return }
     const box = scroller.getBoundingClientRect()
+    // Messages skipped far off screen (offscreenMessages.ts) are never the
+    // one being read, and reading their boxes would lay them out.
     const anchor = [...scroller.querySelectorAll<HTMLElement>('.risu-chat[data-chat-index]')]
+        .filter((el) => !el.closest('[data-offscreen-skip]'))
         .map((el) => ({ el, r: el.getBoundingClientRect() }))
         .filter(({ r }) => r.bottom > box.top && r.top < box.bottom)
         .sort((a, b) => a.r.top - b.r.top)[0]

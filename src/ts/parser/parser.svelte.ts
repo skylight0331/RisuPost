@@ -206,7 +206,75 @@ function renderMarkdown(md:markdownit, data:string){
     return text
 }
 
+// Rendered markdown by input, for the settings it was rendered with. A chat
+// re-renders the same message text on every re-mount (opening the chat again,
+// switching back to it, a message added or removed in front of it), and with
+// messages of tens of KB markdown-it + highlight.js is most of the parse
+// time. The output depends only on the input and the settings in the key,
+// so a hit is the same string. Bounded by the characters it holds.
+const mdRenderCache = new Map<string, string>()
+let mdRenderCacheKey = ''
+let mdRenderCacheChars = 0
+const MD_RENDER_CACHE_MAX_CHARS = 8_000_000
+const MD_RENDER_CACHE_MIN_INPUT = 2_000
+
+function mdRenderSettingsKey(){
+    const db = DBState.db
+    return JSON.stringify([
+        !!db?.customQuotes, db?.customQuotes ? (db.customQuotesData ?? null) : null,
+        !!db?.unformatQuotes, !!db?.blockquoteStyling, language.error,
+    ])
+}
+
 async function renderHighlightableMarkdown(data:string) {
+    // Short texts render fast enough; caching them would only churn the map.
+    if(data.length < MD_RENDER_CACHE_MIN_INPUT){
+        return renderHighlightableMarkdownUncached(data)
+    }
+    const settingsKey = mdRenderSettingsKey()
+    if(settingsKey !== mdRenderCacheKey){
+        mdRenderCache.clear()
+        mdRenderCacheChars = 0
+        mdRenderCacheKey = settingsKey
+    }
+    const cached = mdRenderCache.get(data)
+    if(cached !== undefined){
+        // most recently used last
+        mdRenderCache.delete(data)
+        mdRenderCache.set(data, cached)
+        return cached
+    }
+    const status = { failed: false }
+    const rendered = await renderHighlightableMarkdownUncached(data, status)
+    // A code block that failed to highlight (e.g. a language module that did
+    // not load) is retried next time; settings changed while highlight.js
+    // loaded a language: the result is filed only under the settings it was
+    // rendered with, and only while those are still the current ones.
+    if(status.failed || mdRenderSettingsKey() !== settingsKey || mdRenderCacheKey !== settingsKey){
+        return rendered
+    }
+    const size = data.length + rendered.length
+    if(size > MD_RENDER_CACHE_MAX_CHARS / 4){
+        return rendered
+    }
+    if(!mdRenderCache.has(data)){
+        mdRenderCache.set(data, rendered)
+        mdRenderCacheChars += size
+    }
+    for(const [k, v] of mdRenderCache){
+        if(mdRenderCacheChars <= MD_RENDER_CACHE_MAX_CHARS) break
+        mdRenderCache.delete(k)
+        mdRenderCacheChars -= k.length + v.length
+    }
+    return rendered
+}
+
+/** Test helper: entries in the rendered-markdown cache. */
+export function _mdRenderCacheSizeForTest(){
+    return mdRenderCache.size
+}
+
+async function renderHighlightableMarkdownUncached(data:string, status?:{ failed:boolean }) {
     let rendered = renderMarkdown(mdHighlight, data)
     const highlightPlaceholders = rendered.match(/<pre-hljs-placeholder lang="(.+?)">(.+?)<\/pre-hljs-placeholder>/gms)
     if (!highlightPlaceholders){
@@ -400,7 +468,7 @@ async function renderHighlightableMarkdown(data:string) {
                 rendered = rendered.replace(placeholder, `<pre class="hljs" x-hl-lang="${fileExt}"><code>${highlighted}</code></pre>`)   
             }
         } catch (error) {
-            
+            if(status) status.failed = true
         }
     }
 

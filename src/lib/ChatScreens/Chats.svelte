@@ -8,6 +8,7 @@
     import { get } from 'svelte/store';
     import { scrollWithinContainer } from './scrollWithin';
     import { createScrollAnchorKeeper, isScrollgodPluginActive, MESSAGE_KEY_ATTR, type ScrollAnchorKeeper } from 'src/ts/gui/scrollAnchor';
+    import { createOffscreenSkipper, revealMessage, type OffscreenSkipper } from 'src/ts/gui/offscreenMessages';
 
     // Keeps the message being read in place when the list re-renders under it
     // (src/ts/gui/scrollAnchor.ts). Off when the setting is off, or while the
@@ -19,6 +20,74 @@
             scroller: chatBody.parentElement,
             body: chatBody,
             isEnabled: () => DBState.db.keepScrollPosition !== false && !isScrollgodPluginActive(DBState.db.plugins),
+        });
+    };
+
+    // Lets the browser skip rendering messages far off screen
+    // (src/ts/gui/offscreenMessages.ts).
+    let offscreenSkipper: OffscreenSkipper | null = null;
+    const ensureOffscreenSkipper = () => {
+        if (offscreenSkipper || !chatBody?.parentElement) return;
+        offscreenSkipper = createOffscreenSkipper({ scroller: chatBody.parentElement });
+    };
+
+    // Opening a chat mounts every loaded message at once, and each one parses
+    // (markdown, display scripts, sanitizing) before any of them shows: with
+    // messages of tens of KB the newest one appeared only after all of them
+    // were done. A fresh render mounts the newest messages first, up to a text
+    // budget, and the older ones in at most three further batches after each
+    // paint (every batch also re-lays-out the messages on screen, so many
+    // small batches cost more in total than they win).
+    const REVEAL_FIRST_CHARS = 30_000;
+    const REVEAL_STEP_CHARS = 300_000;
+    const REVEAL_MAX_BATCHES = 3;
+    let revealStep = REVEAL_STEP_CHARS;
+    /** Oldest message index mounted while a fresh render is staged; -1 when not staging. */
+    let revealUntil = -1;
+    /** Where the batch being mounted starts: indices below it are the newly revealed (older) range. */
+    let revealBatchFrom = -1;
+    /** loadPages when staging began: any change (more pages, "load all") finishes the staging at once. */
+    let revealLoadPages = 0;
+    let revealTick = $state(0);
+    let revealBatchPending = false;
+    const setStaging = (on: boolean) => { if (staging !== on) staging = on; };
+    let revealHandle: { raf: number, timer: ReturnType<typeof setTimeout> | null } | null = null;
+    const cancelReveal = () => {
+        if (revealHandle) {
+            cancelAnimationFrame(revealHandle.raf);
+            if (revealHandle.timer) clearTimeout(revealHandle.timer);
+        }
+        revealHandle = null;
+        revealUntil = -1;
+        setStaging(false);
+    };
+    /** Oldest index to mount so that the messages from `from` down hold about `budget` characters. */
+    const revealBoundary = (from: number, floor: number, budget: number) => {
+        let chars = 0;
+        let i = from;
+        for (; i > floor; i--) {
+            const d = messages[i]?.data;
+            chars += typeof d === 'string' ? d.length : 0;
+            if (chars >= budget) break;
+        }
+        return i;
+    };
+    const scheduleReveal = (floor: number) => {
+        const handle = { raf: 0, timer: null as ReturnType<typeof setTimeout> | null };
+        revealHandle = handle;
+        // After the batch just mounted is painted.
+        handle.raf = requestAnimationFrame(() => {
+            handle.timer = setTimeout(() => {
+                if (revealHandle !== handle) return;
+                revealHandle = null;
+                const next = revealBoundary(revealUntil - 1, floor, revealStep);
+                revealBatchFrom = revealUntil;
+                revealUntil = next <= floor ? -1 : next;
+                if (revealUntil !== -1) scheduleReveal(floor);
+                else setStaging(false);
+                revealBatchPending = true;
+                revealTick++;
+            }, 0);
         });
     };
 
@@ -41,7 +110,8 @@
         userIcon,
         loadPages,
         userIconPortrait,
-        hasNewUnreadMessage = $bindable(false)
+        hasNewUnreadMessage = $bindable(false),
+        staging = $bindable(false)
     }:{
         messages: Message[]
         currentCharacter: character
@@ -54,6 +124,8 @@
         loadPages: number
         userIconPortrait?: boolean
         hasNewUnreadMessage?: boolean
+        /** A fresh render is still mounting older messages in batches. */
+        staging?: boolean
     } = $props();
 
     let chatBody: HTMLDivElement;
@@ -75,13 +147,27 @@
     let mountInstances: Map<number, ChatInstance> = new Map();
 
     //Non-cryptographic hash function to generate a unique hash for each message
-    function hashCode(str:string):number {
-        let hash = 0;
+    function rollHash(hash:number, str:string):number {
         for (let i = 0, len = str.length; i < len; i++) {
             let chr = str.charCodeAt(i);
             hash = (hash << 5) - hash + chr;
             hash |= 0; // Convert to 32bit integer
         }
+        return hash;
+    }
+    // The message text leads every message's hash. Every update (each
+    // streamed chunk too) hashes all loaded messages, and a message can be
+    // tens of KB, so the rolling state after the text is kept per index and
+    // reused while the text is the same string. Same value as the former one-pass hash over
+    // the whole key: the rolling hash just continues over the suffix.
+    const dataHashMemo = new Map<number, { data: string, state: number }>();
+    function messageHash(i: number, data: string, suffix: string): number {
+        let memo = dataHashMemo.get(i);
+        if (!memo || memo.data !== data) {
+            memo = { data, state: rollHash(0, data) };
+            dataHashMemo.set(i, memo);
+        }
+        let hash = rollHash(memo.state, suffix);
         if(hash == 0){
             hash = 1; // Ensure hash is not zero
         }
@@ -143,23 +229,64 @@
         }
 
         const reloadPointerMap = get(ReloadChatPointer);
+        // A whole chat mounting at once (opened, switched to): messages beyond
+        // the first text budget, counted from the newest, land outside the
+        // visible part. A chat within the budget starts with nothing skipped.
+        const freshRender = hashes.size === 0 || getCurrentChatRoomId() !== previousChatRoomId;
+        let charsFromNewest = 0;
+        // Older messages of a staged render land above what is on screen:
+        // only the range this batch reveals, not a message re-mounted in the
+        // same pass (streaming, an edit, a swipe on the newest message).
+        const stagedBatch = revealBatchPending;
+        revealBatchPending = false;
+        const batchFrom = revealBatchFrom;
+        const floor = Math.max(0, loadEnd);
+        if (revealUntil !== -1 && loadPages !== revealLoadPages) {
+            // more pages were asked for (scrolled to the top, "load all"): mount the rest now
+            cancelReveal();
+        }
+        if (freshRender) {
+            cancelReveal();
+            const first = revealBoundary(loadStart, floor, REVEAL_FIRST_CHARS);
+            if (first > floor) {
+                revealUntil = first;
+                revealLoadPages = loadPages;
+                setStaging(true);
+                let rest = 0;
+                for (let k = first - 1; k >= floor; k--) {
+                    const d = messages[k]?.data;
+                    rest += typeof d === 'string' ? d.length : 0;
+                }
+                revealStep = Math.max(REVEAL_STEP_CHARS, Math.ceil(rest / REVEAL_MAX_BATCHES));
+                scheduleReveal(floor);
+            }
+        }
+        if (revealUntil !== -1) {
+            loadEnd = Math.max(loadEnd, revealUntil);
+        }
 
         for(let i=loadStart ; i >= loadEnd; i--){
             if(i < 0) break; // Prevent out of bounds
             const message = messages[i];
+            const charsBefore = charsFromNewest;
+            charsFromNewest += typeof message.data === 'string' ? message.data.length : 0;
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
             const isRerollTarget = i === lastRealCharIdx;
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
             const hashMessageData = activeStreamingMessage ? '' : message.data;
-            let hashd = hashMessageData + (message.chatId ?? '') + i.toString() + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (message.swipeId ?? 0).toString() + (message.swipes?.length ?? 0).toString();
-            const currentHash = hashCode(hashd);
+            const hashSuffix = (message.chatId ?? '') + i.toString() + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (message.swipeId ?? 0).toString() + (message.swipes?.length ?? 0).toString();
+            const currentHash = messageHash(i, typeof hashMessageData === 'string' ? hashMessageData : String(hashMessageData), hashSuffix);
             currentHashes.add(currentHash);
             if(!hashes.has(currentHash)){
+                const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`;
+                // The same message's container being replaced (a message before
+                // it was removed, so its index and hash changed).
+                const replaces = freshRender ? null : chatBody.querySelector(`[${MESSAGE_KEY_ATTR}="${CSS.escape(messageKey)}"]`);
                 const b = document.createElement('div');
                 b.setAttribute('x-hashed', currentHash.toString());
                 b.classList.add('chat-message-container');
-                b.setAttribute(MESSAGE_KEY_ATTR, message.chatId ? `id:${message.chatId}` : `idx:${i}`);
+                b.setAttribute(MESSAGE_KEY_ATTR, messageKey);
                 const inst = mount(Chat, {
                     target: b,
                     props: {
@@ -193,6 +320,8 @@
                     chatBody.prepend(b);
                 }
                 anchorKeeper?.observe(b);
+                const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
+                offscreenSkipper?.observe(b, mountedFar, replaces);
             }
             else{
                 const inst = mountInstances.get(currentHash)
@@ -220,18 +349,28 @@
             const element = chatBody.querySelector(`[x-hashed="${hash}"]`);
             if(element){
                 anchorKeeper?.unobserve(element);
+                offscreenSkipper?.unobserve(element);
                 chatBody.removeChild(element);
             }
         });
 
         hashes = currentHashes;
+        // The newest message grows while a reply streams and is what "go to
+        // the new message" measures: never skipped.
+        offscreenSkipper?.setNewest(chatBody.firstElementChild);
+        // Indices past the end (messages removed) keep no text alive.
+        for (const k of dataHashMemo.keys()) if (k >= messages.length) dataHashMemo.delete(k);
     };
 
     onDestroy(() => {
         console.log('Unmounting Chats');
+        cancelReveal();
         anchorKeeper?.destroy();
         anchorKeeper = null;
+        offscreenSkipper?.destroy();
+        offscreenSkipper = null;
         hashes.clear();
+        dataHashMemo.clear();
         mountInstances.forEach((inst) => {
             unmount(inst);
         });
@@ -253,7 +392,10 @@
         const element = chatBody.firstElementChild as HTMLElement | null;
         const chatScreen = chatBody.parentElement;
         if(!element || !chatScreen) return;
+        // Real heights for it and its neighbours before measuring.
+        const release = revealMessage(element);
         scrollWithinContainer(element, chatScreen, { block: 'start', behavior: 'instant' });
+        requestAnimationFrame(() => requestAnimationFrame(release));
     }
 
     export const scrollToLatestMessage = () => {
@@ -274,7 +416,9 @@
 
     $effect(() => {
         void $ReloadChatPointer; // Make $effect track ReloadChatPointer changes
+        void revealTick; // the next batch of a staged fresh render
         ensureAnchorKeeper();
+        ensureOffscreenSkipper();
         untrack(() => anchorKeeper?.beforeMutation());
         const wasAtBottom = checkIfAtBottom();
         updateChatBody()
