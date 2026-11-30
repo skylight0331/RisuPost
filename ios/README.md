@@ -17,7 +17,8 @@ ios/
     Notifications.swift     응답 완료 로컬 알림
     Info.plist              ATS(NSAllowsLocalNetworking), 로컬 네트워크 문구, 문서 형식
     Assets.xcassets         아이콘(branding/logo/icon-1024.png를 불투명하게), 시작 배경색
-  RisuPostUITests/          XCUITest (첫 실행 → 홈 → 캐릭터 만들기 → 다시 실행해 유지 확인)
+  RisuPostUITests/          XCUITest (첫 실행 → 홈 → 캐릭터 만들기 → 다시 실행해 유지 확인 → 파일로 열기 → 내려받기)
+  altstore/source.json      AltStore/SideStore source 틀 (scripts/make-altstore-source.py가 채움)
   scripts/                  CI 도우미(아래)
 server/rust/crates/ios/     Rust staticlib(librisupost_ios.a) + include/risupost_ios.h
 .github/workflows/ios.yml   수동 실행 워크플로
@@ -50,8 +51,8 @@ Android 껍데기(`android/`)와 같은 모양입니다: 서버(`server/rust/cra
 
 ## 빌드 (GitHub Actions)
 1. 저장소 Actions → **iOS (experimental)** → *Run workflow* (수동 실행만, 읽기 권한만, 비밀 값 없음).
-2. 단계: `pnpm build`(동봉 플러그인 없이) → `stage-payload.py` → Rust(`aarch64-apple-ios-sim`, `aarch64-apple-ios`) → XcodeGen → 시뮬레이터 빌드 → 스모크 확인(`sim-smoke.sh`) → XCUITest → 기기용 서명 없는 빌드 → IPA.
-3. 산출물: `RisuPost-<버전>-ios-unsigned-experimental`(IPA + sha256), `ios-simulator-results`(스크린샷, server.log, 빌드·시험 로그, xcresult).
+2. 단계: `pnpm build`(동봉 플러그인 없이) → `stage-payload.py` → Rust(`aarch64-apple-ios-sim`, `aarch64-apple-ios`) → XcodeGen → 시뮬레이터 빌드 → XCUITest → 스모크 확인(`sim-smoke.sh`) → 기기용 서명 없는 빌드 → IPA → AltStore source.
+3. 산출물: `RisuPost-<버전>-ios-unsigned-experimental`(IPA + sha256 + `altstore-source.json`), `ios-simulator-results`(스크린샷, server.log, 빌드·시험 로그, xcresult).
 
 Mac이 있으면 같은 순서를 손으로 할 수 있습니다:
 ```sh
@@ -83,4 +84,7 @@ IPA는 **서명이 없어 그대로는 설치되지 않습니다.** 자기 Apple
 | 첫 실행 선택 → 홈, 스크린샷 | 백그라운드 정지의 실제 시간, 화면 잠금 |
 | 뒤로 갔다 돌아와도 서버 응답 | 로컬 네트워크 권한 창, LAN 동기화 |
 | 다시 실행해도 저장 유지(첫 실행 창이 다시 안 뜸) | 재서명 도구를 거친 IPA의 설치·실행, 7일 만료 뒤 데이터 |
-| (최선 노력) 캐릭터 만들기 | 성능 수치(러너가 폰보다 빠름), iOS 17 이하 |
+| 캐릭터 만들기, 파일로 열기(.charx·.CHARX·카드 PNG, 디버그 빌드의 시험용 실행 인자로 넘김), 페이지 내려받기 → 공유 시트 | 성능 수치(러너가 폰보다 빠름), iOS 17 이하, 파일 앱·AirDrop에서 실제로 "열기"를 누르는 경로 |
+
+## AltStore / SideStore source
+릴리스에 IPA를 붙인 뒤, 같은 실행의 산출물 `altstore-source.json`(또는 직접 `python3 ios/scripts/make-altstore-source.py --ipa <ipa> --out source.json [--previous <이전 source.json>]`)을 게시하면 사이드로드 도구가 새 판을 알려 줍니다. 내려받기 주소는 `https://github.com/<release-repo.txt>/releases/download/v<버전>/<IPA 파일 이름>`이라 IPA를 그 이름 그대로 `v<버전>` 릴리스에 붙여야 합니다. 형식: https://faq.altstore.io/developers/make-a-source (권한 목록이 IPA와 다르면 AltStore가 설치를 거부하므로 privacy 문구는 Info.plist에서 읽어 넣음). SideStore가 같은 형식을 받는지는 확인하지 않았습니다.
