@@ -3703,6 +3703,8 @@ export const languageKorean = {
     homeInstalling: "업데이트를 진행하는 중…",
     homeTooSoon: "방금 확인해서 이번에는 다시 확인하지 않았습니다. 잠시 뒤에 다시 눌러 보세요.",
     homeAutoOff: "자동 확인 꺼짐",
+    iosOpenRelease: "릴리스 페이지 열기",
+    iosHowTo: "iOS 앱은 스스로 업데이트할 수 없습니다. 릴리스 페이지에서 새 .ipa를 받아, 지금 쓰는 사이드로드 도구(AltStore, SideStore, Sideloadly)로 이 앱 위에 다시 설치하세요. 먼저 백업하세요: 다른 도구나 다른 Apple ID로 설치하면 데이터가 빈 별도 앱으로 설치될 수 있습니다.",
   },
   appShell: {
     title: "앱",
@@ -3748,6 +3750,7 @@ export const languageKorean = {
     fileTypes: "파일 열기",
     fileTypesDescWindows: ".charx(캐릭터), .risum(모듈), .risup(프리셋) 파일을 두 번 누르거나 \"연결 프로그램\"으로 열면 RisuPost로 가져옵니다.",
     fileTypesDescAndroid: ".charx, .risum, .risup 파일을 RisuPost로 열거나 공유하면(캐릭터 카드 PNG는 공유) 가져옵니다.",
+    fileTypesDescIOS: "파일 앱이나 공유 시트에서 .charx, .risum, .risup, 캐릭터 카드 PNG 파일을 RisuPost로 열면 가져옵니다.",
     importConfirm: (name: string) => `이 파일을 가져올까요?\n\n${name}`,
     importFailed: (name: string) => `${name}을(를) 가져오지 못했습니다.`,
   },

@@ -2,6 +2,9 @@
 //  - Android: the WebView's `RisuPostApp` JavaScript interface (MainActivity.kt).
 //  - Windows: the embedded server's /api/app/* routes (server/node/app-shell.cjs),
 //    which pass requests on to the Tauri shell.
+//  - iOS (experimental, ios/): the same /api/app/* routes as Windows, plus
+//    `webkit.messageHandlers.risupostIOS` for what only the page knows
+//    (loaded, generating). See ios/RisuPost/WebViewController.swift.
 // In a plain browser neither exists and callers keep their web behavior.
 import { forageStorage } from "../globalApi.svelte"
 import { language } from "src/lang"
@@ -37,12 +40,24 @@ function androidBridge(): AndroidBridge | null {
     return bridge && typeof bridge.notify === 'function' ? bridge : null
 }
 
+type IOSBridge = { postMessage(message: unknown): void }
+
+function iosBridge(): IOSBridge | null {
+    const handler = (globalThis as { webkit?: { messageHandlers?: { risupostIOS?: IOSBridge } } }).webkit?.messageHandlers?.risupostIOS
+    return handler && typeof handler.postMessage === 'function' ? handler : null
+}
+
+function postToIOS(message: { type: string, [key: string]: unknown }) {
+    try { iosBridge()?.postMessage(message) } catch { /* the shell is gone */ }
+}
+
 function hasShellToken(): boolean {
     return typeof (globalThis as { __RISUPOST_SHELL__?: { token?: unknown } }).__RISUPOST_SHELL__?.token === 'string'
 }
 
-export function appShellKind(): 'android' | 'windows' | null {
+export function appShellKind(): 'android' | 'windows' | 'ios' | null {
     if (androidBridge()) return 'android'
+    if (iosBridge() && hasShellToken()) return 'ios'
     if (hasShellToken()) return 'windows'
     return null
 }
@@ -191,5 +206,11 @@ export function startAppShell() {
         if (bridge?.setBusy) isAnyGenerating.subscribe((busy) => { try { bridge.setBusy!(busy) } catch {} })
     } else if (kind === 'windows') {
         void pollPageEvents()
+    } else if (kind === 'ios') {
+        // Opened files and the like come through the server, as on Windows.
+        void pollPageEvents()
+        // While generating, the shell asks iOS for a little background time.
+        isAnyGenerating.subscribe((busy) => postToIOS({ type: 'busy', busy }))
+        postToIOS({ type: 'ready' })
     }
 }

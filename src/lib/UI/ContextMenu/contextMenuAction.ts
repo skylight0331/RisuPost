@@ -59,7 +59,7 @@ export function nativeMenuReason(target: Element | null, selection: Selection | 
 }
 
 // Kept here (not in appContextMenu.ts, which reaches the app shell) so tests stay light.
-export type ShellKind = 'android' | 'windows' | null
+export type ShellKind = 'android' | 'windows' | 'ios' | null
 
 export type PolicyDecision = 'leave' | 'suppress' | 'link-menu'
 

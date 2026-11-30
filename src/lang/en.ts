@@ -3456,6 +3456,8 @@ export const languageEnglish = {
         homeInstalling: "Updating…",
         homeTooSoon: "Checked moments ago, so it did not check again. Try again in a little while.",
         homeAutoOff: "Automatic check is off",
+        iosOpenRelease: "Open the release page",
+        iosHowTo: "The iOS app cannot update itself. Download the new .ipa from the release page and install it over this one with the same sideloading tool (AltStore, SideStore, Sideloadly). Back up first: a different tool or Apple ID can install it as a separate app with empty data.",
     },
     appShell: {
         title: "App",
@@ -3501,6 +3503,7 @@ export const languageEnglish = {
         fileTypes: "Opening files",
         fileTypesDescWindows: "Double-click a .charx (character), .risum (module) or .risup (preset) file, or use \"Open with\", to import it into RisuPost.",
         fileTypesDescAndroid: "Open or share a .charx, .risum or .risup file (or share a character card PNG) with RisuPost to import it.",
+        fileTypesDescIOS: "In Files or the share sheet, open a .charx, .risum, .risup or character card PNG file with RisuPost to import it.",
         importConfirm: (name: string) => `Import this file?\n\n${name}`,
         importFailed: (name: string) => `Could not import ${name}.`,
     },

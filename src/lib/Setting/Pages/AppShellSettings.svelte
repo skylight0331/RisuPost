@@ -198,7 +198,7 @@
 
             <section class="flex flex-col gap-3">
                 <h3 class="font-semibold">{text.fileTypes}</h3>
-                <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : text.fileTypesDescWindows}</p>
+                <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : kind === 'ios' ? text.fileTypesDescIOS : text.fileTypesDescWindows}</p>
             </section>
         {/if}
     </div>

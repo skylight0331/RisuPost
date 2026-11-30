@@ -5,6 +5,8 @@
 // android AppUpdater.kt); this file holds no address and no install logic.
 //   Windows: the server's /api/app/update* routes (shell token required).
 //   Android: the RisuPostApp interface (updateStatus/checkUpdate/startUpdate).
+//   iOS (experimental): the same routes as Windows, but only a new-version
+//   notice; "install" makes the shell open the release page (no self-update).
 // In a plain browser there is no shell and nothing here runs.
 import { get } from 'svelte/store'
 import { forageStorage } from '../globalApi.svelte'
@@ -67,7 +69,7 @@ function shellToken(): string {
 export function appUpdateSupported(): boolean {
     const kind = appShellKind()
     if (kind === 'android') return !!androidBridge()
-    return kind === 'windows' && !!shellToken()
+    return (kind === 'windows' || kind === 'ios') && !!shellToken()
 }
 
 async function windowsCall(path: string, body?: unknown): Promise<unknown> {
@@ -113,7 +115,8 @@ function announce(status: UpdateStatus): void {
 export async function refreshUpdateStatus(): Promise<UpdateStatus | null> {
     try {
         if (appShellKind() === 'android') return apply(androidStatus())
-        if (appShellKind() === 'windows' && shellToken()) return apply(await windowsCall('/api/app/update'))
+        const kind = appShellKind()
+        if ((kind === 'windows' || kind === 'ios') && shellToken()) return apply(await windowsCall('/api/app/update'))
     } catch { /* keep the last one */ }
     return appUpdate.status
 }
@@ -180,6 +183,18 @@ export function closeAppUpdateDialog(): void {
 /** "Update now": refused while a reply is generating or devices are syncing. */
 export async function startAppUpdate(): Promise<void> {
     appUpdate.notice = ''
+    if (appShellKind() === 'ios') {
+        // Nothing is installed in the app: the shell opens the release page.
+        appUpdate.blocked = null
+        try {
+            const answer = await windowsCall('/api/app/update/install', {}) as { status?: string } | null
+            if (answer?.status === 'none') appUpdate.notice = language.appUpdate.nothingToInstall
+            else if (!answer?.status) appUpdate.notice = language.appUpdate.shellNoAnswer
+        } catch {
+            appUpdate.notice = language.appUpdate.shellNoAnswer
+        }
+        return
+    }
     const status = await refreshUpdateStatus()
     const blocked = installBlockReason({ status, generating: get(isAnyGenerating), syncing: syncing() })
     appUpdate.blocked = blocked

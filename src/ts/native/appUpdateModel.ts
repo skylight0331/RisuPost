@@ -16,7 +16,7 @@ export interface AvailableUpdate {
 
 export interface UpdateStatus {
     supported: boolean
-    platform: 'windows' | 'android'
+    platform: 'windows' | 'android' | 'ios'
     current: string
     phase: UpdatePhase
     available: AvailableUpdate | null
@@ -93,7 +93,7 @@ export function parseUpdateStatus(raw: unknown): UpdateStatus | null {
     if (!raw || typeof raw !== 'object') return null
     const r = raw as Record<string, unknown>
     if (r.supported !== true) return null
-    const platform = r.platform === 'android' ? 'android' : r.platform === 'windows' ? 'windows' : null
+    const platform = r.platform === 'android' ? 'android' : r.platform === 'windows' ? 'windows' : r.platform === 'ios' ? 'ios' : null
     const current = str(r.current, 64)
     if (!platform || !parseSemver(current)) return null
     let phase: UpdatePhase = PHASES.includes(r.phase as UpdatePhase) ? r.phase as UpdatePhase : 'idle'

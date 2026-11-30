@@ -51,6 +51,12 @@ describe('shell status', () => {
         expect(s.phase).toBe('available')
         expect(parseUpdateStatus({ ...base, platform: 'android', progress: { received: 10, total: 40 } })!.progress).toEqual({ received: 10, total: 40 })
     })
+    it('reads the notice-only status of the iOS shell (crates/ios update.rs)', () => {
+        const s = parseUpdateStatus({ ...base, platform: 'ios', progress: null, releasePage: 'https://github.com/o/r/releases/latest' })!
+        expect(s.platform).toBe('ios')
+        expect(s.available?.version).toBe('0.7.0')
+        expect(s.releasePage).toBe('https://github.com/o/r/releases/latest')
+    })
     it('is null without an updater', () => {
         expect(parseUpdateStatus(null)).toBeNull()
         expect(parseUpdateStatus({ supported: false })).toBeNull()

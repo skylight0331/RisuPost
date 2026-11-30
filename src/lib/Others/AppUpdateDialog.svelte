@@ -16,6 +16,8 @@
     const phase = $derived(status?.phase ?? 'idle');
     const running = $derived(phase === 'confirming' || phase === 'downloading' || phase === 'verifying' || phase === 'installing');
     const percent = $derived(progressPercent(status?.progress ?? null));
+    // iOS cannot update itself: the dialog only points to the release page.
+    const ios = $derived(status?.platform === 'ios');
     const errorText = $derived.by(() => {
         const e = status?.error;
         if (!e || e.code === 'CHECK_FAILED') return '';
@@ -55,7 +57,7 @@
         <div class="flex flex-col gap-3 text-sm" data-app-update-dialog>
             {#if status?.available}
                 <p class="text-textcolor">{t.versions(status.current, status.available.version)}</p>
-                <p class="text-textcolor2">{t.keepsData}</p>
+                <p class="text-textcolor2">{ios ? t.iosHowTo : t.keepsData}</p>
                 <div class="border-t border-darkborderc pt-3">
                     <h4 class="font-semibold mb-1">{t.notesTitle}</h4>
                     <!-- Plain text only: release notes are never rendered as HTML. -->
@@ -100,6 +102,6 @@
         <ShButton variant="outline" onclick={closeAppUpdateDialog}>{running ? t.close : t.later}</ShButton>
     {/if}
     {#if status?.available && !running}
-        <ShButton variant="success" onclick={() => void startAppUpdate()}>{t.updateNow}</ShButton>
+        <ShButton variant="success" onclick={() => void startAppUpdate()}>{ios ? t.iosOpenRelease : t.updateNow}</ShButton>
     {/if}
 {/snippet}
