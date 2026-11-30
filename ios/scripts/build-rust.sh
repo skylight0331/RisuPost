@@ -40,4 +40,16 @@ mkdir -p "$out"
 cp "$lib" "$out/"
 ls -l "$out/librisupost_ios.a"
 # The entry points must be there (a stripped or empty archive links "fine" until it does not).
-nm -gU "$out/librisupost_ios.a" 2>/dev/null | grep -E ' _risupost_ios_(start|stop|flush|open_file)$' | sort -u
+# nm exits non-zero on archive members without symbols, so its status is ignored
+# and the four names are counted instead.
+syms="$(nm -gU "$out/librisupost_ios.a" 2>/dev/null || true)"
+found=0
+for name in start stop flush open_file; do
+  if grep -qE " _risupost_ios_${name}\$" <<<"$syms"; then
+    echo "found _risupost_ios_${name}"
+    found=$((found + 1))
+  else
+    echo "missing _risupost_ios_${name}" >&2
+  fi
+done
+[ "$found" -eq 4 ] || { echo "librisupost_ios.a lacks entry points ($found/4)" >&2; exit 1; }
