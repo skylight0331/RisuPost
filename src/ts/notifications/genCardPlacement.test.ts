@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
-    clampPos, fromPlacement, insetBounds, isDoubleTap, loadPrefs, nudge, parsePrefs, passedThreshold, pillText,
+    belowTopBar, clampPos, focusHolds, fromPlacement, insetBounds, pointerHolds, isDoubleTap, loadPrefs, nudge, parsePrefs, passedThreshold, pillText,
     PREFS_KEY, savePrefs, serializePrefs, toPlacement,
 } from './genCardPlacement'
 
@@ -141,5 +143,67 @@ describe('pillText', () => {
     it('finished: leads with the end', () => {
         expect(pillText({ ...base, finished: true, phaseLabel: '완료', words: 37, thinkingWords: 0 })).toBe('완료 · 37단어')
         expect(pillText({ ...base, finished: true, phaseLabel: '실패', words: 0, thinkingWords: 0 })).toBe('실패')
+    })
+})
+
+// 0.7.4 "New UI phone: back arrow and panel button do nothing": nothing of the
+// reply card may sit over New UI's top bar.
+describe('top bar stays uncovered', () => {
+    const phone = insetBounds({ left: 0, top: 0, width: 390, height: 844 })
+    const bar = 48
+    // Back arrow (left) and panel button (right) of the phone chat header.
+    const buttons = [{ l: 4, t: 4, r: 48, b: 44 }, { l: 342, t: 4, r: 386, b: 44 }]
+    const overlaps = (x: number, y: number, w: number, h: number) =>
+        buttons.some((b) => x < b.r && x + w > b.l && y < b.b && y + h > b.t)
+
+    it('a card moved to the very top lands below the bar, open or folded, at any width', () => {
+        for (const width of [360, 390, 412]) {
+            const b = belowTopBar(insetBounds({ left: 0, top: 0, width, height: 800 }), bar)
+            for (const size of [{ w: width - 16, h: 62 }, { w: 73, h: 38 }]) {
+                for (const fx of [0, 0.5, 1]) {
+                    const p = fromPlacement({ fx, fy: 0 }, size, b)
+                    expect(p.y).toBeGreaterThanOrEqual(bar)
+                    expect(overlaps(p.x, p.y, size.w, size.h)).toBe(false)
+                    // Dragging past the top edge is clamped the same way.
+                    const dragged = clampPos({ x: p.x, y: -200 }, size, b)
+                    expect(overlaps(dragged.x, dragged.y, size.w, size.h)).toBe(false)
+                }
+            }
+        }
+    })
+    it('no bar or an odd measurement leaves the room usable', () => {
+        expect(belowTopBar(phone, 0)).toEqual(phone)
+        expect(belowTopBar(phone, null)).toEqual(phone)
+        expect(belowTopBar(phone, NaN)).toEqual(phone)
+        const huge = belowTopBar(phone, 5000)
+        expect(huge.top).toBeLessThanOrEqual((phone.top + phone.bottom) / 2)
+        expect(huge.bottom).toBeGreaterThanOrEqual(huge.top)
+    })
+    it('the default place (CSS) starts below the bar', () => {
+        const root = path.resolve(__dirname, '../../..')
+        const nu = fs.readFileSync(path.join(root, 'src/lib/NewUI/newui.css'), 'utf8')
+        const nt = fs.readFileSync(path.join(root, 'src/lib/Notifications/notifications.css'), 'utf8')
+        const barPx = Number(/--nu-topbar:\s*(\d+)px/.exec(nu)?.[1])
+        const stack = /\.nt-gen-stack \{[^}]*?top:\s*calc\((\d+)px/.exec(nt)
+        expect(barPx).toBeGreaterThan(0)
+        expect(Number(stack?.[1])).toBeGreaterThan(barPx)
+    })
+})
+
+describe('what holds a finished card on screen', () => {
+    it('hover only for a mouse or pen, never a finger', () => {
+        expect(pointerHolds('mouse')).toBe(true)
+        expect(pointerHolds('pen')).toBe(true)
+        expect(pointerHolds('touch')).toBe(false)
+        expect(pointerHolds(undefined)).toBe(false)
+    })
+    it('focus only when it is shown (keyboard), not the focus a tap leaves', () => {
+        const visible = { matches: (q: string) => q === ':focus-visible' } as unknown as EventTarget
+        const tapped = { matches: () => false } as unknown as EventTarget
+        const broken = { matches: () => { throw new Error('unsupported selector') } } as unknown as EventTarget
+        expect(focusHolds(visible)).toBe(true)
+        expect(focusHolds(tapped)).toBe(false)
+        expect(focusHolds(broken)).toBe(false)
+        expect(focusHolds(null)).toBe(false)
     })
 })

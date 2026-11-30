@@ -8,6 +8,7 @@ vi.mock('../stores.svelte', async () => {
     return {
         MobileGUI: writable(false), DynamicGUI: writable(false), sideBarStore: writable(false), sideBarClosing: writable(false), MobileGUIStack: writable(0), MobileSideBar: writable(0),
         selectedCharID: writable(-1), settingsOpen: writable(false), SettingsMenuIndex: writable(-1),
+        alertStore: writable<{ type: string, msg: string }>({ type: 'none', msg: '' }),
     }
 })
 vi.mock('../characters', async () => {
@@ -21,11 +22,12 @@ vi.mock('src/lib/NewUI/nav.svelte', () => ({
 }))
 
 import { handleShellBack, installShellBack } from './backButton'
-import { DynamicGUI, MobileGUI, MobileGUIStack, MobileSideBar, selectedCharID, settingsOpen, SettingsMenuIndex, sideBarClosing, sideBarStore } from '../stores.svelte'
+import { alertStore, DynamicGUI, MobileGUI, MobileGUIStack, MobileSideBar, selectedCharID, settingsOpen, SettingsMenuIndex, sideBarClosing, sideBarStore } from '../stores.svelte'
 
 beforeEach(() => {
     mocks.mode = 'classic'; mocks.layerClosed = false; mocks.hasLayer = false
     DynamicGUI.set(false); sideBarStore.set(false); sideBarClosing.set(false); MobileGUI.set(false); MobileGUIStack.set(0); MobileSideBar.set(0); selectedCharID.set(-1); settingsOpen.set(false); SettingsMenuIndex.set(-1)
+    alertStore.set({ type: 'none', msg: '' })
 })
 
 describe('Android back key', () => {
@@ -68,5 +70,30 @@ describe('Android back key', () => {
         mocks.mode = 'new'
         mocks.hasLayer = true
         expect((globalThis as any).__risupostBack()).toBe(true)
+    })
+
+    test('an open app dialog is closed first, never the screen under it (0.7.4)', () => {
+        mocks.mode = 'new'; mocks.hasLayer = true
+        alertStore.set({ type: 'error', msg: 'upstream failed' })
+        expect(handleShellBack()).toBe(true)
+        expect(get(alertStore)).toEqual({ type: 'none', msg: '' })
+        expect(mocks.layerClosed).toBe(false)
+        // A question is answered "no", like its close button.
+        alertStore.set({ type: 'ask', msg: 'delete?' })
+        expect(handleShellBack()).toBe(true)
+        expect(get(alertStore)).toEqual({ type: 'none', msg: 'no' })
+        expect(mocks.layerClosed).toBe(false)
+        // Dialogs with no close (waiting, progress): the chat stays, the app goes to the background.
+        alertStore.set({ type: 'wait', msg: 'loading' })
+        expect(handleShellBack()).toBe(false)
+        expect(get(alertStore).type).toBe('wait')
+        expect(mocks.layerClosed).toBe(false)
+        // Classic phone likewise.
+        mocks.mode = 'classic'; MobileGUI.set(true); selectedCharID.set(2)
+        alertStore.set({ type: 'normal', msg: 'hi' })
+        expect(handleShellBack()).toBe(true)
+        expect(get(selectedCharID)).toBe(2)
+        expect(handleShellBack()).toBe(true)
+        expect(get(selectedCharID)).toBe(-1)
     })
 })

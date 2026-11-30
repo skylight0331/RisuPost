@@ -8,6 +8,7 @@ import { generationStates } from './process/generationState'
 import { generationCards } from './notifications/generationTracker.svelte'
 import { applyPluginChatWrite } from './plugins/pluginChatAccess.svelte'
 import * as pluginStorageStore from './plugins/pluginStorageStore'
+import { handleShellBack } from './native/backButton'
 
 ;(globalThis as any).__risupostTest = {
     DBState,
@@ -17,6 +18,8 @@ import * as pluginStorageStore from './plugins/pluginStorageStore'
     pluginStorageStore,
     additionalSettingsMenu,
     generationCards,
+    /** The Android back key's page side (MainActivity asks window.__risupostBack). */
+    shellBack: () => handleShellBack(),
     selectedChar: () => get(selectedCharID),
     generating: () => [...get(generationStates).entries()].map(([k, v]) => ({ key: k, id: v.generationId, kind: v.kind })),
 }

@@ -10,14 +10,31 @@
 // is nothing to close, the shell sends the app to the background (the page,
 // and any generation in it, keeps running).
 import { get } from "svelte/store"
-import { DynamicGUI, MobileGUI, MobileGUIStack, MobileSideBar, selectedCharID, settingsOpen, SettingsMenuIndex, sideBarClosing, sideBarStore } from "../stores.svelte"
+import { alertStore, DynamicGUI, MobileGUI, MobileGUIStack, MobileSideBar, selectedCharID, settingsOpen, SettingsMenuIndex, sideBarClosing, sideBarStore } from "../stores.svelte"
 import { SettingsRoute } from "../routing"
 import { deselectCharacter } from "../characters"
 import { uiMode } from "src/lib/NewUI/uiMode.svelte"
 import { closeTopLayerFromShell } from "src/lib/NewUI/nav.svelte"
+import type { alertData } from "../alert"
+
+// App dialogs the back key closes like their own close button / outside tap
+// (AlertComp's onOpenChange): the answer a dismissed dialog gives.
+const DISMISSED_ALERT_ANSWER: Partial<Record<alertData['type'], string>> = {
+    error: '', normal: '', markdown: '', ask: 'no', pluginconfirm: 'no',
+}
 
 /** True when the key was used on the screen; false: the shell sends the app to the background. */
 export function handleShellBack(): boolean {
+    // An app dialog covers the whole screen: back closes it, never a screen
+    // hidden under it (0.7.4: back during an error dialog closed the chat
+    // underneath, so on screen nothing seemed to happen).
+    const alert = get(alertStore)
+    if (alert.type !== 'none') {
+        const answer = DISMISSED_ALERT_ANSWER[alert.type]
+        if (answer === undefined) return false
+        alertStore.set({ type: 'none', msg: answer })
+        return true
+    }
     if (uiMode.current === 'new') return closeTopLayerFromShell()
     // Classic: the same steps as the phone header's back arrow (MobileHeader).
     // Moving away from a chat while it generates is allowed (0.7.2); the

@@ -10,7 +10,7 @@
     } from 'src/ts/notifications/generationSummary'
     import { dismissGenerationCard, holdGenerationCard, stopGenerationFromCard } from 'src/ts/notifications/generationTracker.svelte'
     import { openNotificationTarget } from 'src/ts/notifications/navigate'
-    import { pillText } from 'src/ts/notifications/genCardPlacement'
+    import { focusHolds, pillText, pointerHolds } from 'src/ts/notifications/genCardPlacement'
 
     // collapsed / ontogglecollapse: the stack's fold (GenerationStack.svelte).
     let { rec, collapsed = false, ontogglecollapse }: { rec: GenerationRecord, collapsed?: boolean, ontogglecollapse?: () => void } = $props()
@@ -99,8 +99,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if collapsed}
 <div class="nt-gen-pill-wrap" data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase} data-collapsed="true"
-    onpointerenter={() => holdGenerationCard(rec.id, true)} onpointerleave={() => holdGenerationCard(rec.id, false)}
-    onfocusin={() => holdGenerationCard(rec.id, true)} onfocusout={() => holdGenerationCard(rec.id, false)}>
+    onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
+    onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-pill" data-gen-pill aria-expanded="false" onclick={() => ontogglecollapse?.()}
         aria-label={`${t.genExpand}: ${[model || rec.charName, phaseLabel, pill === phaseLabel ? '' : pill].filter(Boolean).join(' · ')}`}
         title={[t.genExpand, tooltip].filter(Boolean).join('\n')} aria-live={finished ? 'polite' : 'off'}>
@@ -111,8 +111,8 @@
 {:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="nt-card nt-gen-card" data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase}
-    onpointerenter={() => holdGenerationCard(rec.id, true)} onpointerleave={() => holdGenerationCard(rec.id, false)}
-    onfocusin={() => holdGenerationCard(rec.id, true)} onfocusout={() => holdGenerationCard(rec.id, false)}>
+    onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
+    onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-grip" data-drag-handle aria-label={`${t.genMoveHandle} — ${t.genMoveHint}`} title={t.genMoveHint}>
         <GripVerticalIcon size={14} />
     </button>

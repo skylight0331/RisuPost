@@ -7,7 +7,7 @@
     import { language } from 'src/lang'
     import type { GenerationRecord } from 'src/ts/notifications/generationSummary'
     import {
-        clampPos, fromPlacement, insetBounds, isDoubleTap, loadPrefs, nudge, passedThreshold, savePrefs, toPlacement,
+        belowTopBar, clampPos, fromPlacement, insetBounds, isDoubleTap, loadPrefs, nudge, passedThreshold, savePrefs, toPlacement,
         type Bounds, type CardPrefs, type Pos, type Size, type Tap,
     } from 'src/ts/notifications/genCardPlacement'
     import GenerationCard from './GenerationCard.svelte'
@@ -55,7 +55,18 @@
         const vp = vv
             ? { left: Math.max(0, vv.offsetLeft), top: Math.max(0, vv.offsetTop), width: Math.min(vv.width, iw), height: Math.min(vv.height, ih) }
             : { left: 0, top: 0, width: iw, height: ih }
-        return insetBounds(vp, safeArea())
+        return belowTopBar(insetBounds(vp, safeArea()), topBarBottom())
+    }
+    // New UI's top bar (back arrow, chat panel button) stays uncovered.
+    function topBarBottom(): number {
+        let bottom = 0
+        try {
+            for (const bar of document.querySelectorAll('.nu-root .nu-topbar')) {
+                const r = bar.getBoundingClientRect()
+                if (r.height > 0 && r.width > 0 && r.top < window.innerHeight / 3) bottom = Math.max(bottom, r.bottom)
+            }
+        } catch { /* no bar */ }
+        return bottom
     }
     function readSize(): Size {
         // Layout size; the transform does not change it.
@@ -66,7 +77,12 @@
         if (boundsFrame) return
         boundsFrame = requestAnimationFrame(() => {
             boundsFrame = 0
-            try { bounds = readBounds(); size = readSize() } catch { /* keep the last */ }
+            try {
+                const b = readBounds()
+                if (b.left !== bounds.left || b.top !== bounds.top || b.right !== bounds.right || b.bottom !== bounds.bottom) bounds = b
+                const s = readSize()
+                if (s.w !== size.w || s.h !== size.h) size = s
+            } catch { /* keep the last */ }
         })
     }
 
@@ -78,6 +94,8 @@
         window.addEventListener('orientationchange', refreshBounds)
         vv?.addEventListener('resize', refreshBounds)
         vv?.addEventListener('scroll', refreshBounds)
+        // Screens change under the card (a top bar comes or goes) without a resize.
+        const barTimer = setInterval(refreshBounds, 1000)
         let ro: ResizeObserver | null = null
         if (el && typeof ResizeObserver === 'function') {
             ro = new ResizeObserver(() => {
@@ -92,6 +110,7 @@
             vv?.removeEventListener('resize', refreshBounds)
             vv?.removeEventListener('scroll', refreshBounds)
             ro?.disconnect()
+            clearInterval(barTimer)
             if (boundsFrame) cancelAnimationFrame(boundsFrame)
             if (moveFrame) cancelAnimationFrame(moveFrame)
             endPress()

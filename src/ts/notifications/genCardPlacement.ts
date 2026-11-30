@@ -53,6 +53,19 @@ export function insetBounds(viewport: { left: number, top: number, width: number
 }
 
 /**
+ * The room starts below the screen's own top bar (New UI: back arrow, panel
+ * button), so a moved card can never sit over them (0.7.4). Leaves at least
+ * half the room, whatever the bar measures.
+ */
+export function belowTopBar(bounds: Bounds, barBottom: number | null | undefined, gap = EDGE_GAP): Bounds {
+    const edge = finite(barBottom ?? 0)
+    if (edge <= 0) return bounds
+    const limit = bounds.top + (bounds.bottom - bounds.top) / 2
+    const top = Math.min(Math.max(bounds.top, edge + gap), limit)
+    return { ...bounds, top, bottom: Math.max(bounds.bottom, top) }
+}
+
+/**
  * Keep the stack inside the bounds. Larger than the room on an axis: it
  * keeps to the left / top edge (the title and buttons stay reachable).
  */
@@ -160,4 +173,27 @@ export function pillText(o: { finished: boolean, phaseLabel: string, words: numb
     const count = o.words > 0 ? o.wordsText(o.words) : o.thinkingWords > 0 ? o.thinkingText(o.thinkingWords) : ''
     if (o.finished) return count ? `${o.phaseLabel} · ${count}` : o.phaseLabel
     return count || o.phaseLabel
+}
+
+/**
+ * Hover holds a finished card on screen (it stays while looked at) for a
+ * mouse or pen only. A finger has no hover: its enter comes with the tap and
+ * its leave can be lost when the tap replaces the element (fold / unfold), so
+ * on a phone a single tap held a finished card up for good (0.7.4).
+ */
+export function pointerHolds(pointerType: string | undefined): boolean {
+    return pointerType === 'mouse' || pointerType === 'pen'
+}
+
+/**
+ * Focus holds it only when the focus is shown (keyboard). A tap also focuses
+ * the button it hits, and that focus stays in the card until something else
+ * is tapped, which again held a finished card up indefinitely on phones.
+ */
+export function focusHolds(target: EventTarget | null): boolean {
+    try {
+        return !!(target as Element | null)?.matches?.(':focus-visible')
+    } catch {
+        return false
+    }
 }
