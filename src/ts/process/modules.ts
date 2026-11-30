@@ -2,17 +2,18 @@ import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait, notifySuccess } from "../alert"
 import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
 import { AppendableBuffer, downloadFile, forageStorage, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "../globalApi.svelte"
-import { checkPersonaBinded, selectMultipleFile, sleep } from "../util"
+import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
 import { runBatchImport } from "../batchImport"
 import { v4 } from "uuid"
 import { convertExternalLorebook } from "./lorebook.svelte"
 import { compressImage } from '../media'
 import type { AssetManifestDescriptor } from '../storage/nodeStorage'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
-import { HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
+import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
 import {get} from "svelte/store"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
 import { exportCharacterCard, importCharacterProcess } from "../characterCards"
+import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, type ServerModulePart } from "./containerServer"
 
 export interface MCPModule{
     url: string
@@ -61,14 +62,83 @@ export async function exportModule(module:RisuModule, arg:{
         char.extentions ??= {}
         char.extentions['moduleNoneImage'] = true
     }
-    const writer = new LocalWriter()
-    await writer.init(module.name + '.module', ['charx'])
-    await exportCharacterCard(char, 'charx', {
-        spec: 'v3',
-        writer
-    })
+    if(await serverContainersAvailable()){
+        // the server assembles the file and hands it out by URL (no LocalWriter)
+        await exportCharacterCard(char, 'charx', {
+            spec: 'v3',
+            fileName: module.name + '.module.charx',
+            quiet: true,
+        })
+    }
+    else{
+        const writer = new LocalWriter()
+        await writer.init(module.name + '.module', ['charx'])
+        await exportCharacterCard(char, 'charx', {
+            spec: 'v3',
+            writer
+        })
+    }
     if(alertEnd){
         alertNormal(language.successExport)
+    }
+}
+
+/** The .risum main JSON exportModuleLegacy writes (asset paths blanked). */
+function moduleLegacyMainJson(module:RisuModule){
+    module = safeStructuredClone(module)
+    module.assets ??= []
+    module.assets = module.assets.map((asset) => {
+        return [asset[0], '', asset[2]] as [string,string,string]
+    })
+    return JSON.stringify({
+        module: module,
+        type: 'risuModule'
+    }, null, 2)
+}
+
+/**
+ * exportModuleLegacy with the file assembled on the server: compressImage
+ * still runs here for each image it would change; other assets are copied by
+ * the server from storage. Returns false when the server path is not usable
+ * (nothing was downloaded).
+ */
+async function exportModuleLegacyServer(module:RisuModule): Promise<boolean>{
+    if(!(await serverContainersAvailable())){
+        return false
+    }
+    const assets = module.assets ?? []
+    let session: ContainerExport | null = null
+    try {
+        session = await ContainerExport.start('risum', module.name + '.risum')
+        await session.part('main', Buffer.from(moduleLegacyMainJson(module), 'utf-8'))
+        const info = await serverAssetInfo(assets.map((a) => a[1]))
+        for(let i=0;i<assets.length;i++){
+            const asset = assets[i]
+            alertStore.set({
+                type: 'wait',
+                msg: `Loading... (Adding Assets ${i} / ${assets.length})`
+            })
+            const inf = info.get(asset[1])
+            if(compressionPassesThrough(inf, !!DBState.db.imageCompression)){
+                await session.part('asset', { asset: asset[1] })
+                continue
+            }
+            let rData = await readImage(asset[1])
+            if(!rData){
+                rData = new Uint8Array(0) //blank buffer
+            }
+            await session.part('asset', Buffer.from(await compressImage(rData)))
+        }
+        const done = await session.finish()
+        await session.deliver(done.url)
+        return true
+    } catch (error) {
+        await session?.abort()
+        if(error instanceof ContainerServerError){
+            noteContainerFallback('export risum', error)
+            return false
+        }
+        throw error
     }
 }
 
@@ -79,6 +149,13 @@ export async function exportModuleLegacy(module:RisuModule, arg:{
     module = await hydrateModuleAssets(module)
     const alertEnd = arg.alertEnd ?? true
     const saveData = arg.saveData ?? true
+    if(saveData && await exportModuleLegacyServer(module)){
+        // downloaded from the server; the bytes never were in this page
+        if(alertEnd){
+            notifySuccess(language.successExport)
+        }
+        return new Uint8Array(0)
+    }
     const apb = new AppendableBuffer()
     const writeLength = (len:number) => {
         const lenbuf = Buffer.alloc(4)
@@ -93,16 +170,7 @@ export async function exportModuleLegacy(module:RisuModule, arg:{
     }
 
     const assets = module.assets ?? []
-    module = safeStructuredClone(module)
-    module.assets ??= []
-    module.assets = module.assets.map((asset) => {
-        return [asset[0], '', asset[2]] as [string,string,string]
-    })
-
-    const mainbuf = await encodeRPack(Buffer.from(JSON.stringify({
-        module: module,
-        type: 'risuModule'
-    }, null, 2), 'utf-8'))
+    const mainbuf = await encodeRPack(Buffer.from(moduleLegacyMainJson(module), 'utf-8'))
 
     writeByte(111) //magic number
     writeByte(0) //version
@@ -137,7 +205,70 @@ export async function exportModuleLegacy(module:RisuModule, arg:{
     return apb.buffer
 }
 
-export async function readModule(buf:Buffer):Promise<RisuModule> {
+/**
+ * Reads a .risum. On a RisuPost server the server unpacks it (rpack + assets
+ * straight into storage); otherwise, or when the server hands the file back,
+ * readModuleLegacy does it here.
+ */
+export async function readModule(buf:Uint8Array|Blob):Promise<RisuModule> {
+    const r = await serverImport('risum', buf)
+    if(r && r.kind === 'risum'){
+        return await moduleFromParts(r.main, r.typeOk, r.assets)
+    }
+    const b = buf instanceof Uint8Array ? Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength) : Buffer.from(await buf.arrayBuffer())
+    return await readModuleLegacy(b)
+}
+
+/** A module.risum the server unpacked (inside a charx). */
+export async function readModuleFromServerPart(part: ServerModulePart):Promise<RisuModule> {
+    if('raw' in part){
+        return await readModuleLegacy(Buffer.from(part.raw.buffer, part.raw.byteOffset, part.raw.byteLength))
+    }
+    return await moduleFromParts(part.main, part.typeOk, part.assets)
+}
+
+/**
+ * The rest of readModule once the server has decoded the main JSON and saved
+ * the assets: `assets[i]` is the saved path of blob i (null where the module
+ * had no metadata for it — readModule's "Missing asset metadata" failure).
+ */
+async function moduleFromParts(mainBytes:Uint8Array, typeOk:boolean, assets:(string|null)[]):Promise<RisuModule> {
+    const main:{
+        type:'risuModule'
+        module:RisuModule
+    } = JSON.parse(Buffer.from(mainBytes.buffer, mainBytes.byteOffset, mainBytes.byteLength).toString())
+
+    if(main.type !== 'risuModule'){
+        console.error("Invalid module type")
+        alertError(language.errors.noData)
+        return
+    }
+    let module = main.module
+    let failed = 0
+    try {
+        for(let i=0;i<assets.length;i++){
+            try {
+                if (!module.assets?.[i] || assets[i] == null) {
+                    throw new Error(`Missing asset metadata for index ${i}`)
+                }
+                module.assets[i][1] = assets[i]
+            } catch {
+                failed += 1
+            }
+        }
+        if (failed > 0) {
+            throw new Error(`Failed to save ${failed} assets`)
+        }
+    } finally {
+        alertClear()
+    }
+    void typeOk
+    module.id = v4()
+    delete module.mcp
+    return module
+}
+
+export async function readModuleLegacy(buf:Buffer):Promise<RisuModule> {
     let pos = 0
 
     const readLength = () => {
@@ -270,15 +401,16 @@ export async function readModule(buf:Buffer):Promise<RisuModule> {
 }
 
 export async function importModule(){
-    const files = await selectMultipleFile(['json', 'lorebook', 'risum', 'charx'])
+    // File objects, not their bytes: .risum / .charx stream to the server
+    const files = await selectFileByDom(['json', 'lorebook', 'risum', 'charx'], 'multiple')
     if(!files || files.length === 0){
         return
     }
-    await importModuleFiles(files)
+    await importModuleFiles(files.map((file) => ({ name: file.name, data: file })))
 }
 
 /** Imports module files one by one; success = a module was added. */
-export async function importModuleFiles(files: readonly {name:string, data:Uint8Array}[]){
+export async function importModuleFiles(files: readonly {name:string, data:Uint8Array|Blob}[]){
     return runBatchImport(files, async (f) => {
         const before = getDatabase().modules.length
         if (await importModuleFile(f) === 'skipped') return 'skipped'
@@ -286,15 +418,13 @@ export async function importModuleFiles(files: readonly {name:string, data:Uint8
     })
 }
 
-async function importModuleFile(f:{name:string, data:Uint8Array}){
-    let fileData = f.data
+async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
     const db = getDatabase()
     if(f.name.endsWith('.charx')){
         try {
-            const buf = Buffer.from(fileData)
             const char = await importCharacterProcess({
                 name: f.name,
-                data: buf,
+                data: f.data instanceof Uint8Array ? Buffer.from(f.data) : (f.data instanceof File ? f.data : new File([f.data], f.name)),
                 returnCharacter: true
             })
             if(!char || typeof char === 'number'){
@@ -312,8 +442,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array}){
     }
     if(f.name.endsWith('.risum')){
         try {
-            const buf = Buffer.from(fileData)
-            const module = await readModule(buf)
+            const module = await readModule(f.data instanceof Uint8Array ? Buffer.from(f.data) : f.data)
             db.modules.push(module)
             notifySuccess(language.successImport)
         } catch (error) {
@@ -323,6 +452,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array}){
         return
     }
     try {
+        const fileData = f.data instanceof Uint8Array ? f.data : new Uint8Array(await f.data.arrayBuffer())
         const importData = JSON.parse(Buffer.from(fileData).toString())
         if(importData.type === 'risuModule'){
             if(

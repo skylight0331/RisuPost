@@ -9,6 +9,11 @@
 //   baseline), with the working tree's src/ts/testHooks.ts laid over it (the
 //   golden hook lives there). node_modules is a junction to the repo's.
 // --ref worktree: build straight from the working tree (to check a change).
+// --overlay <path,path,...> (with --ref <commit>): also lay these working-tree
+//   files over the archive — one change checked on its own while others edit
+//   other files of the same tree. Paths are repo-relative; a path missing from
+//   the working tree is deleted from the archive copy.
+// --hooks-from-ref: do not lay the working tree's src/ts/testHooks.ts over the archive.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -36,7 +41,15 @@ if (REF !== 'worktree') {
         'package.json', 'tsconfig.json', 'tsconfig.node.json', 'version.json', 'src-tauri/tauri.conf.json', 'branding'], { stdio: 'inherit' })
     execFileSync('tar', ['-xf', '../src.tar'], { cwd: srcRoot, stdio: 'inherit' }) // relative: GNU tar reads "G:..." as host:path
     fs.rmSync(tar)
-    fs.copyFileSync(path.join(REPO, 'src/ts/testHooks.ts'), path.join(srcRoot, 'src/ts/testHooks.ts'))
+    // --hooks-from-ref: keep the archive's own testHooks.ts (when the working tree's one needs other unfinished files)
+    if (!args.includes('--hooks-from-ref')) fs.copyFileSync(path.join(REPO, 'src/ts/testHooks.ts'), path.join(srcRoot, 'src/ts/testHooks.ts'))
+    for (const rel of (opt('overlay', '') || '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const from = path.join(REPO, rel), to = path.join(srcRoot, rel)
+        if (!path.resolve(to).startsWith(path.resolve(srcRoot) + path.sep)) throw new Error(`overlay outside the tree: ${rel}`)
+        if (fs.existsSync(from)) { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to) }
+        else fs.rmSync(to, { force: true })
+        console.log(`[golden] overlay ${rel}`)
+    }
     fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(srcRoot, 'node_modules'), 'junction')
 }
 const dist = path.join(OUT, 'dist')
@@ -54,5 +67,5 @@ if (REF !== 'worktree') {
     fs.rmSync(path.join(srcRoot, 'node_modules'), { recursive: false, force: true }) // unlink the junction only
     fs.rmSync(srcRoot, { recursive: true, force: true })
 }
-fs.writeFileSync(path.join(OUT, 'build-info.json'), JSON.stringify({ ref: REF, builtAt: new Date().toISOString(), ms: Date.now() - t0 }, null, 2))
+fs.writeFileSync(path.join(OUT, 'build-info.json'), JSON.stringify({ ref: REF, overlay: opt('overlay', '') || undefined, builtAt: new Date().toISOString(), ms: Date.now() - t0 }, null, 2))
 console.log(`[golden] built ${dist} from ${REF} in ${Math.round((Date.now() - t0) / 1000)} s`)

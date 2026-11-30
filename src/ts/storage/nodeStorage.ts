@@ -78,7 +78,7 @@ if (typeof window !== 'undefined') {
     window.addEventListener('pointerdown', markGesture, { capture: true, passive: true })
     window.addEventListener('keydown', markGesture, { capture: true, passive: true })
 }
-function isUserActive(): boolean {
+export function isUserActive(): boolean {
     return Date.now() - lastUserGestureAt < USER_GESTURE_WINDOW_MS
 }
 

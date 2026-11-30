@@ -14,8 +14,9 @@ import { type CharacterCardV3, type LorebookEntry } from '@risuai/ccardlib'
 import { reencodeImage } from "./process/files/inlays"
 import { PngChunk } from "./pngChunk"
 import type { OnnxModelFiles } from "./process/transformers"
-import { CharXImporter, CharXSkippableChecker, CharXWriter } from "./process/processzip"
-import { exportModuleLegacy, readModule, type RisuModule } from "./process/modules"
+import { CharXImporter, CharXSkippableChecker, CharXWriter, ServerCharXWriter } from "./process/processzip"
+import { exportModuleLegacy, readModule, readModuleFromServerPart, readModuleLegacy, type RisuModule } from "./process/modules"
+import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, ServerPngWriter } from "./process/containerServer"
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
 import { runBatchImport } from "./batchImport"
@@ -102,10 +103,21 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             msg: 'Loading... (Reading)'
         })
 
-        const importer = new CharXImporter()
-        importer.alertInfo = true
-        await importer.parse(f.data)
-        const cardData = importer.cardData
+        // 0.8.0: the server unpacks the zip and stores the assets (null = this page does it)
+        const fromServer = f.data instanceof ReadableStream ? null : await serverImport('charx', f.data)
+        const importer = fromServer ? null : new CharXImporter()
+        let cardData:string|undefined
+        let assetDict:{[key:string]:string}
+        if(fromServer && fromServer.kind === 'charx'){
+            cardData = fromServer.card ? new TextDecoder().decode(fromServer.card) : undefined
+            assetDict = fromServer.assets
+        }
+        else{
+            importer.alertInfo = true
+            await importer.parse(f.data)
+            cardData = importer.cardData
+            assetDict = importer.assets
+        }
         if(!cardData){
             alertError(language.errors.noData)
             return
@@ -116,8 +128,9 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             return
         }
         let lorebook:loreBook[] = null
-        if(importer.moduleData){
-            const md = await readModule(Buffer.from(importer.moduleData))
+        const serverModule = fromServer && fromServer.kind === 'charx' ? fromServer.module : null
+        if(serverModule || importer?.moduleData){
+            const md = serverModule ? await readModuleFromServerPart(serverModule) : await readModuleLegacy(Buffer.from(importer.moduleData))
             card.data.extensions ??= {}
             card.data.extensions.risuai ??= {}
             card.data.extensions.risuai.triggerscript = md.trigger ?? []
@@ -126,8 +139,8 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 lorebook = md.lorebook
             }
         }
-        await importer.done()
-        let v = await importCharacterCardSpec(card, undefined, 'normal', importer.assets, lorebook, f.returnCharacter)
+        await importer?.done()
+        let v = await importCharacterCardSpec(card, undefined, 'normal', assetDict, lorebook, f.returnCharacter)
         if(f.returnCharacter){
             return v as any
         }
@@ -153,6 +166,20 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     let img:Uint8Array
     let pngChunks = 0
     let readedPngChunks = 0
+    const assets:{[key:string]:string} = {}
+
+    // 0.8.0: the server reads the chunks and stores the assets (null = this page does it).
+    // File input follows the stream rules of PngChunk.readGenerator, Uint8Array the buffer rules.
+    const pngFromServer = (f.data instanceof ReadableStream || (db.account?.useSync && f.lightningRealmImport))
+        ? null
+        : await serverImport('png', f.data, f.data instanceof Uint8Array ? 'buffer' : 'stream')
+    if(pngFromServer && pngFromServer.kind === 'png'){
+        readedChara = pngFromServer.chara ? new TextDecoder().decode(pngFromServer.chara) : ''
+        readedCCv3 = pngFromServer.ccv3 ? new TextDecoder().decode(pngFromServer.ccv3) : ''
+        img = pngFromServer.image
+        Object.assign(assets, pngFromServer.assets)
+    }
+    else {
 
     {
 
@@ -184,7 +211,6 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     const readGenerator = PngChunk.readGenerator(f.data, {
         returnTrimed: true
     })
-    const assets:{[key:string]:string} = {}
     let queueFetch:Promise<Response>[] = []
     let queueFetchKey:string[] = []
     let queueFetchData:Buffer[] = []
@@ -271,6 +297,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         queueFetchKey = []
         queueFetchData = []
     }
+    } // page-side PNG reading
 
     if(!readedChara && !readedCCv3){
         alertError(language.errors.noData)
@@ -1260,12 +1287,40 @@ export async function hydrateCharacterAssets(char:character): Promise<character>
     return hydrated
 }
 
-export async function exportCharacterCard(char:character, type:'png'|'json'|'charx'|'charxJpeg' = 'png', arg:{
+type CardExportArg = {
     password?:string
     writer?:LocalWriter|VirtualWriter,
     spec?:'v2'|'v3'
     onProgress?:(msg:string, pct:number) => void
-} = {}) {
+    /** File name (with extension) of the download when no writer is given. */
+    fileName?:string
+    /** No "exported" notice (the caller shows its own). */
+    quiet?:boolean
+}
+
+type CardWriter = {
+    init():Promise<void>
+    write(key:string, data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9):Promise<void>
+    end():Promise<unknown>
+}
+
+export async function exportCharacterCard(char:character, type:'png'|'json'|'charx'|'charxJpeg' = 'png', arg:CardExportArg = {}) {
+    // 0.8.0: zip / PNG assembly on the server, downloaded from a server URL.
+    // The page path below is the fallback (and the only path for JSON).
+    if(type !== 'json' && await serverContainersAvailable()){
+        try {
+            return await exportCharacterCardImpl(char, type, arg, true)
+        } catch (e) {
+            if(!(e instanceof ContainerServerError)){
+                throw e
+            }
+            noteContainerFallback('export ' + type, e)
+        }
+    }
+    return await exportCharacterCardImpl(char, type, arg, false)
+}
+
+async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'|'charxJpeg', arg:CardExportArg, viaServer:boolean) {
     char = await hydrateCharacterAssets(safeStructuredClone(char))
     let img = await readCardExportImage(char.image)
     const spec:'v2'|'v3' = arg.spec ?? 'v2' //backward compatibility
@@ -1276,25 +1331,58 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
             alertStore.set({ type: 'progress', msg, submsg: pct.toFixed(2) })
         }
     })
+    let session:ContainerExport|null = null
     try{
         char.image = ''
         img = type === 'png' ? (await reencodeImage(img)) : img
-        const localWriter = arg.writer ?? (new LocalWriter())
-        if(!arg.writer && type !== 'json'){
-            const nameExt = {
-                'png': ['Image File', 'png'],
-                'json': ['JSON File', 'json'],
-                'charx': ['CharX File', 'charx'],
-                'charxJpeg': ['CharX Embeded Jpeg', 'jpeg']
-            }
-            const ext = nameExt[type]
-            await (localWriter as LocalWriter).init(ext[0], [ext[1]])
+        const nameExt = {
+            'png': ['Image File', 'png'],
+            'json': ['JSON File', 'json'],
+            'charx': ['CharX File', 'charx'],
+            'charxJpeg': ['CharX Embeded Jpeg', 'jpeg']
         }
-        const writer = (type === 'charx' || type === 'charxJpeg') ? (new CharXWriter(localWriter)) : type === 'json' ? (new BlankWriter()) : (new PngChunk.streamWriter(img, localWriter))
+        const ext = nameExt[type]
+        const fileName = arg.fileName ?? `${ext[0]}.${ext[1]}`
+        let writer:CardWriter
+        // The server writers can also take a stored asset by key (no read here).
+        let serverZip:ServerCharXWriter|null = null
+        let serverPng:ServerPngWriter|null = null
+        if(viaServer){
+            session = await ContainerExport.start(type === 'png' ? 'png' : 'zip', fileName)
+            if(type === 'png'){
+                writer = serverPng = new ServerPngWriter(img, session)
+            }
+            else{
+                writer = serverZip = new ServerCharXWriter(session)
+            }
+        }
+        else{
+            const localWriter = arg.writer ?? (new LocalWriter())
+            if(!arg.writer && type !== 'json'){
+                if(arg.fileName && arg.fileName.lastIndexOf('.') > 0){
+                    const dot = arg.fileName.lastIndexOf('.')
+                    await (localWriter as LocalWriter).init(arg.fileName.slice(0, dot), [arg.fileName.slice(dot + 1)])
+                }
+                else{
+                    await (localWriter as LocalWriter).init(ext[0], [ext[1]])
+                }
+            }
+            writer = (type === 'charx' || type === 'charxJpeg') ? (new CharXWriter(localWriter)) : type === 'json' ? (new BlankWriter()) : (new PngChunk.streamWriter(img, localWriter))
+        }
         await writer.init()
-        if(writer instanceof CharXWriter && type === 'charxJpeg'){
+        if(type === 'charxJpeg' && (writer instanceof CharXWriter || writer instanceof ServerCharXWriter)){
             await writer.writeJpeg(img)
         }
+        // write(key, base64(bytes)): the server encodes, the page does not build the string
+        const writeBase64 = async (key:string, bytes:Uint8Array) => {
+            if(serverPng){
+                await serverPng.writeBase64(key, bytes)
+            }
+            else{
+                await writer.write(key, Buffer.from(bytes).toString('base64'))
+            }
+        }
+        const imageCompression = !!DBState.db.imageCompression
         let assetIndex = 0
         if(spec === 'v2'){
             const card = await createBaseV2(char)
@@ -1303,36 +1391,41 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                     onProgress('Loading... (Adding Emotions)', i / card.data.extensions.risuai.emotions.length * 100)
                     const key = card.data.extensions.risuai.emotions[i][1]
                     const rData = await readImage(key)
-                    const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
+                    const compressed = Buffer.from(await compressImage(rData))
                     assetIndex++
                     card.data.extensions.risuai.emotions[i][1] = `__asset:${assetIndex}`
-                    await writer.write("chara-ext-asset_:" + assetIndex, b64encoded)
+                    await writeBase64("chara-ext-asset_:" + assetIndex, compressed)
                 }
             }
-    
-            
+
+
             if(card.data.extensions.risuai.additionalAssets && card.data.extensions.risuai.additionalAssets.length > 0){
                 for(let i=0;i<card.data.extensions.risuai.additionalAssets.length;i++){
                     onProgress('Loading... (Adding Additional Assets)', i / card.data.extensions.risuai.additionalAssets.length * 100)
                     const key = card.data.extensions.risuai.additionalAssets[i][1]
                     const rData = await readImage(key)
-                    const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
+                    const compressed = Buffer.from(await compressImage(rData))
                     assetIndex++
                     card.data.extensions.risuai.additionalAssets[i][1] = `__asset:${assetIndex}`
-                    await writer.write("chara-ext-asset_:" + assetIndex, b64encoded)
+                    await writeBase64("chara-ext-asset_:" + assetIndex, compressed)
                 }
             }
-    
+
             if(char.vits && char.ttsMode === 'vits'){
                 const keys = Object.keys(char.vits.files)
+                const info = serverPng ? await serverAssetInfo(keys.map((k) => char.vits.files[k])) : null
                 for(let i=0;i<keys.length;i++){
                     onProgress('Loading... (Adding VITS)', i / keys.length * 100)
                     const key = keys[i]
-                    const rData = await loadAsset(char.vits.files[key])
-                    const b64encoded = Buffer.from(rData).toString('base64')
+                    const inf = info?.get(char.vits.files[key])
                     assetIndex++
                     card.data.extensions.risuai.vits[key] = `__asset:${assetIndex}`
-                    await writer.write("chara-ext-asset_:" + assetIndex, b64encoded)
+                    if(serverPng && inf?.exists && inf.size > 0){
+                        await serverPng.writeAssetBase64("chara-ext-asset_:" + assetIndex, char.vits.files[key])
+                        continue
+                    }
+                    const rData = await loadAsset(char.vits.files[key])
+                    await writeBase64("chara-ext-asset_:" + assetIndex, Buffer.from(rData))
                 }
             }
             if(type === 'json'){
@@ -1340,20 +1433,24 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                 notifySuccess(language.successExport)
                 return
             }
-    
+
             await sleep(10)
             onProgress('Loading... (Writing)', 100)
 
-            await writer.write("chara", Buffer.from(JSON.stringify(card)).toString('base64'))     
+            await writeBase64("chara", Buffer.from(JSON.stringify(card)))
         }
         else if(spec === 'v3'){
             const card = createBaseV3(char)
             const seenPaths = new Set<string>()
+            const info = (serverZip || serverPng) && card.data.assets ? await serverAssetInfo(card.data.assets.map((a) => a.uri)) : null
             if(card.data.assets && card.data.assets.length > 0){
                 for(let i=0;i<card.data.assets.length;i++){
                     onProgress('Loading... (Adding Assets)', i / card.data.assets.length * 100)
                     let key = card.data.assets[i].uri
                     let rData:Uint8Array
+                    // a stored asset compressImage would hand back unchanged: the server copies it
+                    let refKey:string|null = null
+                    let refType = ''
                     if(key === 'ccdefault:' && type !== 'png'){
                         key = char.image
                         rData = img
@@ -1362,13 +1459,25 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                         continue
                     }
                     else{
-                        rData = await readImage(key)
+                        const inf = info?.get(key)
+                        // a PNG in a charx is read anyway: its tEXt chunks become x_meta
+                        if(inf && compressionPassesThrough(inf, imageCompression) && !(serverZip && inf.type === 'PNG')){
+                            refKey = key
+                            refType = inf.type
+                        }
+                        else{
+                            rData = await readImage(key)
+                        }
                     }
                     assetIndex++
                     if(type === 'png'){
-                        const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
                         card.data.assets[i].uri = `__asset:${assetIndex}`
-                        await writer.write("chara-ext-asset_:" + assetIndex, b64encoded)
+                        if(refKey && serverPng){
+                            await serverPng.writeAssetBase64("chara-ext-asset_:" + assetIndex, refKey)
+                        }
+                        else{
+                            await writeBase64("chara-ext-asset_:" + assetIndex, Buffer.from(await compressImage(rData)))
+                        }
                     }
                     else if(type === 'json'){
                         const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
@@ -1455,9 +1564,9 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                         seenPaths.add(path)
 
                         card.data.assets[i].uri = 'embeded://' + path
-                        const imageType = getImageType(rData)
+                        const imageType = refKey ? refType : getImageType(rData)
                         const metaPath = `x_meta/${uniqueName}.json`
-                        if(imageType === 'PNG' && writer instanceof CharXWriter){
+                        if(imageType === 'PNG' && (writer instanceof CharXWriter || writer instanceof ServerCharXWriter)){
                             const metadatas:Record<string,string> = {}
                             const gen = PngChunk.readGenerator(rData)
                             for await (const chunk of gen){
@@ -1480,7 +1589,12 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                                 'type': imageType
                             }), 'utf-8'), 6)
                         }
-                        await writer.write(path, Buffer.from(await compressImage(rData)))
+                        if(refKey && serverZip){
+                            await serverZip.writeRef(path, refKey)
+                        }
+                        else{
+                            await writer.write(path, Buffer.from(await compressImage(rData)))
+                        }
                     }
                 }
             }
@@ -1511,19 +1625,26 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                 await writer.write("card.json", Buffer.from(JSON.stringify(card, null, 4)))
             }
             else{
-                await writer.write("ccv3", Buffer.from(JSON.stringify(card)).toString('base64'))
+                await writeBase64("ccv3", Buffer.from(JSON.stringify(card)))
             }
         }
-        await writer.end()
+        const finished = await writer.end()
+        if(session){
+            await session.deliver((finished as {url:string}).url, arg.writer)
+        }
 
         await sleep(10)
 
-        if(!arg.writer){
+        if(!arg.writer && !arg.quiet){
             notifySuccess(language.successExport)
         }
 
     }
     catch(e){
+        await session?.abort()
+        if(viaServer && e instanceof ContainerServerError){
+            throw e
+        }
         alertError(e)
     }
 }

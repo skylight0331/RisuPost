@@ -58,7 +58,8 @@ export async function importDroppedFiles(files: readonly File[]): Promise<void> 
         }
         if (modules.length > 0) {
             const { importModuleFiles } = await import('./process/modules')
-            const read = await Promise.all(modules.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
+            // File objects: .risum / .charx stream to the server (0.8.0) instead of being read here
+            const read = modules.map((f) => ({ name: f.name, data: f as Blob }))
             const result = await importModuleFiles(read)
             reportSingleFailure(modules.length, result?.failed)
         }

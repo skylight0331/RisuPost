@@ -19,6 +19,15 @@
             downloads.push(fetch(this.href).then((r) => r.arrayBuffer()).then((b) => ({ name, bytes: new Uint8Array(b) })))
             return
         }
+        // 0.8.0: an export the server assembled is downloaded from its URL (session cookie)
+        if (this.download && this.href.startsWith(location.origin + '/api/containers/export/')) {
+            const name = this.download
+            downloads.push(fetch(this.href).then(async (r) => {
+                if (!r.ok) throw new Error(`container download HTTP ${r.status}`)
+                return { name, bytes: new Uint8Array(await r.arrayBuffer()) }
+            }))
+            return
+        }
         return origClick.call(this)
     }
     // LocalWriter normally streams to a file through stream-saver (a service

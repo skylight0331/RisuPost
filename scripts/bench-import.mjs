@@ -5,6 +5,7 @@
 //   node scripts/bench-import.mjs [--files bench-10mb.charx,bench-100mb.charx,bench-300mb.charx,bench-50mb.risum]
 //        [--cards <dir>] [--app <app root with a VITE_RISUPOST_TEST_HOOKS=1 build>]
 //        [--heap-limit-mb 0] [--port 6421] [--cdp-port 6429] [--json out.json]
+//        [--server <risupost-server.exe>] [--containers legacy]   (0.8.0: force the page-side unpack/pack path; default = whatever the server offers)
 //
 // Per file, through the app's own code paths:
 //   .charx  import = characterCards.importCharacter() with the file given to its
@@ -33,6 +34,8 @@ const PORT = Number(opt('port', '6421'))
 const CDP = Number(opt('cdp-port', '6429'))
 const JSON_OUT = opt('json', '')
 const TMP = path.join(W1, 'tmp-import')
+const CONTAINERS = opt('containers', '')
+const SERVER = opt('server', '') // risupost-server(.exe) to run (default: bench-lib DEFAULT_SERVER, the 0.7.4 copy)
 
 async function step(page, sampler, expr, { timeoutMs = 900000, onTick } = {}) {
     await page.evaluate(`window.__bench = { done: false, err: null, result: null }; (async () => { ${expr} })().then((r) => { window.__bench.result = r ?? null; window.__bench.done = true }, (e) => { window.__bench.err = String(e?.stack ?? e).slice(0, 500); window.__bench.done = true }); true`)
@@ -60,7 +63,7 @@ async function runFile(file) {
     const root = path.join(TMP, `${path.basename(file)}-${Date.now()}`)
     const downloads = path.join(root, 'downloads')
     fs.mkdirSync(downloads, { recursive: true })
-    const srv = await startServer({ port: PORT, data: path.join(root, 'data'), appRoot: APP })
+    const srv = await startServer({ ...(SERVER ? { exe: path.resolve(SERVER) } : {}), port: PORT, data: path.join(root, 'data'), appRoot: APP })
     const jwt = await shellLogin(PORT, srv.shellToken)
     await writeDb(PORT, jwt, Buffer.concat([RISUSAVE_MAGIC, packr().pack({ characters: [], didFirstSetup: true, language: 'ko', plugins: [], modules: [], personas: [], botPresets: [], botPresetsId: 0 })]))
     const extra = HEAP_LIMIT > 0 ? [`--js-flags=--max-old-space-size=${HEAP_LIMIT}`] : []
@@ -76,6 +79,7 @@ async function runFile(file) {
     page.on('Page.javascriptDialogOpening', () => page.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}))
     await page.send('Page.enable'); await page.send('Runtime.enable'); await page.send('Inspector.enable').catch(() => {})
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: shellInjection(srv.shellToken) })
+    if (CONTAINERS === 'legacy') await page.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { localStorage.setItem('risupost.containers', 'legacy') } catch {}" })
     await page.send('Page.setInterceptFileChooserDialog', { enabled: true })
     page.on('Page.fileChooserOpened', (p) => { page.send('DOM.setFileInputFiles', { files: [full], backendNodeId: p.backendNodeId }).catch((e) => console.error('setFileInputFiles', e.message)) })
     await page.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` })
@@ -106,9 +110,16 @@ async function runFile(file) {
         if (!crashed) out.steps.exportMemory = await step(page, sampler, `${G} const c = T.DBState.db.characters.at(-1); const w = new g.globalApi.VirtualWriter(); await g.cards.exportCharacterCard(c, 'charx', { spec: 'v3', writer: w }); return { MB: w.buf.buffer.byteLength / 1048576 }`)
     } else {
         out.steps.import = await step(page, sampler, `${G} const before = T.DBState.db.modules?.length ?? 0; await g.modules.importModule(); const m = T.DBState.db.modules?.at(-1); return { added: (T.DBState.db.modules?.length ?? 0) - before, assets: m?.assets?.length ?? 0 }`)
-        if (!crashed) out.steps.export = await step(page, sampler, `${G} const m = T.DBState.db.modules.at(-1); const b = await g.modules.exportModuleLegacy(m, { alertEnd: false, saveData: true }); return { MB: b.byteLength / 1048576 }`)
+        if (!crashed) {
+            const t0 = Date.now()
+            out.steps.export = await step(page, sampler, `${G} const m = T.DBState.db.modules.at(-1); const b = await g.modules.exportModuleLegacy(m, { alertEnd: false, saveData: true }); return { MB: b.byteLength / 1048576 }`)
+            for (let i = 0; i < (out.steps.export.err ? 0 : 600) && ![...dl.values()].some((d) => d.state === 'completed' || d.state === 'canceled'); i++) await sleep(100)
+            const d = [...dl.values()].at(-1)
+            out.steps.export.download = d ? { state: d.state, MB: (d.bytes ?? 0) / 1048576, msFromStart: (d.t1 ?? Date.now()) - t0 } : null
+        }
     }
     out.crashed = crashed
+    out.containers = await page.evaluate('JSON.stringify(globalThis.__risupostContainers ?? null)', 5000).catch(() => null)
     sampler.stop()
     out.downloads = [...dl.values()]
     page.close(); bws.close()

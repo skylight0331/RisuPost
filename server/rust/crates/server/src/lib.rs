@@ -19,6 +19,7 @@ pub mod thumbs; // 묶음 E (2번): 썸네일·webp
 pub mod auth;
 pub mod backup;
 pub mod body;
+pub mod card_container; // 0.8.0 W4: charx / card PNG / risum unpack + pack
 mod compressible_table;
 pub mod config;
 pub mod db;
@@ -40,6 +41,7 @@ pub mod request_logs;
 mod mime_table;
 pub mod risusave;
 pub mod routes;
+pub mod rpack; // 0.8.0 W4: .risum byte map (src/ts/rpack)
 pub mod server;
 pub mod session_lock;
 pub mod snapshots;

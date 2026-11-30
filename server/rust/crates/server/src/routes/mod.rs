@@ -4,6 +4,7 @@
 pub mod assets; // 묶음 E·I 일부 (2번)
 pub mod auth;
 pub mod backup;
+pub mod containers; // 0.8.0 W4 (카드·모듈 풀기/묶기)
 pub mod db;
 pub mod misc;
 pub mod proxy;
@@ -56,6 +57,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
     if let Some(a) = crate::app_shell::router(state) { r = r.merge(a); } // 묶음 J (토큰 있을 때만)
     r = r.merge(crate::maintenance::router(state)).merge(stats::router()); // 묶음 I (유지 관리·통계)
     r = r.merge(backup::router()); // 묶음 F (backup·snapshots·migration)
+    r = r.merge(containers::router(state)); // 0.8.0 W4 (/api/containers/*; RISUPOST_CONTAINERS=0 끔)
     r = r.merge(crate::sync::router(state)); // 묶음 K (동기화, /api/session/release)
     if state.auth.shell_enabled() {
         r = r.route("/api/shell-login", post(auth::shell_login));

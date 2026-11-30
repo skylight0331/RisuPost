@@ -4,6 +4,7 @@ import { asBuffer, Semaphore, sleep } from "../util";
 import { alertStore } from "../alert";
 import { hasher } from "../parser/parser.svelte";
 import { hubURL } from "../characterCards";
+import type { ContainerExport } from "./containerServer";
 
 // File size and chunk size constants
 const MAX_ASSET_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
@@ -43,6 +44,112 @@ export async function processZip(dataArray: Uint8Array): Promise<string> {
     }
 }
 
+/** The JPEG in front of a charxJpeg: the image drawn on a canvas and re-encoded (null without a 2D context). */
+async function encodeCanvasJpeg(img: Uint8Array): Promise<Uint8Array | null> {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if(!ctx){
+        return null
+    }
+    const imgBlob = new Blob([asBuffer(img)], {type: 'image/jpeg'})
+    const imgURL = URL.createObjectURL(imgBlob)
+    const imgElement = document.createElement('img')
+    imgElement.src = imgURL
+    await imgElement.decode()
+    canvas.width = imgElement.width
+    canvas.height = imgElement.height
+    ctx.drawImage(imgElement, 0, 0)
+    const blob = await (new Promise((res:BlobCallback, rej) => {
+        canvas.toBlob(res, 'image/jpeg')
+    }))
+    const buf = await blob.arrayBuffer()
+    return new Uint8Array(buf)
+}
+
+/** Zip entry name as CharXWriter writes it: unsafe characters replaced, duplicates numbered. */
+function sanitizeZipFilename(filename:string, takenFilenames:Set<string>) {
+    let sanitized = filename.replace(/[<>:"\\|?*\x00-\x1F]/g, '_');
+    sanitized = sanitized.replace(/[. ]+$/, '');
+    const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+    if (reservedNames.test(sanitized)) {
+        sanitized = '_' + sanitized;
+    }
+    if (!sanitized || sanitized === '.' || sanitized === '..') {
+        sanitized = 'file_' + Date.now();
+    }
+
+    const splitName = sanitized.split('.');
+    let baseName = splitName.slice(0, -1).join('.');
+    const extension = splitName.length > 1 ? '.' + splitName[splitName.length - 1] : '';
+    let counter = 1;
+    let uniqueName = baseName + extension;
+    while (takenFilenames.has(uniqueName)) {
+        uniqueName = `${baseName}_${counter}${extension}`;
+        counter++;
+    }
+
+    takenFilenames.add(uniqueName);
+    return uniqueName;
+}
+
+/**
+ * CharXWriter with the zip assembled on the server (0.8.0): same entry names
+ * and order; entries are stored with their sizes in the header. `writeRef`
+ * lets the server copy a stored asset without it passing through the page.
+ */
+export class ServerCharXWriter{
+    #takenFilenames:Set<string> = new Set()
+    // small entries and stored-asset copies go to the server in batches (in order):
+    // a card with thousands of assets would otherwise cost two requests per asset
+    #queue:({name:string, data:string}|{name:string, asset:string})[] = []
+    #queuedBytes = 0
+    constructor(public session: ContainerExport){}
+    async init(){
+        //do nothing, just to make compatible with other writer
+    }
+    async writeJpeg(img: Uint8Array){
+        const jpeg = await encodeCanvasJpeg(img)
+        if(jpeg){
+            await this.#flush()
+            await this.session.part('raw', jpeg)
+        }
+    }
+    async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9){
+        key = sanitizeZipFilename(key, this.#takenFilenames)
+        const dat = typeof data === 'string' ? new TextEncoder().encode(data) : data
+        if(dat.byteLength <= 64 * 1024){
+            await this.#enqueue({ name: key, data: Buffer.from(dat).toString('base64') }, dat.byteLength)
+            return
+        }
+        await this.#flush()
+        await this.session.part('file', dat, key)
+    }
+    async writeRef(key:string, asset:string){
+        key = sanitizeZipFilename(key, this.#takenFilenames)
+        await this.#enqueue({ name: key, asset }, 64)
+    }
+    async #enqueue(item:{name:string, data:string}|{name:string, asset:string}, bytes:number){
+        this.#queue.push(item)
+        this.#queuedBytes += bytes
+        if(this.#queue.length >= 1000 || this.#queuedBytes >= 4 * 1024 * 1024){
+            await this.#flush()
+        }
+    }
+    async #flush(){
+        if(this.#queue.length === 0){
+            return
+        }
+        const items = this.#queue
+        this.#queue = []
+        this.#queuedBytes = 0
+        await this.session.part('batch', new TextEncoder().encode(JSON.stringify(items)))
+    }
+    async end(){
+        await this.#flush()
+        return await this.session.finish()
+    }
+}
+
 export class CharXWriter{
     zip:fflate.Zip
     writeEnd:boolean = false
@@ -66,28 +173,15 @@ export class CharXWriter{
     }
 
     async writeJpeg(img: Uint8Array){
-        const canvas = document.createElement('canvas')
-        const ctx = canvas.getContext('2d')
-        if(!ctx){
+        const jpeg = await encodeCanvasJpeg(img)
+        if(!jpeg){
             return
         }
-        const imgBlob = new Blob([asBuffer(img)], {type: 'image/jpeg'})
-        const imgURL = URL.createObjectURL(imgBlob)
-        const imgElement = document.createElement('img')
-        imgElement.src = imgURL
-        await imgElement.decode()
-        canvas.width = imgElement.width
-        canvas.height = imgElement.height
-        ctx.drawImage(imgElement, 0, 0)
-        const blob = await (new Promise((res:BlobCallback, rej) => {
-            canvas.toBlob(res, 'image/jpeg')
-        }))
-        const buf = await blob.arrayBuffer()
-        this.apb.append(new Uint8Array(buf))
+        this.apb.append(jpeg)
     }
 
     async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9){
-        key = this.#sanitizeZipFilename(key)
+        key = sanitizeZipFilename(key, this.#takenFilenames)
         let dat:Uint8Array
         if(typeof data === 'string'){
             dat = new TextEncoder().encode(data)
@@ -107,31 +201,6 @@ export class CharXWriter{
             await this.writer.close()
         }
         
-    }
-
-    #sanitizeZipFilename(filename:string) {
-        let sanitized = filename.replace(/[<>:"\\|?*\x00-\x1F]/g, '_');
-        sanitized = sanitized.replace(/[. ]+$/, '');
-        const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-        if (reservedNames.test(sanitized)) {
-            sanitized = '_' + sanitized;
-        }
-        if (!sanitized || sanitized === '.' || sanitized === '..') {
-            sanitized = 'file_' + Date.now();
-        }
-
-        const splitName = sanitized.split('.');
-        let baseName = splitName.slice(0, -1).join('.');
-        const extension = splitName.length > 1 ? '.' + splitName[splitName.length - 1] : '';
-        let counter = 1;
-        let uniqueName = baseName + extension;
-        while (this.#takenFilenames.has(uniqueName)) {
-            uniqueName = `${baseName}_${counter}${extension}`;
-            counter++;
-        }
-        
-        this.#takenFilenames.add(uniqueName);
-        return uniqueName;
     }
 
     async end(){
