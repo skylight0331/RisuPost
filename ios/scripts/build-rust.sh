@@ -42,7 +42,10 @@ ls -l "$out/librisupost_ios.a"
 # The entry points must be there (a stripped or empty archive links "fine" until it does not).
 # nm exits non-zero on archive members without symbols, so its status is ignored
 # and the four names are counted instead.
-syms="$(nm -gU "$out/librisupost_ios.a" 2>/dev/null || true)"
+# --no-llvm-bc: an LTO staticlib also carries rustc's LLVM bitcode members, which
+# Xcode's (older) LLVM cannot read; the linked code is in the machine-code member.
+syms="$(nm -gU --no-llvm-bc "$out/librisupost_ios.a" 2>/dev/null || true)"
+[ -n "$syms" ] || syms="$(nm -gU "$out/librisupost_ios.a" 2>/dev/null || true)"
 found=0
 for name in start stop flush open_file; do
   if grep -qE " _risupost_ios_${name}\$" <<<"$syms"; then

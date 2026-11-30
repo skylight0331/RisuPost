@@ -20,9 +20,21 @@ xcrun simctl uninstall "$udid" "$bundle" >/dev/null 2>&1 || true
 xcrun simctl install "$udid" "$app" || { echo "install failed" >&2; exit 1; }
 
 # stdout/stderr of the app (the server log is teed there) to a file.
-xcrun simctl launch --terminate-running-process --stdout="$out/app-stdout.log" --stderr="$out/app-stderr.log" \
-  "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 || { cat "$out/launch.txt"; echo "launch failed" >&2; exit 1; }
+# Right after boot SpringBoard may refuse launches for a while ("denied by
+# service delegate (SBMainWorkspace)"): retry.
+launched=0
+for attempt in 1 2 3 4 5 6; do
+  if xcrun simctl launch --terminate-running-process --stdout="$out/app-stdout.log" --stderr="$out/app-stderr.log" \
+    "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1; then
+    launched=1
+    break
+  fi
+  echo "launch attempt $attempt failed:"
+  cat "$out/launch.txt"
+  sleep 10
+done
 cat "$out/launch.txt"
+[ "$launched" = 1 ] || { echo "launch failed" >&2; exit 1; }
 
 container="$(xcrun simctl get_app_container "$udid" "$bundle" data 2>/dev/null || true)"
 log="$container/Library/Application Support/RisuPost/data/logs/server.log"

@@ -85,7 +85,7 @@ final class RisuPostUITests: XCTestCase {
     func test2CreateCharacter() throws {
         let app = launch(reset: false)
         waitReady(app, "04-before-character")
-        guard let add = webButton(app, ["Add character", "New character", "캐릭터 추가", "새 캐릭터"]) else {
+        guard let add = webButton(app, ["New / import character", "Add character", "New character", "새 캐릭터 만들기", "캐릭터 추가", "새 캐릭터"]) else {
             shot(app, "05-no-add-button")
             throw XCTSkip("no 'add character' button found on this screen")
         }
