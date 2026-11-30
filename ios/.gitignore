@@ -1,0 +1,5 @@
+# Generated on the CI runner (xcodegen, scripts/*), never committed.
+/build/
+/RisuPost.xcodeproj/
+/DerivedData/
+/out/

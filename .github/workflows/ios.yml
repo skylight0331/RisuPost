@@ -1,0 +1,221 @@
+# iOS experimental build (0.8.0). Manual runs only; read-only token; no
+# secrets (nothing is signed). Output = workflow artifacts only:
+#   - RisuPost-<version>-ios-unsigned-experimental.ipa  (unsigned; the user
+#     re-signs it with their own Apple ID: AltStore, SideStore, Sideloadly)
+#   - simulator screenshots, server log, UI test results
+# Not verified on a real iPhone/iPad: the project has none. See ios/README.md.
+name: iOS (experimental)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ui_tests:
+        description: "Run the XCUITest checks on the simulator"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: Build, simulator checks, unsigned IPA
+    # arm64 (Apple Silicon) runner: Xcode 16.x and iOS 18.x simulators.
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/server/rust/target-ios
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NODE_OPTIONS: --max-old-space-size=4096
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Tool versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes
+          rustup --version
+          python3 --version
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Enable pnpm (corepack, version from package.json)
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm store
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: ios-pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ios-pnpm-${{ runner.os }}-
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the screen (no bundled plugins)
+        run: |
+          # The bundled-plugin source is not in the repository; without
+          # RISUPOST_BUNDLE_YUMI the import is dropped, but keep an empty
+          # placeholder so a resolver never trips over the missing file.
+          f=src/ts/plugins/bundled/provider-manager.plugin.txt
+          [ -f "$f" ] || : > "$f"
+          pnpm build
+          python3 ios/scripts/stage-payload.py
+          cat ios/build/payload.json
+
+      - name: Version
+        id: version
+        run: |
+          echo "full=$(python3 ios/scripts/app-version.py)" >> "$GITHUB_OUTPUT"
+          echo "build=$(python3 ios/scripts/app-version.py --build)" >> "$GITHUB_OUTPUT"
+
+      - name: Rust toolchain and iOS targets
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup default stable
+          rustc -V
+          cargo -V
+
+      - name: Cache Rust
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            server/rust/target-ios
+          key: ios-cargo-${{ runner.os }}-${{ hashFiles('server/rust/Cargo.lock') }}-v1
+          restore-keys: ios-cargo-${{ runner.os }}-
+
+      - name: Rust library (simulator)
+        run: FAST=1 ios/scripts/build-rust.sh aarch64-apple-ios-sim
+
+      - name: Rust library (device)
+        run: ios/scripts/build-rust.sh aarch64-apple-ios
+
+      - name: Generate the Xcode project (XcodeGen)
+        run: |
+          brew install xcodegen
+          xcodegen --version
+          cd ios && xcodegen generate
+
+      - name: Pick and boot a simulator
+        id: sim
+        run: |
+          udid="$(python3 ios/scripts/pick-simulator.py 18)"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project ios/RisuPost.xcodeproj -scheme RisuPost -configuration Debug \
+            -sdk iphonesimulator -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath ios/DerivedData \
+            MARKETING_VERSION=${{ steps.version.outputs.build }} \
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} \
+            RISUPOST_VERSION=${{ steps.version.outputs.full }} \
+            | tee ios/out-build-sim.log | grep -E '(error|warning: .*risupost|BUILD|ld: )' || true
+          test -d ios/DerivedData/Build/Products/Debug-iphonesimulator/RisuPost.app
+
+      - name: Simulator smoke check (server answers, page ready, background and back)
+        id: smoke
+        continue-on-error: true
+        run: |
+          ios/scripts/sim-smoke.sh "${{ steps.sim.outputs.udid }}" \
+            ios/DerivedData/Build/Products/Debug-iphonesimulator/RisuPost.app ios/out/smoke
+
+      - name: UI tests (first launch, character, relaunch)
+        id: uitest
+        if: inputs.ui_tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project ios/RisuPost.xcodeproj -scheme RisuPost -configuration Debug \
+            -sdk iphonesimulator -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath ios/DerivedData \
+            -resultBundlePath ios/out/UITests.xcresult \
+            | tee ios/out-uitest.log | grep -E '(Test Case|error|passed|failed|skipped)'
+
+      - name: Collect simulator output
+        if: always()
+        run: |
+          mkdir -p ios/out/smoke ios/out/uitest-attachments
+          if [ -d ios/out/UITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path ios/out/UITests.xcresult --output-path ios/out/uitest-attachments || true
+            (cd ios/out && zip -qr UITests.xcresult.zip UITests.xcresult) || true
+            rm -rf ios/out/UITests.xcresult
+          fi
+          container="$(xcrun simctl get_app_container "${{ steps.sim.outputs.udid }}" dev.risupost.ios data 2>/dev/null || true)"
+          if [ -n "$container" ] && [ -f "$container/Library/Application Support/RisuPost/data/logs/server.log" ]; then
+            cp "$container/Library/Application Support/RisuPost/data/logs/server.log" ios/out/server-after-uitests.log
+          fi
+          cp ios/out-build-sim.log ios/out-uitest.log ios/build/payload.json ios/out/ 2>/dev/null || true
+
+      - name: Build for devices (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/RisuPost.xcodeproj -scheme RisuPost -configuration Release \
+            -sdk iphoneos -destination "generic/platform=iOS" \
+            -derivedDataPath ios/DerivedData \
+            MARKETING_VERSION=${{ steps.version.outputs.build }} \
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} \
+            RISUPOST_VERSION=${{ steps.version.outputs.full }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee ios/out/build-device.log | grep -E '(error|BUILD|ld: )' || true
+          test -d ios/DerivedData/Build/Products/Release-iphoneos/RisuPost.app
+
+      - name: Pack the IPA
+        run: |
+          ios/scripts/make-ipa.sh ios/DerivedData/Build/Products/Release-iphoneos/RisuPost.app \
+            "ios/out/ipa/RisuPost-${{ steps.version.outputs.full }}-ios-unsigned-experimental.ipa"
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RisuPost-${{ steps.version.outputs.full }}-ios-unsigned-experimental
+          path: ios/out/ipa/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload simulator results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-simulator-results
+          path: |
+            ios/out/
+            !ios/out/ipa/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Verdict
+        if: always()
+        run: |
+          echo "smoke: ${{ steps.smoke.outcome }}, UI tests: ${{ steps.uitest.outcome }}"
+          [ "${{ steps.smoke.outcome }}" = "success" ] || exit 1
+          [ "${{ steps.uitest.outcome }}" = "success" ] || [ "${{ steps.uitest.outcome }}" = "skipped" ] || exit 1

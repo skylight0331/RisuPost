@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Builds librisupost_ios.a (server/rust/crates/ios) for one Apple target and
+# copies it to ios/build/rust/<target>/, where project.yml links it from.
+#
+#   ios/scripts/build-rust.sh aarch64-apple-ios        # device
+#   ios/scripts/build-rust.sh aarch64-apple-ios-sim    # simulator (Apple Silicon)
+#
+# Needs macOS with Xcode (the C parts: sqlite, ring, zstd, libwebp are built
+# with the iOS SDK's clang through the cc crate) and `rustup target add <target>`.
+# FAST=1: no fat LTO, more codegen units (CI simulator build, quicker).
+set -euo pipefail
+
+target="${1:?target triple}"
+here="$(cd "$(dirname "$0")" && pwd)"
+ios="$(dirname "$here")"
+repo="$(dirname "$ios")"
+
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.0}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/server/rust/target-ios}"
+# A static library is stripped when the app is linked, not here.
+export CARGO_PROFILE_RELEASE_STRIP=false
+if [ "${FAST:-0}" = "1" ]; then
+  export CARGO_PROFILE_RELEASE_LTO=false
+  export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+fi
+
+cd "$repo/server/rust"
+started=$(date +%s)
+# --print native-static-libs: the system libraries the app must link (CI log).
+RUSTFLAGS="${RUSTFLAGS:-} --print native-static-libs" \
+  cargo build --locked --release -p risupost-ios --target "$target"
+echo "cargo build ($target): $(( $(date +%s) - started )) s"
+
+lib="$CARGO_TARGET_DIR/$target/release/librisupost_ios.a"
+test -f "$lib" || { echo "missing $lib" >&2; exit 1; }
+out="$ios/build/rust/$target"
+mkdir -p "$out"
+cp "$lib" "$out/"
+ls -l "$out/librisupost_ios.a"
+# The entry points must be there (a stripped or empty archive links "fine" until it does not).
+nm -gU "$out/librisupost_ios.a" 2>/dev/null | grep -E ' _risupost_ios_(start|stop|flush|open_file)$' | sort -u

@@ -1,0 +1,383 @@
+import UIKit
+import WebKit
+
+enum Theme {
+    /// The web UI's page background (dark theme), also behind the status bar.
+    static let background = UIColor(red: 0x1b / 255.0, green: 0x17 / 255.0, blue: 0x18 / 255.0, alpha: 1)
+}
+
+/// Passes script messages on without the content controller keeping the page's controller alive.
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
+/// Shows the RisuPost screen served by the in-app server (Android: MainActivity).
+///
+/// Page contract (src/ts/native/shell.ts, kind 'ios'):
+///  - at document start, on the server's own origin only:
+///    `window.__RISUPOST_SHELL__ = {token}` (sign-in without the server
+///    password, /api/shell-login) and `window.__RISUPOST_IOS__ = {version}`;
+///  - `webkit.messageHandlers.risupostIOS.postMessage(...)` from the page:
+///    `{type: 'ready'}` once the app has loaded, `{type: 'busy', busy}` while
+///    a reply is generated;
+///  - everything else goes through the server's /api/app/* routes, as on
+///    Windows (opened files, notifications, the new-version notice).
+final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    static let messageHandler = "risupostIOS"
+    /// "Starting..." this long and the screen offers a retry (Android: START_TIMEOUT_MS).
+    private static let startTimeout: TimeInterval = 30
+    /// More page process losses than this within `recoveryWindow` and it stops retrying.
+    private static let maxRecoveries = 3
+    private static let recoveryWindow: TimeInterval = 60
+
+    private var webView: WKWebView!
+    private var downloads: Downloads!
+    private let statusPane = UIStackView()
+    private let statusLabel = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let retryButton = UIButton(type: .system)
+    /// For UI tests: carries the identifier "risupost.ready" once the page said it loaded.
+    private let readyMarker = UILabel()
+    private var loadedPort = 0
+    private var loadedToken = ""
+    private var gaveUp = false
+    private var recoveries: [Date] = []
+    private var startTimer: Timer?
+    private(set) var pageBusy = false
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.background
+        downloads = Downloads(presenter: self)
+        setUpStatusPane()
+        setUpReadyMarker()
+        webView = makeWebView()
+        ServerHost.shared.addListener { [weak self] _ in self?.render() }
+        ServerHost.shared.start()
+        render()
+    }
+
+    // MARK: web view
+
+    private func makeWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(WeakMessageHandler(self), name: Self.messageHandler)
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.allowsBackForwardNavigationGestures = false
+        view.allowsLinkPreview = false
+        view.isOpaque = false
+        view.backgroundColor = Theme.background
+        view.scrollView.backgroundColor = Theme.background
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.isHidden = true
+        #if DEBUG
+        view.isInspectable = true
+        #endif
+        view.translatesAutoresizingMaskIntoConstraints = false
+        self.view.insertSubview(view, at: 0)
+        // Inside the safe area: the page does not use viewport-fit=cover.
+        let guide = self.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            view.topAnchor.constraint(equalTo: guide.topAnchor),
+            view.bottomAnchor.constraint(equalTo: self.view.keyboardLayoutGuide.topAnchor),
+        ])
+        return view
+    }
+
+    /// The shell token and the iOS marker, only for documents on the server's origin.
+    private func installShellScript(port: Int, token: String) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        let origin = "http://127.0.0.1:\(port)"
+        let source = "if (location.origin === \(Self.jsString(origin))) { " +
+            "window.__RISUPOST_SHELL__ = Object.freeze({ token: \(Self.jsString(token)) }); " +
+            "window.__RISUPOST_IOS__ = Object.freeze({ version: \(Self.jsString(ServerHost.appVersion)) }); }"
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    private static func jsString(_ s: String) -> String {
+        let data = try? JSONSerialization.data(withJSONObject: [s], options: [])
+        let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return String(array.dropFirst().dropLast())
+    }
+
+    private func discardWebView() {
+        let old = webView!
+        old.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandler)
+        old.stopLoading()
+        old.navigationDelegate = nil
+        old.uiDelegate = nil
+        old.removeFromSuperview()
+        loadedPort = 0
+        loadedToken = ""
+        setReady(false)
+        webView = makeWebView()
+    }
+
+    // MARK: state
+
+    private func render() {
+        guard !gaveUp else { return }
+        startTimer?.invalidate()
+        startTimer = nil
+        switch ServerHost.shared.state {
+        case let .ready(port):
+            let token = ServerHost.shared.shellToken
+            if loadedPort != port || loadedToken != token {
+                loadedPort = port
+                loadedToken = token
+                setReady(false)
+                installShellScript(port: port, token: token)
+                if let url = URL(string: "http://127.0.0.1:\(port)/") {
+                    webView.load(URLRequest(url: url))
+                }
+            }
+            webView.isHidden = false
+            statusPane.isHidden = true
+        case .starting, .stopped:
+            showStatus("로컬 서버를 시작하는 중…\nStarting the local server…")
+            startTimer = Timer.scheduledTimer(withTimeInterval: Self.startTimeout, repeats: false) { [weak self] _ in
+                guard let self = self else { return }
+                if case .ready = ServerHost.shared.state { return }
+                ServerHost.log("the server is still not ready after \(Int(Self.startTimeout)) s")
+                self.showFailure("로컬 서버가 시작되지 않습니다.\nThe local server does not start.")
+            }
+        case let .failed(reason):
+            showFailure("로컬 서버를 시작하지 못했습니다.\nThe local server could not start.\n\n\(reason)")
+        }
+    }
+
+    private func showStatus(_ text: String) {
+        webView.isHidden = true
+        statusPane.isHidden = false
+        statusLabel.text = text
+        spinner.startAnimating()
+        retryButton.isHidden = true
+    }
+
+    private func showFailure(_ text: String) {
+        gaveUp = true
+        showStatus(text)
+        spinner.stopAnimating()
+        retryButton.isHidden = false
+    }
+
+    @objc private func retry() {
+        gaveUp = false
+        recoveries.removeAll()
+        discardWebView()
+        ServerHost.shared.restart()
+        render()
+    }
+
+    /// Back in front: a server that stopped answering while the app was
+    /// suspended (iOS may take its socket) is restarted on the same port.
+    func appWillEnterForeground() {
+        guard !gaveUp, ServerHost.shared.port != nil else { return }
+        ServerHost.shared.checkHealth { [weak self] ok in
+            guard let self = self, !ok else { return }
+            ServerHost.log("the server does not answer after returning; restarting it")
+            self.loadedPort = 0
+            ServerHost.shared.restart()
+        }
+    }
+
+    // MARK: page messages
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              message.frameInfo.securityOrigin.host == "127.0.0.1",
+              message.frameInfo.securityOrigin.port == loadedPort,
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String else { return }
+        switch type {
+        case "ready":
+            ServerHost.log("page ready")
+            setReady(true)
+        case "busy":
+            pageBusy = (body["busy"] as? Bool) ?? false
+            if pageBusy { Notifications.shared.askIfUndecided() }
+            ServerHost.shared.pageBusyChanged(pageBusy)
+        default:
+            break
+        }
+    }
+
+    // MARK: navigation
+
+    private func isServerURL(_ url: URL?) -> Bool {
+        guard let url = url, url.scheme == "http" else { return false }
+        return (url.host == "127.0.0.1" || url.host == "localhost") && url.port == loadedPort
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        let url = navigationAction.request.url
+        let scheme = url?.scheme?.lowercased() ?? ""
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        // Plugin frames (srcdoc, blob:, about:) and embedded media stay in their frames.
+        if !mainFrame || isServerURL(url) || ["about", "blob", "data"].contains(scheme) {
+            decisionHandler(.allow)
+            return
+        }
+        // Only the local server belongs in this view; anything else opens outside.
+        decisionHandler(.cancel)
+        if let url = url { openOutside(url) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        if !navigationResponse.canShowMIMEType || disposition.lowercased().hasPrefix("attachment") {
+            decisionHandler(.download)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = downloads
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = downloads
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        ServerHost.log("page load failed: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        ServerHost.log("page load failed: \(error.localizedDescription)")
+    }
+
+    /// The page's process crashed or iOS ended it (memory). The server is
+    /// fine; only the page comes back. Too many in a row and it waits for the user.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        let now = Date()
+        recoveries.append(now)
+        recoveries.removeAll { now.timeIntervalSince($0) > Self.recoveryWindow }
+        ServerHost.log("the page process ended (\(recoveries.count) in \(Int(Self.recoveryWindow)) s); reloading")
+        discardWebView()
+        if recoveries.count > Self.maxRecoveries {
+            showFailure("화면을 다시 불러오지 못했습니다.\nThe screen could not be reloaded.")
+            return
+        }
+        render()
+    }
+
+    private func openOutside(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
+            ServerHost.log("not opening a \(url.scheme ?? "?") link")
+            return
+        }
+        UIApplication.shared.open(url)
+    }
+
+    // MARK: UI delegate (window.open, alert/confirm/prompt)
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if isServerURL(url) || url.scheme == "blob" {
+                webView.load(navigationAction.request)
+            } else {
+                openOutside(url)
+            }
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler() })
+        present(alert, orElse: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(true) })
+        present(alert, orElse: { completionHandler(false) })
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(alert.textFields?.first?.text ?? "") })
+        present(alert, orElse: { completionHandler(nil) })
+    }
+
+    /// WebKit requires the handler to be called once; if nothing can be shown, answer at once.
+    private func present(_ alert: UIAlertController, orElse fallback: @escaping () -> Void) {
+        guard viewIfLoaded?.window != nil else {
+            fallback()
+            return
+        }
+        topmost().present(alert, animated: true)
+    }
+
+    // MARK: views
+
+    private func setUpStatusPane() {
+        statusLabel.textColor = .white
+        statusLabel.font = .preferredFont(forTextStyle: .body)
+        statusLabel.numberOfLines = 0
+        statusLabel.textAlignment = .center
+        spinner.color = .white
+        retryButton.setTitle("다시 시도 / Retry", for: .normal)
+        retryButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        retryButton.addTarget(self, action: #selector(retry), for: .touchUpInside)
+        retryButton.accessibilityIdentifier = "risupost.retry"
+        retryButton.isHidden = true
+        statusPane.axis = .vertical
+        statusPane.alignment = .center
+        statusPane.spacing = 20
+        statusPane.addArrangedSubview(spinner)
+        statusPane.addArrangedSubview(statusLabel)
+        statusPane.addArrangedSubview(retryButton)
+        statusPane.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusPane)
+        NSLayoutConstraint.activate([
+            statusPane.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            statusPane.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            statusPane.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+        ])
+    }
+
+    private func setUpReadyMarker() {
+        readyMarker.text = ""
+        readyMarker.alpha = 0.05
+        readyMarker.isAccessibilityElement = true
+        readyMarker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(readyMarker)
+        NSLayoutConstraint.activate([
+            readyMarker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            readyMarker.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            readyMarker.widthAnchor.constraint(equalToConstant: 2),
+            readyMarker.heightAnchor.constraint(equalToConstant: 2),
+        ])
+        setReady(false)
+    }
+
+    private func setReady(_ ready: Bool) {
+        readyMarker.accessibilityIdentifier = ready ? "risupost.ready" : "risupost.loading"
+        readyMarker.accessibilityLabel = ready ? "ready" : "loading"
+    }
+}
