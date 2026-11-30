@@ -1,11 +1,13 @@
 import type { Database } from './database.svelte'
 import type { toSaveType } from './risuSave'
+import { sameJson } from './bootSaveCheck'
 
 /**
  * Merge the server's latest database with the changes this client still
  * tracks, for the full-write conflict path: root keys and tracked
  * presets/modules/characters come from the local copy, everything else from
- * the server. Pure — `clone` is injected so the caller keeps its own
+ * the server. Plugins are merged one by one against the baseline
+ * (mergePluginsByName). Pure — `clone` is injected so the caller keeps its own
  * structured-clone policy.
  *
  * Characters the server has deactivated meanwhile are NOT overlaid: putting
@@ -70,6 +72,10 @@ export function mergeServerDbWithTrackedLocalChanges(
             if (localRootWins(key)) (mergedDb as any)[key] = clone((localDb as any)[key])
         }
     }
+
+    // mergedDb, not latestDb: its entries are already this merge's own copies.
+    const mergedPlugins = mergePluginsByName(mergedDb, localDb, baselineDb, clone, normalizeValue)
+    if (mergedPlugins) (mergedDb as any).plugins = mergedPlugins
 
     if (toSave.botPreset) {
         mergedDb.botPresets = clone(localDb.botPresets)
@@ -181,6 +187,63 @@ export function mergeServerDbWithTrackedLocalChanges(
     }
     mergedDb.characters = mergedCharacters
     return { mergedDb, skippedArchivedCharIds }
+}
+
+/**
+ * The plugin list for a rebase, plugin by plugin (keyed by name, as
+ * importPlugin keys them), against the baseline this client last synced:
+ * a plugin changed or installed here comes from local, one removed here is
+ * dropped, everything else - including another device's installs, removals
+ * and edits - is the server's. Changed here and removed there: the removal
+ * stands. Returns null (keep the server's list as it is, the behaviour before
+ * this merge) without a baseline (full-write mode: a local removal and a
+ * server install cannot be told apart) or when names are not unique.
+ */
+function mergePluginsByName(
+    latestDb: Database,
+    localDb: Database,
+    baselineDb: Database | null,
+    clone: <T>(value: T) => T,
+    normalizeValue: (value: any) => any,
+): any[] | null {
+    if (!baselineDb) return null
+    const list = (db: any): any[] => (Array.isArray(db?.plugins) ? db.plugins : [])
+    const byName = (plugins: any[]): Map<string, any> | null => {
+        const map = new Map<string, any>()
+        for (const p of plugins) {
+            const name = p?.name
+            if (typeof name !== 'string' || name.length === 0 || map.has(name)) return null
+            map.set(name, p)
+        }
+        return map
+    }
+    const server = list(latestDb), local = list(localDb)
+    const serverByName = byName(server), localByName = byName(local), baseByName = byName(list(baselineDb))
+    if (!serverByName || !localByName || !baseByName) return null
+    const changedHere = (name: string): boolean => {
+        const mine = localByName.get(name)
+        if (mine === undefined) return false
+        if (!baseByName.has(name)) return true
+        try {
+            // Key order does not count (the patch compare() ignores it too):
+            // a plugin only reordered here must not override another
+            // device's edit to it.
+            return !sameJson(normalizeValue(mine), baseByName.get(name))
+        } catch {
+            return true
+        }
+    }
+    const removedHere = (name: string) => baseByName.has(name) && !localByName.has(name)
+    const merged: any[] = []
+    for (const p of server) {
+        if (removedHere(p.name)) continue
+        merged.push(changedHere(p.name) ? clone(localByName.get(p.name)) : p)
+    }
+    for (const p of local) {
+        // Not on the server: installed here (kept) or removed there (stays removed).
+        if (!serverByName.has(p.name) && !baseByName.has(p.name)) merged.push(clone(p))
+    }
+    return merged
 }
 
 /**
