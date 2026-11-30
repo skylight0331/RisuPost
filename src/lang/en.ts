@@ -83,6 +83,8 @@ export const languageEnglish = {
         tryNewUiDesc: "Changes the layout on this device only. Your data stays the same.",
         switchToClassic: "Back to Classic UI",
         home: "Home",
+        collapseSidebar: "Collapse sidebar",
+        expandSidebar: "Expand sidebar",
         characters: "Characters",
         settings: "Settings",
         back: "Back",

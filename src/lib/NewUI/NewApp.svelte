@@ -17,6 +17,8 @@
     import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
     import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
+    import { setNavCollapsed } from './nav.svelte'
+    import { isNavToggleShortcut } from './navRail'
 
     // The all-chats search screen is built separately; use it when present.
     const globalSearchModules = import.meta.glob('../Search/GlobalSearch.svelte')
@@ -43,6 +45,13 @@
             e.preventDefault()
             e.stopPropagation()
             nuState.paletteOpen = !nuState.paletteOpen
+            return
+        }
+        // Ctrl+B / ⌘B: fold the navigator to its rail (wide windows, not while typing; navRail.ts).
+        if (isNavToggleShortcut(e, layout)) {
+            e.preventDefault()
+            e.stopPropagation()
+            setNavCollapsed(!nuState.navCollapsed)
             return
         }
         if (e.key === 'Escape' && nuState.navOpen && !isMenuOpen()) {

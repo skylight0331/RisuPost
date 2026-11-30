@@ -25,6 +25,8 @@ export const nuState = $state({
     inspectorRequest: 0,
     /** Character list drawer on narrow windows. */
     navOpen: false,
+    /** Wide windows: the navigator folded to an icon rail (0.7.5, SidebarRail.svelte). Remembered per device. */
+    navCollapsed: readPref('navCollapsed', 'open') === 'collapsed',
     paletteOpen: false,
     globalSearchOpen: false,
 })
@@ -174,4 +176,10 @@ export function syncLayer(id: string, isOpen: boolean, close: () => void) {
             try { history.go(-rest) } catch { ignorePops -= 1 }
         }
     }
+}
+
+/** Fold / unfold the navigator to its icon rail (wide windows only; see navRail.ts). */
+export function setNavCollapsed(collapsed: boolean) {
+    nuState.navCollapsed = collapsed
+    writePref('navCollapsed', collapsed ? 'collapsed' : 'open')
 }

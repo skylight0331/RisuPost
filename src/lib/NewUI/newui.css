@@ -467,3 +467,41 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .nu-root.nu-dragging-rows, .nu-root.nu-dragging-rows * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+
+/* ── Navigator folded to an icon rail (wide windows; SidebarRail.svelte, 0.7.5) ──
+   Only the navigator's width changes (one layout pass, no width animation):
+   the chat beside it keeps its DOM and reflows once. The rail content fades in. */
+.nu-root .nu-nav.nu-nav-rail { width: 56px; }
+.nu-root .nu-rail {
+  display: flex; flex-direction: column; align-items: center; gap: var(--nu-s-1);
+  flex: 1; min-height: 0; padding: var(--nu-s-2) 0 0;
+  animation: nu-fade var(--nu-t-overlay) var(--nu-ease);
+}
+.nu-root .nu-rail-group { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.nu-root .nu-rail-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 40px; height: 40px; border: 0; border-radius: var(--nu-r-sm); background: transparent;
+  color: var(--nu-text-2); cursor: pointer; padding: 0;
+  transition: background-color var(--nu-t-hover) var(--nu-ease), color var(--nu-t-hover) var(--nu-ease);
+}
+.nu-root .nu-rail-btn:hover { background: var(--nu-bg-2); color: var(--nu-text-1); }
+.nu-root .nu-rail-btn:active { background: var(--nu-bg-3); }
+.nu-root .nu-rail-btn[aria-current="true"], .nu-root .nu-rail-btn[aria-pressed="true"] { background: var(--nu-accent-soft); color: var(--nu-text-1); }
+.nu-root .nu-rail-btn[aria-current="true"]::before {
+  content: ""; position: absolute; left: -8px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--nu-accent);
+}
+.nu-root .nu-rail-btn.nu-row-dim { opacity: 0.55; }
+.nu-root .nu-rail-sep { width: 24px; height: 1px; background: var(--nu-line); margin: var(--nu-s-1) 0; flex-shrink: 0; }
+.nu-root .nu-rail-list {
+  flex: 1; min-height: 0; width: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 0 var(--nu-s-2);
+}
+.nu-root .nu-rail-list::-webkit-scrollbar { display: none; }
+.nu-root .nu-rail-folder-items {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  width: 46px; padding: 2px 0; border-radius: var(--nu-r-md); background: var(--nu-bg-1);
+}
+.nu-root .nu-rail-foot {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%;
+  padding: var(--nu-s-2) 0; border-top: 1px solid var(--nu-line); flex-shrink: 0;
+}

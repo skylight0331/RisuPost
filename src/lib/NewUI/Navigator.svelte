@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { HomeIcon, SearchIcon, SettingsIcon } from '@lucide/svelte'
+    import { HomeIcon, PanelLeftCloseIcon, SearchIcon, SettingsIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
@@ -9,16 +9,24 @@
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
-    import { nuState } from './nav.svelte'
+    import { nuState, setNavCollapsed } from './nav.svelte'
+    import SidebarRail from './SidebarRail.svelte'
+    import { navShortcutLabel } from './navRail'
 
     interface Props {
         drawer?: boolean
         onPick?: () => void
     }
     let { drawer = false, onPick = () => {} }: Props = $props()
+
+    // Wide windows can fold the navigator to an icon rail (0.7.5); the drawer never does.
+    const rail = $derived(!drawer && nuState.navCollapsed)
 </script>
 
-<nav class="nu-nav nu-chrome" class:nu-nav-drawer={drawer} aria-label={language.newUi.characters}>
+<nav class="nu-nav nu-chrome" class:nu-nav-drawer={drawer} class:nu-nav-rail={rail} aria-label={language.newUi.characters}>
+    {#if rail}
+    <SidebarRail />
+    {:else}
     <div class="nu-nav-head">
         <span class="nu-brand">
             <img class="nu-logo" src={logoIcon} alt="" aria-hidden="true" />
@@ -29,6 +37,13 @@
             onclick={() => nuState.paletteOpen = true}>
             <SearchIcon size={18} />
         </button>
+        {#if !drawer}
+            <button class="nu-btn nu-btn-icon" data-nu-nav-toggle aria-expanded="true"
+                title={`${language.newUi.collapseSidebar} (${navShortcutLabel()})`} aria-label={language.newUi.collapseSidebar}
+                onclick={() => setNavCollapsed(true)}>
+                <PanelLeftCloseIcon size={18} />
+            </button>
+        {/if}
     </div>
     <div class="nu-list" style="padding-bottom:var(--nu-s-2)">
         <button class="nu-row" aria-current={$selectedCharID < 0 && !$settingsOpen ? 'true' : undefined}
@@ -49,4 +64,5 @@
             <SettingsIcon size={18} />
         </button>
     </div>
+    {/if}
 </nav>

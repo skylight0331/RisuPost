@@ -57,6 +57,13 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - The composer is restyled from outside (`.nu-chat-host .plugin-compat-items-stretch`) without changing its DOM.
 - Everything here is scoped under `.nu-root`; Classic UI never loads a visible rule from this folder.
 
+## Folding the navigator (0.7.5)
+
+- Wide windows only (>= 1024px, the same breakpoint as the layout): the navigator folds to a 56px icon rail (`SidebarRail.svelte`). The narrow drawer and the phone layout have no fold button and ignore the shortcut.
+- Toggle: the panel button at the right of the navigator header (`[data-nu-nav-toggle]`, `aria-expanded`), the same button at the top of the rail, Ctrl+B / ⌘B (never while focus is in a text field or during IME composition), and "Collapse / Expand sidebar" in the command palette. Remembered per device (`risupost-newui-navCollapsed`).
+- Rail, top to bottom: expand, Home, Persona / Modules / Plugins, plugin buttons (menu), "+" (the same picker), the characters in the user's order (folders fold in place and share their folded state with the list), notifications, settings. Every item has a tooltip and an accessible name; the open character and the open page carry the accent bar. Right-click menus are the character list's. No drag to reorder on the rail.
+- Only the navigator's width changes (no width animation, one layout pass); the chat column beside it is never re-created. The rail content fades in (overlay timing, 0 with reduced motion).
+
 ## Popup menu (0.7.5)
 
 - One menu for right-click menus and small pickers (the character list "+"), in `src/lib/UI/ContextMenu`; drawn outside both UIs from the color scheme, so Classic uses it too. Rows 32px (40 on touch), radius 8 panel / 6 items, shadow only on the panel, red only for deleting.
@@ -77,6 +84,7 @@ Stable hooks for themes, custom CSS and plugins (0.5.0). Find elements by these,
 | New UI chat list (chat panel) | row `data-chat-id` (chat id; may repeat after a copy), `data-chat-index` |
 | New UI plugin buttons | container `[data-nu-plugin-buttons]`, each button `data-plugin-button-id` |
 | Popup menu (both UIs, 0.7.5) | panel `[data-rp-menu]` (submenu `[data-rp-menu="sub"]`), items `[data-menu-item="<id>"]`; the element whose menu is open gets `data-context-open="true"` |
+| New UI navigator | fold button `[data-nu-nav-toggle]`; the rail `[data-nu-rail]` (`.nu-nav-rail` on the nav) |
 | New UI character list | "+" button `[data-nu-add-menu]`; while reordering is possible rows carry `data-dnd` (`char` / `folder`) and `data-dnd-index` |
 
 Colors:

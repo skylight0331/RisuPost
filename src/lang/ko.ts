@@ -83,6 +83,8 @@ export const languageKorean = {
     tryNewUiDesc: "이 기기의 화면 배치만 바뀌어요. 데이터는 그대로예요.",
     switchToClassic: "Classic UI로 돌아가기",
     home: "홈",
+    collapseSidebar: "사이드바 접기",
+    expandSidebar: "사이드바 펴기",
     characters: "캐릭터",
     settings: "설정",
     back: "뒤로",

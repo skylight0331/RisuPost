@@ -7,7 +7,8 @@
     import { changeChatTo } from 'src/ts/globalApi.svelte'
     import { openSettings, SettingsRoute, type SettingsRouteValue } from 'src/ts/routing'
     import { createNewChat, matches, recentCharacters } from './data.svelte'
-    import { nuState, writePref } from './nav.svelte'
+    import { nuState, setNavCollapsed, writePref } from './nav.svelte'
+    import { canCollapseNav, layoutForWidth, navShortcutLabel } from './navRail'
     import { setUiMode } from './uiMode.svelte'
     import { applySetupBundle, createSetupBundleFromCurrent } from 'src/ts/setupBundleStore.svelte'
 
@@ -60,6 +61,7 @@
             { id: 'add', group: g.groupActions, label: g.addCharacter, run: () => { void addCharacter() } },
             { id: 'manage', group: g.groupActions, label: g.characterManager, run: () => openCharacterManager.set(true) },
             { id: 'settings', group: g.groupActions, label: g.settings, run: () => settingsOpen.set(true) },
+            ...(canCollapseNav(layoutForWidth(window.innerWidth)) ? [{ id: 'sidebar', group: g.groupActions, label: nuState.navCollapsed ? g.expandSidebar : g.collapseSidebar, hint: navShortcutLabel(), run: () => setNavCollapsed(!nuState.navCollapsed) }] : []),
             { id: 'classic', group: g.groupActions, label: g.switchToClassic, run: () => setUiMode('classic') },
             ...(DBState.db.setupBundles ?? []).map(b => ({ id: 'sb' + b.id, group: g.groupActions, label: language.setupBundle.paletteApply(b.name), hint: b.id === DBState.db.setupBundleActiveId ? language.setupBundle.active : undefined, run: () => { applySetupBundle(b.id) } })),
             { id: 'sbnew', group: g.groupActions, label: language.setupBundle.paletteCreate, run: () => { createSetupBundleFromCurrent() } },
