@@ -37,8 +37,8 @@ android {
         // The native server is built with `cargo ndk --platform 24` (stage.py).
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.7.5"
+        versionCode = 17
+        versionName = "0.8.0"
         // ABIs are chosen by `splits.abi` below.
         testVersion?.let { (code, name) ->
             versionCode = code
