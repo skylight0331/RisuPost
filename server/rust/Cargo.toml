@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/server", "crates/server-bin", "crates/android"]
 
 [workspace.package]
-version = "0.7.4"
+version = "0.7.5"
 edition = "2021"
 license = "GPL-3.0"
 publish = false
