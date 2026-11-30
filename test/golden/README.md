@@ -4,9 +4,9 @@
 
 ## 어떻게 도는가
 - 시험은 **실제 화면 + 실제 서버**로 돕니다. vitest(node)가 headless chromium을 조종하고, 화면은 시험용 훅 빌드(`VITE_RISUPOST_TEST_HOOKS=1`), 서버는 임시 데이터 폴더에서 띄운 `risupost-server`입니다. 끝나면 데이터 폴더를 지웁니다.
-- 앱 코드는 바꾸거나 대신하지 않습니다. `src/ts/testHooks.ts`의 `golden` 항목은 실제 모듈을 꺼내 줄 뿐이고, `harness/page-lib.js`가 가로채는 것은 출구뿐입니다(파일 내려받기, LocalWriter/stream-saver, 알림창 기록).
+- 앱 코드는 바꾸거나 대신하지 않습니다. `src/ts/testHooks.ts`의 `golden` 항목은 실제 모듈을 꺼내 줄 뿐이고, `harness/page-lib.js`가 가로채는 것은 출구뿐입니다(파일 내려받기 — blob과 0.8.0의 서버 URL(`/api/containers/export/…`) — , LocalWriter/stream-saver, 알림창 기록).
 - 그래서 W4·W5가 풀기/묶기를 서버로 옮겨도 같은 시험이 그대로 유효합니다(화면에서 같은 함수를 부르면 서버를 거쳐 돌아옴).
-- 외부 요청은 전부 막습니다(127.0.0.1의 그 서버와 가짜 상류만 허용). 예외 하나: Lua 엔진(wasmoon)이 `unpkg.com/wasmoon@1.16.0/dist/glue.wasm`을 받으려 하므로, 판이 같을 때만 `node_modules/wasmoon/dist/glue.wasm`으로 대신 응답합니다. 실제 AI 호출은 없고 `harness/session.mjs`의 가짜 OpenAI 호환 상류가 요청 본문을 기록합니다.
+- 외부 요청은 전부 막습니다(127.0.0.1의 그 서버와 가짜 상류만 허용), 예외 없음. 0.8.0부터 Lua 엔진의 wasm과 KaTeX CSS가 앱에 들어 있어(D8 수정) 예전의 "unpkg 요청을 node_modules 파일로 대신 응답" 예외를 없앴습니다. G4의 "no request left the machine"이 허용하는 차단 요청은 `main.ts`가 첫 프레임 뒤에 거는 Google Fonts 스타일시트 하나뿐입니다. 실제 AI 호출은 없고 `harness/session.mjs`의 가짜 OpenAI 호환 상류가 요청 본문을 기록합니다.
 - 파일 이름이 `*.golden.ts`라서 `pnpm test`(`**/*.test.ts`)·`pnpm test:compat`에는 섞이지 않습니다.
 
 ## 실행
@@ -27,7 +27,16 @@ GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<risupost-server.exe> PLAYWRIGHT_DIR=<
 | `GOLDEN_PORT` | 기본 포트(서버=기본, 가짜 상류=+1, G7 서버=+5) | 6770 |
 | `GOLDEN_KEEP=1` | 끝나도 데이터 폴더를 남김 | — |
 
+| `GOLDEN_CONTAINERS` | 카드·모듈 풀기/묶기 경로(0.8.0). 비움 = 서버 경로, `legacy` = 화면 쪽 옛 경로 강제(localStorage `risupost.containers=legacy`), `server-off` = 서버를 `RISUPOST_CONTAINERS=0`으로 띄워 경로가 없을 때의 자동 전환 | 비움 |
+
 - 한 번에 파일 하나, 워커 하나, 브라우저 하나(`vitest.config.golden.ts`). 전체 약 2~3분.
+- **옛 경로 강제 실행**(0.8.0부터 G1·G2는 두 경로 모두 같은 스냅샷을 통과해야 함):
+  ```sh
+  GOLDEN_CONTAINERS=legacy GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<서버> PLAYWRIGHT_DIR=<폴더> pnpm test:golden
+  GOLDEN_CONTAINERS=server-off ... pnpm test:golden   # 서버에 경로가 없을 때 화면이 알아서 옛 경로로 가는지
+  ```
+  `containers.golden.ts`는 스냅샷 없이, 어느 경로를 탔는지(`globalThis.__risupostContainers`)와 서버 경로에서 "서버 경로 결과 = 같은 세션에서 강제한 옛 경로 결과"(가져오기 결과, 내보낸 컨테이너 내용, 한쪽이 만든 파일을 다른 쪽이 읽은 결과, .risum은 바이트까지)를 확인합니다.
+- 다른 사람이 작업 트리의 다른 파일을 고치는 중일 때 내 변경만 시험: `build-approot.mjs --overlay src/ts/a.ts,src/ts/b.ts`(HEAD + 그 파일들). 작업 트리의 `testHooks.ts`가 아직 없는 파일을 가져다 쓰면 `--hooks-from-ref`로 HEAD의 것을 씁니다.
 - 스냅샷 새로 뜨기: `pnpm test:golden -u` (바뀐 이유를 기록할 것).
 - G7의 얼린 백업을 다시 만들 일은 거의 없음: `node test/golden/fixtures/make-backup.mjs` (반드시 **기준 서버(0.7.4)** 로).
 
@@ -41,6 +50,7 @@ GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<risupost-server.exe> PLAYWRIGHT_DIR=<
 | G4 조립 | `assembly.golden.ts` | 4 | 가짜 상류가 받은 **요청 본문**: 로어북(키·재귀·확률 0/100·depth·role·before/after_desc·정규식 키·선택 키), 정규식(입력/출력/요청), CBS, Lua(onStart/onInput/onOutput/editRequest), 모듈 로어북·정규식, 기본 설정(옛 순서)·스트리밍·프롬프트 템플릿 프리셋 2턴. 응답 뒤 채팅·채팅 변수 |
 | G5 표시 | (G4 안) | 2 스냅샷 | 채팅 화면이 그린 `.chattext` HTML과 `ParseMarkdown` 직접 호출 결과(표시 정규식·CBS·markdown·Lua editDisplay), CBS 함수 한 줄 |
 | G6 플러그인 | `plugins.golden.ts` | 3 | 직접 만든 v3 플러그인 3개(`fixtures/plugins`)를 실제 iframe 샌드박스에서: 인자 저장, 로컬 저장소, beforeRequest/afterRequest, 출력 리스너의 채팅 읽기·쓰기, 채팅 패널(DOMPurify), 설정·버튼 등록, 컨테이너 보이기/숨기기, 제공자 등록·호출, getRootDocument. 권한 창은 "모두 허용" |
+| 컨테이너 경로 | `containers.golden.ts` | 1 + (G1 charx/PNG 5) + (G2 2) | 탄 경로 수(서버/옛/전환), 서버 경로 = 옛 경로(가져오기·내보내기·교차 읽기·risum 바이트). 옛 경로 실행에서는 첫 시험만 |
 | G7 백업 | `backup.golden.ts` | 1 | 0.7.4 서버가 내보낸 얼린 `.bin`(`fixtures/backup/golden-0.7.4.bin`)을 시험 서버가 가져와 다시 내보냈을 때 프레임 이름·에셋 바이트·DB 내용이 같은지 |
 
 G7에서 일부러 안 한 것(이미 있음): Node 서버 백업 왕복(`test/compat/backup-roundtrip` 등), 같은 빌드 Node↔Rust 교차(`server/rust/conformance` 50-backup), 동기화(conformance 50-sync, `sync-e2e.mjs`, `test/compat/chat-delta-sync`).
@@ -52,6 +62,16 @@ G7에서 일부러 안 한 것(이미 있음): Node 서버 백업 왕복(`test/c
 - charx 안 `card.json`·`module.risum`·`x_meta`는 새 uuid·시각 때문에 해시 대신 풀어서 비교.
 - 요청 본문은 객체 키를 정렬: Lua `editRequest`가 메시지를 `json.encode`로 왕복시키는데 Lua `pairs()` 순서가 실행마다 달라 키 순서가 바뀜(의미 없음).
 - HTML: svelte 주석 `<!---->`, `svelte-…` 클래스 제거.
+
+## 결함 목록과 스냅샷 변경 기록
+처음 고정할 때 찾은 결함 D1~D8의 설명·재현은 `.claude/release-check/0.8.0-golden.md`. 고쳐서 스냅샷이나 장치가 바뀐 것만 여기 적습니다.
+
+| 결함 | 고친 곳 | 바뀐 것 |
+|---|---|---|
+| D7 v3 플러그인 코드에 `</script>`가 있으면 플러그인이 전혀 돌지 않음 | `src/ts/plugins/apiV3/factory.ts`(W9a, 2026-11-30): 플러그인 코드를 srcdoc `<script>`에 그대로 넣지 않고, nonce 붙은 작은 로더가 `<` 없는 문자열로 가진 뒤 스크립트 요소로 끼움(실행되는 글자·CSP·sandbox는 그대로) | G6 `install.json`·`intercept.json`·`provider.json`의 `logs["golden-v3-c"]`가 `[]` → `[{ "step": "init-done", "htmlLength": 39 }]`. 세 파일 모두 같은 로그 객체를 담고 있어 셋 다 다시 떴고, 바뀐 줄은 이것뿐(다른 스냅샷 변화 없음). `fixtures/plugins/golden-v3-c.js` 머리말("아무것도 돌지 않음을 고정")은 예전 동작 설명이지만, 파일 길이가 G6 `scriptLength`에 들어가므로 손대지 않음 |
+| D8 Lua 트리거가 인터넷 없이는 동작하지 않음(wasm을 unpkg에서 받음) | `src/ts/process/scriptings.ts`(W9a): `wasmoon/dist/glue.wasm?url`로 같은 판 wasm을 빌드 산출물에 넣고 `new LuaFactory(url)` | 스냅샷 변화 없음. `harness/session.mjs`의 unpkg 대리 응답 예외 삭제 → G4(Lua 트리거 포함)가 외부 요청 없이 통과 |
+
+- 2026-11-30 W9a: 위 두 가지 + KaTeX CSS를 앱에 넣음(`index.html`). 전체 7파일 26시험 통과(스냅샷 갱신 뒤 다시 한 번 통과). **경합 주의**: D7 수정 뒤 G6 install에서 `golden-v3-a`의 `initial-args`가 이미 저장된 값(`"플러그인이 저장한 값"`, 7)으로 읽히는 실행이 생김 — HEAD 빌드 단독 5/5 정상, D7만 얹은 빌드 단독 1/4·전체 수정 빌드 전체 실행 2/5 실패(단독 0/4). 세 플러그인을 잇달아 설치할 때마다 `loadPlugins()`가 모두 다시 띄우므로 A의 앞선 실행이 끊기기 전에 `setArgument`까지 갔는지에 따라 갈리는 경합으로 추정(C가 실제로 돌게 되며 타이밍이 바뀜). 스냅샷은 원래 값("" / 0)으로 둠. → **고침**(같은 날): `plugins.golden.ts` install이 설치마다 지금까지 설치한 플러그인 모두의 `init-done`을 기다리고, 다음 설치 전에 로그(`golden_log`)와 A의 인자를 선언 기본값으로 되돌림. 그래서 A의 모든 실행(기록되는 마지막 실행 포함)이 새로 설치한 상태의 인자에서 시작하고, `loadPlugins()`가 세 플러그인을 원래 순서로 다시 띄우므로 iframe 순서도 그대로. 스냅샷 변화 없음. dcbc1e50 + W9a 파일 빌드로 전체 `pnpm test:golden` 5회 연속 G1~G7 모두 통과(같은 실행의 다른 에이전트 미완성 파일 `containers.golden.ts` 1개만 실패 — 그 작업의 서버 경로가 0.7.4 서버에 없어서).
 
 ## 알려진 빈 곳
 - 로어북 `@@position pt_…`, `@@inject_*`, `activate_only_after`/`every` 같은 턴 의존 데코레이터, 메모리(hypa/supa), 번역, 이미지·TTS, 그룹 채팅, 페르소나 설정은 조립 시험에 없음.

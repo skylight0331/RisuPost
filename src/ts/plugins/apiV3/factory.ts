@@ -479,6 +479,74 @@ await (async function() {
 })();
 `;
 
+/**
+ * The script the sandbox runs: the bridge, then the plugin's code inside it
+ * (the plugin sees the bridge's scope, as it always has).
+ */
+export function buildGuestScript(userCode: string): string {
+    return `
+            document.querySelector('meta#csp-meta')?.remove();
+            (async () => {
+                ${GUEST_BRIDGE_SCRIPT}
+
+                (async () => {
+                    ${userCode}
+                })()
+            })();
+        `;
+}
+
+/**
+ * A JS string literal for `text` with no `<` in it (nor U+2028/2029), so it
+ * can sit inside an HTML <script> element whatever `text` holds: `</script>`,
+ * `<!--` or `<script` in the text can no longer end or alter the element.
+ */
+export function scriptSafeStringLiteral(text: string): string {
+    return JSON.stringify(text)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+}
+
+/**
+ * The sandbox iframe's document. The guest script used to be pasted into the
+ * <script> element as is, so a plugin whose code held the text `</script>`
+ * (say, in an HTML string) ended the element early and never ran (D7). Now a
+ * small nonced loader holds the script as an escaped string and inserts it as
+ * a script element of its own: the text the JS engine runs is byte for byte
+ * the same, the HTML parser just never reads it. Same nonce, same CSP, same
+ * sandbox.
+ */
+export function buildSandboxDocument(csp: string, nonce: string, userCode: string): string {
+    const source = scriptSafeStringLiteral(buildGuestScript(userCode));
+    return `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8">
+        <meta http-equiv="Content-Security-Policy" content="${csp}" id="csp-meta">
+      </head>
+      <body>
+        <style>
+            body {
+                background-color: transparent;
+            }
+        </style>
+        <script nonce="${nonce}">
+            (() => {
+                const loader = document.currentScript;
+                const guest = document.createElement('script');
+                guest.setAttribute('nonce', ${JSON.stringify(nonce)});
+                guest.nonce = ${JSON.stringify(nonce)};
+                guest.textContent = ${source};
+                loader.replaceWith(guest);
+            })();
+        </script>
+      </body>
+      </html>
+    `;
+}
+
 // A callback called after terminate() fails at once instead of waiting
 // forever, marked handled like the ones terminate() rejects.
 function quietSandboxTerminated(): Promise<never> {
@@ -975,34 +1043,7 @@ export class SandboxHost {
         window.addEventListener('message', this.messageHandlerRef);
 
 
-        const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="UTF-8">
-        <meta http-equiv="Content-Security-Policy" content="${this.csp}" id="csp-meta">
-      </head>
-      <body>
-        <style>
-            body {
-                background-color: transparent;
-            }
-        </style>
-        <script nonce="${this.nonce}">
-            document.querySelector('meta#csp-meta')?.remove();
-            (async () => {
-                ${GUEST_BRIDGE_SCRIPT}
-                    
-                (async () => {
-                    ${userCode}
-                })()
-            })();
-        </script>
-      </body>
-      </html>
-    `;
-
-        this.iframe.srcdoc = html;
+        this.iframe.srcdoc = buildSandboxDocument(this.csp, this.nonce, userCode);
 
         return () => {
             this.terminate();

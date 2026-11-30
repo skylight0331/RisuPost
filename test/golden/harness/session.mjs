@@ -43,6 +43,13 @@ export function resolveEnv() {
     return { approot, bin, chrome, pwDir, missing }
 }
 
+/** GOLDEN_CONTAINERS: '' (server path), 'legacy' or 'server-off'. */
+export function containerMode() {
+    const m = (process.env.GOLDEN_CONTAINERS || '').trim()
+    if (m && m !== 'legacy' && m !== 'server-off') throw new Error(`GOLDEN_CONTAINERS must be legacy or server-off, not ${m}`)
+    return m
+}
+
 /** Fake OpenAI-compatible upstream. Records each request; answers from a script. */
 export function startUpstream(port) {
     const log = []
@@ -91,6 +98,11 @@ export async function startSession({ name = 'golden', viewport = { width: 1280, 
     const env = { ...process.env, PORT: String(PORT), POCKETRISU_HOST: '127.0.0.1', POCKETRISU_APP_ROOT: env0.approot,
         RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true', RISUPOST_DEFAULT_DATA_DIR: data,
         RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: String(864e5) }
+    // GOLDEN_CONTAINERS (0.8.0 card/module containers): unset = the server path;
+    // legacy = the page's own code (the localStorage switch); server-off = the
+    // server without the routes (RISUPOST_CONTAINERS=0: the automatic fallback).
+    const containers = containerMode()
+    if (containers === 'server-off') env.RISUPOST_CONTAINERS = '0'
     const srv = spawn(env0.bin, [], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
     let srvLog = ''
     srv.stdout.on('data', (c) => { srvLog += c }); srv.stderr.on('data', (c) => { srvLog += c })
@@ -99,17 +111,14 @@ export async function startSession({ name = 'golden', viewport = { width: 1280, 
     if (!up) throw new Error('server did not start:\n' + srvLog.slice(-2000))
     const browser = await chromium.launch({ executablePath: env0.chrome, headless: true })
     const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    if (containers === 'legacy') await ctx.addInitScript(() => { try { localStorage.setItem('risupost.containers', 'legacy') } catch { /* */ } })
     const blocked = []
-    const served = []
     const allowedTarget = (u) => { try { const x = new URL(u); return x.hostname === '127.0.0.1' && Number(x.port) === UP } catch { return false } }
     await ctx.route('**/*', async (route) => {
         const req = route.request(); const u = req.url()
         if (u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('about:')) return route.continue()
         if (u.startsWith(`http://127.0.0.1:${UP}/`)) return route.continue()
-        // The Lua engine (wasmoon, new LuaFactory() with no URL) fetches its wasm from unpkg.
-        // Answer with the identical file from node_modules (same version only); nothing leaves the machine.
-        const cdn = localCdn(u)
-        if (cdn) { served.push(u); return route.fulfill({ status: 200, contentType: cdn.type, body: fs.readFileSync(cdn.file) }) }
+        // No CDN exceptions: the Lua engine's wasm is bundled with the app since 0.8.0 (was unpkg.com, D8).
         if (!u.startsWith(`http://127.0.0.1:${PORT}/`)) { blocked.push(req.method() + ' ' + u.slice(0, 120)); return route.abort('blockedbyclient') }
         const p = new URL(u).pathname
         if (/^\/(proxy2?|hub-proxy)(\/|$)/.test(p)) {
@@ -134,16 +143,8 @@ export async function startSession({ name = 'golden', viewport = { width: 1280, 
         try { await upstream.close() } catch { /* */ }
         if (!process.env.GOLDEN_KEEP) { try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch { /* */ } }
     }
-    const s = { page, ctx, browser, srv, upstream, root, data, PORT, UP, blocked, served, consoleErr, close, srvLog: () => srvLog }
+    const s = { page, ctx, browser, srv, upstream, root, data, PORT, UP, blocked, consoleErr, close, srvLog: () => srvLog }
     return s
-}
-
-function localCdn(u) {
-    const m = /^https:\/\/unpkg\.com\/wasmoon@([\d.]+)\/dist\/glue\.wasm$/.exec(u)
-    if (!m) return null
-    const pkg = path.join(REPO, 'node_modules/wasmoon/package.json')
-    if (!fs.existsSync(pkg) || JSON.parse(fs.readFileSync(pkg, 'utf-8')).version !== m[1]) return null
-    return { file: path.join(REPO, 'node_modules/wasmoon/dist/glue.wasm'), type: 'application/wasm' }
 }
 
 export const txt = (page) => page.evaluate(() => document.body.innerText).catch(() => '')

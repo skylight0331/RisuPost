@@ -1,7 +1,11 @@
 import { asBuffer } from 'src/ts/util';
 import { getChatVar, getChatVarOf, getGlobalChatVar, setChatVar, setChatVarOf } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
-import { LuaEngine, LuaFactory } from "wasmoon";
+// Types only: the engine (wasmoon, ~150 KB of JS) is loaded the first time a Lua script runs.
+import type { LuaEngine, LuaFactory } from "wasmoon";
+// The Lua engine's wasm ships with the app (same file as the installed wasmoon version).
+// Without an explicit URL, wasmoon fetches it from unpkg.com, so Lua triggers failed offline.
+import luaWasmUrl from "wasmoon/dist/glue.wasm?url";
 import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type Chat, type character, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
 import { ReloadChatPointer, ReloadGUIPointer } from "../stores.svelte";
@@ -1273,7 +1277,11 @@ export async function runScripted(code:string, arg:{
 }
 
 async function makeLuaFactory(){
-    const _luaFactory = new LuaFactory()
+    // Under Node (unit tests) wasmoon reads glue.wasm next to its own script from disk,
+    // so only hand it the bundled URL in the browser/webview.
+    const underNode = typeof (globalThis as any).process?.versions?.node === 'string'
+    const { LuaFactory } = await import("wasmoon")
+    const _luaFactory = new LuaFactory(underNode ? undefined : luaWasmUrl)
     async function mountFile(name:string){
         let code = ''
         for(let i = 0; i < 3; i++){
@@ -1301,6 +1309,9 @@ async function ensureLuaFactory() {
         } catch (error) {
             luaFactoryPromise = null;
         }
+        // The first caller's attempt failed: fail this call clearly too
+        // (it used to go on and hit a TypeError on the missing factory).
+        if (!luaFactory) throw new Error('Lua engine failed to start');
         return;
     }
 

@@ -6,12 +6,14 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/logo_32.png" />
     <link rel="icon" type="image/png" sizes="256x256" href="/logo_256.png" />
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
+    <!-- KaTeX math styles ship with the app: the same file the CDN served (katex 0.16.27, sha384 Pu5+C18n...), fonts included.
+         Kept ahead of the app's own styles, where the CDN link ended up in the built page. -->
+    <link rel="stylesheet" href="/node_modules/katex/dist/katex.min.css" />
     <link rel="stylesheet" href="/src/styles.css" />
     <link rel="stylesheet" href="/src/styles/nodeonly-standard.css" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.27/dist/katex.min.css" integrity="sha384-Pu5+C18nP5dwykLJOhd2U4Xen7rjScHN/qusop27hdd2drI+lL5KvX7YntvT8yew" crossorigin="anonymous">
     <meta name="description" content="An AI frontend for both light and core users.">
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link href="https://fonts.googleapis.com/css2?family=Tilt+Prism&family=Yellowtail&display=swap" rel="stylesheet">
+    <!-- The Google Fonts display faces (Tilt Prism, Yellowtail) are linked from src/main.ts after the first frame. -->
     <!-- <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'none'; require-trusted-types-for 'script'; trusted-types plugin-policy;"> -->
     <title>RisuPost</title>
   </head>

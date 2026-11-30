@@ -117,6 +117,11 @@
         "characterName": "조립이"
       }
     ],
-    "golden-v3-c": []
+    "golden-v3-c": [
+      {
+        "step": "init-done",
+        "htmlLength": 39
+      }
+    ]
   }
 }

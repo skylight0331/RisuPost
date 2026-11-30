@@ -36,12 +36,33 @@ afterAll(async () => { clearInterval(allow); await app?.close() })
 
 describe('G6 plugins (v3, sandboxed iframe)', () => {
     test('install: settings, storage, UI parts, container', async () => {
+        // Every install reruns all installed plugins (loadPlugins). Whether a
+        // run of A cut off by the next install had already reached setArgument
+        // - and so what A's recorded run read as its "initial" arguments -
+        // used to vary from run to run (seen once golden-v3-c started running,
+        // D7). So each install waits until every plugin installed so far has
+        // finished its run, and A's arguments go back to the declared defaults
+        // before the next install: every run of A, the recorded last one
+        // included, starts from a fresh install's arguments. The logs are
+        // cleared too, so "init-done" always means the new run finished.
+        const done = (x: any, name: string) => x[name]?.some((e: any) => e.step === 'init-done')
+        const installed: string[] = []
         for (const n of ['golden-v3-a.js', 'golden-v3-b.js', 'golden-v3-c.js']) {
+            if (installed.length) {
+                await app.G((G: any) => {
+                    for (const p of G.db().plugins) {
+                        if (!p.name.startsWith('golden-')) continue
+                        p.realArg = { ...p.realArg, golden_log: '[]', ...(p.name === 'golden-v3-a' ? { golden_setting: '', golden_count: 0 } : {}) }
+                    }
+                })
+            }
             const r = await app.page.evaluate((c: string) => (globalThis as any).__risupostTest.importPlugin(c).then(String).catch((e: any) => 'err ' + e), pluginSrc(n))
             expect(r).not.toMatch(/^err/)
+            installed.push(n.replace(/\.js$/, ''))
+            await waitLogs((x) => installed.every((name) => done(x, name)))
         }
-        const l = await waitLogs((x) => x['golden-v3-a']?.some((e: any) => e.step === 'init-done') && x['golden-v3-b']?.some((e: any) => e.step === 'init-done'))
-        await sleep(2000) // golden-v3-c is expected NOT to log anything (see its header); give it time anyway
+        const l = await logs()
+        await sleep(2000) // let anything still running settle before reading the host side
         const host = await app.G((G: any) => {
             const s = G.g.stores
             const plugins = G.db().plugins.filter((p: any) => p.name.startsWith('golden-')).map((p: any) => {

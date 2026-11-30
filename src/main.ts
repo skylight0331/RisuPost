@@ -24,4 +24,15 @@ initScrollbarAutoHide()
 if (import.meta.env.VITE_RISUPOST_TEST_HOOKS === '1') void import("./ts/testHooks")
 document.getElementById('preloading').remove()
 
+// Two Google Fonts display faces upstream linked in index.html (for a thanks
+// page that is gone). Nothing in the app names them, but user CSS in cards may,
+// so they stay - linked after the first frame instead of as a render-blocking
+// stylesheet, so start-up never waits on (or fails offline for) Google.
+requestAnimationFrame(() => setTimeout(() => {
+    const fonts = document.createElement('link')
+    fonts.rel = 'stylesheet'
+    fonts.href = 'https://fonts.googleapis.com/css2?family=Tilt+Prism&family=Yellowtail&display=swap'
+    document.head.appendChild(fonts)
+}, 0))
+
 export default app;

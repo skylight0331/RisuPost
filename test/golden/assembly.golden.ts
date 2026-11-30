@@ -118,8 +118,9 @@ describe('G4 assembly / G5 display', () => {
     })
 
     test('no request left the machine', async () => {
-        // only the CSS/font CDNs the page links are expected here (blocked, cosmetic)
-        const unexpected = app.blocked.filter((b: string) => !/katex\.min\.css|fonts\.googleapis\.com/.test(b))
+        // only the Google Fonts stylesheet main.ts links after the first frame is expected here
+        // (blocked, cosmetic). KaTeX's CSS and the Lua engine's wasm ship with the app since 0.8.0.
+        const unexpected = app.blocked.filter((b: string) => !/^GET https:\/\/fonts\.googleapis\.com\/css2\?/.test(b))
         expect(unexpected).toEqual([])
     })
 })
