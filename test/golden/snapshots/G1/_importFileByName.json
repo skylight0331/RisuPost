@@ -1,14 +1,14 @@
 {
   "MAX-UPPER.CHARX": {
-    "returned": false,
-    "characters": 0,
+    "returned": true,
+    "characters": 1,
     "modules": 0,
     "presets": 0,
     "alerts": []
   },
   "v3-card.PNG": {
-    "returned": false,
-    "characters": 0,
+    "returned": true,
+    "characters": 1,
     "modules": 0,
     "presets": 0,
     "alerts": []

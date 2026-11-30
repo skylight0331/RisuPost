@@ -20,6 +20,7 @@ import { compressionPassesThrough, ContainerExport, ContainerServerError, noteCo
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
 import { runBatchImport } from "./batchImport"
+import { cardVersionString, importKindByName, lowerCaseExtension } from "./cardImportRules"
 
 
 const EXTERNAL_HUB_URL = 'https://sv.risuai.xyz';
@@ -429,7 +430,9 @@ export const showRealmInfoStore:Writable<null|hubType> = writable(null)
 
 // Returns false when the file type is not importable or the import failed.
 export async function importFileByName(name:string, data:Uint8Array):Promise<boolean> {
-    if(name.endsWith('.charx') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.png')){
+    // Extensions in any case (Card.PNG, X.CHARX); the name itself is passed on unchanged.
+    const kind = importKindByName(name)
+    if(kind === 'character'){
         // importCharacterProcess returns the last index even when the user
         // declines the card, so count the characters instead.
         const before = getDatabase().characters.length
@@ -445,16 +448,17 @@ export async function importFileByName(name:string, data:Uint8Array):Promise<boo
         }
         return getDatabase().characters.length > before
     }
-    if(name.endsWith('.risupreset') || name.endsWith('.risup')){
+    if(kind === 'preset'){
         await importPreset({
-            name: name,
+            // importPreset tells .risup / .risupreset / JSON apart by exact extension
+            name: lowerCaseExtension(name),
             data: data
         })
         openSettings(SettingsRoute.ChatBot)
         notifySuccess(language.successImport)
         return true
     }
-    if(name.endsWith('risum')){
+    if(kind === 'module'){
         // View, not copy: asset modules can be hundreds of MB.
         const md = await readModule(Buffer.from(data.buffer, data.byteOffset, data.byteLength))
         // readModule has already told the user why.
@@ -756,10 +760,15 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
     console.log(`Importing ${card.spec}, mode is ${mode}`)
 
     const data = card.data
+    if(!data || typeof data !== 'object'){
+        return false
+    }
     let im = img ? await saveAsset(img) : undefined
     let db = getDatabase()
 
-    const risuext = safeStructuredClone(data.extensions.risuai)
+    // Cards from other tools often have no `extensions` (or null, or no `risuai`):
+    // treated like an empty one, as every other read below already does.
+    const risuext = safeStructuredClone(data.extensions?.risuai)
     let emotions:[string, string][] = []
     let bias:[string, number][] = []
     let viewScreen: "none" | "emotion" | "imggen" = 'none'
@@ -882,6 +891,10 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
                 let imgp = ''
                 if(data.assets[i].name){
                     fileName = data.assets[i].name
+                }
+                if(typeof data.assets[i].uri !== 'string'){
+                    // no uri: nothing to load, like an unknown scheme below
+                    continue
                 }
                 if(data.assets[i].uri.startsWith('__asset:')){
                     const key = data.assets[i].uri.replace('__asset:', '')
@@ -1011,7 +1024,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
         alternateGreetings:data.alternate_greetings ?? [],
         tags:data.tags ?? [],
         creator:data.creator ?? '',
-        characterVersion: `${data.character_version}` || '',
+        characterVersion: cardVersionString(data.character_version),
         personality:data.personality ?? '',
         scenario:data.scenario ?? '',
         firstMsgIndex: -1,
@@ -1020,8 +1033,8 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
         loreExt: loreExt,
         additionalData: {
             tag: data.tags ?? [],
-            creator: data.creator,
-            character_version: data.character_version
+            creator: data.creator ?? '',
+            character_version: data.character_version ?? ''
         },
         additionalAssets: extAssets,
         replaceGlobalNote: data.post_history_instructions ?? '',
@@ -1090,8 +1103,9 @@ function convertCharbook(arg:{
 
     loreExt = charbook.extensions
 
-    for(const book of charbook.entries){
-        let content = book.content
+    // Missing entries / keys / content (other tools' cards) read as empty.
+    for(const book of charbook.entries ?? []){
+        let content = book.content ?? ''
 
         if(book.use_regex && !book.keys?.[0]?.startsWith('/')){
             book.use_regex = false
@@ -1156,7 +1170,7 @@ function convertCharbook(arg:{
         }
 
         lorebook.push({
-            key: book.keys.join(', '),
+            key: (book.keys ?? []).join(', '),
             secondkey: book.secondary_keys?.join(', ') ?? '',
             insertorder: book.insertion_order,
             comment: book.name ?? book.comment ?? "",
@@ -1241,7 +1255,7 @@ function createBaseV2(char:character) {
             },
             tags: char.tags ?? [],
             creator: char.additionalData?.creator ?? '',
-            character_version: `${char.additionalData?.character_version}` || '',
+            character_version: cardVersionString(char.additionalData?.character_version),
             extensions: {
                 risuai: {
                     // emotions: char.emotionImages,
@@ -1754,7 +1768,7 @@ export function createBaseV3(char:character){
             },
             tags: char.tags ?? [],
             creator: char.additionalData?.creator ?? '',
-            character_version: `${char.additionalData?.character_version}` || '',
+            character_version: cardVersionString(char.additionalData?.character_version),
             extensions: {
                 risuai: {
                     bias: char.bias,

@@ -9,6 +9,7 @@ import { language } from 'src/lang'
 import { accountImportBlocking, alertStore, loadedStore } from './stores.svelte'
 import { notifyError, notifySuccess, notifyWarning } from './alert'
 import { classifyDroppedFiles, dropBlockReason, type DropBlockReason } from './fileDrop'
+import { lowerCaseExtension } from './cardImportRules'
 
 let importing = false
 
@@ -49,7 +50,8 @@ export async function importDroppedFiles(files: readonly File[]): Promise<void> 
             const { importPreset } = await import('./storage/database.svelte')
             for (const file of presets) {
                 try {
-                    await importPreset({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) })
+                    // importPreset compares extensions exactly; classifyDroppedFiles ignores case
+                    await importPreset({ name: lowerCaseExtension(file.name), data: new Uint8Array(await file.arrayBuffer()) })
                     notifySuccess(language.successImport)
                 } catch (error) {
                     notifyError(language.fileDrop.failedOne(file.name), { description: error instanceof Error ? error.message : String(error) })
@@ -59,7 +61,8 @@ export async function importDroppedFiles(files: readonly File[]): Promise<void> 
         if (modules.length > 0) {
             const { importModuleFiles } = await import('./process/modules')
             // File objects: .risum / .charx stream to the server (0.8.0) instead of being read here
-            const read = modules.map((f) => ({ name: f.name, data: f as Blob }))
+            // importModuleFile compares extensions exactly (X.RISUM would be read as JSON)
+            const read = modules.map((f) => ({ name: lowerCaseExtension(f.name), data: f as Blob }))
             const result = await importModuleFiles(read)
             reportSingleFailure(modules.length, result?.failed)
         }

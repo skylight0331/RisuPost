@@ -122,7 +122,7 @@
             },
             "tags": [],
             "creator": "",
-            "character_version": "undefined",
+            "character_version": "",
             "extensions": {
               "risuai": {
                 "bias": [],
@@ -211,12 +211,11 @@
         "alerts": []
       },
       "diffFromFirstImport": [
-        "characterVersion: \"\" -> \"undefined\"",
         "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
         "exampleMessage: undefined -> \"\"",
         "removedQuotes: undefined -> false",
         "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
-        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"\"}",
         "additionalAssets: undefined -> []",
         "private: undefined -> false",
         "virtualscript: undefined -> \"\"",
@@ -277,7 +276,7 @@
               },
               "tags": [],
               "creator": "",
-              "character_version": "undefined",
+              "character_version": "",
               "extensions": {
                 "risuai": {
                   "bias": [],
@@ -350,12 +349,11 @@
         "alerts": []
       },
       "diffFromFirstImport": [
-        "characterVersion: \"\" -> \"undefined\"",
         "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
         "exampleMessage: undefined -> \"\"",
         "removedQuotes: undefined -> false",
         "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
-        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"\"}",
         "additionalAssets: undefined -> []",
         "private: undefined -> false",
         "virtualscript: undefined -> \"\"",
@@ -416,7 +414,7 @@
               },
               "tags": [],
               "creator": "",
-              "character_version": "undefined",
+              "character_version": "",
               "extensions": {
                 "risuai": {
                   "bias": [],
@@ -469,12 +467,11 @@
         "alerts": []
       },
       "diffFromFirstImport": [
-        "characterVersion: \"\" -> \"undefined\"",
         "image: undefined -> \"<asset sha:f2f4fa8e5a61fcab 2914b .png>\"",
         "exampleMessage: undefined -> \"\"",
         "removedQuotes: undefined -> false",
         "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
-        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"\"}",
         "additionalAssets: undefined -> []",
         "private: undefined -> false",
         "virtualscript: undefined -> \"\"",
@@ -520,7 +517,7 @@
           },
           "tags": [],
           "creator": "",
-          "character_version": "undefined",
+          "character_version": "",
           "extensions": {
             "risuai": {
               "bias": [],
@@ -591,12 +588,11 @@
         "alerts": []
       },
       "diffFromFirstImport": [
-        "characterVersion: \"\" -> \"undefined\"",
         "image: undefined -> \"<asset webp-lossy 128x128 .png>\"",
         "exampleMessage: undefined -> \"\"",
         "removedQuotes: undefined -> false",
         "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
-        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"\"}",
         "additionalAssets: undefined -> []",
         "private: undefined -> false",
         "virtualscript: undefined -> \"\"",
@@ -646,7 +642,7 @@
           },
           "tags": [],
           "creator": "",
-          "character_version": "undefined",
+          "character_version": "",
           "extensions": {
             "risuai": {
               "bias": [],
@@ -697,11 +693,10 @@
         "alerts": []
       },
       "diffFromFirstImport": [
-        "characterVersion: \"\" -> \"undefined\"",
         "exampleMessage: undefined -> \"\"",
         "removedQuotes: undefined -> false",
         "loreExt: undefined -> {\"risu_fullWordMatching\":false}",
-        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"undefined\"}",
+        "additionalData: undefined -> {\"tag\":[],\"creator\":\"\",\"character_version\":\"\"}",
         "additionalAssets: undefined -> []",
         "private: undefined -> false",
         "virtualscript: undefined -> \"\"",
