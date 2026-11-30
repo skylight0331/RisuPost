@@ -175,6 +175,34 @@ impl ShellBridge {
         accepted
     }
 
+    /// One file opened with the app whose type is told by `name`, not by its
+    /// path (iOS hands the shell a copy under a temporary name). Also takes
+    /// character card PNGs (`.png`), which the page imports by name like the
+    /// Android shell's files. Same limits and page event as [`Self::open_files`];
+    /// that function and the POST route keep their own rules. True when accepted.
+    pub fn open_named_file(&self, path: &Path, name: &str) -> bool {
+        let now = crate::auth::now_ms();
+        self.open_files.lock().unwrap().retain(|_, e| e.expires >= now);
+        if !path.is_absolute() || name.is_empty() || name.contains(['/', '\\']) {
+            return false;
+        }
+        let ext = Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase());
+        let kind = match ext.as_deref() {
+            Some("charx") | Some("png") => "character",
+            Some("risum") => "module",
+            Some("risup") => "preset",
+            _ => return false,
+        };
+        let Ok(md) = std::fs::metadata(path) else { return false };
+        if !md.is_file() || md.len() > MAX_OPEN_FILE_BYTES {
+            return false;
+        }
+        let id = crate::auth::random_hex(16);
+        self.open_files.lock().unwrap().insert(id.clone(), OpenFile { path: path.to_path_buf(), size: md.len(), expires: now + EVENT_TTL_MS });
+        self.page_events.push(json!({"type": "open-file", "name": name, "kind": kind, "size": md.len(), "url": format!("/api/app/open-files/{id}")}));
+        true
+    }
+
     fn shell_connected(&self) -> bool {
         self.hooks().is_some()
             || self.active_polls.load(Ordering::SeqCst) > 0
@@ -995,5 +1023,28 @@ mod tests {
         assert!(first[0]["id"].is_string());
         let second = q.wait(Duration::from_millis(20)).await;
         assert!(second.is_empty());
+    }
+
+    #[tokio::test]
+    async fn open_named_file_judges_by_name() {
+        let root = tmp();
+        let copy = root.join("incoming-1234");
+        std::fs::write(&copy, b"card").unwrap();
+        let b = bridge(&root.join("named-open"));
+        assert!(b.open_named_file(&copy, "Alice.PNG"));
+        assert!(b.open_named_file(&copy, "pack.risum"));
+        assert!(!b.open_named_file(&copy, "notes.txt"));
+        assert!(!b.open_named_file(&copy, "../evil.charx"));
+        assert!(!b.open_named_file(Path::new("relative.charx"), "relative.charx"));
+        assert!(!b.open_named_file(&root.join("missing"), "missing.charx"));
+        let events = b.page_events.wait(Duration::from_millis(50)).await;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["name"], "Alice.PNG");
+        assert_eq!(events[0]["kind"], "character");
+        assert_eq!(events[1]["kind"], "module");
+        assert_eq!(events[0]["size"], 4);
+        // The path-based form keeps its own rule: no PNGs.
+        assert_eq!(b.open_files(&[root.join("x.png").to_string_lossy().into_owned()]), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

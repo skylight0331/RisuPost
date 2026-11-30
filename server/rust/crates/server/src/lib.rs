@@ -52,5 +52,5 @@ pub mod sync;
 pub mod value;
 
 pub use config::{AppZip, Config};
-pub use memory::release_memory;
+pub use memory::{flush_pending_now, release_memory};
 pub use server::{run, start, ServerHandle, StartError};

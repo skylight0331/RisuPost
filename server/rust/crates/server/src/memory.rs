@@ -94,3 +94,41 @@ pub fn release_memory() -> Released {
     );
     r
 }
+
+/// Write every running server's pending (debounced) database changes to disk
+/// now: the in-process form of `POST /api/db/flush`, for a shell that is
+/// about to be suspended and has no session cookie to send (iOS). Blocking:
+/// call it from a plain thread, never from inside the server's runtime.
+/// Waits at most `timeout` for each storage queue (a long write holds it);
+/// true when every server flushed (or had nothing pending).
+pub fn flush_pending_now(timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    let servers: Vec<Arc<Inner>> = {
+        let mut v = SERVERS.lock().unwrap_or_else(|e| e.into_inner());
+        v.retain(|w| w.strong_count() > 0);
+        v.iter().filter_map(Weak::upgrade).collect()
+    };
+    let mut ok = true;
+    for s in &servers {
+        let mut st = loop {
+            match s.storage_queue.try_lock() {
+                Ok(st) => break Some(st),
+                Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => break None,
+            }
+        };
+        match st.as_mut() {
+            Some(st) => {
+                if let Err(e) = s.db.flush_pending(st) {
+                    log::error!("[Server] flush (shell request) failed: {e}");
+                    ok = false;
+                }
+            }
+            None => {
+                log::warn!("[Server] flush (shell request): storage busy for {timeout:?}, skipped");
+                ok = false;
+            }
+        }
+    }
+    ok
+}
