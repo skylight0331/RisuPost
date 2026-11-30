@@ -33,12 +33,33 @@ import { initModelJobRecovery } from "./process/request/jobRecovery";
 import { convertStubsToPlaceholders } from "./storage/chatStorage";
 import { isChatStub, purgeUnsupportedGroupChats } from "./storage/database.svelte";
 
+// Boot timing (0.8.0 measurement). Only performance.mark/measure; never
+// throws and changes nothing else. Read with
+// performance.getEntriesByType('measure') (names start with "rp:boot:") or
+// __risupostTest.bootTimings() in a test-hooks build.
+export const BOOT_MARK_PREFIX = 'rp:boot:'
+function bootMark(name: string) {
+    try { performance.mark(BOOT_MARK_PREFIX + name) } catch { /* timing only */ }
+}
+function bootMeasure(name: string, start: string, end: string) {
+    try {
+        if (performance.getEntriesByName(BOOT_MARK_PREFIX + start, 'mark').length === 0) return
+        if (performance.getEntriesByName(BOOT_MARK_PREFIX + end, 'mark').length === 0) return
+        performance.measure(BOOT_MARK_PREFIX + name, BOOT_MARK_PREFIX + start, BOOT_MARK_PREFIX + end)
+    } catch { /* timing only */ }
+}
+// Evaluated once every static import of this module has run (most of the
+// entry graph), before main.ts mounts the app.
+bootMark('module-evaluated')
+
 /**
  * Loads the application data.
  */
 export async function loadData() {
     const loaded = get(loadedStore)
     if (!loaded) {
+        bootMark('start')
+        bootMeasure('module-to-start', 'module-evaluated', 'start')
         try {
             applyEarlyLanguage()
             // A started RisuAI account import will replace all data, so the
@@ -52,12 +73,19 @@ export async function loadData() {
             } catch (error) {
                 console.warn('[bootstrap] account import status failed:', error)
             }
+            bootMark('import-status')
+            bootMeasure('account-import-status', 'start', 'import-status')
             let createdFreshDatabase = false
             {
                 await forageStorage.Init()
+                bootMark('storage-init')
+                bootMeasure('storage-init', 'import-status', 'storage-init')
 
                 LoadingStatusState.text = "Loading Local Save File..."
                 let gotStorage: Uint8Array = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
+                bootMark('db-fetched')
+                bootMeasure('db-fetch', 'storage-init', 'db-fetched')
+                try { performance.mark(BOOT_MARK_PREFIX + 'db-bytes', { detail: { bytes: gotStorage?.byteLength ?? 0 } }) } catch { /* timing only */ }
                 LoadingStatusState.text = "Decoding Local Save File..."
                 if (checkNullish(gotStorage)) {
                     createdFreshDatabase = true
@@ -65,11 +93,18 @@ export async function loadData() {
                     await forageStorage.setItem('database/database.bin', gotStorage)
                 }
                 try {
+                    bootMark('decode-begin')
                     const decoded = await decodeRisuSave(gotStorage)
+                    bootMark('decoded')
+                    bootMeasure('decode', 'decode-begin', 'decoded')
                     // setPatchSyncBaseline owns its defensive clone. Cloning at
                     // both call sites briefly held two full DB copies at boot.
                     setPatchSyncBaseline(decoded)
+                    bootMark('baseline-set')
+                    bootMeasure('patch-baseline', 'decoded', 'baseline-set')
                     setDatabase(decoded)
+                    bootMark('db-set')
+                    bootMeasure('set-database', 'baseline-set', 'db-set')
                     // /api/read serves the chat-stripped blob — the same shape a
                     // full write sends — so its length is a first estimate of the
                     // transfer size until the first save measures the real payload.
@@ -98,6 +133,7 @@ export async function loadData() {
                     characterURLImport()
                 }
             }
+            bootMark('db-ready')
             if (createdFreshDatabase) {
                 // Brand-new instance (no save file existed): apply the default
                 // theme preset (#0 = PocketRisu Standard) so the active display
@@ -135,10 +171,14 @@ export async function loadData() {
                     console.warn('[bootstrap] initial save failed:', error)
                 }
             }
+            bootMark('fresh-done')
+            bootMeasure('fresh-database-setup', 'db-ready', 'fresh-done')
             LoadingStatusState.text = "Loading Plugins..."
             try {
                 await loadPlugins()
             } catch (error) { }
+            bootMark('plugins-loaded')
+            bootMeasure('load-plugins', 'fresh-done', 'plugins-loaded')
             try {
                 //@ts-expect-error navigator.standalone is iOS Safari non-standard property, not in Navigator interface
                 const isInStandaloneMode = (window.matchMedia('(display-mode: standalone)').matches) || (window.navigator.standalone) || document.referrer.includes('android-app://');
@@ -148,8 +188,12 @@ export async function loadData() {
             } catch (error) {
 
             }
+            bootMark('persist-checked')
+            bootMeasure('storage-persist', 'plugins-loaded', 'persist-checked')
             LoadingStatusState.text = "Checking For Format Update..."
             await checkNewFormat()
+            bootMark('format-checked')
+            bootMeasure('check-new-format', 'persist-checked', 'format-checked')
 
             // Convert any ChatStubs (from server-stripped database.bin) to placeholder Chats
             // so runtime code only sees Chat objects
@@ -159,6 +203,8 @@ export async function loadData() {
                     char.chats = convertStubsToPlaceholders(char.chats)
                 }
             }
+            bootMark('stubs-converted')
+            bootMeasure('convert-stubs', 'format-checked', 'stubs-converted')
 
             const db = getDatabase();
 
@@ -185,6 +231,8 @@ export async function loadData() {
                 initMobileGesture()
                 MobileGUI.set(true)
             }
+            bootMark('states-updated')
+            bootMeasure('update-states', 'stubs-converted', 'states-updated')
             // Boot-time backup reminder. If the user has enabled it, we block
             // the load briefly to ask whether to back up now. Errors here are
             // non-fatal — boot must always proceed even if the reminder fetch
@@ -194,7 +242,21 @@ export async function loadData() {
             } catch (err) {
                 console.warn('[bootstrap] boot backup reminder failed:', err)
             }
+            bootMark('reminder-checked')
+            bootMeasure('backup-reminder', 'states-updated', 'reminder-checked')
             loadedStore.set(true)
+            bootMark('loaded')
+            bootMeasure('loaded-store-set', 'reminder-checked', 'loaded')
+            bootMeasure('load-data-total', 'start', 'loaded')
+            try {
+                // First frame after the home screen was rendered (Svelte
+                // flushes on a microtask; the frame paints it).
+                requestAnimationFrame(() => setTimeout(() => {
+                    bootMark('first-frame')
+                    bootMeasure('loaded-to-first-frame', 'loaded', 'first-frame')
+                    bootMeasure('start-to-first-frame', 'start', 'first-frame')
+                }, 0))
+            } catch { /* timing only */ }
             void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
             void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
 
@@ -238,6 +300,8 @@ export async function loadData() {
             // Installs the return triggers (visibility / online) and runs the
             // first pass. Fire-and-forget — never throws, no-op without jobs.
             initModelJobRecovery()
+            bootMark('post-boot-sync')
+            bootMeasure('post-boot-sync-work', 'loaded', 'post-boot-sync')
             // A reply this page was generating when it was last closed or
             // reloaded (a plugin's request, a direct one) cannot be recovered:
             // say so instead of leaving the user's message unanswered.
