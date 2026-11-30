@@ -36,6 +36,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = destinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
         ServerHost.log("download finished: \(file.lastPathComponent)")
+        (presenter as? WebViewController)?.noteDownloadFinished(file.lastPathComponent)
         share(file)
     }
 

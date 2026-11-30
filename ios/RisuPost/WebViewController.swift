@@ -42,6 +42,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private let retryButton = UIButton(type: .system)
     /// For UI tests: carries the identifier "risupost.ready" once the page said it loaded.
     private let readyMarker = UILabel()
+    /// For UI tests: "risupost.downloaded" (label = file name) once a download finished.
+    private let downloadMarker = UILabel()
     private var loadedPort = 0
     private var loadedToken = ""
     private var gaveUp = false
@@ -207,6 +209,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         case "ready":
             ServerHost.log("page ready")
             setReady(true)
+            #if DEBUG
+            runUITestHooks()
+            #endif
         case "busy":
             pageBusy = (body["busy"] as? Bool) ?? false
             if pageBusy { Notifications.shared.askIfUndecided() }
@@ -374,10 +379,67 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             readyMarker.heightAnchor.constraint(equalToConstant: 2),
         ])
         setReady(false)
+        downloadMarker.text = ""
+        downloadMarker.alpha = 0.05
+        downloadMarker.isAccessibilityElement = true
+        downloadMarker.accessibilityIdentifier = "risupost.nodownload"
+        downloadMarker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(downloadMarker)
+        NSLayoutConstraint.activate([
+            downloadMarker.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            downloadMarker.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            downloadMarker.widthAnchor.constraint(equalToConstant: 2),
+            downloadMarker.heightAnchor.constraint(equalToConstant: 2),
+        ])
     }
 
     private func setReady(_ ready: Bool) {
         readyMarker.accessibilityIdentifier = ready ? "risupost.ready" : "risupost.loading"
         readyMarker.accessibilityLabel = ready ? "ready" : "loading"
     }
+
+    /// For UI tests: the last finished download, before the share sheet opens.
+    func noteDownloadFinished(_ name: String) {
+        downloadMarker.accessibilityIdentifier = "risupost.downloaded"
+        downloadMarker.accessibilityLabel = name
+    }
+
+    #if DEBUG
+    private static var uiTestHooksRan = false
+
+    /// Debug builds only, driven by launch arguments from RisuPostUITests:
+    ///  - `-RisuPostUITestOpenDir <folder>`: every file there is handed over as
+    ///    if it had been opened with the app (same path as "Open in RisuPost").
+    ///  - `-RisuPostUITestDownload`: the page downloads a small blob through an
+    ///    `a[download]` link, the way the app's exports do (globalApi downloadFile).
+    private func runUITestHooks() {
+        guard !Self.uiTestHooksRan else { return }
+        Self.uiTestHooksRan = true
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-RisuPostUITestOpenDir"), i + 1 < args.count {
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            ServerHost.log("UI test: opening \(files.count) file(s) from \(dir.path)")
+            IncomingFiles.shared.receive(files)
+        }
+        if args.contains("-RisuPostUITestDownload") {
+            let js = """
+            (function(){
+              var blob = new Blob(['RisuPost download test'], { type: 'application/octet-stream' });
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = 'risupost-uitest.charx';
+              a.style.display = 'none';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            })();
+            """
+            webView.evaluateJavaScript(js) { _, error in
+                if let error = error { ServerHost.log("UI test download script failed: \(error.localizedDescription)") }
+            }
+        }
+    }
+    #endif
 }

@@ -19,18 +19,14 @@ xcrun simctl bootstatus "$udid" -b || { echo "simulator did not boot" >&2; exit 
 xcrun simctl uninstall "$udid" "$bundle" >/dev/null 2>&1 || true
 xcrun simctl install "$udid" "$app" || { echo "install failed" >&2; exit 1; }
 
-# stdout/stderr of the app (the server log is teed there) to a file.
-# Right after boot SpringBoard may refuse launches for a while ("denied by
-# service delegate (SBMainWorkspace)"): retry.
+# A plain launch (as in the run that passed): with --stdout/--stderr redirection
+# and --terminate-running-process SpringBoard refused the
+# launch on the CI runner ("denied by service delegate (SBMainWorkspace)",
+# 0.8.0 runs), and the server log is read from its file anyway. Retries stay
+# for a SpringBoard that is still coming up.
 launched=0
-for attempt in 1 2 3 4 5 6 7 8; do
-  if [ $((attempt % 2)) = 1 ]; then
-    xcrun simctl launch --terminate-running-process --stdout="$out/app-stdout.log" --stderr="$out/app-stderr.log" \
-      "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 && launched=1
-  else
-    # Without the console redirection, in case that is what is refused.
-    xcrun simctl launch "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 && launched=1
-  fi
+for attempt in 1 2 3 4 5; do
+  xcrun simctl launch "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 && launched=1
   [ "$launched" = 1 ] && break
   echo "launch attempt $attempt failed:"
   cat "$out/launch.txt"
@@ -71,7 +67,7 @@ if [ -n "$port" ]; then
   code="$(curl -s --max-time 15 -o "$out/index.html" -w '%{http_code}' "http://127.0.0.1:$port/" || true)"
   echo "GET / -> HTTP $code ($(wc -c <"$out/index.html" 2>/dev/null || echo 0) bytes)"
   [ "$code" = "200" ] || status=1
-  # The shell routes exist only with the shell token; without a session they refuse (401/403), never 404.
+  # The shell routes exist only with the shell token; without a session they refuse (400 "No auth header" on the CI run), never 404.
   code="$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/app/info" || true)"
   echo "GET /api/app/info without a session -> HTTP $code"
 else

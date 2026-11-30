@@ -10,6 +10,8 @@ import XCTest
 ///     screenshot, if the expected buttons are not found).
 ///  3. test3: relaunch without reset → page ready, the first-run choice does
 ///     not come back (the saved database was read back from disk).
+///  4. test4: files opened with the app (.charx, .CHARX, card .png) are imported.
+///  5. test5: a page download reaches the share sheet.
 final class RisuPostUITests: XCTestCase {
     private static let startTimeout: TimeInterval = 180
 
@@ -122,5 +124,76 @@ final class RisuPostUITests: XCTestCase {
         shot(app, "10-relaunched-home")
         XCTAssertNil(webButton(app, Self.welcome), "the first-run choice came back: the saved data was not kept")
         XCTAssertNil(webButton(app, Self.startFresh), "the first-run choice came back: the saved data was not kept")
+    }
+
+    /// Any web element whose label contains one of `texts`.
+    private func webText(_ app: XCUIApplication, _ texts: [String]) -> XCUIElement? {
+        let web = app.webViews.firstMatch
+        for text in texts {
+            let match = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            if match.exists { return match }
+        }
+        return nil
+    }
+
+    /// Files opened with the app (Files "Open in", Share): the shell hands them
+    /// to the server, the page asks and imports. Fixtures come from
+    /// test/golden/fixtures/gen.mjs (written by the workflow; its folder reaches
+    /// this runner as TEST_RUNNER_RISUPOST_UITEST_FIXTURES): a .charx, the same
+    /// card with an upper-case extension (.CHARX) and a card PNG.
+    func test4OpenedFilesAreImported() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RISUPOST_UITEST_FIXTURES"], !dir.isEmpty else {
+            throw XCTSkip("no fixture folder (RISUPOST_UITEST_FIXTURES)")
+        }
+        let app = XCUIApplication()
+        app.launchArguments += ["-RisuPostUITestOpenDir", dir]
+        app.launch()
+        waitReady(app, "11-open-files-ready")
+        let expected = (try? FileManager.default.contentsOfDirectory(atPath: dir).count) ?? 0
+        XCTAssertGreaterThan(expected, 0, "the fixture folder is empty")
+        var asked = 0
+        let deadline = Date().addingTimeInterval(120)
+        while asked < expected && Date() < deadline {
+            if webText(app, ["Import this file?", "이 파일을 가져올까요?"]) != nil, let yes = webButton(app, ["Yes", "예"]) {
+                asked += 1
+                shot(app, "12-import-confirm-\(asked)")
+                yes.tap()
+                Thread.sleep(forTimeInterval: 3)
+            } else {
+                Thread.sleep(forTimeInterval: 1)
+            }
+            if let failed = webText(app, ["Could not import", "가져오지 못했습니다"]) {
+                shot(app, "13-import-failed")
+                XCTFail("import failed: \(failed.label)")
+                return
+            }
+        }
+        Thread.sleep(forTimeInterval: 3)
+        shot(app, "14-after-imports")
+        XCTAssertEqual(asked, expected, "the page asked about \(asked) of \(expected) opened files")
+        XCTAssertNil(webText(app, ["Could not import", "가져오지 못했습니다"]), "an import failed")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 5)
+    }
+
+    /// What the page downloads (an `a[download]` blob link, like the app's
+    /// exports) goes through WKDownload to the share sheet.
+    func test5DownloadOpensShareSheet() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-RisuPostUITestDownload")
+        app.launch()
+        waitReady(app, "15-download-ready")
+        let done = app.descendants(matching: .any)["risupost.downloaded"]
+        let ok = done.waitForExistence(timeout: 30)
+        Thread.sleep(forTimeInterval: 3)
+        shot(app, "16-share-sheet")
+        XCTAssertTrue(ok, "the download did not finish")
+        if ok { XCTAssertEqual(done.label, "risupost-uitest.charx") }
+        // The share sheet (UIActivityViewController): its element names differ
+        // between iOS versions, so this is reported, not asserted; the
+        // screenshot above is the evidence.
+        let sheet = app.otherElements["ActivityListView"].exists || app.navigationBars["UIActivityContentView"].exists
+            || app.buttons["Save to Files"].exists || app.cells["Save to Files"].exists || app.buttons["Close"].exists
+        print("RISUPOST-UITEST share sheet detected: \(sheet)")
     }
 }

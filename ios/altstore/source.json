@@ -1,0 +1,27 @@
+{
+  "name": "RisuPost (iOS 실험판)",
+  "subtitle": "실험판 · 실기기 미검증 / Experimental, not tested on a real device",
+  "description": "RisuPost iOS 실험판입니다. 실제 iPhone·iPad에서 확인하지 않았고 iOS 시뮬레이터로만 시험했습니다. 켜지지 않거나 데이터가 사라질 수 있으니 백업을 자주 내보내세요. Experimental build of RisuPost for iOS, tested only in the iOS Simulator, never on a real iPhone or iPad. Export backups often.",
+  "iconURL": "https://raw.githubusercontent.com/{repo}/main/ios/RisuPost/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+  "website": "https://github.com/{repo}",
+  "tintColor": "#C93A5E",
+  "featuredApps": ["dev.risupost.ios"],
+  "apps": [
+    {
+      "name": "RisuPost",
+      "bundleIdentifier": "dev.risupost.ios",
+      "developerName": "RisuPost",
+      "subtitle": "실험판 · 실기기 미검증",
+      "localizedDescription": "RisuPost(PocketRisu·RisuAI 기반)의 iOS 실험판. 서버가 앱 안에서 돌고 데이터는 기기에 저장됩니다. 실기기 미검증: 시뮬레이터로만 시험했습니다. 앱이 뒤로 가면 iOS가 멈추게 하므로 응답 생성은 앱이 앞에 있을 때 하세요. 기기 간 동기화는 PC·휴대폰 주소를 직접 입력해 붙이세요. 최소 iOS 18. / Experimental iOS build of RisuPost, not tested on a real device.",
+      "iconURL": "https://raw.githubusercontent.com/{repo}/main/ios/RisuPost/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "tintColor": "#C93A5E",
+      "category": "utilities",
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

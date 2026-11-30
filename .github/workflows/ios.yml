@@ -39,7 +39,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - name: Check out
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -52,9 +52,11 @@ jobs:
           python3 --version
 
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          # pnpm comes from corepack in the next step; the pnpm store has its own cache below.
+          package-manager-cache: false
 
       - name: Enable pnpm (corepack, version from package.json)
         run: |
@@ -63,7 +65,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
           key: ios-pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -83,6 +85,14 @@ jobs:
           python3 ios/scripts/stage-payload.py
           cat ios/build/payload.json
 
+      - name: Cards for the "open with the app" UI test (golden fixtures)
+        run: |
+          node test/golden/fixtures/gen.mjs --out ios/build/golden
+          mkdir -p ios/build/open-fixtures
+          # A .charx, the same card with an upper-case extension, and a card PNG.
+          cp ios/build/golden/min.charx ios/build/golden/MAX-UPPER.CHARX ios/build/golden/v2-card.png ios/build/open-fixtures/
+          ls -l ios/build/open-fixtures
+
       - name: Version
         id: version
         run: |
@@ -97,7 +107,7 @@ jobs:
           cargo -V
 
       - name: Cache Rust
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -145,10 +155,13 @@ jobs:
 
       # UI tests first: xcodebuild also brings the freshly booted simulator's
       # SpringBoard fully up, which `simctl launch` (smoke check) needs.
-      - name: UI tests (first launch, character, relaunch)
+      - name: UI tests (first launch, character, relaunch, opened files, download)
         id: uitest
         if: inputs.ui_tests && steps.simbuild.outcome == 'success'
         continue-on-error: true
+        env:
+          # xcodebuild hands TEST_RUNNER_* to the test runner without the prefix.
+          TEST_RUNNER_RISUPOST_UITEST_FIXTURES: ${{ github.workspace }}/ios/build/open-fixtures
         run: |
           set -o pipefail
           xcodebuild test-without-building \
@@ -199,9 +212,13 @@ jobs:
         run: |
           ios/scripts/make-ipa.sh ios/DerivedData/Build/Products/Release-iphoneos/RisuPost.app \
             "ios/out/ipa/RisuPost-${{ steps.version.outputs.full }}-ios-unsigned-experimental.ipa"
+          # AltStore / SideStore source for this IPA (download URL = the release asset of v<version>).
+          python3 ios/scripts/make-altstore-source.py \
+            --ipa "ios/out/ipa/RisuPost-${{ steps.version.outputs.full }}-ios-unsigned-experimental.ipa" \
+            --out ios/out/ipa/altstore-source.json
 
       - name: Upload the IPA
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: RisuPost-${{ steps.version.outputs.full }}-ios-unsigned-experimental
           path: ios/out/ipa/
@@ -210,7 +227,7 @@ jobs:
 
       - name: Upload simulator results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-simulator-results
           path: |
