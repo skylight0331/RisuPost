@@ -63,6 +63,62 @@ pub struct DbState {
     /// Failure counts of the last decode's cold storage restores (import result).
     pub last_cold_failed: u64,
     pub last_plugin_cold_failed: u64,
+    /// database.bin as a view-only load read it (chat bodies not decoded
+    /// yet): (content fingerprint, bytes). `ensure_chat_store` decodes the
+    /// chat bodies from these bytes while the stored blob still has that
+    /// fingerprint, and reads the blob again otherwise.
+    deferred_blob: Option<(Vec<u8>, Bytes)>,
+    /// A background decode of `deferred_blob` was started (one at a time).
+    warm_started: bool,
+    /// Where that background decode leaves its result: `ensure_chat_store`
+    /// waits for it instead of decoding the same blob a second time.
+    warm_slot: Option<Arc<WarmSlot>>,
+}
+
+/// Result of a background decode of `deferred_blob` (fingerprint `fp`).
+pub struct WarmSlot {
+    fp: Vec<u8>,
+    /// None: still decoding. Some(None): failed (or the task was dropped).
+    /// Some(Some(db)): decoded; taken by whoever installs it.
+    result: Mutex<Option<Option<Value>>>,
+    done: std::sync::Condvar,
+}
+
+impl WarmSlot {
+    fn set(&self, v: Option<Value>) {
+        let mut r = self.result.lock().unwrap_or_else(|e| e.into_inner());
+        if r.is_none() {
+            *r = Some(v);
+        }
+        self.done.notify_all();
+    }
+
+    /// Waits for the decode; Some(db) once (the decoded document), None
+    /// when it failed or was already taken.
+    fn take_waiting(&self) -> Option<Value> {
+        let mut r = self.result.lock().unwrap_or_else(|e| e.into_inner());
+        while r.is_none() {
+            r = self.done.wait(r).unwrap_or_else(|e| e.into_inner());
+        }
+        r.as_mut().and_then(|v| v.take())
+    }
+}
+
+/// The background decode's end of a [`WarmSlot`]. Dropped without
+/// [`WarmFiller::fill`] (failure, panic, task never ran) it marks the decode
+/// failed, so a waiting `ensure_chat_store` decodes by itself.
+pub struct WarmFiller(Arc<WarmSlot>);
+
+impl WarmFiller {
+    pub fn fill(self, db: Value) {
+        self.0.set(Some(db));
+    }
+}
+
+impl Drop for WarmFiller {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
 }
 
 /// Shared, immutable DB context (kv, manifest store, settings, persist timer).
@@ -399,12 +455,143 @@ impl DbCtx {
             return Ok(true);
         }
         self.flush_pending(st)?;
+        let t = Instant::now();
+        let lap = |what: &str| log::debug!("[Load] {what}: {} ms", t.elapsed().as_millis());
+        // View-only load: nothing in memory to carry over and no migration pending.
+        let view_only = st.chat_store.is_none()
+            && st.pending_activations.is_empty()
+            && st.unlisted_posts.is_empty()
+            && self.kv.get(REMOTE_MIGRATION_MARKER)?.map(|v| !v.is_empty()).unwrap_or(false);
+        let fp = if view_only { self.kv.content_fingerprint(DB_BLOB_KEY)? } else { None };
         let Some(raw) = self.kv.get(DB_BLOB_KEY)? else { return Ok(false) };
-        let db = self.decode_with_persistent_ids(st, Bytes::from(raw), create_backup)?;
-        let db = self.init_chat_store_from_disk(st, db);
-        let view = self.strip_for_client(&db, true)?.normalized();
+        let raw = Bytes::from(raw);
+        lap("kv.get");
+        if let Some(fp) = fp {
+            // The bytes belong to this fingerprint only if nothing wrote in between.
+            if self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() == Some(fp.as_slice()) {
+                if let Some(view) = self.view_only(st, &raw)? {
+                    lap("view-only decode + strip");
+                    st.deferred_blob = Some((fp, raw));
+                    st.warm_started = false;
+                    st.warm_slot = None;
+                    self.set_cache(st, view, None);
+                    return Ok(true);
+                }
+                lap("view-only not possible");
+            }
+        }
+        let view = self.load_full(st, raw, create_backup)?;
+        lap("full load");
         self.set_cache(st, view, None);
         Ok(true)
+    }
+
+    /// The whole load: decode, fixes, chat store from disk; returns the client view.
+    fn load_full(&self, st: &mut DbState, raw: Bytes, create_backup: bool) -> DbResult<Value> {
+        let db = self.decode_with_persistent_ids(st, raw, create_backup)?;
+        let db = self.init_chat_store_from_disk(st, db);
+        Ok(self.strip_for_client(&db, true)?.normalized())
+    }
+
+    /// The client view from `raw` without decoding chat bodies, when that
+    /// gives exactly what the full load would: the load would change nothing
+    /// in the document (no ids to assign or rename, no orphan folders, no cold
+    /// storage, no plugin storage to move or recover, no archived chats to
+    /// merge back, no hybrid stubs) — every one of those needs the whole
+    /// document, and the full load does them. `None`: load it whole.
+    fn view_only(&self, st: &mut DbState, raw: &Bytes) -> DbResult<Option<Value>> {
+        let Some(mut p) = risusave::decode_view(raw) else { return Ok(None) };
+        if !self.view_only_safe(&mut p) {
+            return Ok(None);
+        }
+        st.last_cold_failed = 0;
+        st.last_plugin_cold_failed = 0;
+        Ok(Some(self.strip_for_client(&p, true)?.normalized()))
+    }
+
+    /// Whether the full load (`decode_with_persistent_ids` +
+    /// `init_chat_store_from_disk`) would leave the document `p` as it is.
+    /// May change `p` (only when the answer is false).
+    fn view_only_safe(&self, p: &mut Value) -> bool {
+        for c in p.get("characters").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+            if c.get("coldstorage").truthy() {
+                return false;
+            }
+            for ch in chats_of(c) {
+                if !ch.truthy() {
+                    continue;
+                }
+                // init_chat_store fixes hybrid stubs (and non-object chats would be "fixed" too).
+                if !ch.is_obj() || (matches!(ch.get("_stub"), Value::Bool(true)) && ch.get("message").is_arr()) {
+                    return false;
+                }
+            }
+        }
+        if assign_missing_chat_ids(p) || normalize_orphan_folder_ids(p) {
+            return false;
+        }
+        // dedupe also gives a missing character id a fresh one without reporting it:
+        // any change at all copies the document (copy-on-write), so compare identities.
+        let before = p.clone();
+        if !dedupe_ids(p).is_empty() || !p.ptr_eq(&before) {
+            return false;
+        }
+        let storage = p.get("pluginCustomStorage");
+        if plugin_storage::has_reserved_keys(storage) || storage.as_obj().map(|o| !o.is_empty()).unwrap_or(false) {
+            return false;
+        }
+        let leaked = plugin_storage::RESERVED_KEYS.iter().any(|k| self.kv.tx(|c| plugin_storage::get(c, k)).ok().flatten().map(|v| !v.is_nullish()).unwrap_or(false));
+        if leaked {
+            return false;
+        }
+        archive::find_unmerged(&self.kv, p).is_empty()
+    }
+
+    /// For `routes::db::warm_chat_store`: the bytes a view-only load left, while no chat store is loaded.
+    pub fn deferred_for_warm(&self, st: &DbState) -> Option<(Vec<u8>, Bytes)> {
+        if st.chat_store.is_some() || st.cache.is_none() {
+            return None;
+        }
+        st.deferred_blob.clone()
+    }
+
+    /// Starts the background decode (at most one per view-only load): the
+    /// bytes to decode and the filler for its result. The decode must not
+    /// need the storage queue — `ensure_chat_store` may wait for it there.
+    pub fn claim_warm(&self, st: &mut DbState) -> Option<(Bytes, WarmFiller)> {
+        if st.warm_started {
+            return None;
+        }
+        let (fp, raw) = self.deferred_for_warm(st)?;
+        st.warm_started = true;
+        let slot = Arc::new(WarmSlot { fp, result: Mutex::new(None), done: std::sync::Condvar::new() });
+        st.warm_slot = Some(slot.clone());
+        Some((raw, WarmFiller(slot)))
+    }
+
+    /// For `routes::db::warm_chat_store`, after the decode: install it (in
+    /// the queue) if nobody did and nothing changed since.
+    pub fn install_warm(&self, st: &mut DbState) -> DbResult<()> {
+        let Some(slot) = st.warm_slot.clone() else { return Ok(()) };
+        if st.chat_store.is_some() || st.cache.is_none() || st.deferred_blob.as_ref().map(|(f, _)| f.as_slice()) != Some(slot.fp.as_slice()) {
+            return Ok(());
+        }
+        let Some(decoded) = slot.take_waiting() else { return Ok(()) };
+        st.warm_slot = None;
+        self.install_decoded(st, &slot.fp, decoded)
+    }
+
+    /// The chat store from `decoded` (= `risusave::decode` of the deferred
+    /// bytes of fingerprint `fp`) when the stored blob still has that
+    /// fingerprint; otherwise nothing is installed (the caller reads it again).
+    fn install_decoded(&self, st: &mut DbState, fp: &[u8], decoded: Value) -> DbResult<()> {
+        if self.migrate_remote_blocks(st)? || self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() != Some(fp) {
+            return Ok(());
+        }
+        let db = self.finish_decoded(st, decoded, true)?;
+        self.init_chat_store_from_disk(st, db);
+        st.deferred_blob = None;
+        Ok(())
     }
 
     /// Replace the client view (keeps hash cache when given).
@@ -420,6 +607,8 @@ impl DbCtx {
         st.hashes = None;
         st.view_bytes = None;
         st.chat_store = None;
+        st.deferred_blob = None;
+        st.warm_slot = None;
         st.pending_activations.clear();
         st.unlisted_posts.clear();
         st.etag = None;
@@ -488,11 +677,31 @@ impl DbCtx {
             return Ok(());
         }
         self.migrate_remote_blocks(st)?;
-        let Some(raw) = self.kv.get(DB_BLOB_KEY)? else {
-            st.chat_store = Some(HashMap::new());
-            return Ok(());
+        // A background decode of the deferred blob is running: wait for it
+        // rather than hold a second decoded copy (it never needs the queue).
+        if let Some(slot) = st.warm_slot.take() {
+            let current = st.deferred_blob.as_ref().map(|(f, _)| f.as_slice()) == Some(slot.fp.as_slice());
+            if current {
+                if let Some(decoded) = slot.take_waiting() {
+                    self.install_decoded(st, &slot.fp, decoded)?;
+                    if st.chat_store.is_some() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        // A view-only load kept the blob it read: no second read while it is current.
+        let raw = match st.deferred_blob.take() {
+            Some((fp, raw)) if self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() == Some(fp.as_slice()) => raw,
+            _ => match self.kv.get(DB_BLOB_KEY)? {
+                Some(raw) => Bytes::from(raw),
+                None => {
+                    st.chat_store = Some(HashMap::new());
+                    return Ok(());
+                }
+            },
         };
-        let db = self.decode_with_persistent_ids(st, Bytes::from(raw), true)?;
+        let db = self.decode_with_persistent_ids(st, raw, true)?;
         self.init_chat_store_from_disk(st, db);
         Ok(())
     }
@@ -535,7 +744,16 @@ impl DbCtx {
                 raw = Bytes::from(f);
             }
         }
-        let mut db = risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() })?;
+        let t = Instant::now();
+        let db = risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() })?;
+        log::debug!("[Load] risusave::decode {} bytes: {} ms", raw.len(), t.elapsed().as_millis());
+        self.finish_decoded(st, db, create_backup)
+    }
+
+    /// The rest of [`Self::decode_with_persistent_ids`] after the msgpack
+    /// decode: id fixes, cold storage, plugin storage split/recovery, and the
+    /// blob rewrite when any of them changed the document.
+    fn finish_decoded(&self, st: &mut DbState, mut db: Value, create_backup: bool) -> DbResult<Value> {
         let mut needs = false;
         needs |= assign_missing_chat_ids(&mut db);
         needs |= normalize_orphan_folder_ids(&mut db);
@@ -872,8 +1090,21 @@ impl DbCtx {
 
     // ── archive helpers that need the store ──
 
-    pub fn archive_conflicts(&self, st: &DbState, prev: Option<&Value>, next: &Value, patch: Option<&[Value]>) -> Option<String> {
-        archive::find_conflicts(&self.kv, prev, next, patch, |cha| st.chat_store.as_ref().map(|s| s.contains_key(cha)).unwrap_or(false))
+    pub fn archive_conflicts(&self, st: &mut DbState, prev: Option<&Value>, next: &Value, patch: Option<&[Value]>) -> Option<String> {
+        // Chat bodies not loaded yet (view-only load): only when the answer
+        // hangs on them, load them and ask again.
+        let asked = std::cell::Cell::new(false);
+        let found = archive::find_conflicts(&self.kv, prev, next, patch, |cha| match st.chat_store.as_ref() {
+            Some(s) => s.contains_key(cha),
+            None => {
+                asked.set(true);
+                false
+            }
+        });
+        if found.is_some() && asked.get() && self.ensure_chat_store(st).is_ok() {
+            return archive::find_conflicts(&self.kv, prev, next, patch, |cha| st.chat_store.as_ref().map(|s| s.contains_key(cha)).unwrap_or(false));
+        }
+        found
     }
 }
 
@@ -1083,4 +1314,345 @@ pub fn has_remote_blocks(data: &[u8]) -> bool {
 
 pub fn jsstr(s: &str) -> JsStr {
     JsStr::from(s)
+}
+
+#[cfg(test)]
+mod view_only_tests {
+    use super::*;
+    use crate::jsobj;
+
+    fn ctx() -> DbCtx {
+        let kv = Arc::new(Kv::open_in_memory(64 * 1024).unwrap());
+        kv.set(REMOTE_MIGRATION_MARKER, b"done").unwrap();
+        DbCtx::new(kv, None, 300_000, 30_000).unwrap()
+    }
+
+    fn arr(v: Vec<Value>) -> Value {
+        Value::from(v)
+    }
+
+    fn msg(i: usize) -> Value {
+        jsobj! {"role" => if i % 2 == 0 { "user" } else { "char" }, "data" => format!("메시지 {i} the quiet evening"), "chatId" => format!("m{i}"), "time" => 1_700_000_000_000.0 + i as f64}
+    }
+
+    fn chat(id: &str, n: usize) -> Value {
+        jsobj! {"id" => id, "name" => format!("Chat {id}"), "message" => arr((0..n).map(msg).collect()), "note" => "", "localLore" => Value::new_arr(), "lastDate" => 1_700_000_000_000.0, "fmIndex" => -1.0, "hypaV3Data" => jsobj! {"summaries" => Value::new_arr()}}
+    }
+
+    fn character(cha: &str, chats: Vec<Value>) -> Value {
+        jsobj! {"chaId" => cha, "name" => format!("캐릭터 {cha}"), "desc" => "desc", "chatFolders" => arr(vec![jsobj! {"id" => "f1", "name" => "F"}]),
+            "additionalAssets" => arr(vec![arr(vec![Value::from("a0"), Value::from("assets/a0.png"), Value::from("png")])]),
+            "emotionImages" => arr(vec![arr(vec![Value::from("e"), Value::from("assets/e.png")])]), "chats" => arr(chats), "lastInteraction" => 1.0}
+    }
+
+    fn db_of(chars: Vec<Value>) -> Value {
+        jsobj! {"characters" => arr(chars), "botPresets" => arr(vec![jsobj! {"id" => "p1", "name" => "Default"}]), "botPresetsId" => 0.0,
+            "modules" => arr(vec![jsobj! {"id" => "mod-1", "name" => "M", "assets" => arr(vec![arr(vec![Value::from("m0"), Value::from("assets/m0.webp")])])}]),
+            "personas" => Value::new_arr(), "pluginCustomStorage" => Value::new_obj(), "language" => "ko"}
+    }
+
+    /// (view from the full load, blob after it, view-only result) for `raw`.
+    fn both(raw: &[u8]) -> (Result<Vec<u8>, String>, Option<Vec<u8>>, Option<Vec<u8>>) {
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, raw).unwrap();
+        let mut st = DbState::default();
+        let full = a.load_full(&mut st, Bytes::copy_from_slice(raw), true).map(|v| risusave::encode_legacy(&v)).map_err(|e| e.message);
+        let after = a.kv.get(DB_BLOB_KEY).unwrap();
+        let b = ctx();
+        b.kv.set(DB_BLOB_KEY, raw).unwrap();
+        let mut st = DbState::default();
+        let fast = b.view_only(&mut st, &Bytes::copy_from_slice(raw)).ok().flatten().map(|v| risusave::encode_legacy(&v));
+        (full, after, fast)
+    }
+
+    /// The view-only load either gives the full load's exact bytes or steps aside.
+    fn check(name: &str, raw: &[u8], expect_fast: Option<bool>) {
+        let (full, after, fast) = both(raw);
+        match &fast {
+            Some(f) => {
+                assert_eq!(Ok(f.clone()), full, "{name}: view-only view differs from the full load");
+                assert_eq!(after.as_deref(), Some(raw), "{name}: view-only taken although the full load rewrote the blob");
+            }
+            None => {}
+        }
+        if let Some(e) = expect_fast {
+            assert_eq!(fast.is_some(), e, "{name}: view-only taken = {}", fast.is_some());
+        }
+    }
+
+    fn enc(v: &Value) -> Vec<u8> {
+        risusave::encode_legacy(v)
+    }
+
+    fn decode_n(b: &Bytes) -> Value {
+        risusave::decode(b, &DecodeOptions { normalize: true, ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn same_view_as_the_full_load() {
+        let base = db_of(vec![character("c1", vec![chat("h1", 30), chat("h2", 3)]), character("c2", vec![chat("h3", 0)])]);
+        check("plain", &enc(&base), Some(true));
+
+        // A stub without messages is kept whole by chatToStub (extra keys too).
+        let mut d = base.clone();
+        let stub = jsobj! {"id" => "s1", "name" => "S", "_stub" => true, "note" => "kept", "extra" => arr(vec![Value::Num(1.0)])};
+        d.set("characters", arr(vec![character("c1", vec![chat("h1", 2), stub])]));
+        check("plain stub", &enc(&d), Some(true));
+
+        // message that is not an array: the chat is decoded whole.
+        let mut c = chat("h9", 0);
+        c.set("message", jsobj! {"0" => msg(0)});
+        d.set("characters", arr(vec![character("c1", vec![c])]));
+        check("message object", &enc(&d), None);
+
+        // 64+ keys in a chat map.
+        let mut c = chat("h8", 2);
+        for i in 0..70 {
+            c.set(&format!("k{i}"), Value::Num(i as f64));
+        }
+        d.set("characters", arr(vec![character("c1", vec![c])]));
+        check("wide chat", &enc(&d), Some(true));
+
+        // Kept keys of odd types: Date ext, binary, undefined, NaN; skipped ones too.
+        let mut c = chat("h7", 2);
+        c.set("lastDate", Value::Ext(-1, Bytes::from_static(&[0, 0, 0, 1])));
+        c.set("folderId", Value::Undefined);
+        c.set("modules", Value::Bin(Bytes::from_static(b"\x01\x02")));
+        c.set("name", Value::Num(f64::NAN));
+        c.set("note", Value::Ext(-1, Bytes::from_static(&[0, 0, 0, 2])));
+        c.set("scriptstate", Value::Undefined);
+        d.set("characters", arr(vec![character("c1", vec![c])]));
+        check("odd types", &enc(&d), None);
+
+        // chats as an object, characters with odd entries.
+        let mut ch = character("c1", vec![]);
+        ch.set("chats", jsobj! {"a" => chat("h6", 1)});
+        d.set("characters", arr(vec![ch, Value::Null, Value::Num(3.0)]));
+        check("odd shapes", &enc(&d), None);
+
+        // Things only the full load fixes: never view-only.
+        for (name, chars) in [
+            ("missing chat id", vec![character("c1", vec![{ let mut c = chat("x", 1); c.delete("id"); c }])]),
+            ("duplicate chat id", vec![character("c1", vec![chat("h1", 1), chat("h1", 1)])]),
+            ("chat id = character id", vec![character("c1", vec![chat("c1", 1)])]),
+            ("missing character id", vec![{ let mut c = character("c1", vec![chat("h1", 1)]); c.delete("chaId"); c }]),
+            ("duplicate character id", vec![character("c1", vec![chat("h1", 1)]), character("c1", vec![chat("h2", 1)])]),
+            ("hybrid stub", vec![character("c1", vec![{ let mut c = chat("h1", 1); c.set("_stub", Value::Bool(true)); c }])]),
+            ("orphan folder", vec![character("c1", vec![{ let mut c = chat("h1", 1); c.set("folderId", Value::from("nope")); c }])]),
+            ("cold storage", vec![{ let mut c = character("c1", vec![chat("h1", 1)]); c.set("coldstorage", Value::from("abc")); c }]),
+            ("non-object chat", vec![character("c1", vec![Value::from("chat")])]),
+        ] {
+            d.set("characters", arr(chars));
+            check(name, &enc(&d), Some(false));
+        }
+        let mut p = base.clone();
+        p.set("pluginCustomStorage", jsobj! {"k" => "v"});
+        check("plugin storage in the document", &enc(&p), Some(false));
+        let mut p = base.clone();
+        p.set("botPresets", arr(vec![jsobj! {"name" => "no id"}]));
+        // (a preset without id gets a random one on every load, both ways: compare shape only)
+        let (_, _, fast) = both(&enc(&p));
+        assert!(fast.is_some());
+    }
+
+    #[test]
+    fn broken_blobs_step_aside() {
+        let good = enc(&db_of(vec![character("c1", vec![chat("h1", 5)])]));
+        // cut anywhere inside: never a view-only result where the full load fails or differs
+        for cut in [good.len() - 1, good.len() / 2, 40, 12] {
+            check(&format!("cut {cut}"), &good[..cut], Some(false));
+        }
+        // trailing bytes
+        let mut t = good.clone();
+        t.push(0xc0);
+        check("trailing", &t, Some(false));
+        // bad tokens inside a message (skipped region)
+        for bad in [vec![0xc1u8], vec![0xd4, 0x72, 0x00], vec![0x81, 0xc4, 0x01, 0x61, 0xc0], vec![0x81, 0x91, 0xc0, 0xc0]] {
+            let db = db_of(vec![character("c1", vec![chat("h1", 1)])]);
+            let mut raw = enc(&db);
+            // replace the first message map (fixmap 0x84 after "message" + array header 0x91) with the bad bytes
+            let needle = b"message\x91";
+            let at = raw.windows(needle.len()).position(|w| w == needle).unwrap() + needle.len();
+            let m = risusave::pack(&msg(0));
+            raw.splice(at..at + m.len(), bad.iter().copied());
+            check(&format!("bad token {bad:02x?}"), &raw, Some(false));
+        }
+        // nesting too deep inside a message
+        let mut deep = Vec::new();
+        for _ in 0..2100 {
+            deep.push(0x91u8);
+        }
+        deep.push(0xc0);
+        let mut raw = enc(&db_of(vec![character("c1", vec![chat("h1", 1)])]));
+        let needle = b"message\x91";
+        let at = raw.windows(needle.len()).position(|w| w == needle).unwrap() + needle.len();
+        let m = risusave::pack(&msg(0));
+        raw.splice(at..at + m.len(), deep);
+        // (2000 levels of recursion need more than a debug test thread's stack)
+        std::thread::Builder::new().stack_size(256 << 20).spawn(move || check("deep", &raw, Some(false))).unwrap().join().unwrap();
+        // other containers and a non-object root
+        check("root array", &enc(&arr(vec![Value::Num(1.0)])), None);
+        check("root null", &enc(&Value::Null), None);
+        let mut gz = risusave::MAGIC.to_vec();
+        gz[10] = 9;
+        gz.extend_from_slice(&risusave::gzip(&risusave::pack(&db_of(vec![]))));
+        check("gzip container", &gz, Some(false));
+    }
+
+    #[test]
+    fn node_fixture_databases() {
+        use base64::Engine;
+        let f: serde_json::Value = serde_json::from_str(include_str!("sync/tests/fixtures.json")).unwrap();
+        let (mut fast, mut n) = (0, 0);
+        for (i, s) in f["db"].as_array().unwrap().iter().enumerate() {
+            let b = base64::engine::general_purpose::STANDARD.decode(s["db"].as_str().unwrap()).unwrap();
+            let mut db = risusave::unpack(&Bytes::from(b), false).unwrap();
+            risusave::ensure_bot_preset_ids(&mut db);
+            let raw = enc(&db);
+            let (full, after, f2) = both(&raw);
+            n += 1;
+            if let Some(v) = f2 {
+                fast += 1;
+                assert_eq!(Ok(v), full, "fixture db {i}");
+                assert_eq!(after.as_deref(), Some(raw.as_slice()), "fixture db {i}: blob rewritten");
+            }
+        }
+        assert!(n > 100 && fast > 20, "{fast} of {n} fixture databases loaded view-only");
+    }
+
+    /// Chat bodies after a view-only load come from the same blob, or from
+    /// the current one when it changed; a background decode of an old blob
+    /// is dropped.
+    #[test]
+    fn deferred_chat_bodies() {
+        let db = db_of(vec![character("c1", vec![chat("h1", 4), chat("h2", 2)]), character("c2", vec![chat("h3", 1)])]);
+        let raw = enc(&db);
+        let full_store = {
+            let a = ctx();
+            a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+            let mut st = DbState::default();
+            a.load_cache_if_missing(&mut st, true).unwrap();
+            assert!(st.chat_store.is_none(), "view-only load leaves the chat bodies for later");
+            a.ensure_chat_store(&mut st).unwrap();
+            st.chat_store.unwrap()
+        };
+        let reference = {
+            let a = ctx();
+            let mut st = DbState::default();
+            st.chat_store = Some(HashMap::new()); // forces the full load
+            a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+            a.load_cache_if_missing(&mut st, true).unwrap();
+            st.chat_store.unwrap()
+        };
+        let flat = |s: &ChatStore| {
+            let mut v: Vec<(String, String, Vec<u8>)> = s.iter().flat_map(|(c, m)| m.iter().map(move |(id, ch)| (c.clone(), id.clone(), risusave::pack(ch)))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(flat(&full_store), flat(&reference));
+
+        // The blob changed after the view-only load (stale deferred bytes): the current one is read.
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (old, filler) = a.claim_warm(&mut st).unwrap();
+        assert!(a.claim_warm(&mut st).is_none(), "one background decode per view-only load");
+        let db2 = db_of(vec![character("c1", vec![chat("h1", 9)])]);
+        a.kv.set(DB_BLOB_KEY, &enc(&db2)).unwrap();
+        // a background decode of the old bytes is not installed
+        filler.fill(decode_n(&old));
+        a.install_warm(&mut st).unwrap();
+        assert!(st.chat_store.is_none());
+        a.ensure_chat_store(&mut st).unwrap();
+        assert_eq!(st.chat_store.as_ref().unwrap()["c1"]["h1"].get("message").as_arr().unwrap().len(), 9);
+
+        // Unchanged blob: the background decode is installed and equals the full load.
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (bytes, filler) = a.claim_warm(&mut st).unwrap();
+        filler.fill(decode_n(&bytes));
+        a.install_warm(&mut st).unwrap();
+        assert_eq!(flat(st.chat_store.as_ref().unwrap()), flat(&reference));
+        assert!(a.deferred_for_warm(&st).is_none());
+
+        // Invalidated meanwhile (import, sync): nothing installed, nothing deferred.
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (bytes, filler) = a.claim_warm(&mut st).unwrap();
+        a.invalidate(&mut st);
+        filler.fill(decode_n(&bytes));
+        a.install_warm(&mut st).unwrap();
+        assert!(st.chat_store.is_none() && st.cache.is_none() && a.deferred_for_warm(&st).is_none());
+
+        // The chat bodies are needed while the background decode runs: they
+        // wait for it and use its result (one decode, no second copy).
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (bytes, filler) = a.claim_warm(&mut st).unwrap();
+        let background = decode_n(&bytes);
+        let marker = background.get("characters").at(0).get("chats").at(0).clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            filler.fill(background);
+        });
+        a.ensure_chat_store(&mut st).unwrap();
+        t.join().unwrap();
+        assert!(st.chat_store.as_ref().unwrap()["c1"]["h1"].ptr_eq(&marker), "ensure used the background decode");
+        assert_eq!(flat(st.chat_store.as_ref().unwrap()), flat(&reference));
+        a.install_warm(&mut st).unwrap(); // the background's own install finds it done
+        assert!(st.chat_store.as_ref().unwrap()["c1"]["h1"].ptr_eq(&marker));
+
+        // The background decode fails or panics (its filler is dropped unfilled):
+        // the waiting ensure decodes by itself.
+        for panics in [false, true] {
+            let a = ctx();
+            a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+            let mut st = DbState::default();
+            a.load_cache_if_missing(&mut st, true).unwrap();
+            let (_bytes, filler) = a.claim_warm(&mut st).unwrap();
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let _f = filler;
+                if panics {
+                    panic!("background decode failed");
+                }
+            });
+            a.ensure_chat_store(&mut st).unwrap();
+            assert!(t.join().is_err() == panics);
+            assert_eq!(flat(st.chat_store.as_ref().unwrap()), flat(&reference));
+        }
+
+        // The blob changed while the background decode ran: its result is
+        // dropped and ensure reads the current blob.
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (bytes, filler) = a.claim_warm(&mut st).unwrap();
+        a.kv.set(DB_BLOB_KEY, &enc(&db2)).unwrap();
+        filler.fill(decode_n(&bytes));
+        a.ensure_chat_store(&mut st).unwrap();
+        assert_eq!(st.chat_store.as_ref().unwrap()["c1"]["h1"].get("message").as_arr().unwrap().len(), 9);
+
+        // A persist after a view-only load writes the chat bodies it never decoded.
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let mut view = st.cache.clone().unwrap();
+        view.set("language", Value::from("en"));
+        a.set_cache(&mut st, view, None);
+        a.persist_cache_with_chats(&mut st).unwrap();
+        let back = risusave::decode(&Bytes::from(a.kv.get(DB_BLOB_KEY).unwrap().unwrap()), &DecodeOptions::default()).unwrap();
+        assert_eq!(back.get("language").as_str(), Some("en"));
+        assert_eq!(back.get("characters").at(0).get("chats").at(0).get("message").as_arr().unwrap().len(), 4);
+        assert!(!back.get("characters").at(0).get("chats").at(0).get("_stub").truthy());
+    }
 }

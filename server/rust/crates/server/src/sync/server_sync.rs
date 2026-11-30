@@ -613,11 +613,78 @@ impl Host for ServerHost<'_> {
         c.hashes.insert(id.to_string(), (v.clone(), h.clone()));
         h
     }
+    /// Same values as `hash_entity` one by one; the entities the cache does
+    /// not answer for are hashed on up to 4 threads (a freshly decoded
+    /// database hashes every chat).
+    fn hash_entities(&mut self, entities: &super::entities::Entities) -> Vec<String> {
+        let mut out: Vec<Option<String>> = vec![None; entities.len()];
+        let mut misses: Vec<usize> = Vec::new();
+        {
+            let c = self.sync.cache.lock().unwrap();
+            for (i, (id, v)) in entities.iter().enumerate() {
+                match c.hashes.get(id) {
+                    Some((old, h)) if same_tree(old, v) => out[i] = Some(h.clone()),
+                    _ => misses.push(i),
+                }
+            }
+        }
+        let computed = hash_in_parallel(entities, &misses);
+        let mut c = self.sync.cache.lock().unwrap();
+        for (&i, h) in misses.iter().zip(computed) {
+            let (id, v) = entities.get_index(i).expect("index in range");
+            c.hashes.insert(id.clone(), (v.clone(), h.clone()));
+            out[i] = Some(h);
+        }
+        out.into_iter().map(|h| h.expect("every entity hashed")).collect()
+    }
+}
+
+/// `entity_hash` of `entities[i]` for each i of `which`, in that order.
+fn hash_in_parallel(entities: &super::entities::Entities, which: &[usize]) -> Vec<String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let one = |i: usize| {
+        let (id, v) = entities.get_index(i).expect("index in range");
+        super::entities::entity_hash(id, v)
+    };
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4);
+    if threads < 2 || which.len() < 64 {
+        return which.iter().map(|&i| one(i)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut slots: Vec<Option<String>> = vec![None; which.len()];
+    let parts: Vec<Vec<(usize, String)>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        if k >= which.len() {
+                            break;
+                        }
+                        got.push((k, one(which[k])));
+                    }
+                    got
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    for (k, h) in parts.into_iter().flatten() {
+        slots[k] = Some(h);
+    }
+    // A thread that died (cannot happen short of OOM) left gaps: hash those here.
+    slots.into_iter().enumerate().map(|(k, h)| h.unwrap_or_else(|| one(which[k]))).collect()
 }
 
 impl LocalStore for ServerHost<'_> {
     fn read_raw_db(&mut self) -> Result<Option<Value>, String> {
+        let t = Instant::now();
+        let pending = self.ctx.persist_pending();
         self.ctx.flush_pending(self.st).map_err(|e| e.message)?;
+        if pending {
+            log::debug!("[Sync] read: flush {} ms", t.elapsed().as_millis());
+        }
         let fp = db_fingerprint(&self.ctx.kv)?;
         let Some(fp) = fp else { return Ok(None) };
         {
@@ -628,8 +695,11 @@ impl LocalStore for ServerHost<'_> {
                 }
             }
         }
+        log::debug!("[Sync] read: cache miss after {} ms", t.elapsed().as_millis());
         let Some(raw) = self.ctx.kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())? else { return Ok(None) };
+        log::debug!("[Sync] read: kv.get {} ms", t.elapsed().as_millis());
         let db = self.ctx.decode_with_persistent_ids(self.st, bytes::Bytes::from(raw), false).map_err(|e| e.message)?;
+        log::debug!("[Sync] read: decode {} ms", t.elapsed().as_millis());
         let unmerged = !crate::archive::find_unmerged(&self.ctx.kv, &db).is_empty();
         let db = if unmerged { self.ctx.restore_archived_chats_for_disk(self.st, &db, "sync")? } else { db };
         if !unmerged {
@@ -644,7 +714,10 @@ impl LocalStore for ServerHost<'_> {
     }
 
     fn replace_raw_db(&mut self, db: Value, plugins: PluginWrites) -> Result<(), String> {
+        let t = Instant::now();
+        let lap = |what: &str| log::debug!("[Sync] replace: {what} {} ms", t.elapsed().as_millis());
         let encoded = crate::risusave::encode_legacy(&db);
+        lap("encode");
         drop(db);
         let threshold = self.ctx.kv.threshold();
         {
@@ -665,11 +738,12 @@ impl LocalStore for ServerHost<'_> {
                 Ok(())
             })
             .map_err(|e| e.to_string())?;
+        lap("write");
         drop(encoded);
+        // The chat bodies load from the new blob when first needed
+        // (`ensure_chat_store`); the screens reload the view anyway, and the
+        // apply reads (and decodes) the new blob right after this.
         self.ctx.invalidate(self.st);
-        let raw = self.ctx.kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())?.unwrap_or_default();
-        let decoded = self.ctx.decode_with_persistent_ids(self.st, bytes::Bytes::from(raw), false).map_err(|e| e.message)?;
-        self.ctx.init_chat_store_from_disk(self.st, decoded);
         Ok(())
     }
 
@@ -720,14 +794,17 @@ struct ServerLocal(Arc<Sync>);
 impl ServerLocal {
     async fn run<T: Send + 'static>(&self, f: impl FnOnce(&mut ServerHost) -> Result<T, String> + Send + 'static) -> Result<T, SyncError> {
         let sync = self.0.clone();
+        let t = Instant::now();
         let r = self
             .0
             .state
             .with_db(move |ctx, st| {
+                log::debug!("[Sync] local: queue wait {} ms", t.elapsed().as_millis());
                 let mut host = ServerHost { sync: &sync, ctx, st };
                 f(&mut host)
             })
             .await;
+        log::debug!("[Sync] local: done {} ms", t.elapsed().as_millis());
         self.0.touch_cache();
         r.map_err(SyncError::new)
     }
@@ -823,16 +900,27 @@ struct VersionAnswer {
 
 impl Remote {
     async fn call(&self, path: &str, method: reqwest::Method, body: Body, timeout: Duration) -> Result<Value, SyncError> {
+        let t = Instant::now();
         let mut req = self.client.request(method, format!("{}{path}", self.url)).timeout(timeout).header(TOKEN_HEADER, self.token.as_str());
+        let mut sent = 0usize;
         req = match body {
             Body::None => req,
-            Body::Packed(v) => req.header("content-type", "application/octet-stream").body(crate::risusave::pack(&v)),
-            Body::Json(v) => req.header("content-type", "application/json").body(crate::jsjson::to_vec(&v)),
+            Body::Packed(v) => {
+                let b = crate::risusave::pack(&v);
+                sent = b.len();
+                req.header("content-type", "application/octet-stream").body(b)
+            }
+            Body::Json(v) => {
+                let b = crate::jsjson::to_vec(&v);
+                sent = b.len();
+                req.header("content-type", "application/json").body(b)
+            }
         };
         let resp = req.send().await.map_err(|e| transport_error(path, e))?;
         let status = resp.status().as_u16();
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let bytes = resp.bytes().await.map_err(|e| transport_error(path, e))?;
+        log::debug!("[Sync] call {path}: sent {sent} B, got {} B, {} ms", bytes.len(), t.elapsed().as_millis());
         if !(200..300).contains(&status) {
             let mut e = SyncError::new(format!("{path} answered {status}"));
             e.status = Some(status);
@@ -1349,7 +1437,9 @@ impl Sync {
             self.tell_standby(&remote, id, Some((here, there))).await;
             return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => files.to_value()}));
         }
+        let t_files = Instant::now();
         let files = sync_files().await?;
+        log::debug!("[Sync] files {} ms", t_files.elapsed().as_millis());
         let mut device_names = IndexMap::new();
         device_names.insert(self.device_id.clone(), self.device_name.clone());
         device_names.insert(id.to_string(), reached.get("name").as_str().unwrap_or("").to_string());
@@ -1376,7 +1466,9 @@ impl Sync {
             clock: Some(answer.clock),
         };
         let local = ServerLocal(self.me());
+        let t_once = Instant::now();
         let result = session::sync_once(&local, &remote, &opts).await?;
+        log::debug!("[Sync] sync_once {} ms", t_once.elapsed().as_millis());
         drop(opts);
         match result {
             Outcome::Question { mut question, stale, .. } => {

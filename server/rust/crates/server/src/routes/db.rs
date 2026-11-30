@@ -34,23 +34,29 @@ fn etag_value(e: &Option<String>) -> Value {
 
 /// GET /api/read for `database/database.bin`.
 pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
+    let t0 = Instant::now();
     let r = s
-        .with_db(|ctx, st| -> Result<Option<(Bytes, String)>, DbError> {
+        .with_db(move |ctx, st| -> Result<Option<(Bytes, String, Option<(Bytes, crate::db::WarmFiller)>)>, DbError> {
+            log::debug!("[Read] queue wait: {} ms", t0.elapsed().as_millis());
             ctx.flush_pending(st)?;
-            if ctx.kv.size(DB_BLOB_KEY)?.is_none() && st.cache.is_none() {
-                return Ok(None);
-            }
+            // (No blob → load_cache_if_missing is false: no separate size query,
+            // which on a cold disk walked every chunk row before the read did.)
             if st.cache.is_none() && !ctx.load_cache_if_missing(st, true)? {
                 return Ok(None);
             }
+            let t = Instant::now();
             let b = ctx.view_bytes(st).unwrap_or_default();
             let e = ctx.refresh_etag(st).unwrap_or_default();
-            Ok(Some((b, e)))
+            log::debug!("[Read] view encode + etag ({} bytes): {} ms", b.len(), t.elapsed().as_millis());
+            Ok(Some((b, e, ctx.claim_warm(st))))
         })
         .await;
     match r {
         Ok(None) => express::send_empty(200),
-        Ok(Some((b, etag))) => {
+        Ok(Some((b, etag, warm))) => {
+            if let Some((raw, filler)) = warm {
+                tokio::spawn(warm_chat_store(s.clone(), raw, filler));
+            }
             if header_str(&h, "if-none-match") == Some(etag.as_str()) {
                 return express::end(304);
             }
@@ -62,6 +68,33 @@ pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
             log::error!("[Read] Failed to strip chats from database.bin: {e}");
             err500(e)
         }
+    }
+}
+
+/// After a view-only load: decode the chat bodies off the storage queue (the
+/// screen's next requests are not held up by it), then install them in the
+/// queue if database.bin did not change meanwhile. Whoever needs them first
+/// (`ensure_chat_store`) waits for this decode instead of making a second
+/// copy; if it fails (the filler is dropped unfilled) they decode themselves.
+/// The decode itself never takes the queue.
+async fn warm_chat_store(s: AppState, raw: Bytes, filler: crate::db::WarmFiller) {
+    let t = Instant::now();
+    let done = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() }) {
+            filler.fill(db);
+            true
+        } else {
+            false
+        }
+    })
+    .await;
+    if !matches!(done, Ok(true)) {
+        return;
+    }
+    log::debug!("[Load] chat bodies decoded in the background: {} ms", t.elapsed().as_millis());
+    let r = s.with_db(|ctx, st| ctx.install_warm(st)).await;
+    if let Err(e) = r {
+        log::warn!("[Load] Loading chat bodies in the background failed; they load when first needed: {e}");
     }
 }
 
@@ -84,7 +117,8 @@ pub async fn write_db(s: AppState, h: HeaderMap, body: Bytes) -> Resp {
             let lap = |what: &str, t: &Instant| log::debug!("[Write] {what}: {} ms", t.elapsed().as_millis());
             let incoming = risusave::decode(&body, &DecodeOptions::default())?;
             lap("decode", &t);
-            if let Some(c) = ctx.archive_conflicts(st, st.cache.as_ref(), &incoming, None) {
+            let prev = st.cache.clone();
+            if let Some(c) = ctx.archive_conflicts(st, prev.as_ref(), &incoming, None) {
                 log::warn!("[Write] Rejected: {c}");
                 return Ok(Err(express::json_value(409, &jsobj! {"error" => format!("Write rejected: {c}"), "code" => "ARCHIVE_GUARD_REJECTED", "currentEtag" => etag_value(&st.etag)})));
             }

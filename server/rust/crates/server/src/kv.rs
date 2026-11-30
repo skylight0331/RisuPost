@@ -683,30 +683,81 @@ fn get_value(conn: &Connection, key: &str) -> KvResult<Option<Vec<u8>>> {
         None => Ok(None),
         Some(Some(raw)) => Ok(Some(raw)),
         Some(None) => {
-            // Exact size first (LENGTH(blob) reads only the record header):
-            // a 90 MB database.bin is then one allocation of its own size,
-            // not a doubling Vec (up to 2× capacity and a copy per growth).
-            let total: i64 = conn
-                .prepare_cached(
-                    "SELECT COALESCE(SUM(LENGTH(c.data)), 0) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ?",
-                )?
-                .query_row([key], |r| r.get(0))?;
-            let mut stmt = conn.prepare_cached(
-                "SELECT c.data FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ? ORDER BY m.seq",
-            )?;
-            let mut rows = stmt.query([key])?;
-            let mut out = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
-            let mut any = false;
-            while let Some(r) = rows.next()? {
-                any = true;
-                if let ValueRef::Blob(b) = r.get_ref(0)? {
-                    out.extend_from_slice(b);
+            // One snapshot for the several statements below. The guard ends
+            // the savepoint on every way out (error, panic, a failed RELEASE).
+            struct Sp<'a>(&'a Connection, bool);
+            impl Drop for Sp<'_> {
+                fn drop(&mut self) {
+                    if !self.1 {
+                        let _ = self.0.execute_batch("ROLLBACK TO kv_get_chunks");
+                        let _ = self.0.execute_batch("RELEASE kv_get_chunks");
+                    }
                 }
             }
+            conn.execute_batch("SAVEPOINT kv_get_chunks")?;
+            let mut sp = Sp(conn, false);
+            let (out, any) = read_chunked(conn, key)?;
+            conn.execute_batch("RELEASE kv_get_chunks")?;
+            sp.1 = true;
+            drop(sp);
             // A raw value that equals the marker byte-for-byte has no manifest.
             Ok(Some(if any { out } else { CHUNK_MARKER.to_vec() }))
         }
     }
+}
+
+/// The chunks of a chunked value, joined in manifest order (missing chunks
+/// and non-blob ones left out, as the join always did); `any` = the manifest
+/// had a row whose chunk exists. Chunk rows are visited in rowid order —
+/// about the order they lie in the file — not in manifest (hash index)
+/// order: on a cold disk the old join walked thousands of chunk rows in
+/// random order, twice (sizes, then data), taking seconds on a hard disk.
+/// Sizes come first (record headers only) so the result is one allocation
+/// of its exact size.
+fn read_chunked(conn: &Connection, key: &str) -> KvResult<(Vec<u8>, bool)> {
+    let t = std::time::Instant::now();
+    // (seq order) chunk rowid — the hash index alone answers this.
+    let ids: Vec<i64> = conn
+        .prepare_cached("SELECT c.rowid FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ? ORDER BY m.seq")?
+        .query_map([key], |r| r.get(0))?
+        .collect::<KvResult<_>>()?;
+    if ids.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let mut order: Vec<usize> = (0..ids.len()).collect();
+    order.sort_by_key(|&i| ids[i]);
+    // Length of each blob chunk (None: not a blob, left out).
+    let mut lens: Vec<Option<usize>> = vec![None; ids.len()];
+    {
+        let mut st = conn.prepare_cached("SELECT LENGTH(data), typeof(data) = 'blob' FROM chunks WHERE rowid = ?")?;
+        for &i in &order {
+            let (n, is_blob): (i64, bool) = st.query_row([ids[i]], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            lens[i] = is_blob.then_some(n as usize);
+        }
+    }
+    let mut offsets = vec![0usize; ids.len()];
+    let mut total = 0usize;
+    for (i, l) in lens.iter().enumerate() {
+        offsets[i] = total;
+        total += l.unwrap_or(0);
+    }
+    let t1 = t.elapsed().as_millis();
+    let mut out = vec![0u8; total];
+    for &i in &order {
+        let Some(n) = lens[i] else { continue };
+        if n == 0 {
+            continue;
+        }
+        let blob = conn.blob_open(rusqlite::MAIN_DB, "chunks", "data", ids[i], true)?;
+        if blob.len() != n {
+            return Err(rusqlite::Error::ToSqlConversionFailure(format!("chunk {} changed while it was read", ids[i]).into()));
+        }
+        blob.read_at_exact(&mut out[offsets[i]..offsets[i] + n], 0)?;
+    }
+    if total > (16 << 20) {
+        log::debug!("[Kv] get {key}: {} chunks, sizes {t1} ms, data {} ms", ids.len(), t.elapsed().as_millis());
+    }
+    Ok((out, true))
 }
 
 /// Values at least this big hash their chunks on several threads.
@@ -905,6 +956,26 @@ pub mod raw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reading a chunked value leaves no savepoint open, also when it fails.
+    #[test]
+    fn chunked_read_ends_its_savepoint() {
+        let kv = Kv::open_in_memory(1024).unwrap();
+        let big: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        kv.set(DB_BLOB_KEY, &big).unwrap();
+        assert_eq!(kv.get(DB_BLOB_KEY).unwrap().unwrap(), big);
+        assert!(kv.lock().is_autocommit());
+        // inside a caller's transaction too
+        let got = kv.tx(|c| raw::get(c, DB_BLOB_KEY)).unwrap().unwrap();
+        assert_eq!(got, big);
+        assert!(kv.lock().is_autocommit());
+        // a failing read (chunk table gone) still ends it
+        kv.lock().execute_batch("ALTER TABLE chunks RENAME TO chunks_gone").unwrap();
+        assert!(kv.get(DB_BLOB_KEY).is_err());
+        assert!(kv.lock().is_autocommit(), "savepoint left open after an error");
+        kv.lock().execute_batch("ALTER TABLE chunks_gone RENAME TO chunks").unwrap();
+        assert_eq!(kv.get(DB_BLOB_KEY).unwrap().unwrap(), big);
+    }
 
     #[test]
     fn roundtrip_plain_and_chunked() {

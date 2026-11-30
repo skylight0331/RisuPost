@@ -504,6 +504,19 @@ express 4.22(라우팅·본문 파서·`res.send` 의미), compression 1.8(br �
 - 시험: `search::tests::lower_into_equals_to_lowercase`(범위표의 모든 코드포인트가 자기 자신으로 소문자화 + 모든 코드포인트를 이은 문자열이 std와 같음), `jsjson::tests::utf16_len_matches_stringify`, `kv::tests::{parallel_cdc_equals_serial, parallel_chunk_hashes_equal_sequential}`. 대조 결과는 12절.
 - 하지 않은 것(제안): **바뀌지 않은 청크의 SHA-256 건너뛰기** — 바뀌지 않았음을 해시 없이 알려면 이전 바이트를 들고 있거나(DB 크기만큼 메모리) 약한 해시로 대신해야 해서(충돌 시 다른 청크를 가리킴 = 자료 손상) 병렬 계산으로 대신했다. **값 노드 축소** — `Value` 40 B·항목 72 B의 대부분이 `Bytes`(32 B) 핸들이라 줄이려면 `JsStr`을 얇은 핸들(원본 버퍼 Arc + u32 오프셋·길이)로 바꿔야 하고 `JsStr::bytes() -> &Bytes`를 쓰는 곳까지 공용 API가 바뀐다. **대화 본문 지연 디코드** — `chat_store`(9개 파일 46곳: 동기화·검색·통계·백업·대화 경로)가 디코드된 `Value`를 전제한다. 메시지 20만 기준 노드 몫은 약 80–90 MB로 추정(측정 아님). 둘 다 큰 DB 메모리의 남은 큰 몫이지만 공용 API 변경이라 별도 작업으로.
 
+**0.8.0 W3-2: 첫 /api/read와 "대화 하나 바뀐" 동기화** — 형식·API·백업·동기화 규격 그대로, 디스크 파생 캐시 없음. 기록 `.claude/release-check/0.8.0-server-opt2.md`, 벤치 `conformance/bench-read-cold.mjs`(robocopy /J 사본으로 파일 캐시 콜드/웜 구분), `conformance/bench-sync-onechat.mjs`. 합성 92.9 MB, 같은 실행 안 번갈아, G: = HDD 저장소 공간.
+| 항목 | HEAD 238199a8 | 0.8.0 W3-2 | 바꾼 곳 |
+|---|---|---|---|
+| 재시작 뒤 첫 `/api/read`, 파일 캐시 웜 (중앙, 3회) | 326 ms | 150 ms | 뷰만 디코드: `risusave::decode_view`가 `characters[].chats[]`에서 stub이 쓰는 키(`id name _stub lastDate folderId modules`, 배열 `message`는 빈 배열)만 만들고 나머지는 건너뛴다(`Dec::skip`은 `read`가 거부하는 입력을 모두 거부). `DbCtx::view_only`는 전체 적재가 문서를 바꿀 일이 없을 때만(id 부여·중복·고아 폴더·콜드·플러그인 이전/복구·보관 본문 병합·hybrid stub 없음) 쓰고, 아니면 전체 적재 |
+| 같은 것, 파일 캐시 콜드 (중앙, 3회) | 5887 ms | 2602 ms | `read_db`의 별도 크기 확인 삭제 + `kv::read_chunked`: 청크를 rowid(파일 안 순서에 가까움) 순으로 크기→데이터(SAVEPOINT 한 스냅숏). 예전 JOIN은 해시 색인 순서라 HDD에서 무작위 읽기 |
+| 적재 뒤 private | 198.5 MB | 201 MB | 채팅 본문은 응답 뒤 큐 밖에서 디코드(`warm_chat_store`, 뷰 적재당 한 번)해 blob 지문이 같을 때만 설치. 먼저 필요하면 `ensure_chat_store`가 남겨 둔 바이트(`deferred_blob`, 지문이 같을 때만)로 디코드 |
+| 대화 하나 바뀐 pass, 웜 (2회) | 2480 / 2073 ms | 1714 / 1635 ms | 동기화 replace 뒤 재디코드 삭제(본문은 지연, 화면이 어차피 다시 읽음), refresh 해시를 캐시 밖 것만 4 스레드(`ServerHost::hash_entities`, 값 동일) — 해시 218→60 ms |
+| 같은 pass phone 최대 WS / private | 657 / 559 MB | 484–573 / 390–570 MB | 위 |
+| sync 뒤 phone 화면 다시 읽기 | 302 ms | 95 ms | 뷰만 디코드 |
+| 같은 pass, 콜드 | 4843 / 6344 ms | 5631 / 5191 ms | 판단 불가(디스크 흔들림) |
+- 시험: `db::view_only_tests`(같은 뷰 바이트·비켜남·깨진 blob·Node 표본 DB·지연 본문/낡은 백그라운드 디코드/invalidate/persist), `risusave::tests::{skip_agrees_with_read, view_decode_keeps_what_stubs_keep}`. `archive_conflicts`는 본문이 아직 없고 답이 그것에 달릴 때만 적재해 다시 묻는다.
+- 제안(남김): 동기화 index 지름길(데이터 지문이 지난 index와 같으면 디코드·해시 생략), pass 안 flush 뒤 스냅샷 회전 비용, apply read-after 디코드 공유, 디코드 병렬화(참조 수 경합 측정 필요), strip(매니페스트 Reconcile) 50–80 ms.
+
 ---
 
 ## 11. 다음 단계 분할안

@@ -24,6 +24,10 @@ pub trait Host {
     fn hash_entity(&mut self, id: &str, v: &Value) -> String {
         entity_hash(id, v)
     }
+    /// `hash_entity` of every entity, in order (a host may spread the work).
+    fn hash_entities(&mut self, entities: &Entities) -> Vec<String> {
+        entities.iter().map(|(id, v)| self.hash_entity(id, v)).collect()
+    }
     /// When the storage holding entity `id` was last written (ms); dates a
     /// change this device's user made (see [`refresh`]). None: now.
     fn changed_at(&mut self, _id: &str) -> Option<f64> {
@@ -105,13 +109,19 @@ impl ApplyResult {
 }
 
 fn read(host: &mut dyn Host) -> Result<Entities, String> {
+    let t = std::time::Instant::now();
     let db = host.read_full_db()?;
-    Ok(decompose(&db))
+    let t1 = t.elapsed().as_millis();
+    let e = decompose(&db);
+    log::debug!("[Sync] read_full_db {t1} ms, decompose {} ms ({} entities)", t.elapsed().as_millis() - t1, e.len());
+    Ok(e)
 }
 
 pub fn index(host: &mut dyn Host) -> Result<IndexResult, String> {
     let all = read(host)?;
+    let t = std::time::Instant::now();
     let entries = refresh(host, &all, None);
+    log::debug!("[Sync] index: refresh {} ms", t.elapsed().as_millis());
     Ok(IndexResult { device_id: host.device_id(), rev: rev_of(&entries), entries })
 }
 
@@ -143,8 +153,12 @@ pub fn entities(host: &mut dyn Host, ids: &[String]) -> Result<IndexMap<String, 
 }
 
 pub fn apply(host: &mut dyn Host, mut change: Change) -> Result<ApplyResult, String> {
+    let t = std::time::Instant::now();
+    let lap = |what: &str| log::debug!("[Sync] apply: {what} {} ms", t.elapsed().as_millis());
     let mut all = read(host)?;
+    lap("read");
     let before = refresh(host, &all, None);
+    lap("refresh");
     let rev = rev_of(&before);
     let changed: Vec<String> = change
         .expect
@@ -196,15 +210,19 @@ pub fn apply(host: &mut dyn Host, mut change: Change) -> Result<ApplyResult, Str
             all.insert(id, Value::from(c));
         }
         let composed = compose(&all).map_err(|e| e.0)?;
+        lap("compose");
         drop(all);
         host.replace_full_db(composed)?;
+        lap("replace");
     } else {
         drop(all);
     }
     let after_all = read(host)?;
+    lap("read after");
     // Every change found now is this write's, not the user's.
     let synced: IndexMap<String, (Option<f64>, Option<f64>)> = change.upserts.iter().map(|(id, u)| (id.clone(), (u.t, u.m))).collect();
     let after = refresh(host, &after_all, Some(&synced));
+    lap("refresh after");
     Ok(ApplyResult { ok: true, rev: rev_of(&after), changed: None, refused: None })
 }
 
@@ -284,8 +302,8 @@ fn refresh(host: &mut dyn Host, entities: &Entities, synced: Option<&IndexMap<St
         used_at = Some(used_at.map_or(stamp, |u: f64| u.max(stamp)));
         stamp
     };
-    for (id, v) in entities.iter() {
-        let h = host.hash_entity(id, v);
+    let hashes = host.hash_entities(entities);
+    for ((id, v), h) in entities.iter().zip(hashes) {
         let previous = stored.get(id.as_str());
         let same = previous.is_some_and(|p| p.h.as_deref() == Some(h.as_str()));
         let t = match previous {

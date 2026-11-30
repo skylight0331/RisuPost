@@ -98,9 +98,12 @@ impl<'a> Dec<'a> {
         Ok(if self.normalize { v.normalized() } else { v })
     }
     fn array(&mut self, n: usize) -> Result<Value, DecodeError> {
+        self.array_with(n, |d| d.read())
+    }
+    fn array_with(&mut self, n: usize, mut elem: impl FnMut(&mut Self) -> Result<Value, DecodeError>) -> Result<Value, DecodeError> {
         let mut v = Vec::with_capacity(n.min(1 << 16));
         for _ in 0..n {
-            let x = self.read()?;
+            let x = elem(self)?;
             v.push(if self.normalize && x.is_undefined() { Value::Null } else { x });
         }
         Ok(Value::Arr(Arc::new(v)))
@@ -118,10 +121,14 @@ impl<'a> Dec<'a> {
         Ok(if s.as_str() == "__proto__" { JsStr::from_static("__proto_") } else { s })
     }
     fn map(&mut self, n: usize) -> Result<Value, DecodeError> {
+        self.map_with(n, |d, _| d.read().map(Some))
+    }
+    /// A map whose values `value` reads; `None` leaves that entry out.
+    fn map_with(&mut self, n: usize, mut value: impl FnMut(&mut Self, &JsStr) -> Result<Option<Value>, DecodeError>) -> Result<Value, DecodeError> {
         let mut o = Obj::with_capacity(n.min(1 << 16));
         for _ in 0..n {
             let k = self.key()?;
-            let v = self.read()?;
+            let Some(v) = value(self, &k)? else { continue };
             if self.normalize && v.is_undefined() {
                 // JS assigns then normalizeJSON drops: an earlier duplicate goes too.
                 o.remove(&k);
@@ -235,6 +242,244 @@ impl<'a> Dec<'a> {
             0xe0..=0xff => Value::Num((t as i8) as f64),
         })
     }
+
+    // ── skipping (view decode) ──
+    // `skip` fails on every input `read` fails on (it may also fail where
+    // `read` would not): a view decode that skips is then given up and the
+    // caller decodes the whole database the usual way.
+
+    fn skip(&mut self) -> Result<(), DecodeError> {
+        self.depth += 1;
+        if self.depth > 2000 {
+            return derr("MessagePack nesting too deep");
+        }
+        let r = self.skip_raw();
+        self.depth -= 1;
+        r
+    }
+    fn skip_n(&mut self, n: usize) -> Result<(), DecodeError> {
+        self.need(n)?;
+        self.pos += n;
+        Ok(())
+    }
+    fn skip_ext(&mut self, n: usize) -> Result<(), DecodeError> {
+        let t = self.u8()? as i8;
+        self.skip_n(n)?;
+        if t == 0x72 {
+            return derr("msgpack records are not supported (useRecords:false)");
+        }
+        Ok(())
+    }
+    fn skip_map(&mut self, n: usize) -> Result<(), DecodeError> {
+        for _ in 0..n {
+            self.skip_key()?;
+            self.skip()?;
+        }
+        Ok(())
+    }
+    fn skip_arr(&mut self, n: usize) -> Result<(), DecodeError> {
+        for _ in 0..n {
+            self.skip()?;
+        }
+        Ok(())
+    }
+    /// A map key `key()` accepts: string, number, boolean, nil, undefined.
+    fn skip_key(&mut self) -> Result<(), DecodeError> {
+        self.need(1)?;
+        let t = self.buf[self.pos];
+        match t {
+            0x00..=0x7f | 0xa0..=0xbf | 0xc0 | 0xc2 | 0xc3 | 0xca..=0xd3 | 0xd9..=0xdb | 0xe0..=0xff => self.skip_raw(),
+            // undefined (ext type 0) only
+            0xd4 => {
+                self.need(3)?;
+                if self.buf[self.pos + 1] != 0 {
+                    return derr("Invalid property type for record");
+                }
+                self.skip_raw()
+            }
+            _ => derr("Invalid property type for record"),
+        }
+    }
+    fn skip_raw(&mut self) -> Result<(), DecodeError> {
+        let t = self.u8()?;
+        match t {
+            0x00..=0x7f | 0xc0 | 0xc2 | 0xc3 | 0xe0..=0xff => Ok(()),
+            0x80..=0x8f => self.skip_map((t & 0x0f) as usize),
+            0x90..=0x9f => self.skip_arr((t & 0x0f) as usize),
+            0xa0..=0xbf => self.skip_n((t & 0x1f) as usize),
+            0xc1 => derr("Unknown MessagePack token 0xc1"),
+            0xc4 => {
+                let n = self.be(1)? as usize;
+                self.skip_n(n)
+            }
+            0xc5 => {
+                let n = self.be(2)? as usize;
+                self.skip_n(n)
+            }
+            0xc6 => {
+                let n = self.be(4)? as usize;
+                self.skip_n(n)
+            }
+            0xc7 => {
+                let n = self.be(1)? as usize;
+                self.skip_ext(n)
+            }
+            0xc8 => {
+                let n = self.be(2)? as usize;
+                self.skip_ext(n)
+            }
+            0xc9 => {
+                let n = self.be(4)? as usize;
+                self.skip_ext(n)
+            }
+            0xca | 0xce | 0xd2 => self.skip_n(4),
+            0xcb | 0xcf | 0xd3 => self.skip_n(8),
+            0xcc | 0xd0 => self.skip_n(1),
+            0xcd | 0xd1 => self.skip_n(2),
+            0xd4 => self.skip_ext(1),
+            0xd5 => self.skip_ext(2),
+            0xd6 => self.skip_ext(4),
+            0xd7 => self.skip_ext(8),
+            0xd8 => self.skip_ext(16),
+            0xd9 => {
+                let n = self.be(1)? as usize;
+                self.skip_n(n)
+            }
+            0xda => {
+                let n = self.be(2)? as usize;
+                self.skip_n(n)
+            }
+            0xdb => {
+                let n = self.be(4)? as usize;
+                self.skip_n(n)
+            }
+            0xdc => {
+                let n = self.be(2)? as usize;
+                self.skip_arr(n)
+            }
+            0xdd => {
+                let n = self.be(4)? as usize;
+                self.skip_arr(n)
+            }
+            0xde => {
+                let n = self.be(2)? as usize;
+                self.skip_map(n)
+            }
+            0xdf => {
+                let n = self.be(4)? as usize;
+                self.skip_map(n)
+            }
+        }
+    }
+
+    /// Container header at the read position, not consumed:
+    /// (is a map, entry count, header length).
+    fn peek_container(&self) -> Option<(bool, usize, usize)> {
+        let t = *self.buf.get(self.pos)?;
+        let be = |n: usize| -> Option<usize> {
+            let s = self.buf.get(self.pos + 1..self.pos + 1 + n)?;
+            Some(s.iter().fold(0usize, |v, b| (v << 8) | *b as usize))
+        };
+        match t {
+            0x80..=0x8f => Some((true, (t & 0x0f) as usize, 1)),
+            0x90..=0x9f => Some((false, (t & 0x0f) as usize, 1)),
+            0xdc => Some((false, be(2)?, 3)),
+            0xdd => Some((false, be(4)?, 5)),
+            0xde => Some((true, be(2)?, 3)),
+            0xdf => Some((true, be(4)?, 5)),
+            _ => None,
+        }
+    }
+
+    /// `read` for the database document with chat bodies left out: in
+    /// `characters[].chats[]` maps only the keys a chat stub keeps are
+    /// decoded, and an array `message` becomes an empty array. A chat whose
+    /// `message` is not an array (it would be kept whole) is decoded whole.
+    fn read_view(&mut self, lv: ViewLevel) -> Result<Value, DecodeError> {
+        self.depth += 1;
+        if self.depth > 2000 {
+            return derr("MessagePack nesting too deep");
+        }
+        let r = self.read_view_raw(lv);
+        self.depth -= 1;
+        r
+    }
+    fn read_view_raw(&mut self, lv: ViewLevel) -> Result<Value, DecodeError> {
+        use ViewLevel::*;
+        let Some((is_map, n, hdr)) = self.peek_container() else { return self.read_raw() };
+        let start = self.pos;
+        match (lv, is_map) {
+            (Root, true) => {
+                self.pos += hdr;
+                self.map_with(n, |d, k| if k.as_str() == "characters" { d.read_view(Characters).map(Some) } else { d.read().map(Some) })
+            }
+            (Characters, false) => {
+                self.pos += hdr;
+                self.array_with(n, |d| d.read_view(Character))
+            }
+            (Character, true) => {
+                self.pos += hdr;
+                self.map_with(n, |d, k| if k.as_str() == "chats" { d.read_view(Chats).map(Some) } else { d.read().map(Some) })
+            }
+            (Chats, false) => {
+                self.pos += hdr;
+                self.array_with(n, |d| d.read_view(Chat))
+            }
+            // Big maps keep duplicate keys (push_new): decoded whole.
+            (Chat, true) if n < 64 => {
+                self.pos += hdr;
+                let v = self.map_with(n, |d, k| match k.as_str() {
+                    "message" => d.read_view(Message).map(Some),
+                    "id" | "name" | "_stub" | "lastDate" | "folderId" | "modules" => d.read().map(Some),
+                    _ => d.skip().map(|_| None),
+                })?;
+                if v.get("message").is_arr() {
+                    Ok(v)
+                } else {
+                    self.pos = start;
+                    self.read_raw()
+                }
+            }
+            (Message, false) => {
+                self.pos += hdr;
+                self.skip_arr(n)?;
+                Ok(Value::new_arr())
+            }
+            _ => self.read_raw(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ViewLevel {
+    Root,
+    Characters,
+    Character,
+    Chats,
+    Chat,
+    Message,
+}
+
+/// The database document of a `\0RISUSAVE\0\x07` blob with every chat's body
+/// left out (see `Dec::read_view`), decoded like `decode(.., normalize: true)`.
+/// Only what a chat stub keeps survives in `characters[].chats[]` (`id`,
+/// `name`, `_stub`, `lastDate`, `folderId`, `modules`, and `message` as an
+/// empty array when it is an array), so the result is only good for
+/// building the client view. `None` when the blob is in another container
+/// format or does not decode cleanly — decode it whole then.
+pub fn decode_view(data: &Bytes) -> Option<Value> {
+    if !starts(data, &MAGIC) {
+        return None;
+    }
+    let buf = data.slice(MAGIC.len()..);
+    let mut d = Dec { buf: &buf, pos: 0, normalize: true, depth: 0 };
+    let v = d.read_view(ViewLevel::Root).ok()?;
+    if d.pos < buf.len() {
+        return None;
+    }
+    let mut v = if v.is_undefined() { Value::Null } else { v };
+    ensure_bot_preset_ids(&mut v);
+    Some(v)
 }
 
 /// Decode one msgpack value (zero-copy for strings/binaries).
@@ -681,5 +926,81 @@ mod tests {
         let norm = decode(&Bytes::from(encode_legacy(&v)), &DecodeOptions { normalize: true, ..Default::default() }).unwrap();
         assert!(!norm.has("f"));
         assert_eq!(crate::jsjson::stringify(norm.get("g")).unwrap(), r#"{"0":1,"1":2}"#);
+    }
+
+    /// `skip` never accepts what `read` rejects, and ends where `read` ends.
+    #[test]
+    fn skip_agrees_with_read() {
+        let mut seed = 12345u64;
+        let mut rnd = move |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let tokens: &[&[u8]] = &[
+            &[0x00], &[0x7f], &[0xe0], &[0xc0], &[0xc2], &[0xc3], &[0xc1], &[0xa1, b'a'], &[0xd9, 1, b'b'], &[0xda, 0, 1, b'c'], &[0xdb, 0, 0, 0, 1, b'd'],
+            &[0xc4, 1, 9], &[0xc5, 0, 1, 9], &[0xc6, 0, 0, 0, 1, 9], &[0xca, 0, 0, 0, 0], &[0xcb, 0, 0, 0, 0, 0, 0, 0, 0], &[0xcc, 1], &[0xcd, 0, 1], &[0xce, 0, 0, 0, 1],
+            &[0xcf, 0, 0, 0, 0, 0, 0, 0, 1], &[0xd0, 1], &[0xd1, 0, 1], &[0xd2, 0, 0, 0, 1], &[0xd3, 0, 0, 0, 0, 0, 0, 0, 1], &[0xd4, 0, 0], &[0xd4, 0x72, 0], &[0xd4, 5, 0],
+            &[0xd5, 1, 0, 0], &[0xd6, 0xff, 0, 0, 0, 1], &[0xd7, 0xff, 0, 0, 0, 0, 0, 0, 0, 1], &[0xd8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &[0xc7, 1, 3, 0],
+            &[0xc8, 0, 1, 0x72, 0], &[0xc9, 0, 0, 0, 1, 0, 0], &[0x81], &[0x82], &[0x91], &[0x92], &[0x80], &[0x90], &[0xdc, 0, 2], &[0xdd, 0, 0, 0, 1], &[0xde, 0, 1], &[0xdf, 0, 0, 0, 2],
+        ];
+        let mut agree = 0;
+        for _ in 0..200_000 {
+            let mut buf = Vec::new();
+            let len = 1 + rnd(12);
+            for _ in 0..len {
+                buf.extend_from_slice(tokens[rnd(tokens.len() as u64) as usize]);
+            }
+            if rnd(4) == 0 && !buf.is_empty() {
+                let cut = rnd(buf.len() as u64) as usize;
+                buf.truncate(cut);
+            }
+            let b = Bytes::from(buf);
+            let mut r = Dec { buf: &b, pos: 0, normalize: true, depth: 0 };
+            let read = r.read();
+            let mut s = Dec { buf: &b, pos: 0, normalize: true, depth: 0 };
+            let skip = s.skip();
+            if skip.is_ok() {
+                assert!(read.is_ok(), "skip accepted what read rejects: {:02x?}", &b[..]);
+                assert_eq!(s.pos, r.pos, "{:02x?}", &b[..]);
+                agree += 1;
+            }
+        }
+        assert!(agree > 10_000);
+        // depth limit
+        let mut deep = vec![0x91u8; 2100];
+        deep.push(0xc0);
+        let b = Bytes::from(deep);
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0 }.skip().is_err());
+                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0 }.read().is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The view decode equals the full decode with chat bodies stripped to
+    /// what a stub keeps, for documents of every shape.
+    #[test]
+    fn view_decode_keeps_what_stubs_keep() {
+        let chat = |id: &str| crate::jsobj! {"id" => id, "name" => "n", "message" => Value::from(vec![crate::jsobj! {"data" => "x"}]), "note" => "skip me", "lastDate" => 5.0};
+        let db = crate::jsobj! {"characters" => Value::from(vec![
+            crate::jsobj! {"chaId" => "a", "chats" => Value::from(vec![chat("1"), crate::jsobj! {"_stub" => true, "id" => "2", "note" => "kept"}])},
+            Value::Null,
+        ]), "other" => Value::from(vec![chat("not a chat")])};
+        let raw = Bytes::from(encode_legacy(&db));
+        let v = decode_view(&raw).unwrap();
+        let c0 = v.get("characters").at(0).get("chats").at(0);
+        assert_eq!(c0.get("message").as_arr().map(|a| a.len()), Some(0));
+        assert!(c0.get("note").is_undefined());
+        assert_eq!(c0.get("lastDate").as_f64(), Some(5.0));
+        // a stub without messages is decoded whole
+        assert_eq!(v.get("characters").at(0).get("chats").at(1).get("note").as_str(), Some("kept"));
+        // only characters[].chats[] is touched
+        assert_eq!(v.get("other").at(0).get("message").as_arr().map(|a| a.len()), Some(1));
+        // other containers: no view decode
+        assert!(decode_view(&Bytes::from(pack(&db))).is_none());
     }
 }
