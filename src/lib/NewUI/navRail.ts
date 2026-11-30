@@ -42,3 +42,33 @@ export function isNavToggleShortcut(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | '
     if ((e.key || '').toLowerCase() !== 'b') return false
     return !isEditableTarget(e.target)
 }
+
+/**
+ * Folding the navigator changes the chat column's width, so message text
+ * rewraps. The chat list scrolls from the bottom (flex-col-reverse), which
+ * would move what the user is reading by the height change of everything
+ * below it. Keep the message at the top of the view where it was: measure
+ * it before the change and correct the scroll once, in the next frame
+ * (before paint). Two layout reads per toggle, nothing per frame.
+ */
+export function keepChatReadingPosition(change: () => void, root: ParentNode | null = typeof document !== 'undefined' ? document : null): void {
+    const host = root?.querySelector?.('.nu-chat-host') as HTMLElement | null
+    const first = host?.querySelector('.risu-chat[data-chat-index]') as HTMLElement | null
+    let scroller: HTMLElement | null = first?.parentElement ?? null
+    while (scroller && scroller !== host && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
+    if (!host || !scroller || scroller === host) { change(); return }
+    const box = scroller.getBoundingClientRect()
+    const anchor = [...scroller.querySelectorAll<HTMLElement>('.risu-chat[data-chat-index]')]
+        .map((el) => ({ el, r: el.getBoundingClientRect() }))
+        .filter(({ r }) => r.bottom > box.top && r.top < box.bottom)
+        .sort((a, b) => a.r.top - b.r.top)[0]
+    change()
+    if (!anchor) return
+    const before = anchor.r.top
+    const sc = scroller
+    requestAnimationFrame(() => {
+        if (!anchor.el.isConnected) return
+        const delta = anchor.el.getBoundingClientRect().top - before
+        if (Math.abs(delta) >= 1) sc.scrollTop += delta
+    })
+}

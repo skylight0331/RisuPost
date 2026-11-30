@@ -2,6 +2,8 @@
 // app state (selected character, settings open, chats) stays in the shared
 // stores; this file only holds what the new shell shows around it.
 
+import { keepChatReadingPosition } from './navRail'
+
 // Declared before nuState: its initializer reads saved preferences.
 const PREF_PREFIX = 'risupost-newui-'
 
@@ -180,6 +182,8 @@ export function syncLayer(id: string, isOpen: boolean, close: () => void) {
 
 /** Fold / unfold the navigator to its icon rail (wide windows only; see navRail.ts). */
 export function setNavCollapsed(collapsed: boolean) {
-    nuState.navCollapsed = collapsed
+    if (nuState.navCollapsed === collapsed) return
+    // The chat column changes width: keep the message being read in place (navRail.ts).
+    keepChatReadingPosition(() => { nuState.navCollapsed = collapsed })
     writePref('navCollapsed', collapsed ? 'collapsed' : 'open')
 }

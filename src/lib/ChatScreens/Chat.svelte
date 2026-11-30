@@ -4,6 +4,7 @@
     import { aiLawApplies, changeChatTo, foldChatToMessage, getFileSrc, createChatCopyName } from "src/ts/globalApi.svelte"
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme"
     import { MediaQuery } from "svelte/reactivity"
+    import { innerHeight } from "svelte/reactivity/window"
     import { getModelInfo } from "src/ts/model/modellist"
     import { runLuaInteractionTrigger } from 'src/ts/process/scriptings'
     import { getTriggerOrigin, setTriggerOriginChat } from 'src/ts/process/triggerOrigin'
@@ -29,12 +30,16 @@
     import ChatBody from './ChatBody.svelte'
     import PopupButton from "../UI/PopupButton.svelte";
     import PartialEditController from './PartialEditController.svelte';
+    import { uiMode } from "src/lib/NewUI/uiMode.svelte";
+    import { bottomButtonsWanted, themeHasTopButtonRow } from "./messageButtons";
     import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
     import { messageMenuEntries } from "src/ts/contextMenus/entries";
 
     // Reactive breakpoint: a raw window.innerWidth read here is evaluated once
     // at mount and never follows a resize (#79).
     const wide640 = new MediaQuery('(min-width: 640px)')
+    // New UI's phone layout starts below 720px (NewApp.svelte).
+    const notPhone720 = new MediaQuery('(min-width: 720px)')
     let translating = $state(false)
     let editMode = $state(false)
     let statusMessage:string = $state('')
@@ -132,6 +137,32 @@
         currentPage = state.currentPage
         totalPages = state.totalPages
     }
+
+    // Bottom copy of the button row (0.7.5, messageButtons.ts): New UI on a
+    // computer, themes whose row is on top, messages taller than ~3/4 of the
+    // window. The height comes from one ResizeObserver on this message's box
+    // (the text span is inline and reports no size); it reports after layout
+    // and never forces one, and is only attached where the row could show.
+    // Adding the row only makes the box taller, so it cannot flip back.
+    let sharedRoot: HTMLElement | null = $state(null)
+    let bodyHeight = $state(0)
+    const bottomRowPossible = $derived(uiMode.current === 'new' && notPhone720.current && themeHasTopButtonRow(DBState.db.theme) && !isComment)
+    $effect(() => {
+        const el = sharedRoot
+        if (!bottomRowPossible || !el || typeof ResizeObserver === 'undefined') return
+        let frame = 0
+        const ro = new ResizeObserver((entries) => {
+            const h = entries[entries.length - 1]?.contentRect.height ?? 0
+            if (h <= 0) return
+            // Next frame: showing the row from inside the callback changes this
+            // box again and raises "ResizeObserver loop" (an error event the app
+            // turns into an error dialog).
+            cancelAnimationFrame(frame)
+            frame = requestAnimationFrame(() => { bodyHeight = h })
+        })
+        ro.observe(el)
+        return () => { cancelAnimationFrame(frame); ro.disconnect() }
+    })
 
     async function rm(){
         const messages = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message
@@ -627,6 +658,12 @@
 
 
     let blankMessage = $derived((message === '{{none}}' || message === '{{blank}}' || message === '') && idx === -1 && !altGreeting || isComment)
+    const showBottomButtons = $derived(bottomRowPossible && bottomButtonsWanted({
+        newUi: true, desktop: true, theme: DBState.db.theme,
+        blank: blankMessage, comment: isComment,
+        bodyHeight, viewportHeight: innerHeight.current ?? 0,
+        textLength: (message ?? '').length,
+    }))
     let displayMessage = $derived(isOptimizedStreamingMessage ? rawStreamingText : message)
     let renderRawStreaming = $derived(isOptimizedStreamingMessage && streamingOptimizationMode === 'strong')
 
@@ -1437,6 +1474,7 @@
 {:else}
 <!-- 기존 테마: 공유 외부 구조 -->
 <div class="flex max-w-full justify-center risu-chat"
+     bind:this={sharedRoot}
      data-chat-index={idx}
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
      data-role={role === 'user' ? 'user' : role === 'char' ? 'char' : undefined}
@@ -1523,6 +1561,14 @@
                 </div>
                 {@render genInfo()}
                 {@render textBox()}
+                {#if showBottomButtons}
+                    <!-- Same row again under a long message (data-message-buttons="bottom"); the top one stays first in the DOM. -->
+                    <div class="flexium items-center chat-width risu-chat-buttons-bottom mt-2" data-message-buttons="bottom">
+                        <span class="grow"></span>
+                        {@render iconButtons()}
+                    </div>
+                    {@render genInfo()}
+                {/if}
             </span>
         {:else}
             {@render senderIcon({rounded: DBState.db.roundIcons})}
@@ -1548,6 +1594,14 @@
                 </div>
                 {@render genInfo()}
                 {@render textBox()}
+                {#if showBottomButtons}
+                    <!-- Same row again under a long message (data-message-buttons="bottom"); the top one stays first in the DOM. -->
+                    <div class="flexium items-center chat-width risu-chat-buttons-bottom mt-2" data-message-buttons="bottom">
+                        <span class="grow"></span>
+                        {@render iconButtons()}
+                    </div>
+                    {@render genInfo()}
+                {/if}
             </span>
         {/if}
     </div>
