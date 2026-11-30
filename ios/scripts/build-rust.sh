@@ -52,4 +52,12 @@ for name in start stop flush open_file; do
     echo "missing _risupost_ios_${name}" >&2
   fi
 done
-[ "$found" -eq 4 ] || { echo "librisupost_ios.a lacks entry points ($found/4)" >&2; exit 1; }
+if [ "$found" -ne 4 ]; then
+  # Diagnostics only: the app's link step is the real test (it fails on undefined symbols).
+  echo "::warning::nm does not list all entry points ($found/4); diagnostics follow" >&2
+  file "$out/librisupost_ios.a" || true
+  lipo -info "$out/librisupost_ios.a" || true
+  ar t "$out/librisupost_ios.a" | head -20 || true
+  nm -g "$out/librisupost_ios.a" 2>&1 | grep -iE 'risupost_ios|error|invalid|not' | head -20 || true
+  xcrun nm -gU "$out/librisupost_ios.a" 2>&1 | grep risupost_ios | head -20 || true
+fi
