@@ -450,7 +450,7 @@ express 4.22(라우팅·본문 파서·`res.send` 의미), compression 1.8(br �
 | 메모리, 로드 직후 Working Set / private | 656 / 580 MB | 302 / 271 MB |
 | 최대 Working Set(끝까지) | 906 MB | 466 MB |
 - Rust 내려쓰기의 대부분은 `kv.set`(CDC 청크 SHA-256 + SQLite): 2회째부터 인코딩 ~75 ms + kv ~110 ms. 첫 회가 느린 것은 청크 표·WAL이 차가울 때. **4단계**: 바뀌지 않은 매니페스트 행·청크 INSERT 건너뛰기(D 절) 뒤 같은 측정에서 내려쓰기 2·3회째 162 / 165 ms(전 206–308), 대화 저장 + flush 163 ms(전 203) — Node 566 / 607, 597 ms. 첫 회 1744 ms(Node 2111). SHA-256은 여전히 전부 계산한다.
-- 메모리는 디코드 버퍼를 문자열이 0복사로 공유하는 대신 값 노드(Value 40 B + 키 32 B)가 메시지 필드마다 생긴다. 다음 개선: `Value` 크기 줄이기(Bytes → 얇은 핸들), 대화 본문 지연 디코드(오프셋만 보관).
+- 메모리는 디코드 버퍼를 문자열이 0복사로 공유하는 대신 값 노드(Value 40 B + 키 32 B)가 메시지 필드마다 생긴다. 다음 개선: `Value` 크기 줄이기(Bytes → 얇은 핸들), 대화 본문 지연 디코드(오프셋만 보관). **0.8.0**: SHA-256·CDC 병렬화와 로드 버퍼 한 번 할당은 들어갔고(아래 "0.8.0 W3"), 이 둘은 제안으로 남김.
 
 **유지 관리 측정 (2단계, 5번 담당)** — `conformance/bench-maint.mjs`, Windows 11, 같은 합성 라이브러리를 두 서버에 HTTP로 적재: 캐릭터 300(대화 10 × 메시지 40, 5번째마다 인레이 참조; database.bin 19.0 MB), 에셋 3,000(2 KiB), 인레이 파일 3,000(1 KiB, 오래된 mtime), 보관 캐릭터 40. Node 24.22 + server-main.cjs vs Rust 릴리스(target-b5). 각 3회 중앙값, 2회 실행:
 | 항목 | Node | Rust |
@@ -460,7 +460,7 @@ express 4.22(라우팅·본문 파서·`res.send` 의미), compression 1.8(br �
 | `POST /api/maintenance/backup-selftest/run` (6,001 항목, 28.3 MB — 두 서버 같은 바이트 수) | 1,415 / 1,483 ms | 842 / 774 ms |
 | `GET /api/db/stats` | 267 / 284 ms | 177 / 142 ms |
 | `GET /api/db/stats/characters` | 114 / 159 ms | 174 / 153 ms |
-- `stats/characters`는 비슷하거나 Rust가 조금 느리다: DB 전체 디코드 + 대화마다 `JSON.stringify` 길이 계산을 그대로 따라 하기 때문(UTF-16 길이 계산 포함). 필요하면 길이만 세는 직렬화기로 줄일 수 있다(제안).
+- `stats/characters`는 비슷하거나 Rust가 조금 느리다: DB 전체 디코드 + 대화마다 `JSON.stringify` 길이 계산을 그대로 따라 하기 때문(UTF-16 길이 계산 포함). 필요하면 길이만 세는 직렬화기로 줄일 수 있다(제안). **0.8.0에서 넣음**(`jsjson::stringify_utf16_len`, 아래 "0.8.0 W3").
 
 **묶음 F 측정 (3단계, 3번 담당)** — `conformance/bench-backup.mjs`, Windows 11, 합성 데이터: 캐릭터 100 × 대화 5 × 메시지 100(msgpack 22 MB) + 에셋 5,000 × 64 KiB(313 MB), 내보내기 334.6 MB·5,001 프레임. 단계마다 서버를 새로 띄워 최대치가 그 단계 것이 되게 했다. Node 24.22 + server-main.cjs vs Rust 릴리스(target). 메모리는 Working Set 최대 / 전용(private) 최대 — Rust WS에는 SQLite `mmap_size` 256 MB로 매핑된 파일 페이지(공유·회수 가능)가 들어가므로 전용 최대가 실제 힙 사용에 가깝다. 두 번 실행:
 | 항목 | Node | Rust |
@@ -490,8 +490,19 @@ express 4.22(라우팅·본문 파서·`res.send` 의미), compression 1.8(br �
 | 검색 전체 훑기(20만 개, 결과 5건) / 결과 없음 / 구절 200건 | 126 / 108 / 122 ms | 125 / 104 / 121 ms |
 | 검색 단계 최대 WS | 538 MB | 273 MB |
 - 큰 에셋: 처음 구현(조각마다 blob을 다시 열기)은 SQLite가 넘침 페이지 사슬을 매번 처음부터 따라가 2 MB/s였다 → 스트림마다 읽기 스레드 하나가 blob 핸들을 유지하고 깊이 4 채널로 넘기도록 고침. 크기 조회도 `CAST(value AS BLOB)`가 값 전체를 읽어 WS가 361 MB까지 올랐다 → `LENGTH(blob)`(레코드 머리) + blob 핸들로 12바이트만.
-- 검색 전체 훑기가 Node와 같은 이유: 이 합성 데이터는 문자 대부분이 한글이라 메시지마다 `to_lowercase`(할당)가 비용 대부분이고, 1 세그먼트(4만 메시지) 단위 병렬이 쪽 한도(50건)에 걸리면 일찍 끝나서 이득이 작다. 결과 없는 질의는 5개 세그먼트 병렬인데도 104 ms — 다음 개선: 비ASCII 대소문자 무시 비교를 할당 없이(소문자 변환이 필요 없는 한글·CJK는 바이트 그대로 비교) 하기.
+- 검색 전체 훑기가 Node와 같은 이유: 이 합성 데이터는 문자 대부분이 한글이라 메시지마다 `to_lowercase`(할당)가 비용 대부분이고, 1 세그먼트(4만 메시지) 단위 병렬이 쪽 한도(50건)에 걸리면 일찍 끝나서 이득이 작다. 결과 없는 질의는 5개 세그먼트 병렬인데도 104 ms — 다음 개선: 비ASCII 대소문자 무시 비교를 할당 없이(소문자 변환이 필요 없는 한글·CJK는 바이트 그대로 비교) 하기. **0.8.0에서 넣음**(약 2배, 아래 "0.8.0 W3").
 - 이미지 크기 비용(별도 cdylib로 측정, 같은 릴리스 프로필): `image`(png·jpeg·gif·webp 디코더) + libwebp 인코더 = Windows +1.1 MB, Android arm64 +0.94 MB. arm64 전체 `.so`는 14.4 MB(다른 묶음 포함, 외부 의존 liblog/libdl/libm/libc뿐).
+
+**0.8.0 W3 서버 내부 최적화** — 형식·API·백업·동기화 규격 그대로. 같은 벤치로 0.7.4 소스(base)와 비교, Windows 11 Ryzen 5 5600X, Rust 릴리스. 같은 PC에서 다른 작업이 돌아 회차별 흔들림이 컸다(자세한 회차 값은 `.claude/release-check/0.8.0-server-opt.md`).
+| 항목 | 0.7.4 | 0.8.0 | 바꾼 곳 |
+|---|---|---|---|
+| 검색 전체 훑기 / 결과 없음 / 구절 200건 (`bench-assets --only search`) | 99.7·98.7 / 93.2·95.5 / 102.2·99.5 ms | 49.1·37.8 / 51.8·39.1 / 48.5·41.8 ms | `search::lower_into`: 메시지마다 `to_lowercase()` 새 String 대신 재사용 버퍼에 글자별로, 소문자가 자기 자신인 한글·CJK·가나·전각 기호 범위는 바이트 복사, 'Σ'(문맥 규칙)가 있으면 std 그대로 |
+| `GET /api/db/stats/characters` (`bench-maint`) | 187·155 ms | 139·130 ms | `jsjson::stringify_utf16_len`(문자열을 만들지 않고 `JSON.stringify(v).length`) |
+| 내려쓰기(93 MB, `bench-db` 패치 뒤 flush, 교란 없는 회차) | 193–197 ms | 126–160 ms | `kv::chunk_hashes`(4 MiB 이상 값의 청크 SHA-256을 최대 4 스레드), `kv::cdc_split_parallel`(gear 해시 하위 14비트는 마지막 14바이트에만 의존 → 자를 자리 후보를 스레드로 찾고 청크마다 앞 13자리만 직렬 규칙) — 경계·해시는 직렬과 같다 |
+| 내려쓰기 분해(단위 측정) | SHA 45 ms, CDC 39–42 ms | SHA 13 ms, CDC 부하 시 64–72 → 21–27 ms | 위 |
+| DB 로드 직후 private / 끝난 뒤 private | 271.5 / 346 MB | 198.5 / 273 MB | `kv::get_value` 청크 값: 총길이(`SUM(LENGTH)`)를 먼저 구해 한 번 할당(늘어나는 Vec의 2배 용량·복사 없앰). WS(302 MB)·최대 WS(467 MB)는 그대로 |
+- 시험: `search::tests::lower_into_equals_to_lowercase`(범위표의 모든 코드포인트가 자기 자신으로 소문자화 + 모든 코드포인트를 이은 문자열이 std와 같음), `jsjson::tests::utf16_len_matches_stringify`, `kv::tests::{parallel_cdc_equals_serial, parallel_chunk_hashes_equal_sequential}`. 대조 결과는 12절.
+- 하지 않은 것(제안): **바뀌지 않은 청크의 SHA-256 건너뛰기** — 바뀌지 않았음을 해시 없이 알려면 이전 바이트를 들고 있거나(DB 크기만큼 메모리) 약한 해시로 대신해야 해서(충돌 시 다른 청크를 가리킴 = 자료 손상) 병렬 계산으로 대신했다. **값 노드 축소** — `Value` 40 B·항목 72 B의 대부분이 `Bytes`(32 B) 핸들이라 줄이려면 `JsStr`을 얇은 핸들(원본 버퍼 Arc + u32 오프셋·길이)로 바꿔야 하고 `JsStr::bytes() -> &Bytes`를 쓰는 곳까지 공용 API가 바뀐다. **대화 본문 지연 디코드** — `chat_store`(9개 파일 46곳: 동기화·검색·통계·백업·대화 경로)가 디코드된 `Value`를 전제한다. 메시지 20만 기준 노드 몫은 약 80–90 MB로 추정(측정 아님). 둘 다 큰 DB 메모리의 남은 큰 몫이지만 공용 API 변경이라 별도 작업으로.
 
 ---
 
@@ -558,3 +569,4 @@ express 4.22(라우팅·본문 파서·`res.send` 의미), compression 1.8(br �
 - [0.6.0 껍데기 안정성 담당 → 서버 소유자 요청] (1) 메모리 압박 때 부를 공개 함수 `risupost_server::release_memory()`(디코드 캐시·에셋 매니페스트 캐시·정적 파일 색인 등 다시 만들 수 있는 것을 비움)를 달라 — `crates/android` `trim_memory`에 자리를 만들어 두었다. (2) 백업 자가 점검의 `cold_storage_entries`를 한꺼번에 `Src::Buf`로 읽지 말고 하나씩 읽게(최대 상주 메모리).
   - **[처리됨, 0.6.0 메모리 담당]** (1) `release_memory()` 추가(0절 "메모리 압박 API"), `trim_memory`가 부름. 동기화 캐시는 `memory::add_releaser` 훅으로 동기화 담당이 연결함(확인). 합성 데이터에서 캐시를 채운 뒤 호출: 전용 메모리 119 → 44 MB, WS 373 → 302 MB(남은 WS 대부분은 주 연결 mmap 파일 페이지 — 공유·회수 가능), 다시 같은 요청 → 응답 동일. (2) 자가 점검: 콜드 스토리지 항목을 하나씩 디코드해 길이만 남김(`backup::{cold_storage_keys, cold_storage_entry}`), kv 행은 전용 읽기 전용 연결(mmap 없음, 2 MB 캐시)로 256 KiB씩 읽어 길이만(`kv::LengthReader`), 파일도 조각 읽기(`kv::file_len_read`), 내보낼 DB는 먼저 검사해 길이·캐릭터 수·참조 목록만 들고 걷기(Node처럼 "존재·길이" 검사 — 해시 없음 — 라 결과 같음). 내보내기 경로가 플러그인 행·보관 캐릭터를 넣으려고 이미 디코드한 값은 다시 인코딩한 바이트를 또 디코드하지 않고 그 값을 쓴다(`backup::full_export_db_parts`). 측정(에셋 6,000×16 KB + 120 MB×4, 콜드 30×6 MB, 인레이 120 MB×2, DB 12 MB): 최대 WS 687 → 76–89 MB, 최대 전용 506 → 65 MB, 끝난 뒤 WS 255 → 28 MB, 결과 JSON 동일, `63-maintenance` 51/51.
 - [0.7.0 앱 안 업데이트 담당] 넣은 줄: `app_shell.rs` `ShellHooks`에 기본 구현 있는 `update_status()`·`update_check(force)`·`update_install()`(→ `Option<serde_json::Value>`, 기본 None = 지원 안 함) + 경로 `GET /api/app/update`, `POST /api/app/update/check`(`{force}`), `POST /api/app/update/install` — 페이지 세션(JWT) + 루프백 + `x-risupost-shell` 토큰이 모두 맞아야 훅을 부르고, 훅이 None이면 404 `{supported:false}`. RisuPost 전용(Node 판·대조 시나리오에 없음; 독립 실행 파일·Android는 훅이 없어 404). 업데이트 주소·서명·사용자 확인은 전부 껍데기(src-tauri/src/updater.rs)가 쥐고 서버는 전달만 한다. `server.rs` `waits_outside`에 `/api/app/update/check`·`/api/app/update/install`(네트워크·대화상자를 기다림). 시험: `tests/g5_app_shell.rs` `update_routes_need_the_shell_token`.
+- [0.8.0 W3 서버 내부 최적화] 바꾼 곳: `search.rs`(`lower_into`·`lowercase_is_identity`), `jsjson.rs`(`stringify_utf16_len` 추가 — 공개 API는 추가만), `routes/stats.rs`(`json_len`이 그것을 씀), `kv.rs`(`cdc_split`이 큰 값에서 `cdc_split_parallel`을 부름, 직렬판은 `cdc_split_serial`로 공개; `chunk_hashes`; `get_value` 청크 값 한 번 할당). 디스크 형식·청크 경계·해시·HTTP 응답은 그대로. 변경 전후 같은 결과: `cargo test --workspace` 전 93+5+3+1+1 → 뒤 97(새 시험 4)+5+3+1+1, 실패 0 · 대조 25개 파일 전후 모두 1050/1052(실패 2개는 전과 같은 `50-backup` 47·52단계) · `sync-e2e.mjs` rust-rust·node-rust·rust-node 전후 각 50/50 · `--no-default-features`(images 끔) `cargo test -p risupost-server` 96+5+3+1 통과. 측정은 10절 "0.8.0 W3".

@@ -62,15 +62,52 @@ pub fn parse_query(q: Option<&str>) -> Vec<String> {
     terms
 }
 
+/// Characters whose lowercase is themselves and that are common in chat
+/// text: Hangul syllables/jamo, CJK ideographs, kana, CJK punctuation and
+/// fullwidth forms other than A-Z. Copied as bytes (no table lookup).
+#[inline]
+fn lowercase_is_identity(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x11FF | 0x3000..=0x303F | 0x3040..=0x30FF | 0x3130..=0x318F
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF
+        | 0xFF01..=0xFF20 | 0xFF3B..=0xFFEF
+        | 0x2000..=0x206F)
+}
+
+/// `text.toLowerCase()` into a reused buffer — the same result as
+/// `str::to_lowercase` (which applies `char::to_lowercase` per char, with a
+/// context rule only for 'Σ'), without allocating a new String per message.
 fn lower_into(text: &str, buf: &mut String) {
     buf.clear();
     if text.is_ascii() {
         buf.push_str(text);
         buf.make_ascii_lowercase();
-    } else {
-        // to_lowercase handles final sigma like JS toLowerCase.
-        buf.push_str(&text.to_lowercase());
+        return;
     }
+    buf.reserve(text.len());
+    let mut run = 0; // start of the pending identity run (bytes)
+    for (i, c) in text.char_indices() {
+        if c.is_ascii() {
+            if !c.is_ascii_uppercase() {
+                continue;
+            }
+        } else if lowercase_is_identity(c) {
+            continue;
+        } else if c == 'Σ' {
+            // final-sigma depends on context: let std do the whole text.
+            buf.clear();
+            buf.push_str(&text.to_lowercase());
+            return;
+        }
+        buf.push_str(&text[run..i]);
+        if c.is_ascii() {
+            buf.push(c.to_ascii_lowercase());
+        } else {
+            buf.extend(c.to_lowercase());
+        }
+        run = i + c.len_utf8();
+    }
+    buf.push_str(&text[run..]);
 }
 
 /// Byte offset in `s` → UTF-16 offset.
@@ -526,6 +563,43 @@ mod tests {
         assert_eq!(find_matches("안녕하세요 반가워요", &s(&["하세"])), Some(vec![(2, 4)]));
         assert_eq!(find_matches("aaaa", &s(&["aa", "aaa"])), Some(vec![(0, 4)]));
         assert_eq!(find_matches("😀 x", &s(&["x"])), Some(vec![(3, 4)]));
+    }
+    #[test]
+    fn lower_into_equals_to_lowercase() {
+        // every char in the identity table really lowercases to itself
+        for u in 0..=0x10FFFFu32 {
+            if let Some(c) = char::from_u32(u) {
+                if lowercase_is_identity(c) {
+                    let mut it = c.to_lowercase();
+                    assert_eq!((it.next(), it.next()), (Some(c), None), "U+{u:04X}");
+                }
+            }
+        }
+        let mut buf = String::new();
+        let samples = [
+            "", "abc", "ABC Def", "안녕 하세요 ABC", "ÀÉÎ Ölçü İstanbul", "ΣΑΣ ΟΔΟΣ σΣ", "Ｆｕｌｌ ＡＢＣ ｱｲｳ", "日本語テキスト「ＡＢ」",
+            "Ǆ ǅ ǆ ẞ ß Ω K Å", "😀 X 😀Y", "\u{0130}\u{0307}", "мир МИР", "a\u{0301}B",
+        ];
+        for s in samples {
+            lower_into(s, &mut buf);
+            assert_eq!(buf, s.to_lowercase(), "{s:?}");
+        }
+        // every char once, mixed with Hangul/ASCII
+        let mut all = String::new();
+        for u in 0..=0x10FFFFu32 {
+            if let Some(c) = char::from_u32(u) {
+                all.push(c);
+                if u % 7 == 0 {
+                    all.push_str("가A");
+                }
+            }
+        }
+        lower_into(&all, &mut buf);
+        assert_eq!(buf, all.to_lowercase());
+        // and without 'Σ' (the per-char path, not the fallback)
+        let no_sigma = all.replace('Σ', "");
+        lower_into(&no_sigma, &mut buf);
+        assert_eq!(buf, no_sigma.to_lowercase());
     }
     #[test]
     fn snippet() {

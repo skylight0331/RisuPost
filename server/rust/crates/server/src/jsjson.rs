@@ -167,6 +167,74 @@ pub fn write(out: &mut Vec<u8>, v: &Value) -> bool {
     true
 }
 
+/// UTF-16 length of `JSON.stringify(s)` for a string (quotes included).
+fn str_utf16_len(s: &str) -> usize {
+    let mut n = 2;
+    for &b in s.as_bytes() {
+        n += match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            0..=0x1f => 6,
+            0x80..=0xbf => 0, // UTF-8 continuation byte
+            0xf0..=0xff => 2, // 4-byte sequence = surrogate pair
+            _ => 1,
+        };
+    }
+    n
+}
+
+fn num_len(n: f64) -> usize {
+    if n == 0.0 {
+        1
+    } else {
+        ryu_js::Buffer::new().format(n).len()
+    }
+}
+
+/// `JSON.stringify(v).length` (UTF-16 code units) without building the
+/// string; None when the result is `undefined`. Same output rules as [`write`].
+pub fn stringify_utf16_len(v: &Value) -> Option<usize> {
+    Some(match v {
+        Value::Undefined => return None,
+        Value::Null => 4,
+        Value::Bool(b) => if *b { 4 } else { 5 },
+        Value::Num(n) => if n.is_finite() { num_len(*n) } else { 4 },
+        Value::Str(s) => str_utf16_len(s),
+        Value::Bin(b) => {
+            // {"0":x,"1":y}
+            let mut n = 2 + b.len().saturating_sub(1);
+            for (i, x) in b.iter().enumerate() {
+                n += 3 + num_len(i as f64) + num_len(*x as f64);
+            }
+            n
+        }
+        Value::Ext(-1, data) => match crate::risusave::ext_date_ms(data) {
+            Some(ms) if ms.is_finite() => str_utf16_len(&crate::kv::iso_from_ms(ms as i64)),
+            _ => 4,
+        },
+        Value::Ext(..) => 2,
+        Value::Arr(a) => {
+            let mut n = 2 + a.len().saturating_sub(1);
+            for x in a.iter() {
+                n += stringify_utf16_len(x).unwrap_or(4);
+            }
+            n
+        }
+        Value::Obj(o) => {
+            let mut n = 2;
+            let mut first = true;
+            for (k, x) in o.iter() {
+                let Some(xl) = stringify_utf16_len(x) else { continue };
+                if !first {
+                    n += 1;
+                }
+                first = false;
+                n += str_utf16_len(k) + 1 + xl;
+            }
+            n
+        }
+    })
+}
+
 /// `JSON.stringify(v)`; None when the result is `undefined`.
 pub fn stringify(v: &Value) -> Option<String> {
     let mut out = Vec::new();
@@ -280,5 +348,29 @@ mod tests {
         let t = br#"{"b":1,"a":[1.5,"x\u0001\n",null,true],"2":{},"1":-3e-9}"#;
         let v = parse(t).unwrap();
         assert_eq!(stringify(&v).unwrap(), r#"{"1":-3e-9,"2":{},"b":1,"a":[1.5,"x\u0001\n",null,true]}"#);
+    }
+    #[test]
+    fn utf16_len_matches_stringify() {
+        let date = Value::Ext(-1, bytes::Bytes::from_static(&[0, 0, 1, 0x8b, 0xcf, 0xe5, 0x68, 0x00]));
+        let mut o = Obj::new();
+        o.insert("u", Value::Undefined);
+        o.insert("s", Value::str("안녕 \"q\" \\ \n\t\r\u{8}\u{c}\u{1}\u{1f} 😀 é Ω"));
+        o.insert("n", Value::from(vec![Value::Num(0.0), Value::Num(-0.0), Value::Num(1e21), Value::Num(-1.5e-7), Value::Num(f64::NAN), Value::Num(f64::INFINITY), Value::Num(123.456)]));
+        o.insert("b", Value::Bool(true));
+        o.insert("f", Value::Bool(false));
+        o.insert("z", Value::Null);
+        o.insert("bin", Value::Bin(bytes::Bytes::from((0..=255u8).collect::<Vec<_>>())));
+        o.insert("e", Value::Bin(bytes::Bytes::new()));
+        o.insert("d", date);
+        o.insert("x", Value::Ext(5, bytes::Bytes::from_static(b"ab")));
+        o.insert("a", Value::from(vec![Value::Undefined, Value::new_obj(), Value::new_arr(), Value::str("")]));
+        o.insert("😀키", Value::Num(1.0));
+        o.insert("only_u", crate::jsobj! {"q" => Value::Undefined});
+        let v = Value::from(o);
+        let cases = [v.clone(), Value::from(vec![v.clone(), v]), Value::str(""), Value::Num(5.0), Value::new_obj()];
+        for c in &cases {
+            assert_eq!(stringify_utf16_len(c), stringify(c).map(|s| s.encode_utf16().count()));
+        }
+        assert_eq!(stringify_utf16_len(&Value::Undefined), None);
     }
 }

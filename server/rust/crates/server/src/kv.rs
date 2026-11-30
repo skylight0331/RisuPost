@@ -33,8 +33,87 @@ const fn gear_table() -> [u32; 256] {
 static GEAR: [u32; 256] = gear_table();
 
 /// FastCDC-style split, identical boundaries to `chunkStore.cjs::cdcSplit`.
-/// Returns (start, end) ranges.
+/// Returns (start, end) ranges. Big buffers use [`cdc_split_parallel`]
+/// (same boundaries, tested against [`cdc_split_serial`]).
 pub fn cdc_split(buf: &[u8]) -> Vec<(usize, usize)> {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(HASH_THREADS_MAX);
+    if buf.len() >= PARALLEL_HASH_MIN && threads >= 2 {
+        cdc_split_parallel(buf, threads)
+    } else {
+        cdc_split_serial(buf)
+    }
+}
+
+/// Gear-hash window: the low 14 bits (`MASK`) of `h = (h << 1) + GEAR[b]`
+/// only depend on the last 14 bytes fed. So once a chunk's scan has fed 14
+/// bytes, "cut at i" is a property of position i alone — find those
+/// positions on several threads, then walk the chunks with the serial rule
+/// (the first 13 positions of each scan are checked directly).
+const WINDOW: usize = 14;
+
+fn cut_candidates(buf: &[u8], from: usize, to: usize) -> Vec<usize> {
+    // warm up with the 13 bytes before `from` so h's low bits are the window
+    let mut h: u32 = 0;
+    let warm = from.saturating_sub(WINDOW - 1);
+    for &b in &buf[warm..from] {
+        h = (h << 1).wrapping_add(GEAR[b as usize]);
+    }
+    let mut out = Vec::new();
+    for (i, &b) in buf[from..to].iter().enumerate() {
+        h = (h << 1).wrapping_add(GEAR[b as usize]);
+        let at = from + i;
+        if at >= WINDOW - 1 && h & MASK == 0 {
+            out.push(at);
+        }
+    }
+    out
+}
+
+pub fn cdc_split_parallel(buf: &[u8], threads: usize) -> Vec<(usize, usize)> {
+    let len = buf.len();
+    let per = len.div_ceil(threads.max(1));
+    let cands: Vec<usize> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads).map(|t| {
+            let (a, b) = ((t * per).min(len), ((t + 1) * per).min(len));
+            (a, b, sc.spawn(move || cut_candidates(buf, a, b)))
+        }).collect();
+        hs.into_iter().flat_map(|(a, b, h)| h.join().unwrap_or_else(|_| cut_candidates(buf, a, b))).collect()
+    });
+    let mut out = Vec::with_capacity(len / 16384 + 1);
+    let mut start = 0;
+    let mut ci = 0; // index into cands (ascending)
+    while start < len {
+        let end = (start + MAX_SIZE).min(len);
+        let mut cut = end;
+        let first = (start + MIN_SIZE).min(len);
+        // positions whose hash still has fewer than 14 bytes: serial rule
+        let partial_end = (first + WINDOW - 1).min(end);
+        let mut h: u32 = 0;
+        let mut found = false;
+        for i in first..partial_end {
+            h = (h << 1).wrapping_add(GEAR[buf[i] as usize]);
+            if h & MASK == 0 {
+                cut = i + 1;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            while ci < cands.len() && cands[ci] < partial_end {
+                ci += 1;
+            }
+            if ci < cands.len() && cands[ci] < end {
+                cut = cands[ci] + 1;
+            }
+        }
+        out.push((start, cut));
+        start = cut;
+    }
+    out
+}
+
+/// The reference split (one pass, one thread).
+pub fn cdc_split_serial(buf: &[u8]) -> Vec<(usize, usize)> {
     let len = buf.len();
     let mut out = Vec::with_capacity(len / 16384 + 1);
     let mut start = 0;
@@ -604,11 +683,19 @@ fn get_value(conn: &Connection, key: &str) -> KvResult<Option<Vec<u8>>> {
         None => Ok(None),
         Some(Some(raw)) => Ok(Some(raw)),
         Some(None) => {
+            // Exact size first (LENGTH(blob) reads only the record header):
+            // a 90 MB database.bin is then one allocation of its own size,
+            // not a doubling Vec (up to 2× capacity and a copy per growth).
+            let total: i64 = conn
+                .prepare_cached(
+                    "SELECT COALESCE(SUM(LENGTH(c.data)), 0) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ?",
+                )?
+                .query_row([key], |r| r.get(0))?;
             let mut stmt = conn.prepare_cached(
                 "SELECT c.data FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ? ORDER BY m.seq",
             )?;
             let mut rows = stmt.query([key])?;
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
             let mut any = false;
             while let Some(r) = rows.next()? {
                 any = true;
@@ -620,6 +707,27 @@ fn get_value(conn: &Connection, key: &str) -> KvResult<Option<Vec<u8>>> {
             Ok(Some(if any { out } else { CHUNK_MARKER.to_vec() }))
         }
     }
+}
+
+/// Values at least this big hash their chunks on several threads.
+const PARALLEL_HASH_MIN: usize = 4 << 20;
+const HASH_THREADS_MAX: usize = 4;
+
+/// Hex SHA-256 of each chunk (same values as hashing them one by one). Big
+/// values (database.bin) are split into contiguous runs of chunks hashed on
+/// up to 4 scoped threads — SHA-256 was most of a database.bin rewrite.
+fn chunk_hashes(value: &[u8], ranges: &[(usize, usize)]) -> Vec<String> {
+    let one = |r: &[(usize, usize)]| -> Vec<String> { r.iter().map(|&(s, e)| hex::encode(Sha256::digest(&value[s..e]))).collect() };
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(HASH_THREADS_MAX);
+    if value.len() < PARALLEL_HASH_MIN || threads < 2 || ranges.len() < 2 * threads {
+        return one(ranges);
+    }
+    let per = ranges.len().div_ceil(threads);
+    std::thread::scope(|sc| {
+        let parts: Vec<_> = ranges.chunks(per).map(|part| sc.spawn(move || one(part))).collect();
+        // A failed thread (cannot happen short of OOM) falls back to hashing here.
+        parts.into_iter().zip(ranges.chunks(per)).flat_map(|(h, part)| h.join().unwrap_or_else(|_| one(part))).collect()
+    })
 }
 
 fn put_value_tx(tx: &Connection, key: &str, value: &[u8], threshold: usize) -> KvResult<()> {
@@ -643,9 +751,10 @@ fn put_value_tx(tx: &Connection, key: &str, value: &[u8], threshold: usize) -> K
     let mut ins_chunk = tx.prepare_cached("INSERT OR IGNORE INTO chunks (hash, data) VALUES (?, ?)")?;
     let mut put_manifest = tx.prepare_cached("INSERT OR REPLACE INTO manifest_chunks (manifest_key, seq, hash) VALUES (?, ?, ?)")?;
     let mut n = 0usize;
-    for (seq, (s, e)) in cdc_split(value).into_iter().enumerate() {
+    let ranges = cdc_split(value);
+    let hashes = chunk_hashes(value, &ranges);
+    for (seq, ((s, e), hash)) in ranges.into_iter().zip(hashes).enumerate() {
         let data = &value[s..e];
-        let hash = hex::encode(Sha256::digest(data));
         if old.get(seq).map(String::as_str) != Some(hash.as_str()) {
             if !known.contains(hash.as_str()) {
                 ins_chunk.execute(params![hash, data])?;
@@ -814,6 +923,41 @@ mod tests {
         assert_eq!(kv.gc_chunks().unwrap(), 0); // still held by the snapshot
         kv.del("database/dbbackup-1.bin").unwrap();
         assert!(kv.gc_chunks().unwrap() > 0);
+    }
+
+    #[test]
+    fn parallel_cdc_equals_serial() {
+        let mut bufs: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![7; 10],
+            vec![0; 300_000],
+            vec![0xff; 200_000],
+            (0..2_000_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect(),
+            (0..1_500_000u32).map(|i| b"the quiet evening light \xea\xb7\xb8\xeb\x85\x80\xeb\x8a\x94 "[(i as usize) % 33]).collect(),
+        ];
+        // lengths around the size limits
+        for n in [4095usize, 4096, 4097, 4109, 4110, 65535, 65536, 65537, 69631, 69632, 131072 + 5] {
+            bufs.push((0..n as u32).map(|i| (i.wrapping_mul(40503) >> 7) as u8).collect());
+        }
+        let mut x: u64 = 88172645463325252;
+        bufs.push((0..3_000_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect());
+        for b in &bufs {
+            let s = cdc_split_serial(b);
+            for t in [1, 2, 3, 4, 7, 16] {
+                assert_eq!(cdc_split_parallel(b, t), s, "len {} threads {t}", b.len());
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_chunk_hashes_equal_sequential() {
+        let big: Vec<u8> = (0..(PARALLEL_HASH_MIN as u32 + 777_777)).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let ranges = cdc_split(&big);
+        let seq: Vec<String> = ranges.iter().map(|&(s, e)| hex::encode(Sha256::digest(&big[s..e]))).collect();
+        assert_eq!(chunk_hashes(&big, &ranges), seq);
+        let kv = Kv::open_in_memory(100).unwrap();
+        kv.set(DB_BLOB_KEY, &big).unwrap();
+        assert_eq!(kv.get(DB_BLOB_KEY).unwrap().unwrap(), big);
     }
 
     /// Rewrites that keep unchanged manifest rows must give the same rows as

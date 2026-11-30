@@ -258,7 +258,7 @@ async fn stats(State(s): State<AppState>, req: Request) -> Resp {
 
 /// `JSON.stringify(v).length` (UTF-16 units); 0 when it cannot serialize.
 fn json_len(v: &Value) -> usize {
-    crate::jsjson::stringify(v).map(|s| s.encode_utf16().count()).unwrap_or(0)
+    crate::jsjson::stringify_utf16_len(v).unwrap_or(0)
 }
 
 fn str_or_empty(v: &Value) -> String {
