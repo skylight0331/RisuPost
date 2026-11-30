@@ -34,6 +34,8 @@ import { handleShellBack } from './native/backButton'
             }),
         }
     },
+    /** 0.7.5 context menu / drag checks: create characters, read the open menu, fake a running reply. */
+    contextMenuTest: async () => ({ characters: await import('./characters'), menu: await import('src/lib/UI/ContextMenu/contextMenu.svelte'), generation: await import('./process/generationState') }),
     generating: () => [...get(generationStates).entries()].map(([k, v]) => ({ key: k, id: v.generationId, kind: v.kind })),
     /** W2 golden tests (test/golden): the real import/export/render modules, read-only access, nothing replaced. */
     golden: async () => ({ cards: await import('./characterCards'), modules: await import('./process/modules'), database: await import('./storage/database.svelte'), globalApi: await import('./globalApi.svelte'), interchange: await import('./interchangeability'), parser: await import('./parser/parser.svelte'), scripts: await import('./process/scripts'), lorebook: await import('./process/lorebook.svelte'), process: await import('./process/index.svelte'), alert: await import('./alert'), stores: await import('./stores.svelte'), characters: await import('./characters') }),

@@ -17,6 +17,7 @@ import { uiMode } from "src/lib/NewUI/uiMode.svelte"
 import { closeTopLayerFromShell } from "src/lib/NewUI/nav.svelte"
 import type { alertData } from "../alert"
 import { backToPluginOverlay } from "../plugins/apiV3/pluginOverlays"
+import { closeMenuForBack } from "src/lib/UI/ContextMenu/contextMenu.svelte"
 
 // App dialogs the back key closes like their own close button / outside tap
 // (AlertComp's onOpenChange): the answer a dismissed dialog gives.
@@ -41,6 +42,9 @@ export function handleShellBack(): boolean {
     // the app screen hidden under it (0.7.4: back closed the chat under the
     // player, so on screen nothing happened).
     if (backToPluginOverlay()) return true
+    // An open popup menu (right-click / "+" picker, 0.7.5) sits over the
+    // screen it was opened on: back closes it first, like Esc.
+    if (closeMenuForBack()) return true
     if (uiMode.current === 'new') return closeTopLayerFromShell()
     // Classic: the same steps as the phone header's back arrow (MobileHeader).
     // Moving away from a chat while it generates is allowed (0.7.2); the

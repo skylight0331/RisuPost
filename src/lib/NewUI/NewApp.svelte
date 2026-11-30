@@ -16,6 +16,7 @@
     import SettingsShortcuts from './SettingsShortcuts.svelte'
     import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
+    import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
 
     // The all-chats search screen is built separately; use it when present.
     const globalSearchModules = import.meta.glob('../Search/GlobalSearch.svelte')
@@ -44,7 +45,7 @@
             nuState.paletteOpen = !nuState.paletteOpen
             return
         }
-        if (e.key === 'Escape' && nuState.navOpen) {
+        if (e.key === 'Escape' && nuState.navOpen && !isMenuOpen()) {
             nuState.navOpen = false
         }
     }

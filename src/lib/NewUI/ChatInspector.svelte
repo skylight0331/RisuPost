@@ -18,6 +18,8 @@
     import ChatRowMeta from 'src/lib/ChatManage/ChatRowMeta.svelte'
     import { cachedChatStats, chatListPrefs, refreshChatStats } from 'src/ts/chatManage/chatStats.svelte'
     import { orderWithPins } from 'src/ts/chatManage/chatManage'
+    import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
+    import { buildChatMenu } from 'src/ts/contextMenus/actions.svelte'
 
     interface Props {
         mode: 'docked' | 'overlay' | 'sheet'
@@ -42,6 +44,13 @@
     function setTab(tab: InspectorTab) {
         nuState.inspectorTab = tab
         writePref('inspectorTab', tab)
+    }
+
+    // Right-click on a chat row: the chat list's own row actions.
+    function chatRowMenu(el: HTMLElement) {
+        const i = Number(el.dataset.chatIndex)
+        if (!chara || !Number.isInteger(i)) return null
+        return buildChatMenu(chara, i, onPicked)
     }
 
     function pickChat(i: number) {
@@ -91,7 +100,7 @@
                 {/if}
             </div>
             <div class="nu-inspector-body" style="padding-top:0">
-                <div class="nu-list">
+                <div class="nu-list" use:contextMenu={{ items: chatRowMenu, itemSelector: '[data-chat-index]', label: language.contextMenu.chatMenu }}>
                     <!-- Keyed by position too: copied or imported chats can share an id. -->
                     {#each shown as { c, i } (i + ':' + (c.id ?? ''))}
                         <button class="nu-row nu-row-rich" data-chat-id={c.id} data-chat-index={i} aria-current={chara.chatPage === i ? 'true' : undefined} onclick={() => pickChat(i)}>

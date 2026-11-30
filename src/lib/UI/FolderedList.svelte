@@ -27,6 +27,9 @@
     import ShDropdownMenuContent from "./GUI/ShDropdownMenuContent.svelte";
     import ShDropdownMenuItem from "./GUI/ShDropdownMenuItem.svelte";
     import ShDropdownMenuSeparator from "./GUI/ShDropdownMenuSeparator.svelte";
+    import { contextMenu } from "./ContextMenu/contextMenuAction";
+    import type { MenuEntry } from "./ContextMenu/menuModel";
+    import { ArrowDownIcon, ArrowUpIcon, CopyIcon, DownloadIcon, PencilIcon, Trash2Icon } from "@lucide/svelte";
 
     export interface FolderedItemPlacement {
         /** Index into the parent's current item array. */
@@ -58,6 +61,21 @@
         isExpanded?: (index: number) => boolean;
         /** Extra menu entries per item, rendered before the destructive ones. */
         itemMenu?: Snippet<[number]>;
+        /**
+         * The same page-specific entries for the right-click menu (0.7.5), in
+         * the shared popup menu's data form. The list adds its own
+         * folder / move / duplicate / export / remove entries after them,
+         * exactly as in the ⋮ menu.
+         */
+        itemMenuEntries?: (index: number, at: (run: (index: number) => void) => () => void) => MenuEntry[];
+        /**
+         * The item object at an index. With it, a right-click menu finds its item
+         * again when an entry runs (the list may have changed while it was open)
+         * and does nothing if the item is gone.
+         */
+        itemAt?: (index: number) => unknown;
+        /** Accessible name of the right-click menu. */
+        menuLabel?: string;
         /** Toolbar content shown top-left, opposite the "new folder" button. */
         actions?: Snippet;
         /** Opt-in view-only sort: localStorage key for the choice on this device. */
@@ -89,6 +107,9 @@
         itemPanel,
         isExpanded = () => false,
         itemMenu,
+        itemMenuEntries,
+        itemAt,
+        menuLabel,
         actions,
         sortStorageKey,
         sortModes = ['custom', 'name'],
@@ -304,6 +325,60 @@
         onItemsChange(placements);
     }
 
+    /** Whether moveItem(index, delta) would do anything (same folder, inside the list). */
+    function canMoveItem(index: number, delta: -1 | 1): boolean {
+        const placements = placementsFromData();
+        const from = placements.findIndex(p => p.index === index);
+        const to = from + delta;
+        return from >= 0 && to >= 0 && to < placements.length && placements[to].folderId === placements[from].folderId;
+    }
+
+    // Right-click on a row / folder header (0.7.5): the ⋮ menu's entries in
+    // the shared popup menu. Text fields in an open panel keep the browser menu.
+    function rowMenuEntries(el: HTMLElement): MenuEntry[] | null {
+        const folderId = el.dataset.folderedFolder;
+        if (folderId !== undefined) {
+            const folder = folders.find(f => f.id === folderId);
+            if (!folder) return null;
+            const i = folders.indexOf(folder);
+            return [
+                { id: 'rename-folder', label: language.renameFolder, icon: PencilIcon, onSelect: () => renameFolder(folder) },
+                { id: 'move-up', label: language.moveUp, icon: ArrowUpIcon, disabled: i <= 0, onSelect: () => moveFolder(folder, -1) },
+                { id: 'move-down', label: language.moveDown, icon: ArrowDownIcon, disabled: i >= folders.length - 1, onSelect: () => moveFolder(folder, 1) },
+                { type: 'separator' },
+                { id: 'delete-folder', label: language.remove, icon: TrashIcon, danger: true, onSelect: () => deleteFolder(folder) },
+            ];
+        }
+        const index = Number(el.dataset.folderedRow);
+        if (!Number.isInteger(index)) return null;
+        const ref = itemAt?.(index);
+        const at = (run: (i: number) => void) => () => {
+            let i = index;
+            if (itemAt) {
+                i = -1;
+                for (let k = 0; k < itemFolderIds.length; k++) if (itemAt(k) === ref) { i = k; break; }
+            }
+            if (i >= 0) run(i);
+        };
+        const own = itemMenuEntries?.(index, at) ?? [];
+        // A page's red entries go last, with the list's own remove.
+        const ownSafe = own.filter(e => e.type === 'separator' || !e.danger);
+        const ownDanger = own.filter(e => e.type !== 'separator' && e.danger);
+        return [
+            ...ownSafe,
+            { type: 'separator' },
+            { id: 'move-folder', label: language.folderMoveTo, icon: FolderIcon, onSelect: at(moveItemToFolder) },
+            { id: 'move-up', label: language.moveUp, icon: ArrowUpIcon, disabled: !canMoveItem(index, -1), onSelect: at((i) => moveItem(i, -1)) },
+            { id: 'move-down', label: language.moveDown, icon: ArrowDownIcon, disabled: !canMoveItem(index, 1), onSelect: at((i) => moveItem(i, 1)) },
+            { type: 'separator' },
+            onDuplicate ? { id: 'duplicate', label: language.personaDuplicate, icon: CopyIcon, onSelect: at(onDuplicate) } : null,
+            onExport ? { id: 'export', label: language.export, icon: DownloadIcon, onSelect: at(onExport) } : null,
+            { type: 'separator' },
+            ...ownDanger,
+            onDelete ? { id: 'delete', label: language.remove, icon: Trash2Icon, danger: true, onSelect: at(onDelete) } : null,
+        ].filter(Boolean) as MenuEntry[];
+    }
+
     function moveItem(index: number, delta: -1 | 1) {
         const placements = placementsFromData();
         const from = placements.findIndex(p => p.index === index);
@@ -317,6 +392,7 @@
 </script>
 
 <div class="flex flex-col gap-2" bind:this={rootEl}
+    use:contextMenu={{ items: rowMenuEntries, itemSelector: '[data-foldered-row], [data-foldered-folder]', label: menuLabel }}
     use:longPressRelease={{
         enabled: selectable,
         itemSelector: '[data-sortable-key]',
@@ -358,7 +434,7 @@
                 {@const isCollapsed = collapsed.has(folder.id)}
                 <div data-folder-key={folder.id} class="rounded-md border border-darkborderc bg-darkbg">
                     <div class="flex items-center gap-2 px-2 py-2 text-textcolor cursor-pointer select-none"
-                        role="button" tabindex="0"
+                        role="button" tabindex="0" data-foldered-folder={folder.id}
                         onclick={() => toggleCollapsed(folder.id)}
                         onkeydown={(e) => { if (e.key === 'Enter') toggleCollapsed(folder.id) }}>
                         {#if isCollapsed}<ChevronRightIcon size={16} class="shrink-0 text-textcolor2"/>{:else}<ChevronDownIcon size={16} class="shrink-0 text-textcolor2"/>{/if}
@@ -428,7 +504,7 @@
     <!-- Header line is the only click/hover target; an expanded panel below it is inert. -->
     <div
         class="flex items-center gap-2 rounded-md px-2 min-h-11 py-1 text-textcolor cursor-pointer {index === selectedIndex || selected.has(index) ? 'bg-selected' : 'risu-interactive-surface'}"
-        role="button" tabindex="0"
+        role="button" tabindex="0" data-foldered-row={index}
         onclick={(e) => onRowClick(index, e)}
         onkeydown={(e) => {
             // Only the header itself — inputs rendered inside itemContent must keep their Space/Enter.

@@ -12,6 +12,9 @@
     import { tokenizeAccurate } from "src/ts/tokenizer";
     import { DBState } from "src/ts/stores.svelte";
     import LoreBookList from "./LoreBookList.svelte";
+    import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { ChevronDownIcon, ChevronRightIcon, InfoIcon, Trash2Icon } from "@lucide/svelte";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
 
     interface Props {
         value: loreBook;
@@ -98,6 +101,75 @@
             deactivateLocally(book)
         }
     }
+    // The header buttons' steps, also used by the right-click menu (0.7.5).
+    function toggleOpen() {
+        value.secondkey = value.secondkey ?? ''
+        if(!open){
+            open = true
+            onOpen(value.mode !== 'folder') // If not a folder, pass true
+        }
+        else{
+            open = false
+            onClose(value.mode !== 'folder') // If not a folder, pass true
+        }
+    }
+
+    function toggleAlwaysActive() {
+        if(value.mode === 'folder'){
+            for(let i = 0; i < externalLoreBooks.length; i++){
+                if(externalLoreBooks[i].folder === value.key){
+                    externalLoreBooks[i].alwaysActive = !value.alwaysActive
+                }
+            }
+        }
+        value.alwaysActive = !value.alwaysActive
+    }
+
+    async function removeEntry() {
+        let shouldRemove = true;
+        if (value.mode === 'folder' && externalLoreBooks.some(e => e.folder === value.key)) {
+            const firstConfirm = await alertConfirm(language.folderRemoveConfirm);
+            if (!firstConfirm) {
+                shouldRemove = false;
+            }
+        }
+
+        if (shouldRemove) {
+            const secondConfirm = await alertConfirm(language.removeConfirm + (value.comment || 'Unnamed Folder'));
+            if (secondConfirm) {
+                // onRemove in LoreBookList already closes the entry when it is
+                // open; closing a closed one here drove openedDetails negative
+                // and permanently killed drag reordering.
+                deactivateLocally(value);
+                onRemove();
+            }
+        }
+    }
+
+    async function removeChild() {
+        const d = await alertConfirm(language.removeConfirm + getParentLoreName(value))
+        if(d){
+            onRemove()
+        }
+    }
+
+    function headerMenu(): MenuEntry[] {
+        const t = language.contextMenu
+        if (value.mode === 'child') {
+            return [
+                { id: 'info', label: language.contextMenu.about, icon: InfoIcon, onSelect: () => alertMd(language.childLoreDesc) },
+                { type: 'separator' },
+                { id: 'delete', label: language.remove, icon: Trash2Icon, danger: true, onSelect: removeChild },
+            ]
+        }
+        return [
+            { id: 'toggle-open', label: open ? t.closeEntry : t.openEntry, icon: open ? ChevronDownIcon : ChevronRightIcon, onSelect: toggleOpen },
+            { id: 'always-active', label: t.alwaysActive, icon: SunIcon, checked: !!value.alwaysActive, onSelect: toggleAlwaysActive },
+            { type: 'separator' },
+            { id: 'delete', label: language.remove, icon: Trash2Icon, danger: true, onSelect: removeEntry },
+        ]
+    }
+
     function getParentLoreName(book: loreBook){
         if(book.mode === 'child'){
             const value = getShownCharacter()?.globalLore.find(e => e.id === book.id)
@@ -117,20 +189,10 @@
     class:no-sort={value.mode === 'folder' && openFolders > 0}
     data-risu-idx={idx} data-risu-idgroup={idgroup}
 >
-    <div class="flex items-center transition-colors w-full p-1">
+    <div class="flex items-center transition-colors w-full p-1" use:contextMenu={{ items: headerMenu, label: language.contextMenu.loreMenu }}>
 
     {#if value.mode !== 'child'}
-        <button class="endflex valuer border-darkborderc flex items-center" onclick={() => {
-            value.secondkey = value.secondkey ?? ''
-            if(!open){
-                open = true
-                onOpen(value.mode !== 'folder') // If not a folder, pass true
-            }
-            else{
-                open = false
-                onClose(value.mode !== 'folder') // If not a folder, pass true
-            }
-        }}>
+        <button class="endflex valuer border-darkborderc flex items-center" onclick={toggleOpen}>
             {#if value.mode === 'folder'}
                 {#if open}
                     <FolderOpen size={20} class="mr-1" />
@@ -148,16 +210,7 @@
             class="mr-1"
             class:text-textcolor2={!value.alwaysActive}
             class:text-textcolor={value.alwaysActive}
-            onclick={async () => {
-                if(value.mode === 'folder'){
-                    for(let i = 0; i < externalLoreBooks.length; i++){
-                        if(externalLoreBooks[i].folder === value.key){
-                            externalLoreBooks[i].alwaysActive = !value.alwaysActive
-                        }
-                    }
-                }
-                value.alwaysActive = !value.alwaysActive
-            }}
+            onclick={toggleAlwaysActive}
         >
             {#if value.alwaysActive}
                 <SunIcon size={20} />
@@ -165,26 +218,7 @@
                 <LinkIcon size={20} />
             {/if}
         </button>
-        <button class="valuer" onclick={async () => {
-            let shouldRemove = true;
-            if (value.mode === 'folder' && externalLoreBooks.some(e => e.folder === value.key)) {
-                const firstConfirm = await alertConfirm(language.folderRemoveConfirm);
-                if (!firstConfirm) {
-                    shouldRemove = false;
-                }
-            }
-
-            if (shouldRemove) {
-                const secondConfirm = await alertConfirm(language.removeConfirm + (value.comment || 'Unnamed Folder'));
-                if (secondConfirm) {
-                    // onRemove in LoreBookList already closes the entry when it is
-                    // open; closing a closed one here drove openedDetails negative
-                    // and permanently killed drag reordering.
-                    deactivateLocally(value);
-                    onRemove();
-                }
-            }
-        }}>
+        <button class="valuer" onclick={removeEntry}>
             <XIcon size={20} />
         </button>
     {:else}
@@ -192,12 +226,7 @@
             <BookCopyIcon size={20} class="mr-1" />
             <span>{getParentLoreName(value)}</span>
         </button>
-        <button class="valuer" onclick={async () => {
-            const d = await alertConfirm(language.removeConfirm + getParentLoreName(value))
-            if(d){
-                onRemove()
-            }
-        }}>
+        <button class="valuer" onclick={removeChild}>
             <XIcon size={20} />
         </button>
     {/if}

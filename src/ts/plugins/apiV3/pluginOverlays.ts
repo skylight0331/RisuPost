@@ -26,6 +26,8 @@
 // After hiding a frame the app restarts its plugin (v3.svelte.ts), since
 // the plugin still thinks its screen is open.
 
+import { closeMenu } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
+
 /** Frames shown with showContainer('fullscreen') and not hidden since. */
 export const fullscreenPluginFrames = new Set<HTMLIFrameElement>()
 
@@ -101,6 +103,8 @@ export function isFullscreenPluginFrameShown(frame: HTMLIFrameElement): boolean 
  */
 export function noteFullscreenPluginFrameShown(frame: HTMLIFrameElement, wasShown: boolean) {
     fullscreenPluginFrames.add(frame)
+    // An app popup menu would sit under the frame (z-index 70 < 1000): close it.
+    if (!wasShown) closeMenu({ restoreFocus: false })
     if (!wasShown) clearAnswerState(frame)
 }
 

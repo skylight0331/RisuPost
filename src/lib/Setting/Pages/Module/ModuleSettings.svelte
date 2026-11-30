@@ -14,6 +14,7 @@
     import { tooltip } from "src/ts/gui/tooltip";
     import { alertConfirm, alertError, alertSelect, notifySuccess } from "src/ts/alert";
     import { onDestroy } from "svelte";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import { importMCPModule } from "src/ts/process/mcp/mcp";
     import { convertModuleToCharacter } from "src/ts/interchangeability";
     import { checkCharOrder } from "src/ts/globalApi.svelte";
@@ -42,6 +43,17 @@
             DBState.db.enabledModules.push(rmodule.id)
         }
         DBState.db.enabledModules = DBState.db.enabledModules
+    }
+
+    // Right-click: the ⋮ menu's own entries plus the globe toggle on the row.
+    function moduleMenu(index: number, at: (run: (i: number) => void) => () => void): MenuEntry[] {
+        const rmodule = DBState.db.modules[index]
+        if (!rmodule) return []
+        return [
+            rmodule.mcp ? null : { id: 'edit', label: language.edit, icon: SquarePen, onSelect: at(openEditor) },
+            { id: 'global', label: language.enableGlobal, icon: Globe, checked: isGlobal(rmodule), onSelect: at((i) => toggleGlobal(DBState.db.modules[i])) },
+            rmodule.mcp ? null : { id: 'download', label: language.download, icon: Share2Icon, onSelect: at((i) => { void exportModuleAt(i) }) },
+        ].filter(Boolean) as MenuEntry[]
     }
 
     function openEditor(index: number) {
@@ -123,6 +135,9 @@
         onItemsChange={applyPlacements}
         onFoldersChange={(next) => { DBState.db.moduleFolders = next }}
         onDelete={removeModule}
+        itemMenuEntries={moduleMenu}
+        itemAt={(i) => DBState.db.modules[i]}
+        menuLabel={language.contextMenu.moduleMenu}
         sortStorageKey="risu-module-sort"
         sortModes={['custom', 'name']}
         itemSortKeys={(i) => ({ name: DBState.db.modules[i]?.name ?? '' })}

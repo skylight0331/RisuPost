@@ -50,6 +50,7 @@
     import NotificationLayer from './lib/Notifications/NotificationLayer.svelte';
     import AppUpdateDialog from './lib/Others/AppUpdateDialog.svelte';
     import GlobalSearch from './lib/Search/GlobalSearch.svelte';
+    import ContextMenuHost from './lib/UI/ContextMenu/ContextMenuHost.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
     import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './ts/dragTypes';
 
@@ -326,6 +327,8 @@
     <NotificationLayer />
     <AppUpdateDialog />
     <GlobalSearch />
+    <!-- The one right-click / picker menu of both UIs (src/lib/UI/ContextMenu). -->
+    <ContextMenuHost />
     {#if fileDragActive}
         <FileDropOverlay blocked={fileDragBlocked} />
     {/if}

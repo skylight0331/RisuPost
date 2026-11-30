@@ -11,6 +11,8 @@
     import { dismissGenerationCard, holdGenerationCard, stopGenerationFromCard } from 'src/ts/notifications/generationTracker.svelte'
     import { openNotificationTarget } from 'src/ts/notifications/navigate'
     import { focusHolds, pillText, pointerHolds } from 'src/ts/notifications/genCardPlacement'
+    import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
+    import { generationCardMenuEntries } from 'src/ts/contextMenus/entries'
 
     // collapsed / ontogglecollapse: the stack's fold (GenerationStack.svelte).
     let { rec, collapsed = false, ontogglecollapse }: { rec: GenerationRecord, collapsed?: boolean, ontogglecollapse?: () => void } = $props()
@@ -90,6 +92,14 @@
         wordsText: n => t.genWords(formatCount(n)), thinkingText: n => t.genThinkingWords(formatCount(n)),
     }))
 
+    // Right-click: the card's own buttons as a menu.
+    const cardMenu = () => generationCardMenuEntries({ finished, hasChat: !!rec.chaId, collapsed }, {
+        open: () => { void open() },
+        stop: () => stopGenerationFromCard(rec.id),
+        toggleCollapse: () => ontogglecollapse?.(),
+        dismiss: () => dismissGenerationCard(rec.id),
+    })
+
     async function open() {
         if (!rec.chaId) return
         await openNotificationTarget({ type: 'chat', chaId: rec.chaId, chatId: rec.chatId })
@@ -98,7 +108,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if collapsed}
-<div class="nt-gen-pill-wrap" data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase} data-collapsed="true"
+<div class="nt-gen-pill-wrap" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase} data-collapsed="true"
     onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
     onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-pill" data-gen-pill aria-expanded="false" onclick={() => ontogglecollapse?.()}
@@ -110,7 +120,7 @@
 </div>
 {:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="nt-card nt-gen-card" data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase}
+<div class="nt-card nt-gen-card" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase}
     onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
     onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-grip" data-drag-handle aria-label={`${t.genMoveHandle} — ${t.genMoveHint}`} title={t.genMoveHint}>

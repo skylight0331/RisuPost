@@ -14,6 +14,9 @@
     } from 'src/ts/notifications/center.svelte'
     import { countUnread, filterNotifications, groupByDay, type AppNotification, type NotificationFilter } from 'src/ts/notifications/model'
     import { openNotificationTarget } from 'src/ts/notifications/navigate'
+    import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
+    import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
+    import { notificationMenuEntries } from 'src/ts/contextMenus/entries'
 
     const t = language.notifications
 
@@ -72,6 +75,18 @@
         await openNotificationTarget(n.target)
     }
 
+    // Right-click / menu key on a row: the same choices as its ⋮ menu, plus Open.
+    function rowMenu(el: HTMLElement) {
+        const n = notificationState.list.find((x) => x.id === el.dataset.notificationRow)
+        if (!n) return null
+        menuFor = null
+        return notificationMenuEntries({ read: n.read, hasTarget: !!n.target }, {
+            open: () => { void openRow(n) },
+            toggleRead: () => markRead(n.id, !n.read),
+            remove: () => deleteNotification(n.id),
+        })
+    }
+
     function timeText(at: number): string {
         try {
             const d = new Date(at)
@@ -96,6 +111,8 @@
     }
 
     function onKeydown(e: KeyboardEvent) {
+        // A popup menu over the panel handles its own keys (Esc closes only the menu).
+        if (isMenuOpen()) return
         if (e.key === 'Escape') {
             e.preventDefault()
             e.stopPropagation()
@@ -184,7 +201,7 @@
             </div>
         {/if}
 
-        <div class="nt-list" role="list">
+        <div class="nt-list" role="list" use:contextMenu={{ items: rowMenu, itemSelector: '[data-notification-row]', label: language.contextMenu.notificationMenu }}>
             {#if visible.length === 0}
                 <div class="nt-empty">
                     <BellIcon size={28} aria-hidden="true" />

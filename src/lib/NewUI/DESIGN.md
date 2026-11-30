@@ -57,6 +57,14 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - The composer is restyled from outside (`.nu-chat-host .plugin-compat-items-stretch`) without changing its DOM.
 - Everything here is scoped under `.nu-root`; Classic UI never loads a visible rule from this folder.
 
+## Popup menu (0.7.5)
+
+- One menu for right-click menus and small pickers (the character list "+"), in `src/lib/UI/ContextMenu`; drawn outside both UIs from the color scheme, so Classic uses it too. Rows 32px (40 on touch), radius 8 panel / 6 items, shadow only on the panel, red only for deleting.
+- Items only reach things a button or menu already does (`src/ts/contextMenus`); deleting keeps its own confirmation.
+- Text fields, selected text and links keep the browser menu (pictures too inside messages). In the Windows app the WebView menu never shows on empty space; a plain browser and Android are left alone.
+- Touch long press opens an app menu only where a target opts in; none does yet (rows keep their own long press).
+- Character list "My order": drag with mouse or pen to reorder (line between rows, a folder lights up to take it, edge auto-scroll, Esc cancels, under 6px is a click). Never in "Recent" or while searching.
+
 ## Theme and plugin contract
 
 Stable hooks for themes, custom CSS and plugins (0.5.0). Find elements by these, not by position or Tailwind classes. Existing classes and attributes are never removed.
@@ -68,6 +76,8 @@ Stable hooks for themes, custom CSS and plugins (0.5.0). Find elements by these,
 | New UI character list | character row `data-cha-id`; folder row `data-folder-id` (a character may appear in two folders) |
 | New UI chat list (chat panel) | row `data-chat-id` (chat id; may repeat after a copy), `data-chat-index` |
 | New UI plugin buttons | container `[data-nu-plugin-buttons]`, each button `data-plugin-button-id` |
+| Popup menu (both UIs, 0.7.5) | panel `[data-rp-menu]` (submenu `[data-rp-menu="sub"]`), items `[data-menu-item="<id>"]`; the element whose menu is open gets `data-context-open="true"` |
+| New UI character list | "+" button `[data-nu-add-menu]`; while reordering is possible rows carry `data-dnd` (`char` / `folder`) and `data-dnd-index` |
 
 Colors:
 

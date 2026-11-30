@@ -8,6 +8,9 @@
     import { recentCharacters } from './data.svelte'
     import { nuState } from './nav.svelte'
     import UpdateCard from './UpdateCard.svelte'
+    import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
+    import { buildCharacterMenu } from 'src/ts/contextMenus/actions.svelte'
+    import { openCharacterEditor } from './data.svelte'
 
     interface Props { compact?: boolean }
     let { compact = false }: Props = $props()
@@ -25,6 +28,13 @@
         return c?.chats?.[c.chatPage] ?? null
     })
 
+    // Right-click on a card: that character's menu (no list order here).
+    function cardMenu(el: HTMLElement) {
+        const chaId = el.dataset.chaId
+        if (!chaId) return null
+        return buildCharacterMenu({ chaId, name: el.dataset.name ?? '', canHide: false, edit: (i) => openCharacterEditor(i, changeChar) })
+    }
+
     const snippet = $derived.by(() => {
         const chat = firstChat
         if (!chat || chat._placeholder) return ''
@@ -35,12 +45,12 @@
     })
 </script>
 
-<div class="nu-scroll nu-chrome" style="flex:1">
+<div class="nu-scroll nu-chrome" style="flex:1" use:contextMenu={{ items: cardMenu, itemSelector: '[data-cha-id]', label: language.contextMenu.characterMenu }}>
     <div class="nu-page">
         <section class="nu-section" aria-labelledby="nu-continue-h">
             <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
             {#if first}
-                <div class="nu-continue">
+                <div class="nu-continue" data-cha-id={first.chaId} data-name={first.name}>
                     <Avatar image={first.image} name={first.name} size="xl" />
                     <div class="nu-continue-text">
                         <strong title={first.name}>{first.name}</strong>
@@ -70,7 +80,7 @@
                 <h2 class="nu-h2" id="nu-recent-h">{language.newUi.recent}</h2>
                 <div class="nu-recent-grid">
                     {#each rest as c (c.index)}
-                        <button class="nu-row nu-row-rich" onclick={() => changeChar(c.index)}>
+                        <button class="nu-row nu-row-rich" data-cha-id={c.chaId} data-name={c.name} onclick={() => changeChar(c.index)}>
                             <Avatar image={c.image} name={c.name} size="lg" />
                             <span class="nu-row-main">
                                 <span class="nu-row-title">{c.name}</span>

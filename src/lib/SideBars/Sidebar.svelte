@@ -21,7 +21,7 @@
     import { setDatabase, folderDisplayMode, type folder, type ArchivedCharacterStub, type FolderDisplayMode } from "../../ts/storage/database.svelte";
     import { promptActivateCharacter } from "../../ts/characterArchive";
     import { ArchiveIcon } from "@lucide/svelte";
-    import { DBState, openCharacterManager, folderSettingsTarget } from 'src/ts/stores.svelte';
+    import { DBState, openCharacterManager } from 'src/ts/stores.svelte';
     import { tooltipRight } from "src/ts/gui/tooltip";
     import { folderIconComponent } from "../CharacterManager/folderIcons";
     import BarIcon from "./BarIcon.svelte";
@@ -81,6 +81,10 @@
     import { isFolderEntry, moveCharactersToFolder, moveEntriesToEdge } from "src/ts/characterOrder";
     import { archiveCharacters, trashDeactivatedCharacter } from "../../ts/characterArchive";
     import { alertConfirm, alertError, alertSelect, notifySuccess } from "src/ts/alert";
+    import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { isMenuOwnedBy, menuState, toggleMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
+    import { addMenuEntries } from "src/ts/contextMenus/entries";
+    import { addCharacterFromMenu, buildCharacterMenu, buildFolderMenu, newCharacterFolder } from "src/ts/contextMenus/actions.svelte";
 
   let sideBarMode = $state(0);
   let editMode = $state(false);
@@ -349,6 +353,38 @@
     { label: language.organize.moveBottom, icon: ArrowDownToLineIcon, onclick: () => commitRailOrder(moveEntriesToEdge(DBState.db.characterOrder, railSelectedIds(), 'bottom')), disabled: railSorting },
     { label: language.organize.remove, icon: TrashIcon, onclick: railTrash, destructive: true, disabled: railBusy },
   ])
+
+  function toggleRailFolder(id: string) {
+    if(openFolders.includes(id)){
+      openFolders.splice(openFolders.indexOf(id), 1)
+    }
+    else{
+      openFolders.push(id)
+    }
+    openFolders = openFolders
+  }
+
+  // Right-click / menu key on the rail (desktop; touch keeps its long press):
+  // a character's or a folder's menu, the add menu on empty space.
+  function railMenu(el: HTMLElement) {
+    const folderId = el.dataset.railFolderId
+    if (folderId) return buildFolderMenu(folderId, openFolders.includes(folderId), () => toggleRailFolder(folderId))
+    const chaId = el.dataset.railChaId
+    if (!chaId) return null
+    const live = DBState.db.characters.find((c) => c.chaId === chaId)
+    const stub = live ? undefined : (DBState.db.nodeOnlyArchivedCharacters ?? []).find((x) => x.chaId === chaId)
+    return buildCharacterMenu({
+      chaId,
+      name: live?.name ?? stub?.name ?? '',
+      archived: !live,
+      folderId: el.dataset.dragFolder || undefined,
+      orderMoves: !railSorting,
+      afterOpen: reseter,
+    })
+  }
+  // aria-expanded of the rail "+": re-read whenever the menu opens or closes.
+  const railAddOpen = $derived(menuState.open && menuState.owner !== null && typeof document !== 'undefined' && isMenuOwnedBy(document.querySelector<HTMLElement>('[data-rail-add-menu]')))
+  const railAddMenu = () => addMenuEntries({ addCharacter: () => addCharacterFromMenu(reseter), addFolder: () => { void newCharacterFolder() } })
 
   const renderedPositions = (d:DragData) => d.folder ? renderedFolderOrder[d.folder] : renderedOrder
 
@@ -944,7 +980,8 @@
     <OrganizeBar vertical className="mx-1 mt-1 w-[4.5rem]" count={railSelected.size} actions={railActions} onDone={exitRailSelect} />
   {/if}
   <div class="character-list flex grow w-full flex-col items-center overflow-x-hidden overflow-y-auto pr-0" class:max-xs:hidden={$leftBarCollapsed} use:touchDragContainer
-    use:longPressRelease={{ itemSelector: '[data-rail-cha-id]', onLongPress: (el) => pickRail(el.dataset.railChaId, 'toggle') }}>
+    use:longPressRelease={{ itemSelector: '[data-rail-cha-id]', onLongPress: (el) => pickRail(el.dataset.railChaId, 'toggle') }}
+    use:contextMenu={{ items: railMenu, itemSelector: '[data-rail-cha-id], [data-rail-folder-id]', empty: railAddMenu, label: language.contextMenu.characterMenu }}>
     <div class="h-4 min-h-4 w-14" role="listitem" data-spacer-index="0" ondragover={(e) => {
       if(!getCurrentSidebarDrag(e)){ return }
       e.preventDefault()
@@ -1006,7 +1043,7 @@
             }}
           >
           {#if char.type === 'normal'}
-            <SidebarAvatar 
+            <SidebarAvatar appMenu 
               src={char.img ? getCharImage(char.img, "plain") : "/none.webp"} 
               size="56" 
               rounded={IconRounded} 
@@ -1015,7 +1052,7 @@
             />
           {:else if char.type === 'archived'}
             <div class="relative">
-              <SidebarAvatar 
+              <SidebarAvatar appMenu 
                 src={char.img ? getCharImage(char.img, "plain") : "/none.webp"} 
                 size="56" 
                 rounded={IconRounded} 
@@ -1029,24 +1066,13 @@
           {:else if char.type === "folder"}
             {#key char.color}
             {#key char.name}
-              <SidebarAvatar src="slot" size="56" rounded={IconRounded} bordered name={char.name} color={char.color} backgroundimg={char.display === 'image' && char.img ? getCharImage(char.img, "plain") : ""}
-              oncontextmenu={(e) => {
-                e.preventDefault()
-                // Folder settings dialog (name / color / image), shared with the character manager.
-                if(char.type === 'folder') folderSettingsTarget.set(char.id)
-              }}
+              <SidebarAvatar appMenu src="slot" size="56" rounded={IconRounded} bordered name={char.name} color={char.color} backgroundimg={char.display === 'image' && char.img ? getCharImage(char.img, "plain") : ""}
               onClick={() => {
                 if(suppressNextClick) return
                 if(char.type !== 'folder'){
                   return
                 }
-                if(openFolders.includes(char.id)){
-                  openFolders.splice(openFolders.indexOf(char.id), 1)
-                }
-                else{
-                  openFolders.push(char.id)
-                }
-                openFolders = openFolders
+                toggleRailFolder(char.id)
               }}>
                 {@const CustomIcon = folderIconComponent(char.icon)}
                 {#if char.display === 'name'}
@@ -1143,7 +1169,7 @@
                 >
                 {#if char2.type === 'archived'}
                   <div class="relative">
-                    <SidebarAvatar 
+                    <SidebarAvatar appMenu 
                       src={char2.img ? getCharImage(char2.img, "plain") : "/none.webp"} 
                       size="56" 
                       rounded={IconRounded} 
@@ -1155,7 +1181,7 @@
                     </div>
                   </div>
                 {:else}
-                  <SidebarAvatar 
+                  <SidebarAvatar appMenu 
                     src={char2.img ? getCharImage(char2.img, "plain") : "/none.webp"} 
                     size="56" 
                     rounded={IconRounded} 
@@ -1213,10 +1239,9 @@
       }} ondragenter={preventAll}></div>
     {/each}
     <div class="flex flex-col items-center gap-2 px-2">
-      <BaseRoundedButton
-        onClick={async () => {
-          addCharacter({reseter}) 
-        }}
+      <!-- "+": the same small picker as New UI (new character / new folder). -->
+      <BaseRoundedButton menu label={language.contextMenu.addMenu} expanded={railAddOpen}
+        onClick={(e) => { toggleMenu(e.currentTarget, railAddMenu(), { label: language.contextMenu.addMenu, source: e.detail === 0 ? 'keyboard' : 'button' }) }}
         ><svg viewBox="0 0 24 24" width="1.2em" height="1.2em"
           ><path
             fill="none"
@@ -1368,15 +1393,18 @@
       {:else if recentChars.length === 0}
         <span class="block text-sm text-textcolor2 mt-2">{language.noRecentChatsDesc}</span>
       {:else}
-        <div class="flex flex-col gap-1.5 mt-2">
+        <div class="flex flex-col gap-1.5 mt-2"
+          use:contextMenu={{ items: (el) => el.dataset.recentChaId ? buildCharacterMenu({ chaId: el.dataset.recentChaId, name: el.dataset.name ?? '', canHide: false, afterOpen: reseter }) : null, itemSelector: '[data-recent-cha-id]', label: language.contextMenu.characterMenu }}>
           {#each recentChars.slice(0, recentVisible) as rc (rc.index)}
             <button
               type="button"
+              data-recent-cha-id={DBState.db.characters[rc.index]?.chaId}
+              data-name={rc.name}
               class="group flex items-center gap-2.5 rounded-md border border-borderc/10 bg-darkbg p-2 text-left transition-colors hover:border-borderc/30 hover:bg-selected/50"
               onclick={() => changeChar(rc.index, {reseter})}
             >
               <div class="shrink-0">
-                <SidebarAvatar
+                <SidebarAvatar appMenu
                   src={rc.image ? getCharImage(rc.image, "plain") : "/none.webp"}
                   size="36"
                   rounded={IconRounded}

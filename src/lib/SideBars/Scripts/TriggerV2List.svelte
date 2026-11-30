@@ -13,6 +13,8 @@
     import { onDestroy, onMount } from "svelte";
     import { DBState } from "src/ts/stores.svelte";
     import { RISU_EFFECT_DRAG_TYPE, RISU_TRIGGER_DRAG_TYPE } from "src/ts/dragTypes";
+    import { isMenuOpen, openMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
 
     interface Props {
         value?: triggerscript[];
@@ -159,7 +161,6 @@
     let addElse = $state(false)
     let selectMode = $state(0) //0 = trigger 1 = effect
     let contextMenu = $state(false)
-    let contextMenuLoc = $state({x: 0, y: 0, style: ''})
     let selectedTriggerIndex = $state(0)
     let selectedEffectIndexSaved = $state(-1)
     let effectElements = $state<HTMLButtonElement[]>([])
@@ -2043,6 +2044,8 @@
     }
 
     const handleKeydown = (e:KeyboardEvent) => {
+        // The popup menu handles its own Esc (it closes only the menu).
+        if(isMenuOpen()) return
         if(e.key === 'Escape'){
             if(contextMenu){
                 contextMenu = false
@@ -2157,26 +2160,62 @@
         }
     }
 
-    const handleContextMenu = (e, mode, effectIndex = -1, effect = null) => {
-        contextMenu = true
-        selectMode = mode
-        
-        const clickPos = {x: e.clientX, y: e.clientY}
-        
-        const yPosition = clickPos.y > (window.innerHeight * 0.75)
-            ? `bottom: ${window.innerHeight - clickPos.y}px;`
-            : `top: ${clickPos.y}px;`
-        
-        const xPosition = clickPos.x > (window.innerWidth * 0.75)
-            ? `right: ${window.innerWidth - clickPos.x}px;`
-            : `left: ${clickPos.x}px;`
-        
-        contextMenuLoc = {
-            x: clickPos.x, 
-            y: clickPos.y,
-            style: `${yPosition} ${xPosition}`
+    // "Edit" of the effect right-click menu: opens the effect editor (menuMode 3).
+    const editSelectedEffect = () => {
+        const currentEffect = value[selectedIndex].effect[selectedEffectIndex] as triggerEffectV2
+        if(currentEffect.type === 'v2If' || currentEffect.type === 'v2IfAdvanced'){
+            let hasExistingElse = false
+            let pointer = selectedEffectIndex + 1
+            let indent = currentEffect.indent
+
+            while(pointer < value[selectedIndex].effect.length){
+                const effect = value[selectedIndex].effect[pointer] as triggerEffectV2
+                if(effect.type === 'v2EndIndent' && effect.indent === indent + 1){
+                    if(pointer + 1 < value[selectedIndex].effect.length){
+                        const nextEffect = value[selectedIndex].effect[pointer + 1] as triggerEffectV2
+                        if(nextEffect.type === 'v2Else' && nextEffect.indent === indent){
+                            hasExistingElse = true
+                        }
+                    }
+                    break
+                }
+                pointer++
+            }
+
+            addElse = hasExistingElse
         }
-        
+
+        if(selectedIndex > 0) {
+            selectedTriggerIndex = selectedIndex;
+            selectedEffectIndexSaved = selectedEffectIndex;
+        }
+        menuMode = 3
+    }
+
+    // The same items as before 0.7.5, in the app's shared popup menu.
+    const triggerMenuEntries = (mode: number): MenuEntry[] => {
+        if (mode === 1) {
+            const canEdit = selectedEffectIndex !== -1 && value[selectedIndex]?.effect?.[selectedEffectIndex]?.type !== 'v2EndIndent'
+            return [
+                canEdit ? { id: 'edit', label: language.edit, onSelect: editSelectedEffect } : null,
+                canEdit ? { id: 'copy', label: language.copy, onSelect: () => copyEffect() } : null,
+                canEdit ? { id: 'delete', label: language.remove, danger: true, onSelect: () => deleteEffect() } : null,
+                { id: 'paste', label: language.paste, onSelect: () => pasteEffect() },
+            ].filter(Boolean) as MenuEntry[]
+        }
+        return [
+            selectedTriggerIndices.length > 1 ? { id: 'count', label: `${selectedTriggerIndices.length} selected`, disabled: true } : null,
+            selectedTriggerIndices.length > 1 ? { type: 'separator' } : null,
+            { id: 'copy', label: language.copy, onSelect: () => copyTrigger() },
+            { id: 'paste', label: language.paste, onSelect: () => pasteTrigger() },
+            { id: 'delete', label: language.remove, danger: true, onSelect: () => deleteTrigger() },
+        ].filter(Boolean) as MenuEntry[]
+    }
+
+    const handleContextMenu = (e, mode, effectIndex = -1, effect = null) => {
+        selectMode = mode
+        const clickPos = {x: e.clientX, y: e.clientY}
+
         if (mode === 1) {
             selectedEffectIndex = effectIndex
             
@@ -2193,6 +2232,7 @@
         
         e.preventDefault()
         e.stopPropagation()
+        openMenu(clickPos, triggerMenuEntries(mode), { label: language.contextMenu.triggerMenu })
     }
 
     const formatEffectDisplay = (effect:triggerEffect) => {
@@ -2329,111 +2369,6 @@
              }
          }}
     >
-        {#if contextMenu}
-            <div class="absolute flex-col gap-2 w-28 p-2 flex bg-darkbg border border-darkborderc rounded-md z-50" style={contextMenuLoc.style} 
-                 onclick={(e) => {
-                     e.stopPropagation()
-                 }}
-                 oncontextmenu={(e) => {
-                     e.preventDefault()
-                     e.stopPropagation()
-                 }}
-            >
-                {#if selectedTriggerIndices.length > 1 && selectMode === 0}
-                    <div class="text-textcolor2 text-xs border-b border-darkborderc pb-2 mb-2">
-                        {selectedTriggerIndices.length} selected
-                    </div>
-                {/if}
-                
-                {#if selectMode === 1}
-                    {#if selectedEffectIndex !== -1 && value[selectedIndex].effect[selectedEffectIndex].type !== 'v2EndIndent'}
-                        <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                            e.stopPropagation()
-                            const currentEffect = value[selectedIndex].effect[selectedEffectIndex] as triggerEffectV2
-                            if(currentEffect.type === 'v2If' || currentEffect.type === 'v2IfAdvanced'){
-                                let hasExistingElse = false
-                                let pointer = selectedEffectIndex + 1
-                                let indent = currentEffect.indent
-                                
-                                while(pointer < value[selectedIndex].effect.length){
-                                    const effect = value[selectedIndex].effect[pointer] as triggerEffectV2
-                                    if(effect.type === 'v2EndIndent' && effect.indent === indent + 1){
-                                        if(pointer + 1 < value[selectedIndex].effect.length){
-                                            const nextEffect = value[selectedIndex].effect[pointer + 1] as triggerEffectV2
-                                            if(nextEffect.type === 'v2Else' && nextEffect.indent === indent){
-                                                hasExistingElse = true
-                                            }
-                                        }
-                                        break
-                                    }
-                                    pointer++
-                                }
-                                
-                                addElse = hasExistingElse
-                            }
-                            
-                            if(selectedIndex > 0) {
-                                selectedTriggerIndex = selectedIndex;
-                                selectedEffectIndexSaved = selectedEffectIndex;
-                            }
-                            menuMode = 3
-                            contextMenu = false
-                        }}>
-                            {language.edit}
-                        </button>
-                        
-                        <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                            e.stopPropagation()
-                            copyEffect()
-                            contextMenu = false
-                        }}>
-                            {language.copy}
-                        </button>
-                        
-                        <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                            e.stopPropagation()
-                            deleteEffect()
-                            contextMenu = false
-                        }}>
-                            {language.remove}
-                        </button>
-                    {/if}
-                    
-                    <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                        e.stopPropagation()
-                        pasteEffect()
-                        contextMenu = false
-                    }}>
-                        {language.paste}
-                    </button>
-                    
-                {:else if selectMode === 0}
-                    <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                        e.stopPropagation()
-                        copyTrigger()
-                        contextMenu = false
-                    }}>
-                        {language.copy}
-                    </button>
-                    
-                    <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                        e.stopPropagation()
-                        pasteTrigger()
-                        contextMenu = false
-                    }}>
-                        {language.paste}
-                    </button>
-                    
-                    <button class="text-textcolor2 hover:text-textcolor" onclick={(e) => {
-                        e.stopPropagation()
-                        deleteTrigger()
-                        contextMenu = false
-                    }}>
-                        {language.remove}
-                    </button>
-                {/if}
-            </div>
-        {/if}
         <div class="max-w-full p-2 border border-darkborderc bg-bgcolor flex max-h-full flex-col-reverse md:flex-row overflow-y-auto md:overflow-y-visible" 
              class:w-7xl={menuMode === 0} 
              class:w-3xl={menuMode !== 0} 

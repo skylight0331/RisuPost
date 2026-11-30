@@ -119,3 +119,34 @@ describe('Android back key', () => {
         expect(get(selectedCharID)).toBe(-1)
     })
 })
+
+describe('Android back key with a popup menu open (0.7.5)', () => {
+    test('closes the menu first, then goes on as usual', async () => {
+        const { openMenu, isMenuOpen } = await import('src/lib/UI/ContextMenu/contextMenu.svelte')
+        MobileGUI.set(true); selectedCharID.set(2)
+        openMenu({ x: 10, y: 10 }, [{ label: 'A', onSelect: () => {} }])
+        expect(isMenuOpen()).toBe(true)
+        expect(handleShellBack()).toBe(true)
+        expect(isMenuOpen()).toBe(false)
+        expect(get(selectedCharID)).toBe(2)
+        expect(handleShellBack()).toBe(true)
+        expect(get(selectedCharID)).toBe(-1)
+    })
+
+    test('a plugin fullscreen screen and an app dialog come before the menu', async () => {
+        const { openMenu, isMenuOpen, closeMenu } = await import('src/lib/UI/ContextMenu/contextMenu.svelte')
+        openMenu({ x: 10, y: 10 }, [{ label: 'A', onSelect: () => {} }])
+        mocks.pluginOverlay = true
+        expect(handleShellBack()).toBe(true)
+        expect(mocks.pluginBacks).toBe(1)
+        expect(isMenuOpen()).toBe(true)
+        mocks.pluginOverlay = false
+        alertStore.set({ type: 'normal', msg: 'x' })
+        expect(handleShellBack()).toBe(true)
+        expect(get(alertStore).type).toBe('none')
+        expect(isMenuOpen()).toBe(true)
+        expect(handleShellBack()).toBe(true)
+        expect(isMenuOpen()).toBe(false)
+        closeMenu()
+    })
+})

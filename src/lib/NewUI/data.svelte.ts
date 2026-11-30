@@ -7,6 +7,7 @@ import { DBState, ReloadGUIPointer, selectedCharID } from 'src/ts/stores.svelte'
 import { newChatModelDefaults, type folder } from 'src/ts/storage/database.svelte'
 import { changeChatTo, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { getCharacterIndexObject } from 'src/ts/util'
+import { nuState, writePref } from './nav.svelte'
 
 export type CharEntry = {
     type: 'char'
@@ -15,12 +16,18 @@ export type CharEntry = {
     name: string
     image: string
     last: number
+    /** Raw position in its container (characterOrder, or the folder's data) for drag and drop. */
+    orderIndex?: number
+    /** The folder the row is shown in (undefined: top level). */
+    folderId?: string
 }
 export type ArchivedEntry = {
     type: 'archived'
     chaId: string
     name: string
     image: string
+    orderIndex?: number
+    folderId?: string
 }
 export type FolderEntry = {
     type: 'folder'
@@ -28,6 +35,7 @@ export type FolderEntry = {
     name: string
     color: string
     items: (CharEntry | ArchivedEntry)[]
+    orderIndex?: number
 }
 export type ListEntry = CharEntry | ArchivedEntry | FolderEntry
 
@@ -55,14 +63,18 @@ export function buildCharacterTree(): ListEntry[] {
         return archivedById.get(id) ?? null
     }
     const out: ListEntry[] = []
-    for (const item of db.characterOrder ?? []) {
+    for (const [orderIndex, item] of (db.characterOrder ?? []).entries()) {
         if (typeof item === 'string') {
             const e = resolve(item)
-            if (e) out.push(e)
+            if (e) out.push({ ...e, orderIndex })
         } else if (item) {
             const f = item as folder
-            const items = (f.data ?? []).map(resolve).filter(Boolean) as (CharEntry | ArchivedEntry)[]
-            out.push({ type: 'folder', id: f.id, name: f.name, color: f.color ?? '', items })
+            const items: (CharEntry | ArchivedEntry)[] = []
+            for (const [dataIndex, id] of (f.data ?? []).entries()) {
+                const e = resolve(id)
+                if (e) items.push({ ...e, orderIndex: dataIndex, folderId: f.id })
+            }
+            out.push({ type: 'folder', id: f.id, name: f.name, color: f.color ?? '', items, orderIndex })
         }
     }
     return out
@@ -123,4 +135,18 @@ export function matches(text: string, query: string): boolean {
     if (!query) return true
     const norm = (s: string) => s.toLocaleLowerCase().replace(/\s+/g, '')
     return norm(text ?? '').includes(norm(query))
+}
+
+/**
+ * Open a character with the chat panel on its "Edit character" tab (the
+ * command palette's "Edit character", for a character that may not be open yet).
+ */
+export function openCharacterEditor(index: number, change: (i: number) => void) {
+    if (get(selectedCharID) !== index) change(index)
+    // After the chat view mounted: it only reacts to requests made after that.
+    setTimeout(() => {
+        nuState.inspectorTab = 'character'
+        writePref('inspectorTab', 'character')
+        nuState.inspectorRequest++
+    }, 0)
 }

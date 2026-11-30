@@ -23,6 +23,8 @@
     import TextAreaInput from "src/lib/UI/GUI/TextAreaInput.svelte";
     import { hotReloadPluginFiles } from "src/ts/plugins/apiV3/developMode";
     import * as pluginStorageStore from "src/ts/plugins/pluginStorageStore";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
+    import { SlidersHorizontalIcon } from "@lucide/svelte";
 
     // Plugins are keyed by name (no id); track expanded parameter panels by name.
     let showParams = $state<string[]>([])
@@ -59,6 +61,19 @@
         DBState.db.plugins[index] = plugin
         loadPlugins()
         void requestImmediateSave()
+    }
+
+    // Right-click: the row's panel toggle and power switch, then the ⋮ menu's entries.
+    function pluginMenu(index: number, at: (run: (i: number) => void) => () => void): MenuEntry[] {
+        const plugin = DBState.db.plugins[index]
+        if (!plugin) return []
+        const t = language.contextMenu
+        return [
+            hasPanel(plugin) ? { id: 'settings', label: showParams.includes(plugin.name) ? t.hideSettings : t.showSettings, icon: SlidersHorizontalIcon, onSelect: at(toggleParams) } : null,
+            { id: 'enabled', label: t.turnOn, icon: PowerIcon, checked: !!plugin.enabled, onSelect: at(togglePlugin) },
+            { id: 'download', label: language.download, icon: Share2Icon, onSelect: at((i) => { void downloadPlugin(i) }) },
+            { id: 'reset-permission', label: language.resetPluginPermission, icon: ShieldIcon, onSelect: at((i) => { void resetPermission(i) }) },
+        ].filter(Boolean) as MenuEntry[]
     }
 
     async function resetPermission(index: number) {
@@ -179,6 +194,9 @@
     onItemsChange={applyPlacements}
     onFoldersChange={(next) => { DBState.db.pluginFolders = next; void requestImmediateSave() }}
     onDelete={removePlugin}
+    itemMenuEntries={pluginMenu}
+    itemAt={(i) => DBState.db.plugins[i]}
+    menuLabel={language.contextMenu.pluginMenu}
 >
     {#snippet actions()}
         <ShButton size="sm" onclick={() => importPlugin()}><HardDriveUploadIcon />{language.pluginImport}</ShButton>

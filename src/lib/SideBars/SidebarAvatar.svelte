@@ -15,6 +15,8 @@
         currentTarget: EventTarget & HTMLDivElement;
     }) => any
     chaId?: string;
+    /** On the rail: right-click goes to the rail's app menu (Sidebar.svelte). Elsewhere the old behavior: no menu. */
+    appMenu?: boolean;
   }
 
   let {
@@ -28,12 +30,16 @@
     backgroundimg = '',
     children,
     oncontextmenu,
-    chaId
+    chaId,
+    appMenu = false
   }: Props = $props();
 
   function handleContextMenu(e: MouseEvent & {
     currentTarget: EventTarget & HTMLDivElement;
   }) {
+    // The rail lets the event through to its own menu; other uses keep
+    // blocking the browser menu as before 0.7.5.
+    if (appMenu && !oncontextmenu) return;
     e.preventDefault();
     oncontextmenu?.(e);
   }

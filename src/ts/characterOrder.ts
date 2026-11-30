@@ -216,3 +216,105 @@ export function moveEntriesToEdge(order: OrderEntry[], keys: readonly string[], 
     const inner = order.map((entry) => (isFolderEntry(entry) ? cloneFolder(entry, arrange(entry.data, (id) => set.has(id))) : entry))
     return arrange(inner, (entry) => set.has(keyOf(entry)))
 }
+
+/** What is being dragged: a character at a raw position of its container (top level or a folder's data), or a whole folder. */
+export type OrderDragSource =
+    | { kind: 'char'; chaId: string; folderId?: string; index: number }
+    | { kind: 'folder'; folderId: string }
+
+/**
+ * Where it goes: before raw position `index` of a container (the top level
+ * when folderId is undefined; `index` may equal its length = at the end), or
+ * at the end of a folder.
+ */
+export type OrderDropTarget =
+    | { kind: 'slot'; folderId?: string; index: number }
+    | { kind: 'into'; folderId: string }
+
+/**
+ * Whether an entry shows in the list (a character id that resolves and is
+ * not hidden; folders always). Moves are judged by what the user sees: a
+ * move that changes only where hidden entries sit counts as no move.
+ */
+export type EntryVisible = (entry: OrderEntry, folderId?: string) => boolean
+
+const allVisible: EntryVisible = () => true
+
+/** What the list shows: visible top-level entries, each folder with its visible characters. */
+function visibleShape(order: OrderEntry[], visible: EntryVisible): string {
+    return JSON.stringify(order.filter((e) => visible(e)).map((e) => (isFolderEntry(e) ? [e.id, e.data.filter((id) => visible(id, e.id))] : e)))
+}
+
+/**
+ * Drag-and-drop move in `characterOrder` (the same moves the Classic rail
+ * makes: in and out of folders, folders among themselves). A character ends
+ * up exactly once where it was dropped: like Classic's "move to folder"
+ * (moveCharacterToFolder) every other copy of it goes. Returns the new order,
+ * or null when the drop changes nothing the list shows, or is not allowed (a
+ * folder into a folder, an unknown folder or character, a bad index).
+ */
+export function moveOrderEntry(order: OrderEntry[], source: OrderDragSource, target: OrderDropTarget, visible: EntryVisible = allVisible): OrderEntry[] | null {
+    if (target.kind === 'slot' && !Number.isFinite(target.index)) return null
+    const done = (next: OrderEntry[]) => (visibleShape(next, visible) === visibleShape(order, visible) ? null : next)
+    if (source.kind === 'folder') {
+        if (target.kind === 'into' || target.folderId !== undefined) return null
+        const next = cloneOrder(order)
+        const from = next.findIndex((e) => isFolderEntry(e) && e.id === source.folderId)
+        if (from < 0) return null
+        let to = Math.max(0, Math.min(target.index, next.length))
+        if (to === from || to === from + 1) return null
+        const [moved] = next.splice(from, 1)
+        if (from < to) to--
+        next.splice(to, 0, moved)
+        return done(next)
+    }
+    const container = (o: OrderEntry[], folderId: string | undefined): OrderEntry[] | null => {
+        if (folderId === undefined) return o
+        const f = o.find((e) => isFolderEntry(e) && e.id === folderId) as folder | undefined
+        return f ? f.data : null
+    }
+    const src = container(order, source.folderId)
+    if (!src || !src.includes(source.chaId)) return null
+    const targetFolderId = target.folderId
+    const dst = container(order, targetFolderId)
+    if (!dst) return null
+    // Position among the entries that stay (every copy of the character leaves).
+    const end = target.kind === 'into' ? dst.length : Math.max(0, Math.min(target.index, dst.length))
+    let to = 0
+    for (let i = 0; i < end; i++) if (dst[i] !== source.chaId) to++
+    const next = removeCharacter(order, source.chaId)
+    const dstNext = container(next, targetFolderId)!
+    dstNext.splice(to, 0, source.chaId)
+    return done(next)
+}
+
+/** First / last among what the list shows in that container; for "move up / down" items. */
+export function edgesInContainer(order: OrderEntry[], key: string, folderId?: string, visible: EntryVisible = allVisible): { first: boolean; last: boolean } {
+    const list: OrderEntry[] = folderId === undefined ? order : (findFolder(order, folderId)?.data ?? [])
+    const keyOf = (e: OrderEntry) => (isFolderEntry(e) ? e.id : e)
+    const i = list.findIndex((e) => keyOf(e) === key)
+    if (i < 0) return { first: true, last: true }
+    const shown = (e: OrderEntry) => visible(e, folderId)
+    return { first: !list.slice(0, i).some(shown), last: !list.slice(i + 1).some(shown) }
+}
+
+/**
+ * "Move up / down" past the next entry the list shows (hidden ones in
+ * between are stepped over and keep their own order). null: already first /
+ * last among the shown entries, or not found.
+ */
+export function moveVisibleStep(order: OrderEntry[], key: string, delta: -1 | 1, folderId?: string, visible: EntryVisible = allVisible): OrderEntry[] | null {
+    const next = cloneOrder(order)
+    const list: OrderEntry[] | undefined = folderId === undefined ? next : (next.find((e) => isFolderEntry(e) && e.id === folderId) as folder | undefined)?.data
+    if (!list) return null
+    const keyOf = (e: OrderEntry) => (isFolderEntry(e) ? e.id : e)
+    const i = list.findIndex((e) => keyOf(e) === key)
+    if (i < 0) return null
+    let j = i + delta
+    while (j >= 0 && j < list.length && !visible(list[j], folderId)) j += delta
+    if (j < 0 || j >= list.length) return null
+    const [moved] = list.splice(i, 1)
+    // Up: just before the neighbour (its index is unchanged, j < i). Down: just after it (it moved up by one).
+    list.splice(j, 0, moved)
+    return next
+}

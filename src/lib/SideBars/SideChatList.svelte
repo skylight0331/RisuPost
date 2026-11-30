@@ -41,6 +41,8 @@
     import { cachedChatStats, chatListPrefs, refreshChatStats } from "src/ts/chatManage/chatStats.svelte";
     import { chatInfo, chatSortKeys, matchStat, orderWithPins } from "src/ts/chatManage/chatManage";
     import { togglePin } from "src/ts/chatManage/actions.svelte";
+    import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { buildChatMenu } from "src/ts/contextMenus/actions.svelte";
 
     interface Props {
         chara: character;
@@ -356,7 +358,8 @@
 
     {#key sorted}
     <div class="flex flex-col mt-2 overflow-y-auto max-h-80" bind:this={listEle}
-        use:longPressRelease={{ enabled: !editMode, itemSelector: '[data-risu-chat-idx]', onLongPress: (el) => pickChat(parseInt(el.getAttribute('data-risu-chat-idx')), 'toggle') }}>
+        use:longPressRelease={{ enabled: !editMode, itemSelector: '[data-risu-chat-idx]', onLongPress: (el) => pickChat(parseInt(el.getAttribute('data-risu-chat-idx')), 'toggle') }}
+        use:contextMenu={{ enabled: !editMode, items: (el) => buildChatMenu(chara, parseInt(el.getAttribute('data-risu-chat-idx'))), itemSelector: '[data-risu-chat-idx]', label: language.contextMenu.chatMenu }}>
         <!-- folder div -->
         <div class="flex flex-col" bind:this={folderEles}>
             <!-- chat folder -->

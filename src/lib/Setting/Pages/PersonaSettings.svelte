@@ -7,7 +7,8 @@
     import ShInput from "src/lib/UI/GUI/ShInput.svelte";
     import TextAreaInput from "src/lib/UI/GUI/TextAreaInput.svelte";
     import FolderedList, { type FolderedItemPlacement } from "src/lib/UI/FolderedList.svelte";
-    import { HardDriveUploadIcon, PlusIcon, StarIcon } from "@lucide/svelte";
+    import { HardDriveUploadIcon, PlusIcon, StarIcon, UserCheckIcon, PencilIcon } from "@lucide/svelte";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import { alertConfirm } from "src/ts/alert";
     import { getCharImage } from "src/ts/characters";
     import { changeUserPersona, exportUserPersona, importUserPersona, saveUserPersona, selectUserImg } from "src/ts/persona";
@@ -55,6 +56,15 @@
         DBState.db.personas = next
         changeUserPersona(Math.max(0, next.findIndex(p => p.id === selectedId)), 'noSave')
         void requestImmediateSave()
+    }
+
+    // Right-click: the row click (use this persona / open or close its editor), then the list's own entries.
+    function personaMenu(index: number, at: (run: (i: number) => void) => () => void): MenuEntry[] {
+        const t = language.contextMenu
+        const current = index === DBState.db.selectedPersona
+        return [current
+            ? { id: 'edit', label: expanded ? t.closeEditor : t.openEditor, icon: PencilIcon, onSelect: at(toggleRow) }
+            : { id: 'use', label: t.usePersona, icon: UserCheckIcon, onSelect: at(toggleRow) }]
     }
 
     function createPersona() {
@@ -127,6 +137,9 @@
         onDuplicate={duplicatePersona}
         onExport={exportPersona}
         onDelete={deletePersona}
+        itemMenuEntries={personaMenu}
+        itemAt={(i) => DBState.db.personas[i]}
+        menuLabel={language.contextMenu.personaMenu}
     >
         {#snippet actions()}
             <ShButton size="sm" onclick={createPersona}><PlusIcon />{language.createfromScratch}</ShButton>

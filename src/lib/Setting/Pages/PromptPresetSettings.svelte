@@ -5,7 +5,8 @@
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import SettingRenderer from "../SettingRenderer.svelte";
     import FolderedList, { type FolderedItemPlacement } from "src/lib/UI/FolderedList.svelte";
-    import { ArrowLeftIcon, GitCompare, HardDriveUploadIcon, InfoIcon, PlusIcon } from "@lucide/svelte";
+    import { ArrowLeftIcon, GitCompare, HardDriveUploadIcon, InfoIcon, PlusIcon, SquarePenIcon } from "@lucide/svelte";
+    import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import PromptDiffModal from "src/lib/Others/PromptDiffModal.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
     import { language } from "src/lang";
@@ -36,6 +37,14 @@
     function openEditor(index: number) {
         changeToPreset(index)
         view = 'edit'
+    }
+
+    // Right-click: open the editor (the row click), compare (when shown on the row), then the list's entries.
+    function presetMenu(index: number, at: (run: (i: number) => void) => () => void): MenuEntry[] {
+        return [
+            { id: 'edit', label: language.contextMenu.openEditor, icon: SquarePenIcon, onSelect: at(openEditor) },
+            DBState.db.showPromptComparison ? { id: 'compare', label: language.contextMenu.compare, icon: GitCompare, checked: selectedDiffPreset === index, onSelect: at(handleDiffMode) } : null,
+        ].filter(Boolean) as MenuEntry[]
     }
 
     function backToList() {
@@ -157,6 +166,9 @@
         onDuplicate={duplicatePreset}
         onExport={exportPreset}
         onDelete={deletePreset}
+        itemMenuEntries={presetMenu}
+        itemAt={(i) => DBState.db.botPresets[i]}
+        menuLabel={language.contextMenu.presetMenu}
     >
         {#snippet actions()}
             <ShButton size="sm" onclick={createPreset}><PlusIcon />{language.presetNew}</ShButton>

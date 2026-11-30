@@ -443,3 +443,27 @@
   .nu-root .nu-update-actions .nu-btn { flex: 1 1 0; height: 44px; }
   .nu-root .nu-topbar { padding: 0 var(--nu-s-1); }
 }
+
+/* ── Character list: drag to reorder (CharacterList.svelte) ─────────────── */
+.nu-root .nu-row[data-dragging="true"] { opacity: 0.45; }
+.nu-root .nu-row[data-drop-into="true"] {
+  background: var(--nu-accent-soft);
+  box-shadow: inset 0 0 0 2px var(--nu-accent);
+}
+.nu-root .nu-drop-line {
+  position: absolute; left: var(--nu-s-1); right: var(--nu-s-1); height: 2px; margin-top: -1px;
+  border-radius: 2px; background: var(--nu-accent); pointer-events: none; z-index: 1;
+}
+.nu-root .nu-drop-line::before {
+  content: ""; position: absolute; left: -3px; top: -3px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--nu-bg-0); box-shadow: inset 0 0 0 2px var(--nu-accent);
+}
+.nu-root .nu-drop-line.nu-drop-line-indent { left: var(--nu-s-5); }
+.nu-root .nu-drag-chip {
+  position: fixed; z-index: 75; pointer-events: none; max-width: 220px;
+  padding: var(--nu-s-1) var(--nu-s-2); border-radius: var(--nu-r-sm);
+  background: var(--nu-bg-2); color: var(--nu-text-1); border: 1px solid var(--nu-line-strong);
+  box-shadow: var(--nu-shadow-float); font-size: var(--nu-text-sm); line-height: var(--nu-lh-sm);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.nu-root.nu-dragging-rows, .nu-root.nu-dragging-rows * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }

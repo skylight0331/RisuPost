@@ -1,4 +1,8 @@
 import { globalFetch } from "./globalApi.svelte";
+import { CopyIcon, DownloadIcon } from "@lucide/svelte";
+import { language } from "src/lang";
+import { openMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
+import { pointInSelection } from "src/lib/UI/ContextMenu/contextMenuAction";
 
 let bgmElement:HTMLAudioElement|null = null;
 let domObserver: MutationObserver | null = null;
@@ -12,48 +16,22 @@ function nodeObserve(node:HTMLElement){
 
     if(hlLang && node.getAttribute(OBSERVED_HL_ATTR) !== '1'){
         node.setAttribute(OBSERVED_HL_ATTR, '1')
+        // Code block: copy / download, in the app's popup menu (0.7.5).
+        // Selected text inside the block keeps the browser menu.
         node.addEventListener('contextmenu', (e)=>{
+            if (e.defaultPrevented) return
+            if (pointInSelection(getSelection(), { x: e.clientX, y: e.clientY })) return
             e.preventDefault()
-
-            const prevContextMenu = document.getElementById('code-contextmenu')
-            if(prevContextMenu){
-                prevContextMenu.remove()
-            }
-
-            const menu = document.createElement('div')
-            menu.id = 'code-contextmenu'
-            menu.setAttribute('class', 'fixed z-50 min-w-[160px] py-2 bg-gray-800 rounded-lg border border-gray-700')
-
-            const copyOption = document.createElement('div')
-            copyOption.textContent = 'Copy'
-            copyOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
-            copyOption.addEventListener('click', ()=>{
-                navigator.clipboard.writeText(node.textContent ?? '')
-                menu.remove()
-            })
-
-            const downloadOption = document.createElement('div');
-            downloadOption.textContent = 'Download';
-            downloadOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
-            downloadOption.addEventListener('click', ()=>{
-                const a = document.createElement('a')
-                a.href = URL.createObjectURL(new Blob([node.textContent ?? ''], {type: 'text/plain'}))
-                a.download = 'code.' + hlLang
-                a.click()
-                menu.remove()
-            })
-
-            menu.appendChild(copyOption)
-            menu.appendChild(downloadOption)
-
-            menu.style.left = e.clientX + 'px'
-            menu.style.top = e.clientY + 'px'
-
-            document.body.appendChild(menu)
-
-            document.addEventListener('click', ()=>{
-                menu?.remove()
-            }, {once: true})
+            const t = language.contextMenu
+            openMenu({ x: e.clientX, y: e.clientY }, [
+                { id: 'code-copy', label: t.copyCode, icon: CopyIcon, onSelect: () => navigator.clipboard.writeText(node.textContent ?? '') },
+                { id: 'code-download', label: t.downloadCode, icon: DownloadIcon, onSelect: () => {
+                    const a = document.createElement('a')
+                    a.href = URL.createObjectURL(new Blob([node.textContent ?? ''], {type: 'text/plain'}))
+                    a.download = 'code.' + hlLang
+                    a.click()
+                } },
+            ], { label: hlLang, anchorEl: node })
         })
     }
 
