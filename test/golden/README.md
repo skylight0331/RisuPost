@@ -52,6 +52,7 @@ GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<risupost-server.exe> PLAYWRIGHT_DIR=<
 | G6 플러그인 | `plugins.golden.ts` | 3 | 직접 만든 v3 플러그인 3개(`fixtures/plugins`)를 실제 iframe 샌드박스에서: 인자 저장, 로컬 저장소, beforeRequest/afterRequest, 출력 리스너의 채팅 읽기·쓰기, 채팅 패널(DOMPurify), 설정·버튼 등록, 컨테이너 보이기/숨기기, 제공자 등록·호출, getRootDocument. 권한 창은 "모두 허용" |
 | 컨테이너 경로 | `containers.golden.ts` | 1 + (G1 charx/PNG 5) + (G2 2) | 탄 경로 수(서버/옛/전환), 서버 경로 = 옛 경로(가져오기·내보내기·교차 읽기·risum 바이트). 옛 경로 실행에서는 첫 시험만 |
 | G7 백업 | `backup.golden.ts` | 1 | 0.7.4 서버가 내보낸 얼린 `.bin`(`fixtures/backup/golden-0.7.4.bin`)을 시험 서버가 가져와 다시 내보냈을 때 프레임 이름·에셋 바이트·DB 내용이 같은지 |
+| G8 시작 중 변경 저장 | `bootsave.golden.ts` | 5 | (스냅샷 없음) ① 바뀐 것 없이 다시 열면 DB 쓰기(`/api/write`·`/api/patch`·채팅 본문) 0건(시작 지연 없음/있음 두 번). ①-2 서버에 키 순서만 다르게 저장된 `colorScheme`(전체 쓰기로 저장)으로 다시 열어도 쓰기 0건. ①-3 패치 500 → 전체 쓰기 500으로 한 번 실패한 저장이 재시도로 서버에 남는지. ③ 저장 루프가 서는 순간(bootstrap의 post-boot-sync 표시 안에서) 부른 `flushSaves()`가 시작 중 플러그인 변경을 쓴 뒤에 true를 돌려주는지. ② 시작 중(저장 루프 시작 전) 플러그인 `setArgument`(`fixtures/plugins/golden-v3-boot.js`가 시작마다 1씩 셈)와 `#import=` 카드 가져오기가 다시 연 뒤에도 남는지. 그 구간을 넓히려고 `/api/backup/boot-reminder` 응답을 3초 붙잡음(느린 기기·켜 둔 백업 알림과 같은 효과). 0.8.0 수정 전 판에서는 ②가 `{count: 2, characters: 1}`로 실패 |
 
 G7에서 일부러 안 한 것(이미 있음): Node 서버 백업 왕복(`test/compat/backup-roundtrip` 등), 같은 빌드 Node↔Rust 교차(`server/rust/conformance` 50-backup), 동기화(conformance 50-sync, `sync-e2e.mjs`, `test/compat/chat-delta-sync`).
 

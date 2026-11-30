@@ -35,6 +35,7 @@ import { deepTouch } from "./gui/deepTouch.svelte";
 import { pruneHiddenCharacterIds } from "./characterOrder";
 import { updateLorebooks, deselectCharacter } from "./characters";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./storage/rebaseMerge";
+import { bootIdBaseline, bootRootBaseline, idChangesSince, rootChangesSince } from "./storage/bootSaveCheck";
 import { generationStates, chatGenKey, notifyDatabaseRebased, abortGeneration } from "./process/generationState";
 
 /** A save the server will keep refusing in this state (or one that keeps
@@ -429,6 +430,27 @@ let trackChatForSaveImpl: (chaId: string, chatId: string) => void = () => {}
 let patchSyncBaseline: Database | null = null
 let activeSavePatcher: RisuSavePatcher | null = null
 
+// Save calls made before saveDb() has its loop running (the app is still
+// starting: a plugin's first run, a link import, a click right after the home
+// screen shows). They used to do nothing; now they wait here and are made
+// again as soon as the loop runs.
+// 'failed': saveDb ended with an error before its loop ran; nothing will
+// save in this page life, so calls do nothing again (as before this queue).
+let saveLoopState: 'pending' | 'running' | 'failed' = 'pending'
+let saveLoopRunning = false
+let saveDbStarted = false
+const callsBeforeSaveLoop = {
+    characters: [] as string[],
+    chats: [] as [string, string][],
+    immediate: null as { forceFullWrite: boolean } | null,
+}
+// Resolves true when the loop runs, false when saveDb failed before it.
+let settleSaveLoop: (running: boolean) => void = () => {}
+const saveLoopSettled = new Promise<boolean>((resolve) => { settleSaveLoop = resolve })
+// A flushSaves() caller waits this long for a loop that is starting; past it
+// (the loop never came up) it gets false, as it did before.
+const FLUSH_WAIT_FOR_SAVE_LOOP_MS = 30_000
+
 // Surfaces server-side persist failures (Stage 1 visibility — see issues.md).
 // The same failure is re-attached on every patch response until cleared, so we
 // dedupe by timestamp to fire one toast per distinct failure event.
@@ -533,6 +555,13 @@ export function previewPersistFailureToast() {
 export function requestImmediateSave(options?: {
     forceFullWrite?: boolean
 }) {
+    if (!saveLoopRunning) {
+        if (saveLoopState === 'failed') return
+        callsBeforeSaveLoop.immediate = {
+            forceFullWrite: !!(callsBeforeSaveLoop.immediate?.forceFullWrite || options?.forceFullWrite),
+        }
+        return
+    }
     return requestImmediateSaveImpl(options)
 }
 
@@ -541,11 +570,24 @@ export function requestImmediateSave(options?: {
  * server; false when saving keeps failing (the changes stay queued).
  */
 export function flushSaves(): Promise<boolean> {
+    if (!saveLoopRunning) {
+        // Nothing will ever save without saveDb (an account import holding
+        // the boot): answer as before.
+        if (!saveDbStarted || saveLoopState === 'failed') return Promise.resolve(false)
+        return Promise.race([
+            saveLoopSettled.then((running) => running ? flushSavesImpl() : false),
+            sleep(FLUSH_WAIT_FOR_SAVE_LOOP_MS).then(() => false),
+        ])
+    }
     return flushSavesImpl()
 }
 
 /** Include this character in the next save even if nothing tracked it. */
 export function trackCharacterForSave(chaId: string) {
+    if (!saveLoopRunning) {
+        if (chaId && saveLoopState !== 'failed') callsBeforeSaveLoop.characters.push(chaId)
+        return
+    }
     trackCharacterForSaveImpl(chaId)
 }
 
@@ -555,6 +597,10 @@ export function trackCharacterForSave(chaId: string) {
  * save keeps it queued like any other change.
  */
 export function trackChatForSave(chaId: string, chatId: string) {
+    if (!saveLoopRunning) {
+        if (chaId && chatId && saveLoopState !== 'failed') callsBeforeSaveLoop.chats.push([chaId, chatId])
+        return
+    }
     trackChatForSaveImpl(chaId, chatId)
 }
 
@@ -563,6 +609,34 @@ export function setPatchSyncBaseline(data: Database | null) {
 }
 
 export async function saveDb() {
+    saveDbStarted = true
+    try {
+        await runSaveDb()
+    } catch (error) {
+        // Ended before its loop ran (patcher.init and the like): nothing
+        // will save, so drop the queued calls and answer flushSaves false at
+        // once, as before the queue existed. The error goes on as it did.
+        if (!saveLoopRunning) {
+            saveLoopState = 'failed'
+            saveDbStarted = false
+            callsBeforeSaveLoop.characters = []
+            callsBeforeSaveLoop.chats = []
+            callsBeforeSaveLoop.immediate = null
+            settleSaveLoop(false)
+        }
+        throw error
+    }
+}
+
+async function runSaveDb() {
+    // The database as the server sent it at boot (bootstrap's
+    // setPatchSyncBaseline), to find what changed before the change effects
+    // below take their first look. Ids are taken now; the root part is kept
+    // only until runBootRootCheck (after the loop starts). Not bound to a
+    // local of its own: this function never returns, and a local would keep
+    // the whole copy alive for the page's life.
+    const bootIds = patchSyncBaseline ? bootIdBaseline(patchSyncBaseline) : null
+    let bootRoot: Record<string, any> | null = patchSyncBaseline ? bootRootBaseline(patchSyncBaseline) : null
     let changed = false
     let gotChannel = false
     const sessionID = v4()
@@ -577,7 +651,14 @@ export async function saveDb() {
     // selected character, so it cannot answer that).
     let editSeq = 0
     let savedEditSeq = 0
-    const knownChatIdsByCharacter = new Map<string, Set<string>>(
+    // Chats the server already holds, per character: from the boot baseline
+    // when there is one, so a chat that appeared during the start still
+    // counts as new and gets its body uploaded.
+    // Own Set objects: these are updated after saves, bootIds must stay as
+    // the server sent it until the check after the loop starts.
+    const knownChatIdsByCharacter = bootIds
+        ? new Map([...bootIds.characters].map(([chaId, ids]) => [chaId, new Set(ids)] as [string, Set<string>]))
+        : new Map<string, Set<string>>(
         (getDatabase()?.characters ?? [])
             .filter(character => character?.chaId)
             .map(character => [
@@ -933,6 +1014,10 @@ export async function saveDb() {
         }
     }
 
+    // Set while the boot root check (below, after the loop starts) is waiting
+    // for an idle moment; flushImmediate runs it early when the page leaves.
+    let runBootRootCheck: (() => void) | null = null
+
     $effect.root(() => {
 
         let selIdState = $state(0)
@@ -963,6 +1048,9 @@ export async function saveDb() {
 
         // Start a best-effort save immediately when the page is hidden/unloaded.
         function flushImmediate() {
+            // Leaving before the boot check ran: do it now, so what changed
+            // during the start is part of this save.
+            runBootRootCheck?.()
             if (saveTimeout) {
                 clearTimeout(saveTimeout);
                 saveTimeout = null;
@@ -1877,6 +1965,10 @@ export async function saveDb() {
     // triggerSave alone cannot promise that: it hands back a save already in
     // flight (which may predate the changes) and swallows failures.
     flushSavesImpl = async () => {
+        // A caller that trusts the answer (an update install, an account
+        // import) must not get "nothing to save" while the boot root check is
+        // still waiting for its idle moment.
+        runBootRootCheck?.()
         await tick()
         for (let attempt = 0; attempt < 6; attempt++) {
             if (saveInFlight) {
@@ -1903,6 +1995,72 @@ export async function saveDb() {
         if (changeTracker.chat.some(([c, id]) => c === chaId && id === chatId)) return
         changeTracker.chat.push([chaId, chatId])
     }
+
+    // Everything that happened before this point - between bootstrap's
+    // setDatabase and the change effects' first look - is invisible to them.
+    // After that first look (the tick), mark it: calls queued while the loop
+    // was starting, and what differs from the database the server sent.
+    void (async () => {
+        await tick()
+        if (bootIds) {
+            try {
+                const ids = idChangesSince(bootIds, getDatabase())
+                for (const chaId of ids.characters) trackCharacterForSaveImpl(chaId)
+                if (ids.modules) changeTracker.modules = true
+                if (ids.botPreset) changeTracker.botPreset = true
+                if (ids.characters.length > 0 || ids.modules || ids.botPreset) {
+                    editSeq++
+                    changed = true
+                }
+            } catch (e) {
+                // The loop must still start; only this check is lost.
+                console.warn('[Save] Boot id check failed:', e)
+            }
+        }
+        const queued = callsBeforeSaveLoop
+        for (const chaId of queued.characters) trackCharacterForSaveImpl(chaId)
+        for (const [chaId, chatId] of queued.chats) trackChatForSaveImpl(chaId, chatId)
+        const immediate = queued.immediate
+        queued.characters = []
+        queued.chats = []
+        queued.immediate = null
+        saveLoopRunning = true
+        saveLoopState = 'running'
+        settleSaveLoop(true)
+        if (immediate) void requestImmediateSaveImpl(immediate)
+
+        // Root settings and plugins (a plugin's setArgument at its start):
+        // a whole comparison, so it waits for an idle moment after the first
+        // frame. Skipped once any save has started: a patch save diffs the
+        // root against the server's copy on its own, and a full write sends
+        // all of it.
+        if (!bootRoot) return
+        runBootRootCheck = () => {
+            runBootRootCheck = null
+            const baseRoot = bootRoot
+            bootRoot = null
+            if (!baseRoot || saveSeq > 0) return
+            let found: { root: boolean, plugins: boolean }
+            try {
+                found = rootChangesSince(baseRoot, getDatabase(), normalizeJSON)
+            } catch (e) {
+                console.warn('[Save] Boot root check failed:', e)
+                return
+            }
+            if (found.root) changeTracker.root = true
+            if (found.plugins) changeTracker.plugins = true
+            if (found.root || found.plugins) {
+                editSeq++
+                changed = true
+            }
+        }
+        const run = () => runBootRootCheck?.()
+        if (typeof requestIdleCallback === 'function') {
+            requestIdleCallback(run, { timeout: 2000 })
+        } else {
+            setTimeout(run, 500)
+        }
+    })()
 
     let savetrys = 0
     // After repeated failures the loop waits until this time before retrying.
