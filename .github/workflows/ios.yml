@@ -143,14 +143,8 @@ jobs:
             | tee ios/out-build-sim.log | grep -E '(error|warning: .*risupost|BUILD|ld: )' || true
           test -d ios/DerivedData/Build/Products/Debug-iphonesimulator/RisuPost.app
 
-      - name: Simulator smoke check (server answers, page ready, background and back)
-        id: smoke
-        if: steps.simbuild.outcome == 'success'
-        continue-on-error: true
-        run: |
-          ios/scripts/sim-smoke.sh "${{ steps.sim.outputs.udid }}" \
-            ios/DerivedData/Build/Products/Debug-iphonesimulator/RisuPost.app ios/out/smoke
-
+      # UI tests first: xcodebuild also brings the freshly booted simulator's
+      # SpringBoard fully up, which `simctl launch` (smoke check) needs.
       - name: UI tests (first launch, character, relaunch)
         id: uitest
         if: inputs.ui_tests && steps.simbuild.outcome == 'success'
@@ -163,6 +157,14 @@ jobs:
             -derivedDataPath ios/DerivedData \
             -resultBundlePath ios/out/UITests.xcresult \
             | tee ios/out-uitest.log | grep -E '(Test Case|error|passed|failed|skipped)'
+
+      - name: Simulator smoke check (server answers, page ready, background and back)
+        id: smoke
+        if: steps.simbuild.outcome == 'success'
+        continue-on-error: true
+        run: |
+          ios/scripts/sim-smoke.sh "${{ steps.sim.outputs.udid }}" \
+            ios/DerivedData/Build/Products/Debug-iphonesimulator/RisuPost.app ios/out/smoke
 
       - name: Collect simulator output
         if: always()

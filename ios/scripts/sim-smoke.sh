@@ -23,18 +23,28 @@ xcrun simctl install "$udid" "$app" || { echo "install failed" >&2; exit 1; }
 # Right after boot SpringBoard may refuse launches for a while ("denied by
 # service delegate (SBMainWorkspace)"): retry.
 launched=0
-for attempt in 1 2 3 4 5 6; do
-  if xcrun simctl launch --terminate-running-process --stdout="$out/app-stdout.log" --stderr="$out/app-stderr.log" \
-    "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1; then
-    launched=1
-    break
+for attempt in 1 2 3 4 5 6 7 8; do
+  if [ $((attempt % 2)) = 1 ]; then
+    xcrun simctl launch --terminate-running-process --stdout="$out/app-stdout.log" --stderr="$out/app-stderr.log" \
+      "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 && launched=1
+  else
+    # Without the console redirection, in case that is what is refused.
+    xcrun simctl launch "$udid" "$bundle" -RisuPostUITestReset >"$out/launch.txt" 2>&1 && launched=1
   fi
+  [ "$launched" = 1 ] && break
   echo "launch attempt $attempt failed:"
   cat "$out/launch.txt"
-  sleep 10
+  sleep 15
 done
 cat "$out/launch.txt"
-[ "$launched" = 1 ] || { echo "launch failed" >&2; exit 1; }
+if [ "$launched" != 1 ]; then
+  echo "launch failed; SpringBoard and FrontBoard log of the last minutes:" >&2
+  xcrun simctl spawn "$udid" log show --last 5m --style compact \
+    --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "risupost" OR eventMessage CONTAINS[c] "denied")' \
+    >"$out/springboard.log" 2>&1 || true
+  tail -40 "$out/springboard.log" >&2 || true
+  exit 1
+fi
 
 container="$(xcrun simctl get_app_container "$udid" "$bundle" data 2>/dev/null || true)"
 log="$container/Library/Application Support/RisuPost/data/logs/server.log"
@@ -58,11 +68,11 @@ done
 
 status=0
 if [ -n "$port" ]; then
-  code="$(curl -s -o "$out/index.html" -w '%{http_code}' "http://127.0.0.1:$port/" || true)"
+  code="$(curl -s --max-time 15 -o "$out/index.html" -w '%{http_code}' "http://127.0.0.1:$port/" || true)"
   echo "GET / -> HTTP $code ($(wc -c <"$out/index.html" 2>/dev/null || echo 0) bytes)"
   [ "$code" = "200" ] || status=1
   # The shell routes exist only with the shell token; without a session they refuse (401/403), never 404.
-  code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/app/info" || true)"
+  code="$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/app/info" || true)"
   echo "GET /api/app/info without a session -> HTTP $code"
 else
   echo "the server never logged its port" >&2
@@ -79,10 +89,11 @@ xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
 sleep 5
 xcrun simctl io "$udid" screenshot "$out/smoke-after-background.png" || true
 if [ -n "$port" ]; then
-  code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)"
+  code="$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)"
   echo "after background: GET / -> HTTP $code"
   [ "$code" = "200" ] || status=1
 fi
+echo "shell flushes on background logged: $(grep -c 'flush on background' "$log" 2>/dev/null || echo 0)"
 
 [ -f "$log" ] && cp "$log" "$out/server.log"
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
