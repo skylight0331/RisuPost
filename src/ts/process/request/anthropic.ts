@@ -608,7 +608,9 @@ export async function requestClaude(arg:RequestDataArgumentExtended):Promise<req
         }
     }
 
-    if(db.claudeBatching){
+    // The emotion pick (after a reply) is not batched: a batch can take
+    // minutes and the chat waits for the pick.
+    if(db.claudeBatching && arg.mode !== 'emotion'){
         if(body.stream !== undefined){
             delete body.stream
         }

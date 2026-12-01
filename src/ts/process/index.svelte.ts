@@ -9,6 +9,8 @@ import { parseChatML } from "../parser/chatML";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { findCharacterbyId, getAuthorNoteDefaultText, getPersonaPrompt, getUserName, isLastCharPunctuation, trimUntilPunctuation, parseToggleSyntax, prebuiltAssetCommand } from "../util";
 import { requestChatData } from "./request/request";
+import { collectStreamingText } from "./request/shared";
+import { pickEmotionIndex } from "./emotionPick";
 import { stableDiff } from "./stableDiff";
 import { processScript, processScriptFull, risuChatParser } from "./scripts";
 import { exampleMessage } from "./exampleMessages";
@@ -2409,12 +2411,29 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 },
             ]
 
-            const rq = await requestChatData({
+            let rq = await requestChatData({
                 formated: promptbody,
                 bias: emobias,
                 currentChar: currentChar,
                 maxTokens: 30,
             }, 'emotion', abortSignal)
+
+            // A streaming provider plugin (it streams whatever the request) or
+            // a model preset with streaming on answers with a stream: read it
+            // to the end instead of failing with "Unexpected response type".
+            // Stop ends the wait even when the provider keeps its stream open.
+            if(rq.type === 'streaming'){
+                try {
+                    rq = { type: 'success', result: await raceAbort(collectStreamingText(rq.result), abortSignal) }
+                } catch (error) {
+                    rq = { type: 'fail', result: `${error}` }
+                }
+                // stopped while the stream was read, even if it then closed normally: no emotion
+                if(abortSignal.aborted){
+                    if (realChatId) clearPendingSend(realChatId)
+                    return true
+                }
+            }
 
             if(rq.type === 'fail'){
                 if (realChatId) clearPendingSend(realChatId)
@@ -2424,7 +2443,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 throwError(rq.result)
                 return true
             }
-            if(rq.type === 'streaming' || rq.type === 'multiline'){
+            if(rq.type === 'multiline'){
                 if (realChatId) clearPendingSend(realChatId)
                 if(abortSignal.aborted){
                     return true
@@ -2437,37 +2456,15 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     return a[0]
                 })
                 try {
-                    const emotion:string = rq.result.replace(/ |\n/g,'').trim().toLocaleLowerCase()
-                    let emotionSelected = false
-                    for(const emo of currentEmotion){
-                        if(emo[0] === emotion){
-                            const emos:[string, string,number] = [emo[0], emo[1], Date.now()]
-                            tempEmotion.push(emos)
-                            charemotions[currentChar.chaId] = tempEmotion
-                            CharEmotion.set(charemotions)
-                            emotionSelected = true
-                            break
-                        }
-                    }
-                    if(!emotionSelected){
-                        for(const emo of currentEmotion){
-                            if(emotion.includes(emo[0])){
-                                const emos:[string, string,number] = [emo[0], emo[1], Date.now()]
-                                tempEmotion.push(emos)
-                                charemotions[currentChar.chaId] = tempEmotion
-                                CharEmotion.set(charemotions)
-                                emotionSelected = true
-                                break
-                            }
-                        }
-                    }
-                    if(!emotionSelected && emotionList.includes('neutral')){
-                        const emo = currentEmotion[emotionList.indexOf('neutral')]
+                    // Exact name, then the same name ignoring case and spaces,
+                    // then a name the answer contains, then "neutral" (emotionPick.ts).
+                    const picked = pickEmotionIndex(rq.result, emotionList)
+                    if(picked !== -1){
+                        const emo = currentEmotion[picked]
                         const emos:[string, string,number] = [emo[0], emo[1], Date.now()]
                         tempEmotion.push(emos)
                         charemotions[currentChar.chaId] = tempEmotion
                         CharEmotion.set(charemotions)
-                        emotionSelected = true
                     }
                 } catch (error) {
                     throwError(language.errors.httpError + `${error}`)
