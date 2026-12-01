@@ -44,7 +44,9 @@ class AppBridge(private val activity: Activity, private val currentWebView: () -
         private const val CHANNEL = "responses"
         private const val NOTIFICATION_ID = 2
         private const val MAX_CHUNK = 4 * 1024 * 1024
-        private val EXTENSIONS = setOf("charx", "risum", "risup", "png")
+        // .risupreset: the older preset file; it arrives through the
+        // application/octet-stream filter and the page imports it like .risup.
+        private val EXTENSIONS = setOf("charx", "risum", "risup", "risupreset", "png")
     }
 
     private class Incoming(val id: String, val name: String, val file: File)

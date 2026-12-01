@@ -107,6 +107,7 @@ class MainActivity : Activity() {
     private lateinit var retry: Button
     private var loadedPort = 0
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var fileMultiple = false
     private val onServerState: () -> Unit = {
         // The service stopped while the screen is showing (the system ended
         // it, or its Stop action): start it again rather than wait forever.
@@ -233,9 +234,12 @@ class MainActivity : Activity() {
                 ): Boolean {
                     fileCallback?.onReceiveValue(null)
                     fileCallback = callback
+                    fileMultiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                     return try {
+                        // Not params.createIntent(): it hides files whose extension
+                        // WebView has no MIME type for (.risup and others).
                         @Suppress("DEPRECATION")
-                        startActivityForResult(params.createIntent(), REQUEST_FILE)
+                        startActivityForResult(FilePicker.intent(params), REQUEST_FILE)
                         true
                     } catch (_: ActivityNotFoundException) {
                         fileCallback = null
@@ -636,7 +640,7 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == REQUEST_FILE) {
-            fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            fileCallback?.onReceiveValue(FilePicker.result(resultCode, data, fileMultiple))
             fileCallback = null
             return
         }
