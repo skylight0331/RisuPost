@@ -382,7 +382,8 @@ fn add_vary(headers: &mut HeaderMap, field: &str) {
 }
 
 async fn compress(info: &ReqInfo, mut resp: Resp) -> Resp {
-    if !should_compress(&info.url, resp.headers()) {
+    // a byte range (/api/asset) is of the plain body: never encode it
+    if resp.status() == StatusCode::PARTIAL_CONTENT || !should_compress(&info.url, resp.headers()) {
         return resp;
     }
     let no_transform = resp

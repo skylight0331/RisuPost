@@ -170,7 +170,8 @@ pub fn probe(kv: &Kv, key: &str) -> KvResult<Option<Probe>> {
 /// read transaction (WAL snapshot), so the body is consistent even if the
 /// row is replaced meanwhile and the shared kv connection is never held.
 /// Err = the row vanished / changed size since `expected_len` was probed.
-pub fn open_stream(db_path: &Path, key: &str, expected_len: i64) -> Result<Body, String> {
+/// `range` = the bytes `start..end` only (a Range request), else all.
+pub fn open_stream(db_path: &Path, key: &str, expected_len: i64, range: Option<(u64, u64)>) -> Result<Body, String> {
     let conn = rusqlite::Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|e| e.to_string())?;
     conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| e.to_string())?;
@@ -197,8 +198,10 @@ pub fn open_stream(db_path: &Path, key: &str, expected_len: i64) -> Result<Body,
                     return;
                 }
             };
-            let len = len as usize;
-            let mut off = 0;
+            let (mut off, len) = match range {
+                Some((a, b)) => (a as usize, (b as usize).min(len as usize)),
+                None => (0, len as usize),
+            };
             while off < len {
                 let n = STREAM_PIECE.min(len - off);
                 let mut buf = vec![0u8; n];
@@ -215,28 +218,42 @@ pub fn open_stream(db_path: &Path, key: &str, expected_len: i64) -> Result<Body,
     Ok(Body::from_stream(stream))
 }
 
-/// Stream a file as an HTTP body (256 KiB reads on the blocking pool).
-pub fn file_stream(path: PathBuf) -> Body {
-    use tokio::io::AsyncReadExt;
-    let stream = futures_util::stream::unfold((None::<tokio::fs::File>, path, false), |(file, path, done)| async move {
-        if done {
+/// Stream a file as an HTTP body (256 KiB reads on the blocking pool);
+/// `range` = the bytes `start..end` only (a Range request), else all.
+pub fn file_stream(path: PathBuf, range: Option<(u64, u64)>) -> Body {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let (start, left) = match range {
+        Some((a, b)) => (a, Some(b.saturating_sub(a))),
+        None => (0, None),
+    };
+    let stream = futures_util::stream::unfold((None::<tokio::fs::File>, path, left, false), move |(file, path, left, done)| async move {
+        if done || left == Some(0) {
             return None;
         }
         let mut f = match file {
             Some(f) => f,
             None => match tokio::fs::File::open(&path).await {
-                Ok(f) => f,
-                Err(e) => return Some((Err(e), (None, path, true))),
+                Ok(mut f) => {
+                    if start > 0 {
+                        if let Err(e) = f.seek(std::io::SeekFrom::Start(start)).await {
+                            return Some((Err(e), (None, path, left, true)));
+                        }
+                    }
+                    f
+                }
+                Err(e) => return Some((Err(e), (None, path, left, true))),
             },
         };
-        let mut buf = vec![0u8; STREAM_PIECE];
+        let want = left.map(|l| (l as usize).min(STREAM_PIECE)).unwrap_or(STREAM_PIECE);
+        let mut buf = vec![0u8; want];
         match f.read(&mut buf).await {
             Ok(0) => None,
             Ok(n) => {
                 buf.truncate(n);
-                Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), (Some(f), path, false)))
+                let left = left.map(|l| l - n as u64);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), (Some(f), path, left, false)))
             }
-            Err(e) => Some((Err(e), (None, path, true))),
+            Err(e) => Some((Err(e), (None, path, left, true))),
         }
     });
     Body::from_stream(stream)
@@ -270,5 +287,26 @@ mod tests {
         assert_eq!(read(&kv, "assets/a.png").unwrap().unwrap(), vec![1, 2, 3]);
         let p = probe(&kv, "assets/b").unwrap().unwrap();
         assert_eq!((p.len, p.is_blob, p.head.len()), (10, true, 10));
+    }
+
+    #[tokio::test]
+    async fn file_stream_ranges() {
+        use http_body_util::BodyExt;
+        let dir = std::env::temp_dir().join(format!("risupost-fs-range-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("v.bin");
+        let data: Vec<u8> = (0..(STREAM_PIECE * 2 + 1234)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let all = |range| {
+            let path = path.clone();
+            async move { file_stream(path, range).collect().await.unwrap().to_bytes().to_vec() }
+        };
+        assert_eq!(all(None).await, data);
+        assert_eq!(all(Some((0, 10))).await, data[..10].to_vec());
+        let mid = (STREAM_PIECE as u64 - 5, STREAM_PIECE as u64 * 2 + 7);
+        assert_eq!(all(Some(mid)).await, data[mid.0 as usize..mid.1 as usize].to_vec());
+        let n = data.len() as u64;
+        assert_eq!(all(Some((n - 1, n))).await, data[data.len() - 1..].to_vec());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

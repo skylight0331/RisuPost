@@ -80,9 +80,71 @@ fn send_cached(ct: &str, etag: &str, body: impl Into<Bytes>) -> Resp {
     with_header(r, header::ETAG, etag)
 }
 
+/// What a `Range` header asks of a streamed asset of `len` bytes.
+#[derive(Debug, PartialEq)]
+enum Ranged {
+    /// no (usable) Range: the whole body, 200 as before
+    Whole,
+    /// bytes `start..end` (end exclusive): 206
+    Part(u64, u64),
+    /// not satisfiable: 416
+    Unsatisfiable,
+}
+
+/// One `bytes=` range (`a-b`, `a-`, `-n`). Several ranges, other units,
+/// a bad header or an `If-Range` that is not this ETag get the whole body
+/// (RFC 9110 lets a server ignore Range). Only the big, streamed assets
+/// take this path: a paused <audio>/<video> can then let its connection go
+/// and ask for the rest later, instead of holding one of the page's six
+/// connections to this server for the whole file (0.8.3).
+fn ranged(h: &HeaderMap, etag: &str, len: u64) -> Ranged {
+    let Some(v) = h.get(header::RANGE).and_then(|v| v.to_str().ok()) else { return Ranged::Whole };
+    if let Some(ir) = h.get(header::IF_RANGE) {
+        if ir.as_bytes() != etag.as_bytes() {
+            return Ranged::Whole;
+        }
+    }
+    let Some(spec) = v.trim().strip_prefix("bytes=") else { return Ranged::Whole };
+    let spec = spec.trim();
+    if spec.contains(',') {
+        return Ranged::Whole;
+    }
+    let Some((a, b)) = spec.split_once('-') else { return Ranged::Whole };
+    let (a, b) = (a.trim(), b.trim());
+    let num = |x: &str| if !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()) { x.parse::<u64>().ok() } else { None };
+    if a.is_empty() {
+        // suffix: the last n bytes
+        let Some(n) = num(b) else { return Ranged::Whole };
+        if n == 0 || len == 0 {
+            return Ranged::Unsatisfiable;
+        }
+        return Ranged::Part(len - n.min(len), len);
+    }
+    let Some(start) = num(a) else { return Ranged::Whole };
+    let end = if b.is_empty() {
+        len
+    } else {
+        match num(b) {
+            Some(e) if e >= start => e.saturating_add(1).min(len),
+            _ => return Ranged::Whole,
+        }
+    };
+    if start >= len {
+        return Ranged::Unsatisfiable;
+    }
+    Ranged::Part(start, end)
+}
+
+/// 416 for a range past the end (`Content-Range: bytes */len`).
+fn unsatisfiable(len: u64) -> Resp {
+    let r = express::end(416);
+    with_header(r, header::CONTENT_RANGE, &format!("bytes */{len}"))
+}
+
 /// Same as [`send_cached`] for a streamed body of known length (freshness
 /// checked here because the send layer only sees buffered bodies).
-fn stream_cached(h: &HeaderMap, ct: &str, etag: &str, len: u64, body: Body) -> Resp {
+/// `part` = the body is the bytes `start..end` of `len`: 206.
+fn stream_cached(h: &HeaderMap, ct: &str, etag: &str, len: u64, part: Option<(u64, u64)>, body: Body) -> Resp {
     let inm = h.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok());
     let ims = h.get(header::IF_MODIFIED_SINCE).and_then(|v| v.to_str().ok());
     let no_cache = h
@@ -97,12 +159,30 @@ fn stream_cached(h: &HeaderMap, ct: &str, etag: &str, len: u64, body: Body) -> R
         return r;
     }
     let mut r = Response::new(body);
-    *r.status_mut() = StatusCode::OK;
+    *r.status_mut() = if part.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
     let r = with_header(r, header::CONTENT_TYPE, ct);
     let r = with_header(r, header::CACHE_CONTROL, IMMUTABLE);
     let mut r = with_header(r, header::ETAG, etag);
-    r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    match part {
+        Some((a, b)) => {
+            r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(b - a));
+            r = with_header(r, header::CONTENT_RANGE, &format!("bytes {a}-{}/{len}", b - 1));
+            r = with_header(r, header::ACCEPT_RANGES, "bytes");
+        }
+        None => {
+            r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+        }
+    }
     r
+}
+
+/// The range to stream, or the 416 answer.
+fn part_of(h: &HeaderMap, etag: &str, len: u64) -> Result<Option<(u64, u64)>, Resp> {
+    match ranged(h, etag, len) {
+        Ranged::Whole => Ok(None),
+        Ranged::Part(a, b) => Ok(Some((a, b))),
+        Ranged::Unsatisfiable => Err(unsatisfiable(len)),
+    }
 }
 
 fn inm_exact(h: &HeaderMap, etag: &str) -> bool {
@@ -151,7 +231,10 @@ async fn asset_inner(s: &AppState, h: &HeaderMap, key: String) -> Result<Resp, S
         }
         return Ok(match bytes {
             Some(b) => send_cached(&mime, &etag, b),
-            None => stream_cached(h, &mime, &etag, size, assets::file_stream(path)),
+            None => match part_of(h, &etag, size) {
+                Ok(part) => stream_cached(h, &mime, &etag, size, part, assets::file_stream(path, part)),
+                Err(r) => r,
+            },
         });
     }
     if let Some(id) = key.strip_prefix("inlay_thumb/") {
@@ -193,10 +276,14 @@ async fn asset_inner(s: &AppState, h: &HeaderMap, key: String) -> Result<Resp, S
     }
     let ct = assets::mime_for_key(&key, &p.head, p.len as usize, p.is_text);
     if p.is_blob && p.len >= assets::STREAM_MIN_BYTES {
+        let part = match part_of(h, &etag, p.len as u64) {
+            Ok(part) => part,
+            Err(r) => return Ok(r),
+        };
         let db = s.kv.path().to_path_buf();
         let (k3, len) = (key.clone(), p.len);
-        match blocking(move || assets::open_stream(&db, &k3, len)).await {
-            Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, body)),
+        match blocking(move || assets::open_stream(&db, &k3, len, part)).await {
+            Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, part, body)),
             Err(e) => log::debug!("[Asset] stream fallback for {key}: {e}"),
         }
     }

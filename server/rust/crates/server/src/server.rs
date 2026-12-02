@@ -94,6 +94,8 @@ fn init_state(cfg: Config) -> Result<AppState, StartError> {
         account_import,
         import_in_progress: AtomicBool::new(false),
         backups_dir: std::sync::Mutex::new(backups.clone()),
+        stopping: AtomicBool::new(false),
+        import_threads: std::sync::atomic::AtomicUsize::new(0),
         cfg,
     }));
     state.account_import.set_apply(crate::routes::backup::account_apply_fn(&state));
@@ -264,6 +266,9 @@ impl ServerHandle {
     }
 }
 
+/// How long shutdown waits for card imports still unpacking.
+const IMPORT_STOP_WAIT: Duration = Duration::from_secs(10);
+
 /// Runtime sized for a single-user server: 2 worker threads, small blocking pool.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
@@ -364,6 +369,15 @@ where
     };
     checkpoint_task.abort();
     persist_task.abort();
+    // Card imports run on threads of their own (not the blocking pool, which
+    // the runtime's drop waited for): let them finish, then refuse their
+    // writes, so nothing reaches the store after the final flush — a server
+    // started again on this folder must be its only writer.
+    let t = std::time::Instant::now();
+    while state.import_threads.load(std::sync::atomic::Ordering::SeqCst) > 0 && t.elapsed() < IMPORT_STOP_WAIT {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    state.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     log::info!("[Server] flushing pending data...");
     flush_and_checkpoint(&state).await;
     result.map_err(err("serve"))

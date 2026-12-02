@@ -301,17 +301,27 @@ impl ProxyStreamJobs {
                 hdrs.insert(n.to_string(), Value::String(vals.join(", ")));
             }
             self.push_event(&id, json!({"type": "upstream_headers", "status": resp.status().as_u16(), "headers": hdrs}));
+            let sse = resp.headers().get("content-type").map(|v| String::from_utf8_lossy(v.as_bytes()).to_ascii_lowercase().contains("text/event-stream")).unwrap_or(false);
+            // As /proxy2 (proxy::SSE_DONE_GRACE): an SSE answer ends a little
+            // after its `[DONE]` event even if the upstream keeps it open.
+            let mut done_event = sse.then(crate::model_jobs::SseDoneEvent::default);
+            let mut grace: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
             let mut stream = resp.bytes_stream();
             loop {
                 let next = tokio::select! {
                     n = tokio::time::timeout(timeout, stream.next()) => n,
                     _ = abort.wait_for(|a| *a) => return Ok(()),
+                    _ = async { match grace.as_mut() { Some(g) => g.await, None => std::future::pending().await } } => return Ok(()),
                 };
                 match next {
                     Err(_) => return Err(Some(format!("Error: Upstream request timed out after {timeout_ms}ms"))),
                     Ok(None) => return Ok(()),
                     Ok(Some(Err(e))) => return Err(Some(format!("Error: {}", crate::model_jobs::node_error_message(&e, &url)))),
                     Ok(Some(Ok(c))) => {
+                        // later bytes do not re-arm the grace (see RelayBody)
+                        if grace.is_none() && done_event.as_mut().map(|d| d.feed(&c)).unwrap_or(false) {
+                            grace = Some(Box::pin(tokio::time::sleep(crate::proxy::SSE_DONE_GRACE)));
+                        }
                         if !c.is_empty() {
                             let b64 = base64::engine::general_purpose::STANDARD.encode(&c);
                             self.push_event(&id, json!({"type": "chunk", "dataBase64": b64}));

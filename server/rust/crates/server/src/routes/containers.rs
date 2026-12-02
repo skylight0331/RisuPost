@@ -247,6 +247,20 @@ struct KvSink {
     failed: Option<SinkError>,
 }
 
+/// Counts a card import thread in `import_threads` (shutdown waits for it).
+struct ImportThread(AppState);
+impl ImportThread {
+    fn new(s: &AppState) -> Self {
+        s.import_threads.fetch_add(1, Ordering::SeqCst);
+        ImportThread(s.clone())
+    }
+}
+impl Drop for ImportThread {
+    fn drop(&mut self) {
+        self.0.import_threads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 // small: a phone server should not hold much (per-asset transactions cost about the same)
 const SINK_BATCH_BYTES: usize = 16 << 20;
 
@@ -258,6 +272,13 @@ impl KvSink {
         let t = Instant::now();
         let rows = std::mem::take(&mut self.pending);
         self.pending_bytes = 0;
+        let stopped = |me: &mut Self| {
+            me.failed = Some(SinkError::Storage("the server is stopping".into()));
+            Err("the server is stopping".to_string())
+        };
+        if self.s.stopping.load(Ordering::SeqCst) {
+            return stopped(self);
+        }
         // the write lock for this batch only (like one /api/write), then the storage queue
         let guard = match self.s.check_active_session(&self.headers, ActiveOpts::default()) {
             Ok(g) => g,
@@ -268,6 +289,12 @@ impl KvSink {
         };
         let r = {
             let _q = self.s.storage_queue.blocking_lock();
+            // checked under the queue: the final flush takes it after setting this
+            if self.s.stopping.load(Ordering::SeqCst) {
+                drop(_q);
+                drop(guard);
+                return stopped(self);
+            }
             self.s.kv.set_many(&rows)
         };
         drop(guard);
@@ -476,7 +503,16 @@ async fn import(State(s): State<AppState>, Query(q): Query<HashMap<String, Strin
         ImportKind::Risum => "risum",
     };
     let s2 = s.clone();
-    let work = tokio::task::spawn_blocking(move || {
+    // On a thread of its own, not the blocking pool: KvSink::flush waits for
+    // the storage queue, and whoever holds the queue needs a pool thread to
+    // finish — an unpack waiting on a pool thread could close that circle
+    // (0.8.3). The container gate bounds how many of these run at once.
+    let (work_tx, work) = tokio::sync::oneshot::channel::<(u16, String)>();
+    let rt = tokio::runtime::Handle::current();
+    let running = ImportThread::new(&s);
+    let spawned = std::thread::Builder::new().name("container-import".into()).spawn(move || {
+        let _running = running;
+        let _rt = rt.enter(); // the write lock's release timer is a tokio task
         let _tmp = tmp;
         let _pass = pass;
         let mut sink = KvSink { s: s2, headers, written: HashSet::new(), saved: 0, store_time: Duration::ZERO, pending: Vec::new(), pending_bytes: 0, failed: None };
@@ -485,8 +521,11 @@ async fn import(State(s): State<AppState>, Query(q): Query<HashMap<String, Strin
         if sink.failed.is_none() && sink.flush().is_err() && r.is_ok() {
             r = Err(ImportError::Storage("asset write failed".into()));
         }
-        import_answer(label, r, sink.failed, total, sink.saved, t0.elapsed().as_millis(), upload_ms, sink.store_time.as_millis())
+        let _ = work_tx.send(import_answer(label, r, sink.failed, total, sink.saved, t0.elapsed().as_millis(), upload_ms, sink.store_time.as_millis()));
     });
+    if let Err(e) = spawned {
+        return err(500, "THREAD", format!("cannot start the import: {e}"));
+    }
     if !wants_ndjson {
         return match work.await {
             Ok((status, body)) => express::bytes(status, "application/json; charset=utf-8", body.into_bytes()),

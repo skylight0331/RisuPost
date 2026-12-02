@@ -4,10 +4,11 @@
 //! `save/model-jobs.db` (no URL query, headers or body at rest). Also the
 //! pending-send tombstones.
 //!
-//! Threading: SQLite and journal I/O run on the blocking pool — one blocking
-//! writer loop per running job fed through a bounded channel (back-pressure
-//! reaches the upstream read), readers read the file in 64 KiB steps and wait
-//! on the job's `watch` channel instead of polling.
+//! Threading: SQLite runs on the blocking pool in short steps. A running job
+//! holds no thread: it appends each upstream chunk to its journal itself
+//! (tokio file; the upstream is read no faster than the disk takes it),
+//! readers read the file in 64 KiB steps and wait on the job's `watch`
+//! channel instead of polling.
 
 use crate::express::{self, Resp};
 use crate::jscoerce::{self, finite_number, js_round, slice_utf16, truthy};
@@ -18,11 +19,11 @@ use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 const DEFAULT_TIMEOUT_MS: f64 = 600_000.0;
@@ -32,6 +33,93 @@ pub const CLEANUP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const MAX_RETAINED_TERMINAL: i64 = 50;
 const MAX_RETAINED_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const PENDING_SEND_MAX_AGE_MS: i64 = 48 * 60 * 60 * 1000;
+
+/// Finds the end-of-stream event of an OpenAI-style SSE answer, exactly as
+/// the page's parser (`src/ts/preset/adapter/sse.ts` + openaiCompatible.ts)
+/// sees it: an event (ended by a blank line: `\r\n\r\n`, `\n\n` or `\r\r`)
+/// whose data lines joined by `\n` are exactly `[DONE]`. Lines end in CRLF,
+/// LF or CR; `:` lines are comments; one space after `data:` is dropped and
+/// nothing else is trimmed. A variant the page would read past is not taken.
+#[derive(Default)]
+pub(crate) struct SseDoneEvent {
+    /// the current event so far (dropped once it is too long to be the end)
+    event: Vec<u8>,
+    /// the current event outgrew `MAX`: it is not the end event
+    long: bool,
+    /// the last bytes seen, to find an event border across chunks
+    tail: [u8; 3],
+}
+
+impl SseDoneEvent {
+    const MAX: usize = 256;
+
+    /// Feeds a chunk; true once a complete end event has passed.
+    pub(crate) fn feed(&mut self, chunk: &[u8]) -> bool {
+        let mut found = false;
+        for &b in chunk {
+            let t = self.tail;
+            self.tail = [t[1], t[2], b];
+            if !self.long {
+                self.event.push(b);
+                if self.event.len() > Self::MAX {
+                    self.long = true;
+                    self.event.clear();
+                }
+            }
+            // the borders sse.ts looks for: \r\n\r\n, \n\n, \r\r
+            let cut = if b == b'\n' && t == [b'\r', b'\n', b'\r'] {
+                Some(4)
+            } else if (b == b'\n' || b == b'\r') && t[2] == b {
+                Some(2)
+            } else {
+                None
+            };
+            if let Some(n) = cut {
+                if !self.long {
+                    let block = &self.event[..self.event.len().saturating_sub(n)];
+                    if Self::is_done(block) {
+                        found = true;
+                    }
+                }
+                self.event.clear();
+                self.long = false;
+                self.tail = [0; 3];
+            }
+        }
+        found
+    }
+
+    /// `parseSseEventBlock(block).data === '[DONE]'`
+    fn is_done(block: &[u8]) -> bool {
+        let mut data: Vec<&[u8]> = Vec::new();
+        let mut saw_field = false;
+        let mut rest = block;
+        while !rest.is_empty() {
+            let end = rest.iter().position(|&c| c == b'\n' || c == b'\r').unwrap_or(rest.len());
+            let line = &rest[..end];
+            let mut next = end;
+            if next < rest.len() {
+                next += if rest[next] == b'\r' && rest.get(next + 1) == Some(&b'\n') { 2 } else { 1 };
+            }
+            rest = &rest[next..];
+            if line.is_empty() || line[0] == b':' {
+                continue;
+            }
+            saw_field = true;
+            let (field, value) = match line.iter().position(|&c| c == b':') {
+                Some(i) => {
+                    let v = &line[i + 1..];
+                    (&line[..i], v.strip_prefix(b" ").unwrap_or(v))
+                }
+                None => (line, &b""[..]),
+            };
+            if field == b"data" {
+                data.push(value);
+            }
+        }
+        saw_field && data.len() == 1 && data[0] == b"[DONE]"
+    }
+}
 
 fn normalize_timeout(t: f64) -> u64 {
     if !t.is_finite() || t <= 0.0 {
@@ -450,17 +538,20 @@ impl ModelJobs {
 
     async fn run_job(self: Arc<Self>, id: String, job: Arc<ActiveJob>, args: RunArgs) {
         let path = self.journal_path(&id);
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Bytes>(32);
-        let job_w = job.clone();
-        let writer = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path)?;
-            while let Some(chunk) = rx.blocking_recv() {
-                f.write_all(&chunk)?;
-                job_w.bytes.fetch_add(chunk.len() as u64, Ordering::SeqCst);
-                job_w.bump();
+        // The journal is written from this task (tokio's file: each write a
+        // short step on the blocking pool). A job lives as long as its
+        // upstream — minutes, or until timeoutMs for one that never closes —
+        // so it must hold no thread meanwhile: a pool thread per job left
+        // eight jobs owning the whole pool (no storage, status or DELETE),
+        // and a thread of its own per job would still grow without bound (0.8.3).
+        let mut write_result: std::io::Result<()> = Ok(());
+        let mut journal = match tokio::fs::OpenOptions::new().append(true).create(true).open(&path).await {
+            Ok(f) => Some(f),
+            Err(e) => {
+                write_result = Err(e);
+                None
             }
-            Ok(())
-        });
+        };
         let mut abort_rx = job.abort.subscribe();
         let timeout = Duration::from_millis(args.timeout_ms);
         let timeout_msg = format!("Upstream request timed out after {}ms", args.timeout_ms);
@@ -483,6 +574,7 @@ impl ModelJobs {
             };
             let status = resp.status().as_u16() as i64;
             let ct = resp.headers().get("content-type").map(|v| v.as_bytes().iter().map(|&b| b as char).collect::<String>());
+            let sse = ct.as_deref().map(|c| c.to_ascii_lowercase().contains("text/event-stream")).unwrap_or(false);
             {
                 let id = id.clone();
                 let _ = self
@@ -492,6 +584,7 @@ impl ModelJobs {
                     .await;
             }
             job.bump();
+            let mut done_event = SseDoneEvent::default();
             let mut stream = resp.bytes_stream();
             loop {
                 let next = tokio::select! {
@@ -506,16 +599,37 @@ impl ModelJobs {
                         if chunk.is_empty() {
                             continue;
                         }
-                        if tx.send(chunk).await.is_err() {
+                        let ended = sse && done_event.feed(&chunk);
+                        let Some(f) = journal.as_mut() else { return Err(Some("journal write failed".into())) };
+                        // A stalled disk must not outlive a DELETE.
+                        let w = tokio::select! {
+                            r = async { f.write_all(&chunk).await?; f.flush().await } => r,
+                            _ = abort_rx.wait_for(|a| *a) => return Err(None),
+                        };
+                        if let Err(e) = w {
+                            write_result = Err(e);
                             return Err(Some("journal write failed".into()));
+                        }
+                        job.bytes.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+                        job.bump();
+                        // The `[DONE]` event ends an OpenAI-style stream: the
+                        // page stops reading there, so the job is done even
+                        // when the upstream keeps the connection open (0.8.3).
+                        if ended {
+                            return Ok(());
                         }
                     }
                 }
             }
         }
         .await;
-        drop(tx);
-        let write_result = writer.await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+        // A DELETE can cancel a write after tokio's file took the chunk: its
+        // write still runs on the pool. Wait for it here, so no byte lands in
+        // the journal after the status row below (bounded: a stuck disk
+        // must not keep the job's slot).
+        if let Some(mut f) = journal.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(5), f.flush()).await;
+        }
         let (status, message) = match (&result, &write_result) {
             (Err(None), _) => ("aborted", None),
             (_, Err(e)) => ("failed", Some(e.to_string())),
@@ -678,5 +792,49 @@ mod tests {
         assert_eq!(normalize_timeout(f64::NAN), 600_000);
         assert_eq!(normalize_timeout(5e9), 3_600_000);
         assert_eq!(normalize_timeout(0.5), 1);
+    }
+
+    #[test]
+    fn sse_done_event() {
+        // as src/ts/preset/adapter/sse.ts + openaiCompatible.ts read them
+        let whole = |chunks: &[&str]| {
+            let mut d = SseDoneEvent::default();
+            chunks.iter().map(|c| d.feed(c.as_bytes())).collect::<Vec<_>>()
+        };
+        let one = |s: &str| whole(&[s])[0];
+        assert_eq!(whole(&["data: {\"a\":1}\n\ndata: [DONE]\n\n"]), vec![true]);
+        // across chunk borders, CRLF
+        assert_eq!(whole(&["data: {\"a\":1}\r\n\r\nda", "ta: [DO", "NE]\r\n\r", "\n"]), vec![false, false, false, true]);
+        assert!(one("data:[DONE]\n\n"));
+        // bare CR line ends (an event ends at \r\r)
+        assert!(one("data: {\"a\":1}\r\rdata: [DONE]\r\r"));
+        assert_eq!(whole(&["data: [DONE]\r", "\r"]), vec![false, true]);
+        // other fields and comments in the same event
+        assert!(one(": keep-alive\nevent: end\nid: 7\ndata: [DONE]\n\n"));
+        // the event is not complete yet: the page has not seen it either
+        assert_eq!(whole(&["data: [DONE]\n", "data: [DONE]"]), vec![false, false]);
+        // multi-line data: the page reads "x\n[DONE]" (or "[DONE]\nx"), not the end
+        assert!(!one("data: x\ndata: [DONE]\n\n"));
+        assert!(!one("data: [DONE]\ndata: x\n\n"));
+        assert!(!one("data:\ndata: [DONE]\n\n"));
+        // the page trims nothing but one space after "data:"
+        assert!(!one("data: [DONE] \n\n"));
+        assert!(!one("data: [DONE]\t\n\n"));
+        assert!(!one("data:  [DONE]\n\n"));
+        // not the data field / inside JSON / a comment
+        assert!(!one("xdata: [DONE]\n\n"));
+        assert!(!one(": data: [DONE]\n\n"));
+        assert!(!one("data: {\"t\":\"data: [DONE]\"}\n\n"));
+        assert!(!one("event: message_stop\ndata: {}\n\n"));
+        // \n\r\n is not a border for the page: still one open event
+        assert!(!one("data: [DONE]\n\r\n"));
+        // a long event resets at its border; the next one is still found
+        let long = format!("data: {}\n\ndata: [DONE]\n\n", "x".repeat(1000));
+        assert!(one(&long));
+        let long_then = [format!("data: {}", "y".repeat(600)), "\n\n".into(), "data: [DONE]\n\n".into()];
+        let refs: Vec<&str> = long_then.iter().map(String::as_str).collect();
+        assert_eq!(whole(&refs), vec![false, false, true]);
+        // an over-long event whose data is [DONE] (long id line) is let through: the old behaviour
+        assert!(!one(&format!("id: {}\ndata: [DONE]\n\n", "z".repeat(400))));
     }
 }

@@ -113,6 +113,30 @@ impl WarmFiller {
     pub fn fill(self, db: Value) {
         self.0.set(Some(db));
     }
+
+    /// Decodes `raw` (the deferred chat bodies) and fills the slot, on a
+    /// thread of its own: true once filled. Not on the blocking pool —
+    /// `ensure_chat_store` waits for this while holding the storage queue,
+    /// and the requests queued behind it each hold a pool thread, so a
+    /// decode queued for a pool thread could wait forever (0.8.3). If the
+    /// thread cannot start, the filler is dropped and the waiter decodes.
+    pub fn decode_in_background(self, raw: Bytes) -> tokio::sync::oneshot::Receiver<bool> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let spawned = std::thread::Builder::new().name("warm-chat-decode".into()).spawn(move || {
+            let ok = match risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() }) {
+                Ok(db) => {
+                    self.fill(db);
+                    true
+                }
+                Err(_) => false,
+            };
+            let _ = tx.send(ok);
+        });
+        if let Err(e) = spawned {
+            log::warn!("[Load] cannot start the background decode of the chat bodies: {e}");
+        }
+        rx
+    }
 }
 
 impl Drop for WarmFiller {
@@ -1654,5 +1678,48 @@ mod view_only_tests {
         assert_eq!(back.get("language").as_str(), Some("en"));
         assert_eq!(back.get("characters").at(0).get("chats").at(0).get("message").as_arr().unwrap().len(), 4);
         assert!(!back.get("characters").at(0).get("chats").at(0).get("_stub").truthy());
+    }
+
+    /// 0.8.3: the queue holder waits (`ensure_chat_store`) for the background
+    /// decode while every blocking-pool thread is taken (by requests queued
+    /// behind it). The decode does not need a pool thread, so the wait ends.
+    #[test]
+    fn warm_decode_finishes_with_the_blocking_pool_full() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).max_blocking_threads(1).enable_all().build().unwrap();
+        // the pool's only thread is busy until the end of the test
+        let (release, parked) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started) = std::sync::mpsc::channel::<()>();
+        let held = rt.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            let _ = parked.recv();
+        });
+        started.recv().unwrap();
+        // a decode that went through the pool would now never start
+        let probe = rt.spawn_blocking(|| ());
+
+        let db = db_of(vec![character("c1", vec![chat("h1", 4), chat("h2", 2)])]);
+        let raw = enc(&db);
+        let a = ctx();
+        a.kv.set(DB_BLOB_KEY, &raw).unwrap();
+        let mut st = DbState::default();
+        a.load_cache_if_missing(&mut st, true).unwrap();
+        let (bytes, filler) = a.claim_warm(&mut st).unwrap();
+        let slot = st.warm_slot.clone().unwrap();
+        let done = rt.block_on(async move { filler.decode_in_background(bytes) });
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = a.ensure_chat_store(&mut st).map(|_| st.chat_store.as_ref().map(|s| s["c1"]["h1"].get("message").as_arr().map(|m| m.len())));
+            let _ = tx.send(r.map_err(|e| e.message));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("ensure_chat_store still waiting for the decode with the pool full");
+        assert_eq!(got, Ok(Some(Some(4))));
+        assert_eq!(rt.block_on(done), Ok(true));
+        assert!(slot.take_waiting().is_none(), "the decode was used (taken) by ensure");
+        assert!(!probe.is_finished(), "the pool really was full");
+
+        release.send(()).unwrap();
+        rt.block_on(held).unwrap();
+        rt.block_on(probe).unwrap();
     }
 }

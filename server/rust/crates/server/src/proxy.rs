@@ -615,6 +615,10 @@ pub async fn reverse_proxy(s: AppState, ctx: Arc<ProxyCtx>, client_ip: std::net:
     }
 
     // Stream the body; idle re-armed per chunk, total deadline kept.
+    let sse = out_headers
+        .get("content-type")
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).to_ascii_lowercase().contains("text/event-stream"))
+        .unwrap_or(false);
     let ctx2 = ctx.clone();
     let log_label = if is_get { None } else { Some(format!("[Proxy] {method} {url_param}")) };
     let body_stream = RelayBody {
@@ -623,6 +627,8 @@ pub async fn reverse_proxy(s: AppState, ctx: Arc<ProxyCtx>, client_ip: std::net:
         idle_ms,
         total_deadline,
         done: false,
+        sse_done: sse.then(crate::model_jobs::SseDoneEvent::default),
+        done_grace: None,
         on_error: Some(Box::new(move |timeout: bool, detail: String| {
             let (msg, detail) = if timeout {
                 ("This operation was aborted".to_string(), "AbortError: This operation was aborted".to_string())
@@ -651,6 +657,17 @@ fn next_deadline(idle_ms: u64, total: Option<Instant>) -> Instant {
 
 type OnRelayError = Box<dyn FnOnce(bool, String) + Send>;
 
+/// How long an SSE answer may stay open after its `data: [DONE]` event
+/// before the relay ends it (cleanly) and drops the upstream connection.
+/// Every reader stops at `[DONE]`; an upstream that keeps the connection
+/// open after it (keep-alive proxies, `: ping` comments) would otherwise
+/// hold one of the page's six connections to this server for good, and six
+/// of them stop every request the app makes (0.8.3). The page's own guard
+/// (sseDoneGuard.ts) cancels after 2 s; this is the backstop for callers
+/// without it, a little later so the page's guard acts first where it can.
+/// A well-behaved upstream closes within milliseconds of `[DONE]`.
+pub const SSE_DONE_GRACE: Duration = Duration::from_secs(3);
+
 /// The upstream body as the response body, polled directly by hyper (no
 /// relay task): the idle timer is re-armed on every chunk, the total deadline
 /// is kept; a timer expiry or an upstream error ends the response with an
@@ -661,6 +678,10 @@ struct RelayBody {
     idle_ms: u64,
     total_deadline: Option<Instant>,
     done: bool,
+    /// Some for a `text/event-stream` answer: watches for the `[DONE]` event
+    sse_done: Option<crate::model_jobs::SseDoneEvent>,
+    /// armed when `[DONE]` passed: the answer ends when it fires
+    done_grace: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
     on_error: Option<OnRelayError>,
 }
 
@@ -676,6 +697,16 @@ impl futures_util::Stream for RelayBody {
             Poll::Ready(Some(Ok(chunk))) => {
                 let at = next_deadline(self.idle_ms, self.total_deadline);
                 self.timer.as_mut().reset(at);
+                // Bytes after `[DONE]` are still relayed, but they do not
+                // re-arm the grace: no reader uses them, and a `: ping` every
+                // few seconds would otherwise keep the answer open for ever.
+                if self.done_grace.is_none() {
+                    if let Some(d) = self.sse_done.as_mut() {
+                        if d.feed(&chunk) {
+                            self.done_grace = Some(Box::pin(tokio::time::sleep(SSE_DONE_GRACE)));
+                        }
+                    }
+                }
                 Poll::Ready(Some(Ok(chunk)))
             }
             Poll::Ready(None) => {
@@ -688,6 +719,13 @@ impl futures_util::Stream for RelayBody {
                     f(false, error_chain(&e));
                 }
                 Poll::Ready(Some(Err(std::io::Error::other("upstream terminated"))))
+            }
+            Poll::Pending if self.done_grace.as_mut().map(|g| g.as_mut().poll(cx).is_ready()).unwrap_or(false) => {
+                // the answer is complete: end it normally and let the
+                // upstream connection go now (not when hyper drops us)
+                self.done = true;
+                self.inner = Box::pin(futures_util::stream::empty());
+                Poll::Ready(None)
             }
             Poll::Pending => match self.timer.as_mut().poll(cx) {
                 Poll::Ready(()) => {

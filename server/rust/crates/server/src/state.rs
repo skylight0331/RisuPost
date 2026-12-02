@@ -36,6 +36,12 @@ pub struct Inner {
     pub import_in_progress: AtomicBool,
     /// Server backup folder (`backupsDir`; kv `config/server-backup-path`).
     pub backups_dir: Mutex<std::path::PathBuf>,
+    /// Set once the final flush begins: no storage write may follow it (a
+    /// card import running on its own thread checks this under the queue).
+    pub stopping: AtomicBool,
+    /// Card imports running on their own threads (`routes::containers`);
+    /// shutdown waits for them, as it waited for the blocking pool.
+    pub import_threads: std::sync::atomic::AtomicUsize,
 }
 
 impl std::ops::Deref for AppState {

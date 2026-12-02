@@ -79,15 +79,7 @@ pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
 /// The decode itself never takes the queue.
 async fn warm_chat_store(s: AppState, raw: Bytes, filler: crate::db::WarmFiller) {
     let t = Instant::now();
-    let done = tokio::task::spawn_blocking(move || {
-        if let Ok(db) = risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() }) {
-            filler.fill(db);
-            true
-        } else {
-            false
-        }
-    })
-    .await;
+    let done = filler.decode_in_background(raw).await;
     if !matches!(done, Ok(true)) {
         return;
     }
