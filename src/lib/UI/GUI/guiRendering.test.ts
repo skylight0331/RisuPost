@@ -12,6 +12,7 @@ import SegmentedControl from './SegmentedControl.svelte'
 import SelectInput from './SelectInput.svelte'
 import SliderInput from './SliderInput.svelte'
 import TextInput from './TextInput.svelte'
+import { popUpEditorStore } from 'src/ts/stores.svelte'
 
 type GuiComponent = Parameters<typeof mount>[0]
 type GuiProps = Record<string, unknown>
@@ -304,5 +305,27 @@ describe('GUI rendering without a browser session', () => {
         expect(disableToggle.checked).toBe(true)
         expect(disabledSliderElement.getAttribute('aria-valuenow')).toBe('0')
         expect(disabledSliderElement.getAttribute('aria-valuetext')).toBe('0')
+    })
+
+    it('single-line inputs get a popup-editor button only when asked, and take its text back on one line', async () => {
+        const plain = renderGui(TextInput, { value: 'x' })
+        expect(plain.target.querySelector('button')).toBeNull()
+
+        const onchange = vi.fn()
+        const withButton = renderGui(TextInput, { value: 'start', popupButton: true, onchange })
+        const button = withButton.getBySelector<HTMLButtonElement>('button')
+        const input = withButton.getBySelector<HTMLInputElement>('input[type="text"]')
+
+        button.click()
+        expect(popUpEditorStore.open).toBe(true)
+        expect(popUpEditorStore.value).toBe('start')
+
+        popUpEditorStore.value = 'line one\nline two\n'
+        popUpEditorStore.open = false
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        await tick()
+
+        expect(input.value).toBe('line one line two')
+        expect(onchange).toHaveBeenCalledTimes(1)
     })
 })

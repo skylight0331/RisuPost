@@ -1633,6 +1633,7 @@ export const languageEnglish = {
     subtitlesWarning2: "You must use model with streaming feature to use this feature.",
     reset: "Reset",
     clearInputConfirm: "Clear all the text in this field?",
+    popupEditorTargetChanged: "The popup editor's text was not applied: the field it was opened from has changed or is gone.",
     assetMaxDifference: "Asset Max Difference",
     sourceLanguage: "Source Language",
     destinationLanguage: "Destination Language",

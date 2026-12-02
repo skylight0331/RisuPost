@@ -1754,6 +1754,7 @@ export const languageKorean = {
     "이 기능을 사용하려면 스트리밍 기능을 지원하는 모델을 사용해야 합니다.",
   reset: "초기화",
   clearInputConfirm: "이 입력란의 내용을 모두 지울까요?",
+  popupEditorTargetChanged: "팝업 편집기의 내용을 적용하지 않았습니다: 편집기를 연 입력란이 바뀌었거나 사라졌습니다.",
   assetMaxDifference: "에셋 최대 차이",
   sourceLanguage: "원본 언어",
   destinationLanguage: "목표 언어",

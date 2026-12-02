@@ -40,10 +40,31 @@
         aria-autocomplete={ariaAutocomplete}
         aria-activedescendant={ariaActiveDescendant}
     />
+{:else if showPopupButton}
+    <!-- Popup-editor button inside the field; outer layout classes move to the wrapper. -->
+    <div
+        class={"relative flex min-w-0" + ((className) ? (' ' + className) : '')}
+        class:mb-4={marginBottom}
+        class:mt-4={marginTop}
+        class:w-full={fullwidth}
+        class:h-full={fullh}
+    >
+        {@render textField("flex-1 min-w-0 w-full", "padding-right: 2rem")}
+        <PopupEditorButton
+            getInput={() => inputEl}
+            getValue={() => value}
+            scope={popupScope}
+            {disabled}
+        />
+    </div>
 {:else}
+    {@render textField(className, undefined)}
+{/if}
 
+{#snippet textField(extraClass: string, extraStyle: string | undefined)}
     <input 
-        class={"risu-field-border peer rounded-md shadow-xs text-textcolor bg-transparent" + ((className) ? (' ' + className) : '')}
+        class={"risu-field-border peer rounded-md shadow-xs text-textcolor bg-transparent" + ((extraClass) ? (' ' + extraClass) : '')}
+        style={extraStyle}
         list={list}
         class:text-sm={size === 'sm'}
         class:text-md={size === 'md'}
@@ -57,10 +78,10 @@
         class:px-6={size === 'lg' || size === 'xl' && padding}
         class:py-3={size === 'lg' || size === 'xl'&& padding}
 
-        class:mb-4={marginBottom}
-        class:mt-4={marginTop}
-        class:w-full={fullwidth}
-        class:h-full={fullh}
+        class:mb-4={marginBottom && !showPopupButton}
+        class:mt-4={marginTop && !showPopupButton}
+        class:w-full={fullwidth && !showPopupButton}
+        class:h-full={fullh && !showPopupButton}
         class:text-textcolor2={disabled}
 
         {autocomplete}
@@ -68,6 +89,7 @@
         id={id}
         type="text"
         bind:value
+        bind:this={inputEl}
         disabled={disabled}
         oninput={oninput}
         onchange={onchange}
@@ -79,9 +101,13 @@
         aria-autocomplete={ariaAutocomplete}
         aria-activedescendant={ariaActiveDescendant}
     />
-{/if}
+{/snippet}
 
 <script lang="ts">
+    import { DBState } from 'src/ts/stores.svelte'
+    import { getPopupEditorButtonScope } from 'src/ts/gui/popupEditor'
+    import PopupEditorButton from './PopupEditorButton.svelte'
+
     type FormEventHandler<T extends EventTarget> = (event: Event & {
         currentTarget: EventTarget & T;
     }) => any
@@ -110,6 +136,9 @@
         ariaExpanded?: 'true' | 'false';
         ariaAutocomplete?: 'none' | 'inline' | 'list' | 'both';
         ariaActiveDescendant?: string;
+        /** Popup-editor button at the right end. Unset: on only inside a screen
+         *  that called providePopupEditorButtons (the character editor). */
+        popupButton?: boolean;
     }
 
     let {
@@ -135,9 +164,18 @@
         ariaControls = undefined,
         ariaExpanded = undefined,
         ariaAutocomplete = undefined,
-        ariaActiveDescendant = undefined
-        
+        ariaActiveDescendant = undefined,
+        popupButton = undefined
     }: Props = $props();
+
+    const popupScope = getPopupEditorButtonScope()
+    let inputEl: HTMLInputElement | undefined = $state()
+    // Not for passwords or list/combobox inputs; hidden with the input action bar.
+    const showPopupButton = $derived(
+        !hideText && !list && !role
+        && (popupButton ?? !!popupScope)
+        && (DBState.db?.showInputActionBar ?? true)
+    )
 </script>
 
 <style>

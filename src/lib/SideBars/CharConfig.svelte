@@ -33,6 +33,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import { updateInlayScreen } from "src/ts/process/inlayScreen";
     import { registerOnnxModel } from "src/ts/process/transformers";
     import MultiLangInput from "../UI/GUI/MultiLangInput.svelte";
+    import { providePopupEditorButtons } from "src/ts/gui/popupEditor";
     import { applyModule } from "src/ts/process/modules";
     import { exportCharacterPackage, importPackageToCharacter } from "src/ts/characterPackage";
     import { exportRegex, importRegex } from "src/ts/process/scripts";
@@ -51,6 +52,10 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     // the mobile shell keeps this component mounted in that state, so every
     // effect below and the template bail out instead of crashing on undefined.
     const currentCharacter = $derived(DBState.db.characters[$selectedCharID])
+    // Single-line fields on this screen (and the lorebook/regex/trigger editors
+    // inside it) get a popup-editor button. The scope key lets a field refuse
+    // to write back an edit after the editor switched to another character.
+    providePopupEditorButtons({ scopeKey: () => currentCharacter?.chaId })
     let iconButtonSize = window.innerWidth > 360 ? 24 as const : 20 as const
     let tokens = $state({
         desc: 0,
@@ -1044,7 +1049,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                     placeholder="https://api.openai.com/v1" />
 
                 <span class="text-textcolor">API Key (overrides global)</span>
-                <TextInput className="mb-4 mt-2" hideText={DBState.db.hideApiKey}
+                <TextInput className="mb-4 mt-2" hideText={DBState.db.hideApiKey} popupButton={false}
                     bind:value={DBState.db.characters[$selectedCharID].oaiTTSConfig.apiKey}
                     placeholder="Leave empty to use global OpenAI API key" />
 
