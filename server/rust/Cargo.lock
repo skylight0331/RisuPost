@@ -1444,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-android"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "jni",
  "log",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-ios"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "log",
  "reqwest",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-server"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-server-bin"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "log",
  "risupost-server",
