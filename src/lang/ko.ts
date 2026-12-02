@@ -79,8 +79,8 @@ export const languageKorean = {
   },
   newUi: {
     uiName: "New RisuPost UI",
-    tryNewUi: "New RisuPost UI 사용해 보기",
-    tryNewUiDesc: "이 기기의 화면 배치만 바뀌어요. 데이터는 그대로예요.",
+    tryNewUi: "New RisuPost UI 사용",
+    tryNewUiDesc: "끄면 Classic UI로 돌아가요. 이 기기의 화면 배치만 바뀌고 데이터는 그대로예요.",
     switchToClassic: "Classic UI로 돌아가기",
     home: "홈",
     collapseSidebar: "사이드바 접기",
@@ -138,6 +138,11 @@ export const languageKorean = {
     expandView: "크게 보기",
     prompt: "프롬프트",
     persona: "페르소나",
+    pluginsTab: "플러그인",
+    pluginButtons: "버튼",
+    pluginScreens: "설정 화면",
+    noPluginItems: "플러그인이 추가한 버튼이나 설정 화면이 없습니다.",
+    managePlugins: "플러그인 관리",
   },
   formating: {
     main: "메인 프롬프트",

@@ -8,11 +8,17 @@ import { keepChatReadingPosition } from './navRail'
 const PREF_PREFIX = 'risupost-newui-'
 
 export type MobileTab = 'home' | 'characters'
-export type InspectorTab = 'chats' | 'settings' | 'character'
+/** Chat panel tabs, in the order the tab strip shows them. */
+export const INSPECTOR_TABS = ['settings', 'chats', 'character', 'modules', 'plugins'] as const
+export type InspectorTab = typeof INSPECTOR_TABS[number]
+
+/** A saved tab value, or 'chats' (the first-run tab) when it is missing or unknown. */
+export function parseInspectorTab(saved: string | null | undefined): InspectorTab {
+    return (INSPECTOR_TABS as readonly string[]).includes(saved ?? '') ? saved as InspectorTab : 'chats'
+}
 
 function readInspectorTab(): InspectorTab {
-    const saved = readPref('inspectorTab', 'chats')
-    return saved === 'settings' || saved === 'character' ? saved : 'chats'
+    return parseInspectorTab(readPref('inspectorTab', 'chats'))
 }
 
 export const nuState = $state({

@@ -84,7 +84,10 @@ export function startUpstream(port) {
     })
 }
 
-export async function startSession({ name = 'golden', viewport = { width: 1280, height: 900 } } = {}) {
+// The golden files were written against Classic UI. New UI is the default
+// shell since 0.8.2, so every session stores 'classic' unless it asks for
+// uiMode 'new' (or 'unset': no stored choice, the app's own default).
+export async function startSession({ name = 'golden', viewport = { width: 1280, height: 900 }, uiMode = 'classic' } = {}) {
     const env0 = resolveEnv()
     if (env0.missing.length) throw new Error('golden environment incomplete:\n  ' + env0.missing.join('\n  '))
     const { chromium } = createRequire(path.join(env0.pwDir, 'noop.js'))('playwright-core')
@@ -111,6 +114,7 @@ export async function startSession({ name = 'golden', viewport = { width: 1280, 
     if (!up) throw new Error('server did not start:\n' + srvLog.slice(-2000))
     const browser = await chromium.launch({ executablePath: env0.chrome, headless: true })
     const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    if (uiMode !== 'unset') await ctx.addInitScript((mode) => { try { if (!localStorage.getItem('risupost-ui-mode')) localStorage.setItem('risupost-ui-mode', mode) } catch { /* */ } }, uiMode)
     if (containers === 'legacy') await ctx.addInitScript(() => { try { localStorage.setItem('risupost.containers', 'legacy') } catch { /* */ } })
     const blocked = []
     const allowedTarget = (u) => { try { const x = new URL(u); return x.hostname === '127.0.0.1' && Number(x.port) === UP } catch { return false } }

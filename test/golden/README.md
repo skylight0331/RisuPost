@@ -29,6 +29,7 @@ GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<risupost-server.exe> PLAYWRIGHT_DIR=<
 
 | `GOLDEN_CONTAINERS` | 카드·모듈 풀기/묶기 경로(0.8.0). 비움 = 서버 경로, `legacy` = 화면 쪽 옛 경로 강제(localStorage `risupost.containers=legacy`), `server-off` = 서버를 `RISUPOST_CONTAINERS=0`으로 띄워 경로가 없을 때의 자동 전환 | 비움 |
 
+- 화면: 0.8.2부터 앱 기본은 New UI지만 골든 시험은 Classic 기준으로 쓰였으므로 `startSession`이 localStorage `risupost-ui-mode=classic`을 미리 넣는다(값이 없을 때만). New UI로 열려면 `startSession({ uiMode: 'new' })`, 앱 기본값 그대로는 `uiMode: 'unset'`.
 - 한 번에 파일 하나, 워커 하나, 브라우저 하나(`vitest.config.golden.ts`). 전체 약 2~3분.
 - **옛 경로 강제 실행**(0.8.0부터 G1·G2는 두 경로 모두 같은 스냅샷을 통과해야 함):
   ```sh

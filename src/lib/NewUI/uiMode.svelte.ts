@@ -6,11 +6,20 @@ export type UiMode = 'classic' | 'new'
 
 export const UI_MODE_KEY = 'risupost-ui-mode'
 
+/**
+ * New UI is the default (0.8.2): only an explicit 'classic' keeps Classic UI.
+ * A device that never chose (no key, unknown value, unreadable storage) gets
+ * New UI; someone who switched back to Classic stays there.
+ */
+export function parseUiMode(stored: string | null | undefined): UiMode {
+    return stored === 'classic' ? 'classic' : 'new'
+}
+
 function readUiMode(): UiMode {
     try {
-        return localStorage.getItem(UI_MODE_KEY) === 'new' ? 'new' : 'classic'
+        return parseUiMode(localStorage.getItem(UI_MODE_KEY))
     } catch {
-        return 'classic'
+        return parseUiMode(null)
     }
 }
 

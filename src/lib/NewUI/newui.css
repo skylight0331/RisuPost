@@ -324,6 +324,20 @@
 }
 .nu-root .nu-tab:hover { color: var(--nu-text-1); background: var(--nu-bg-2); }
 .nu-root .nu-tab[aria-selected="true"] { color: var(--nu-text-1); font-weight: var(--nu-weight-strong); box-shadow: inset 0 -2px 0 var(--nu-accent); border-radius: 0; }
+/* Chat panel tabs are icons (0.8.2): 40px squares (44 on touch); the selected
+   one keeps the accent underline and also gets the accent tint, which reads
+   better on an icon than a bolder weight. Five tabs + close fit in 320px. */
+.nu-root .nu-tab-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 40px; height: 40px; padding: 0;
+}
+@media (pointer: coarse) {
+  .nu-root .nu-tab-icon { width: 44px; height: 44px; }
+}
+.nu-root .nu-tab-icon[aria-selected="true"] {
+  color: var(--nu-accent-text); background: var(--nu-accent-soft);
+  border-radius: var(--nu-r-sm) var(--nu-r-sm) 0 0;
+}
 .nu-root .nu-inspector-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--nu-s-2) 0 var(--nu-s-4); }
 .nu-root .nu-classic-embed { padding: var(--nu-s-2) var(--nu-s-3); display: flex; flex-direction: column; gap: var(--nu-s-2); }
 .nu-root .nu-inspector-foot { padding: var(--nu-s-2) var(--nu-s-3); border-top: 1px solid var(--nu-line); flex-shrink: 0; }

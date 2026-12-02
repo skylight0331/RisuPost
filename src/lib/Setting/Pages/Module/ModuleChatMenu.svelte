@@ -12,9 +12,11 @@
     interface Props {
         close?: any;
         alertMode?: boolean;
+        /** Draw only the picker, without the modal frame (New UI chat panel tab). */
+        embedded?: boolean;
     }
 
-    let { close = (i:string) => {}, alertMode = false }: Props = $props();
+    let { close = (i:string) => {}, alertMode = false, embedded = false }: Props = $props();
     let moduleSearch = $state('')
     // Folders start collapsed; searching shows everything that matches.
     // Folders start collapsed; the uncategorized group (key '') starts open,
@@ -62,19 +64,7 @@
 </script>
 
 
-<div class="absolute w-full h-full z-40 bg-black/50 flex justify-center items-center">
-    <div class="bg-darkbg p-4 break-any rounded-md flex flex-col max-w-3xl w-full max-h-full overflow-y-auto max-sm:w-full max-sm:h-full max-sm:max-w-none max-sm:rounded-none">
-        <div class="flex items-center text-textcolor">
-            <h2 class="mt-0 mb-0 text-lg">{language.modules}</h2>
-            <div class="grow flex justify-end">
-                <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer items-center" onclick={() => {
-                    close('')
-                }}>
-                    <XIcon size={24}/>
-                </button>
-            </div>
-        </div>
-
+{#snippet picker()}
         <span class="text-sm text-textcolor2">{language.chatModulesInfo}</span>
 
         <div class="risu-field-border flex items-center gap-2 rounded-md px-3 mt-4 mb-2">
@@ -146,8 +136,30 @@
             onclick={() => { openSettings(SettingsRoute.Module); close('') }}>
             <SettingsIcon size={16}/><span>{language.moduleManage}</span>
         </button>
+{/snippet}
+
+{#if embedded}
+    <div class="break-any flex flex-col" data-module-picker="embedded">
+        {@render picker()}
+    </div>
+{:else}
+<div class="absolute w-full h-full z-40 bg-black/50 flex justify-center items-center">
+    <div class="bg-darkbg p-4 break-any rounded-md flex flex-col max-w-3xl w-full max-h-full overflow-y-auto max-sm:w-full max-sm:h-full max-sm:max-w-none max-sm:rounded-none">
+        <div class="flex items-center text-textcolor">
+            <h2 class="mt-0 mb-0 text-lg">{language.modules}</h2>
+            <div class="grow flex justify-end">
+                <button class="text-textcolor2 hover:text-primary mr-2 cursor-pointer items-center" onclick={() => {
+                    close('')
+                }}>
+                    <XIcon size={24}/>
+                </button>
+            </div>
+        </div>
+
+        {@render picker()}
     </div>
 </div>
+{/if}
 
 <style>
     .break-any{

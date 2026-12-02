@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { closeTopLayerFromShell, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
+import { closeTopLayerFromShell, INSPECTOR_TABS, parseInspectorTab, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
 
 // history.back()/go() are stubbed: each test decides whether (and when) the
 // browser answers with a popstate.
@@ -136,5 +136,18 @@ describe('New UI back from the app shell', () => {
         pop()
         expect(closed).toEqual(['sheet', 'chat'])
         expect(closeTopLayerFromShell()).toBe(false)
+    })
+})
+
+describe('Chat panel tab preference', () => {
+    test('every tab is accepted, in strip order', () => {
+        expect([...INSPECTOR_TABS]).toEqual(['settings', 'chats', 'character', 'modules', 'plugins'])
+        for (const tab of INSPECTOR_TABS) expect(parseInspectorTab(tab)).toBe(tab)
+    })
+    test('missing or unknown values fall back to the chat list', () => {
+        expect(parseInspectorTab(null)).toBe('chats')
+        expect(parseInspectorTab(undefined)).toBe('chats')
+        expect(parseInspectorTab('')).toBe('chats')
+        expect(parseInspectorTab('lorebook')).toBe('chats')
     })
 })

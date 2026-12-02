@@ -79,8 +79,8 @@ export const languageEnglish = {
     },
     newUi: {
         uiName: "New RisuPost UI",
-        tryNewUi: "Try New RisuPost UI",
-        tryNewUiDesc: "Changes the layout on this device only. Your data stays the same.",
+        tryNewUi: "Use New RisuPost UI",
+        tryNewUiDesc: "Turn off to go back to Classic UI. Changes the layout on this device only. Your data stays the same.",
         switchToClassic: "Back to Classic UI",
         home: "Home",
         collapseSidebar: "Collapse sidebar",
@@ -138,6 +138,11 @@ export const languageEnglish = {
         expandView: "Expand",
         prompt: "Prompt",
         persona: "Persona",
+        pluginsTab: "Plugins",
+        pluginButtons: "Buttons",
+        pluginScreens: "Settings screens",
+        noPluginItems: "No plugin has added a button or settings screen.",
+        managePlugins: "Manage plugins",
     },
     formating: {
         main: "Main Prompt",

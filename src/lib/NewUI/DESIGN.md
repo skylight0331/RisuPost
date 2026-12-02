@@ -1,7 +1,7 @@
 # New RisuPost UI — design contract
 
 New RisuPost UI is a second shell beside Classic UI. It is chosen per device
-(`localStorage` key `risupost-ui-mode`, default `classic`) and shares every
+(`localStorage` key `risupost-ui-mode`; default `new` since 0.8.2, only a stored `classic` keeps Classic) and shares every
 store, the database, generation, import and sync with Classic. Only the frame
 around the chat is new; the message renderer and composer logic are Classic's.
 
@@ -50,6 +50,7 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - Wide (>= 1024px): navigator (characters, folders, search) | chat | chat panel (docked from 1280px, toggled; overlay below).
 - Narrow (720–1023px): chat only; navigator opens as a drawer from the top bar; chat panel as an overlay.
 - Phone (< 720px): one pane. Home and Characters tabs with a bottom tab bar; a chat takes the full screen with the composer at the bottom and a back button; the chat panel is a full-screen sheet. Every layer owns a history entry, so the Android back button closes the top layer.
+- Chat panel tabs (icons only, 0.8.2), left to right: This chat (sliders), Chats (speech bubbles), Edit character (pencil), Modules (package), Plugins (code). Each tab has a tooltip and an accessible name; the open one has the accent tint and underline. A fresh install opens on Chats; the choice is remembered per device (`risupost-newui-inspectorTab`).
 
 ## Compatibility rules
 
@@ -94,6 +95,7 @@ Colors:
 
 Plugin buttons:
 
-- `registerButton({ location: 'hamburger' })`: Classic sidebar rail; New UI navigator section "Plugin" (folds, scrolls after ~5 rows), the puzzle menu in the phone top bar, and the command palette.
-- `location: 'chat'`: the composer menu inside the chat (same in both UIs, Classic component) and the command palette while a chat is open.
+- `registerButton({ location: 'hamburger' })`: Classic sidebar rail; New UI navigator section "Plugin" (folds, scrolls after ~5 rows), the puzzle menu in the phone top bar, the chat panel's Plugins tab, and the command palette.
+- `location: 'chat'`: the composer menu inside the chat (same in both UIs, Classic component), the chat panel's Plugins tab, and the command palette while a chat is open.
+- `registerSetting`: Settings menu (both UIs) and the chat panel's Plugins tab.
 - `location: 'action'`: floating buttons in the chat screen (Classic component in both UIs). Classic pins them to the window's top-right; New UI moves them to the chat column's top-right so they don't cover the top bar or the chat panel.

@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon } from '@lucide/svelte'
+    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon, SettingsIcon } from '@lucide/svelte'
+    import { SlidersHorizontalIcon, MessagesSquareIcon, PencilIcon, PackageIcon, CodeIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
     import { changeChatTo } from 'src/ts/globalApi.svelte'
@@ -11,8 +12,11 @@
     import Toggles from 'src/lib/SideBars/Toggles.svelte'
     import SideChatList from 'src/lib/SideBars/SideChatList.svelte'
     import CharConfig from 'src/lib/SideBars/CharConfig.svelte'
+    import ModuleChatMenu from 'src/lib/Setting/Pages/Module/ModuleChatMenu.svelte'
+    import InspectorPlugins from './InspectorPlugins.svelte'
+    import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { createNewChat, matches } from './data.svelte'
-    import { nuState, writePref, type InspectorTab } from './nav.svelte'
+    import { INSPECTOR_TABS, nuState, writePref, type InspectorTab } from './nav.svelte'
     import { PinIcon } from '@lucide/svelte'
     import ChatManageMenu from 'src/lib/ChatManage/ChatManageMenu.svelte'
     import ChatRowMeta from 'src/lib/ChatManage/ChatRowMeta.svelte'
@@ -41,6 +45,16 @@
     const chats = $derived(orderWithPins((chara?.chats ?? []).map((c, i) => ({ c, i })), (x) => !!x.c?.id && pins.has(x.c.id)))
     const shown = $derived(query ? chats.filter(x => matches(x.c.name ?? '', query)) : chats)
 
+    // Icon-only tabs (0.8.2). Each icon is the one the rest of the app uses for
+    // the same thing: Settings > Modules / Plugins, the top bar's edit button.
+    const tabInfo: Record<InspectorTab, { icon: typeof PencilIcon, label: () => string }> = {
+        settings: { icon: SlidersHorizontalIcon, label: () => language.newUi.chatSettings },
+        chats: { icon: MessagesSquareIcon, label: () => language.newUi.chats },
+        character: { icon: PencilIcon, label: () => language.newUi.editCharacter },
+        modules: { icon: PackageIcon, label: () => language.modules },
+        plugins: { icon: CodeIcon, label: () => language.newUi.pluginsTab },
+    }
+
     function setTab(tab: InspectorTab) {
         nuState.inspectorTab = tab
         writePref('inspectorTab', tab)
@@ -62,9 +76,13 @@
 <aside class="nu-inspector nu-chrome" class:nu-inspector-overlay={mode === 'overlay'} class:nu-inspector-sheet={mode === 'sheet'}
     aria-label={language.newUi.openPanel}>
     <div class="nu-tabs" role="tablist">
-        <button class="nu-tab" role="tab" aria-selected={nuState.inspectorTab === 'chats'} onclick={() => setTab('chats')}>{language.newUi.chats}</button>
-        <button class="nu-tab" role="tab" aria-selected={nuState.inspectorTab === 'settings'} onclick={() => setTab('settings')}>{language.newUi.chatSettings}</button>
-        <button class="nu-tab" role="tab" aria-selected={nuState.inspectorTab === 'character'} onclick={() => setTab('character')}>{language.newUi.editCharacter}</button>
+        {#each INSPECTOR_TABS as tab (tab)}
+            {@const Icon = tabInfo[tab].icon}
+            <button class="nu-tab nu-tab-icon" role="tab" data-nu-inspector-tab={tab} aria-selected={nuState.inspectorTab === tab}
+                title={tabInfo[tab].label()} aria-label={tabInfo[tab].label()} onclick={() => setTab(tab)}>
+                <Icon size={18} aria-hidden="true" />
+            </button>
+        {/each}
         <span class="nu-spacer"></span>
         <button class="nu-btn nu-btn-icon" title={language.newUi.closePanel} aria-label={language.newUi.closePanel} onclick={onClose}>
             <XIcon size={18} />
@@ -131,6 +149,21 @@
             <div class="nu-charedit nu-charedit-panel">
                 <CharConfig />
             </div>
+        </div>
+    {:else if nuState.inspectorTab === 'modules'}
+        <div class="nu-inspector-body">
+            <div class="nu-classic-embed">
+                <ModuleChatMenu embedded close={() => onPicked()} />
+            </div>
+        </div>
+    {:else if nuState.inspectorTab === 'plugins'}
+        <div class="nu-inspector-body">
+            <InspectorPlugins onPick={onPicked} />
+        </div>
+        <div class="nu-inspector-foot">
+            <button class="nu-btn nu-btn-sm nu-btn-block" onclick={() => { openSettings(SettingsRoute.Plugin); onPicked() }}>
+                <SettingsIcon size={16} aria-hidden="true" />{language.newUi.managePlugins}
+            </button>
         </div>
     {:else}
         <div class="nu-inspector-body">
