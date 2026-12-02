@@ -1800,7 +1800,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         if(arg.continue){
             msgIndex -= 1
             const outputMessage = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]
-            prefix = outputMessage.data
+            prefix = outputMessage?.data ?? ''
         }
         else{
             DBState.db.characters[selectedChar].chats[selectedChat].message.push({
@@ -1814,6 +1814,23 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             })
         }
         const outputMessageId = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.chatId
+        // The reply's own message, for the streaming writes below. By index
+        // as before, but never a message that is gone (a reroll or delete
+        // during the reply: the writes then skip instead of throwing), and
+        // when the message at the index is another one while the reply's
+        // own (by chatId) is still in the chat, that one: the reply never
+        // lands in a different message. Without an id (legacy) or with the
+        // id gone, the index is used as before.
+        const streamTargetMessage = () => {
+            const messages = DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message
+            if (!Array.isArray(messages)) return null
+            const atIndex = messages[msgIndex]
+            if (outputMessageId && atIndex?.chatId !== outputMessageId) {
+                const own = messages.find((m) => m?.chatId === outputMessageId)
+                if (own) return own
+            }
+            return atIndex ?? null
+        }
         const performanceMode: StreamingDisplayOptimizationMode = DBState.db.streamingDisplayOptimizationMode ?? 'balanced'
         DBState.db.characters[selectedChar].chats[selectedChat].isStreaming = true
         setReplyStreaming(genKey, true)
@@ -1859,7 +1876,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         continue
                     }
                     if(deferStreamingPostProcessing){
-                        DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = reformatContent(prefix + nextResult)
+                        const target = streamTargetMessage()
+                        if(target) target.data = reformatContent(prefix + nextResult)
                         DBState.db.characters[selectedChar].reloadKeys += 1
                         continue
                     }
@@ -1867,7 +1885,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     if(!relocateSendTarget()){
                         continue
                     }
-                    DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
+                    const target = streamTargetMessage()
+                    if(target) target.data = result2.data
                     emoChanged = result2.emoChanged
                     DBState.db.characters[selectedChar].reloadKeys += 1
                 } while(streamingFlushQueued || pendingStreamingResult !== null)
@@ -1939,7 +1958,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         if(!relocateSendTarget()){
                             break
                         }
-                        DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
+                        const target = streamTargetMessage()
+                        if(target) target.data = result2.data
                         emoChanged = result2.emoChanged
                         DBState.db.characters[selectedChar].reloadKeys += 1
                     }
@@ -1975,7 +1995,10 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     } catch(error) {
                         if(!abortSignal.aborted) throw error
                     }
-                    if(result2 && relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
+                    if(result2 && relocateSendTarget()){
+                        const target = streamTargetMessage()
+                        if(target) target.data = result2.data
+                    }
                     if(result2) emoChanged = result2.emoChanged
                 }
             }
@@ -2058,7 +2081,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             if(i === 0 && arg.continue){
                 msgIndex -= 1
                 let beforeChat = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]
-                result2 = await processScriptFull(nowChatroom, reformatContent(beforeChat.data + mess), 'editoutput', msgIndex)
+                result2 = await processScriptFull(nowChatroom, reformatContent((beforeChat?.data ?? "") + mess), 'editoutput', msgIndex)
                 if(!relocateSendTarget()){
                     if (realChatId) clearPendingSend(realChatId)
                     return false
@@ -2085,7 +2108,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 }       
                 if(inlayResult.promise){
                     const p = await inlayResult.promise
-                    if(relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = p
+                    const target = relocateSendTarget() ? DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[msgIndex] : null
+                    if(target) target.data = p
                 }
                 outputMessageIndex = msgIndex
                 outputMessageId = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.chatId
@@ -2103,7 +2127,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 const ind = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
                 if(inlayResult.promise){
                     const p = await inlayResult.promise
-                    if(relocateSendTarget()) DBState.db.characters[selectedChar].chats[selectedChat].message[ind].data = p
+                    const target = relocateSendTarget() ? DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[ind] : null
+                    if(target) target.data = p
                 }
                 mrerolls.push(result)
                 outputMessageIndex = ind
@@ -2204,7 +2229,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             return false
         }
         const lastMessageIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
-        if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo) {
+        if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex]?.generationInfo) {
             DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo = generationInfo
         }
 
@@ -2510,7 +2535,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         return false
     }
     const lastMessageIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
-    if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo) {
+    if(lastMessageIndex >= 0 && DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex]?.generationInfo) {
         DBState.db.characters[selectedChar].chats[selectedChat].message[lastMessageIndex].generationInfo = generationInfo
     }
 

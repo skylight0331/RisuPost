@@ -6,6 +6,7 @@ import { strongBan, tokenizeNum } from "src/ts/tokenizer"
 import { getFreeOpenRouterModels } from "src/ts/model/openrouter"
 import { fetchNative, globalFetch, textifyReadableStream } from "src/ts/globalApi.svelte"
 import { isLocalNetworkUrl } from "src/ts/network/localNetwork"
+import { sseDoneGuard } from "src/ts/network/sseDoneGuard"
 import { simplifySchema } from "src/ts/util"
 
 interface LocalNetworkRequestOptions {
@@ -598,7 +599,9 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         // The failure also reaches the reader of transtream.readable (where a
         // user stop is told apart from a real error); unhandled here it would
         // surface as an "unhandledrejection" error dialog on every Stop.
-        da.body.pipeTo(transtream.writable).catch(() => {})
+        // sseDoneGuard: the transform stops at [DONE] but the stream would
+        // stay open while the upstream does.
+        sseDoneGuard(da.body).pipeTo(transtream.writable).catch(() => {})
 
         return {
             type: 'streaming',
@@ -1406,7 +1409,7 @@ function wrapToolStream(
                         }
                         
                         const transtream = getTranStream(arg)                    
-                        resRec.body.pipeTo(transtream.writable).catch(() => {})
+                        sseDoneGuard(resRec.body).pipeTo(transtream.writable).catch(() => {})
                         
                         reader = transtream.readable.getReader()
                         

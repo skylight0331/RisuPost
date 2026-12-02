@@ -1,5 +1,7 @@
 <script lang="ts">
     import { Tooltip } from 'bits-ui'
+    // Portal content is a root of its own: keep a render error inside it (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../RenderGuard/RenderBoundary.svelte'
     import type { Snippet } from 'svelte'
     import { cn } from 'src/lib/utils'
 
@@ -38,7 +40,7 @@
         </Tooltip.Trigger>
         <Tooltip.Portal>
             <Tooltip.Content class={contentClass} {sideOffset} {collisionPadding}>
-                {@render children?.()}
+                <RenderBoundary where="tooltip">{@render children?.()}</RenderBoundary>
             </Tooltip.Content>
         </Tooltip.Portal>
     </Tooltip.Root>

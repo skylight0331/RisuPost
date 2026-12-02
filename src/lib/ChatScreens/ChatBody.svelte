@@ -337,6 +337,8 @@
         
         if (imgs.length > 0) {
             const currentCharacter = getShownCharacter()
+            // No character on screen (deselected, removed): nothing to resolve.
+            if (!currentCharacter) return
             const styl = currentCharacter.prebuiltAssetStyle
             const assets = withShownScope(() => getModuleAssets()).concat(currentCharacter.additionalAssets ?? [])
             const moduleManifests = withShownScope(() => getModules())

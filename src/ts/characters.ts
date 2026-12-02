@@ -4,7 +4,7 @@ import { ensureChatHydrated } from "./storage/chatStorage";
 import { alertAddCharacter, alertConfirm, alertError, alertSelect, alertStore, alertWait, notifySuccess, notifyInfo, notifyWarning } from "./alert";
 import { isCharacterGenerating } from "./process/generationState";
 import { archiveCharacter } from "./characterArchive";
-import { claimLoadingOverlay, chatDeselected } from "./stores.svelte";
+import { claimLoadingOverlay, chatDeselected, CHAT_LOAD_OVERLAY_MAX_MS } from "./stores.svelte";
 import { language } from "../lang";
 import { checkNullish, findCharacterbyId, findCharacterIndexbyId, getUserName, selectMultipleFile, selectSingleFile } from "./util";
 import { v4 as uuidv4, v4 } from 'uuid';
@@ -834,7 +834,7 @@ export function changeChar(index: number, arg:{
                     cancelled = true
                     chatDeselected.set(true)
                     releaseOverlay()
-                })
+                }, { maxMs: CHAT_LOAD_OVERLAY_MAX_MS })
                 void ensureChatHydrated(char.chats, char.chatPage, char.chaId).then((hydrated) => {
                     if(cancelled) return
                     const currentChar = getDatabase().characters[capturedIndex]

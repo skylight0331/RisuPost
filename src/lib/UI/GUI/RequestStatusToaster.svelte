@@ -12,6 +12,7 @@
     // .agent/notes/request-status-toast-infra.md §4-3.
     import { onDestroy } from 'svelte'
     import { toast } from 'svelte-sonner'
+    import { safeSubscriber } from 'src/ts/safeSubscriber'
     import { requestStatuses, isTerminalPhase, clearStatus } from 'src/ts/status/requestStatus'
     import RequestStatusToast from './RequestStatusToast.svelte'
     import { notificationState } from 'src/ts/notifications/center.svelte'
@@ -45,7 +46,7 @@
     // keeps the id, so subsequent store updates for the same request won't
     // re-issue the toast (it stays closed until the request ends and its store
     // entry is cleared). "Close = closed for good."
-    const unsub = requestStatuses.subscribe((map) => {
+    const unsub = requestStatuses.subscribe(safeSubscriber('request-status-toaster', (map) => {
         for (const [id, entry] of map) {
             // Main replies are shown by the notification center's generation card.
             if (entry.kind === 'main' && notificationState.settings.generationCard && !shown.has(id)) {
@@ -78,7 +79,7 @@
                 toast.dismiss(toastId(id))
             }
         }
-    })
+    }))
 
     onDestroy(() => {
         unsub()

@@ -1,11 +1,13 @@
+import { freezeProbe, noteFreezeProbe } from 'src/lib/UI/RenderGuard/freezeWatch.svelte'
 import { changeFullscreen, checkNullish, sleep } from "./util"
 import { v4 as uuidv4, v4 } from 'uuid';
 import { tick } from "svelte";
 import { get } from "svelte/store";
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import streamSaver from 'streamsaver';
 import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, nodeOnlyVer, getShownCharacter, loadTogglesFromChat } from "./storage/database.svelte";
 import { checkRisuUpdate } from "./update";
-import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore, claimLoadingOverlay, chatDeselected } from "./stores.svelte";
+import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore, claimLoadingOverlay, chatDeselected, CHAT_LOAD_OVERLAY_MAX_MS } from "./stores.svelte";
 import { recordDbTransferSize } from "./transferSize";
 import { newSaveTiming, recordSaveSample, type SaveOutcome, type SaveTiming } from "./storage/saveMetrics";
 import { loadPlugins } from "./plugins/plugins.svelte";
@@ -425,6 +427,7 @@ let requestImmediateSaveImpl: ((options?: {
     forceFullWrite?: boolean
 }) => Promise<void> | void) = () => {}
 let flushSavesImpl: () => Promise<boolean> = async () => false
+let flushSavesFullImpl: () => Promise<boolean> = async () => false
 let trackCharacterForSaveImpl: (chaId: string) => void = () => {}
 let trackChatForSaveImpl: (chaId: string, chatId: string) => void = () => {}
 let patchSyncBaseline: Database | null = null
@@ -580,6 +583,23 @@ export function flushSaves(): Promise<boolean> {
         ])
     }
     return flushSavesImpl()
+}
+
+/**
+ * Like flushSaves, without relying on the edit tracking: first marks
+ * everything an edit could have touched — the root settings, presets,
+ * modules, plugins, every character, and every loaded chat of the selected
+ * character — then saves. For the frozen-screen reload
+ * (RenderGuard/freezeWatch.svelte.ts): when the tracking root itself stopped,
+ * the edits since then were never marked, and flushSaves would answer
+ * "nothing to save". Unchanged parts cost a hash (patch sync) or are written
+ * again as they are; chats are uploaded only for the selected character, so
+ * an edit to another character's open chat made during a freeze is not
+ * covered (flushSaves cannot see it either).
+ */
+export function flushSavesFull(): Promise<boolean> {
+    if (!saveLoopRunning) return flushSaves()
+    return flushSavesFullImpl()
 }
 
 /** Include this character in the next save even if nothing tracked it. */
@@ -1020,6 +1040,10 @@ async function runSaveDb() {
 
     $effect.root(() => {
 
+        // The freeze watch checks that this root (edit tracking for saves)
+        // still runs its effects (src/lib/UI/RenderGuard/freezeWatch.svelte.ts).
+        $effect(() => { noteFreezeProbe('save', freezeProbe.n) })
+
         let selIdState = $state(0)
         let knownCharacterIds = new Set<string>((getDatabase()?.characters ?? []).map((character) => character?.chaId).filter(Boolean))
         let didInitRootEffect = false
@@ -1032,9 +1056,9 @@ async function runSaveDb() {
         const debounceTime = 500; // 500 milliseconds
         let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
-        selectedCharID.subscribe((v) => {
+        selectedCharID.subscribe(safeSubscriber('save-selected-char', (v) => {
             selIdState = v
-        })
+        }))
 
         function saveTimeoutExecute() {
             editSeq++
@@ -1982,6 +2006,31 @@ async function runSaveDb() {
             if (lastSavedSeq === saveSeq) return true
         }
         return false
+    }
+
+    flushSavesFullImpl = async () => {
+        try {
+            const db = getDatabase()
+            changeTracker.root = true
+            changeTracker.botPreset = true
+            changeTracker.modules = true
+            changeTracker.plugins = true
+            for (const character of db?.characters ?? []) {
+                if (character?.chaId) trackCharacterForSaveImpl(character.chaId)
+            }
+            const selected = db?.characters?.[get(selectedCharID)]
+            if (selected?.chaId) {
+                for (const chat of selected.chats ?? []) {
+                    if (!chat?.id || chat._placeholder || isHydrating(selected.chaId, chat.id)) continue
+                    trackChatForSaveImpl(selected.chaId, chat.id)
+                }
+            }
+            editSeq++
+        } catch (e) {
+            // Marking failed: what was tracked still saves below.
+            console.warn('[Save] Marking everything for a full save failed:', e)
+        }
+        return flushSavesImpl()
     }
 
     trackCharacterForSaveImpl = (chaId) => {
@@ -3692,12 +3741,20 @@ $effect.root(() => {
         if(!chatFoldedState.data){
             return
         }
+        // An $effect that throws can freeze other roots (RenderGuard/renderGuard.ts).
+        // No character open (home, selection -1): keep the fold as it
+        // is, so coming back to the same chat shows it folded again. 0.8.2
+        // kept it too (by throwing here); a different chat clears it below.
         const char = DBState.db.characters[selIdState.selId]
-        const chat = char.chats[char.chatPage]
-        if(chatFoldedState.data.targetCharacterId !== char.chaId){
-            chatFoldedState.data = null
+        if(!char){
+            return
         }
-        if(chatFoldedState.data.targetChatId !== chat.id){
+        const chat = char.chats?.[char.chatPage]
+        // Another character clears it even before its chat is there; the same
+        // character with another chat once that chat is known. (Until 0.8.3 the
+        // second check read .targetChatId of the null the first one had just
+        // set: a TypeError on every character switch with a fold.)
+        if(chatFoldedState.data.targetCharacterId !== char.chaId || (chat && chatFoldedState.data.targetChatId !== chat.id)){
             chatFoldedState.data = null
         }
     })
@@ -3708,7 +3765,13 @@ $effect.root(() => {
             return
         }
         const char = DBState.db.characters[selIdState.selId]
-        const chat = char.chats[char.chatPage]
+        const chat = char?.chats?.[char.chatPage]
+        // Only the chat the fold was made in is folded: whatever order the two
+        // effects run in, another chat never gets this index.
+        if(!chat?.message || char.chaId !== chatFoldedState.data.targetCharacterId || chat.id !== chatFoldedState.data.targetChatId){
+            chatFoldedStateMessageIndex.index = -1
+            return
+        }
         const messageIndex = chat.message.findIndex((v) => {
             return chatFoldedState.data?.targetMessageId === v.chatId
         })
@@ -3770,7 +3833,7 @@ export function changeChatTo(IdOrIndex: string | number) {
                 cancelled = true
                 chatDeselected.set(true)
                 releaseOverlay()
-            })
+            }, { maxMs: CHAT_LOAD_OVERLAY_MAX_MS })
             void ensureChatHydrated(char.chats, capturedIndex, char.chaId).then((hydrated) => {
                 if(cancelled) return
                 if(hydrated && char.chatPage === capturedIndex) loadTogglesFromChat(hydrated)

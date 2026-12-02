@@ -3,6 +3,7 @@ import { CopyIcon, DownloadIcon } from "@lucide/svelte";
 import { language } from "src/lang";
 import { openMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
 import { pointInSelection } from "src/lib/UI/ContextMenu/contextMenuAction";
+import { releaseRemovedMedia } from "./gui/mediaRelease";
 
 let bgmElement:HTMLAudioElement|null = null;
 let domObserver: MutationObserver | null = null;
@@ -96,6 +97,10 @@ export async function startObserveDom(){
             }
             mutation.addedNodes.forEach((node) => {
                 observeNodeTree(node)
+            })
+            // A removed <audio>/<video> keeps its download (and a server connection) otherwise.
+            mutation.removedNodes.forEach((node) => {
+                releaseRemovedMedia(node)
             })
         })
     })

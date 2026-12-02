@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArrowLeftIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon, PencilIcon, PlusIcon } from '@lucide/svelte'
+    import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
@@ -7,8 +7,11 @@
     import CharConfig from 'src/lib/SideBars/CharConfig.svelte'
     import Avatar from './Avatar.svelte'
     import ChatInspector from './ChatInspector.svelte'
+    // A render error stays in its panel instead of freezing the App root (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
-    import { createNewChat } from './data.svelte'
+    import ModelPopup from './ModelPopup.svelte'
+    import { yumi } from './yumi'
     import { nuState, syncLayer, writePref, type InspectorTab } from './nav.svelte'
 
     interface Props {
@@ -20,6 +23,8 @@
 
     const chara = $derived(DBState.db.characters[$selectedCharID])
     const chat = $derived(chara?.chats?.[chara.chatPage])
+    // What the panels show: a failed panel is drawn again when it changes (RenderBoundary resetKey).
+    const shownKey = $derived(`${$selectedCharID}:${chara?.chatPage ?? -1}:${chat?.id ?? ''}`)
 
     // Docked panel follows the saved preference; elsewhere it opens on demand.
     let floatingOpen = $state(false)
@@ -55,6 +60,24 @@
             writePref('inspector', nuState.inspectorOpen ? 'open' : 'closed')
         } else floatingOpen = !floatingOpen
     }
+    // "Change model" popup (0.8.3): hangs under its button; a sheet on phones.
+    let modelAnchor = $state<{ top: number, right: number } | null>(null)
+    let modelOpen = $state(false)
+    function toggleModel(e: MouseEvent) {
+        if (!modelOpen) {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            modelAnchor = { top: Math.round(r.bottom + 4), right: Math.max(8, Math.round(window.innerWidth - r.right)) }
+        }
+        modelOpen = !modelOpen
+    }
+
+    // "Switch proxy" (0.8.3, only while Yumi Provider runs): the plugin gives
+    // the host no direct proxy switch, so this opens the screen it registered,
+    // where its proxy / network settings live (see yumi.ts).
+    function openYumi() {
+        yumi.entry?.callback()
+    }
+
     function closePanel() {
         if (dockInspector) { nuState.inspectorOpen = false; writePref('inspector', 'closed') }
         else floatingOpen = false
@@ -72,7 +95,7 @@
             </header>
             <div class="nu-embed-scroll">
                 <div class="nu-charedit" style="max-width:760px;margin:0 auto;padding:var(--nu-s-4)">
-                    <CharConfig />
+                    <RenderBoundary where="character-editor" autoRetry={2} resetKey={shownKey}><CharConfig /></RenderBoundary>
                 </div>
             </div>
         {:else}
@@ -98,27 +121,35 @@
                 {/if}
                 <span class="nu-spacer"></span>
                 {#if layout !== 'wide'}<NotificationBell variant="newui" />{/if}
-                <button class="nu-btn nu-btn-icon" title={language.newUi.newChat} aria-label={language.newUi.newChat} onclick={() => createNewChat()}>
-                    <PlusIcon size={18} />
-                </button>
-                <button class="nu-btn nu-btn-icon" title={language.newUi.editCharacter} aria-label={language.newUi.editCharacter}
-                    aria-pressed={inspectorVisible && nuState.inspectorTab === 'character'} onclick={() => openPanel('character')}>
-                    <PencilIcon size={18} />
+                {#if yumi.active}
+                    <button class="nu-btn nu-btn-icon" title={language.newUi.switchProxy} aria-label={language.newUi.switchProxy}
+                        data-nu-yumi-proxy onclick={openYumi}>
+                        <ArrowLeftRightIcon size={18} />
+                    </button>
+                {/if}
+                <button class="nu-btn nu-btn-icon" title={language.newUi.changeModel} aria-label={language.newUi.changeModel}
+                    aria-haspopup="dialog" aria-expanded={modelOpen} data-nu-model-button onclick={toggleModel}>
+                    <BotIcon size={18} />
                 </button>
                 <button class="nu-btn nu-btn-icon" title={language.newUi.openPanel} aria-label={language.newUi.openPanel} aria-pressed={inspectorVisible} onclick={togglePanel}>
                     <PanelRightIcon size={18} />
                 </button>
             </header>
             <div class="nu-chat-host">
-                <ChatScreen />
+                <RenderBoundary where="chat-screen" autoRetry={2} resetKey={shownKey}><ChatScreen /></RenderBoundary>
             </div>
         {/if}
     </div>
+    {#if modelOpen && !nuState.charEdit}
+        <ModelPopup anchor={modelAnchor} sheet={layout === 'phone'} onClose={() => { modelOpen = false }} />
+    {/if}
     {#if inspectorVisible && !nuState.charEdit}
         {#if inspectorMode === 'overlay'}
             <button class="nu-scrim" aria-label={language.newUi.closePanel} onclick={closePanel}></button>
         {/if}
-        <ChatInspector mode={inspectorMode} onClose={closePanel} onPicked={() => { if (!dockInspector) floatingOpen = false }}
-            onExpand={() => nuState.charEdit = true} />
+        <RenderBoundary where="chat-panel" autoRetry={2} resetKey={shownKey} variant={inspectorMode === 'docked' ? 'inline' : 'floating'}>
+            <ChatInspector mode={inspectorMode} onClose={closePanel} onPicked={() => { if (!dockInspector) floatingOpen = false }}
+                onExpand={() => nuState.charEdit = true} />
+        </RenderBoundary>
     {/if}
 </div>

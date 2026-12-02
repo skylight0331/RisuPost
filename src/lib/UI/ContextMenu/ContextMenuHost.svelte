@@ -11,6 +11,7 @@
     } from './menuModel'
     import { installAppContextMenuPolicy } from './appContextMenu'
     import { alertStore } from 'src/ts/stores.svelte'
+    import { safeSubscriber } from 'src/ts/safeSubscriber'
 
     let panel = $state<HTMLElement | null>(null)
     let subPanel = $state<HTMLElement | null>(null)
@@ -30,7 +31,7 @@
     onMount(() => {
         const removePolicy = installAppContextMenuPolicy()
         // An app dialog opening takes over the screen: the menu goes.
-        const unsub = alertStore.subscribe((a) => { if (a?.type && a.type !== 'none' && menuState.open) closeMenu({ restoreFocus: false }) })
+        const unsub = alertStore.subscribe(safeSubscriber('context-menu-alert', (a: { type?: string }) => { if (a?.type && a.type !== 'none' && menuState.open) closeMenu({ restoreFocus: false }) }))
         setEscapeHook(() => { if (subOpen < 0) return false; closeSub(subActive >= 0); return true })
         return () => { removePolicy(); unsub(); setEscapeHook(null) }
     })

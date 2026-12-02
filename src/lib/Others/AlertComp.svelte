@@ -20,6 +20,8 @@
     import { language } from 'src/lang';
     import { fetchRequestLogs, type RequestLogEntry } from 'src/ts/requestLog';
     import { alertStore, selectedCharID, togglePresetsOpenStore } from "src/ts/stores.svelte";
+    import { get } from 'svelte/store';
+    import { safeText } from '../UI/RenderGuard/renderGuard';
     import ShSwitch from "../UI/GUI/ShSwitch.svelte";
     import ShDropdownMenu from '../UI/GUI/ShDropdownMenu.svelte';
     import ShDropdownMenuTrigger from '../UI/GUI/ShDropdownMenuTrigger.svelte';
@@ -38,6 +40,22 @@
     import { selectSingleFile } from "src/ts/util";
     import { translateStackTrace } from "../../ts/sourcemap";
     import { getDetailedOSLabel, getFallbackOSLabel, getRisuEnvironmentLabel } from "src/ts/platform";
+
+    // alertStore.msg comes from anywhere (plugins, errors, imports): turned
+    // into text here, where it cannot throw, before any dialog draws it. A
+    // value whose toString threw used to fail the dialog body on its first
+    // open (0.8.3 browser check).
+    const alertMsg = $derived(safeText($alertStore.msg))
+    const alertSubmsg = $derived(safeText($alertStore.submsg))
+    // A dialog part that still fails to draw (RenderBoundary in the Sh*
+    // dialogs) closes the dialog the way its own close button does, with
+    // the same answer (backButton.ts DISMISSED_ALERT_ANSWER): the page lock
+    // goes and the caller gets "dismissed" instead of waiting forever.
+    function closeOnRenderError(type: string, answer: string) {
+        return () => {
+            if (get(alertStore).type === type) alertStore.set({ type: 'none', msg: answer })
+        }
+    }
 
     let showDetails = $state(false);
     let translatedStackTrace = $state('');
@@ -206,9 +224,9 @@
                 <h2 class="text-green-700 mt-0 mb-2 w-40 max-w-full">Select</h2>
             {/if}
             {#if $alertStore.type !== 'requestdata' && $alertStore.type !== 'addchar'}
-                <span class="text-gray-300 whitespace-pre-wrap">{$alertStore.msg}</span>
+                <span class="text-gray-300 whitespace-pre-wrap">{alertMsg}</span>
                 {#if $alertStore.submsg}
-                    <span class="text-gray-500 text-sm">{$alertStore.submsg}</span>
+                    <span class="text-gray-500 text-sm">{alertSubmsg}</span>
                 {/if}
             {/if}
 
@@ -671,6 +689,7 @@
 
 <ShDialog
     open={$alertStore.type === 'error'}
+    onRenderError={closeOnRenderError('error', '')}
     size="lg"
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'error') {
@@ -683,9 +702,9 @@
     {/snippet}
 
     <div class="flex flex-col gap-2">
-        <span class="text-textcolor whitespace-pre-wrap wrap-break-word">{$alertStore.msg}</span>
+        <span class="text-textcolor whitespace-pre-wrap wrap-break-word">{alertMsg}</span>
         {#if $alertStore.submsg}
-            <span class="text-textcolor2 text-sm">{$alertStore.submsg}</span>
+            <span class="text-textcolor2 text-sm">{alertSubmsg}</span>
         {/if}
 
         {#if $alertStore.stackTrace}
@@ -726,6 +745,7 @@
 
 <ShDialog
     open={$alertStore.type === 'normal'}
+    onRenderError={closeOnRenderError('normal', '')}
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'normal') {
             alertStore.set({ type: 'none', msg: '' })
@@ -733,9 +753,9 @@
     }}
 >
     <div class="flex flex-col gap-2">
-        <span class="whitespace-pre-wrap">{$alertStore.msg}</span>
+        <span class="whitespace-pre-wrap">{alertMsg}</span>
         {#if $alertStore.submsg}
-            <span class="text-textcolor2 text-sm">{$alertStore.submsg}</span>
+            <span class="text-textcolor2 text-sm">{alertSubmsg}</span>
         {/if}
     </div>
 
@@ -746,6 +766,7 @@
 
 <ShDialog
     open={$alertStore.type === 'markdown'}
+    onRenderError={closeOnRenderError('markdown', '')}
     size="lg"
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'markdown') {
@@ -755,7 +776,7 @@
 >
     <div class="overflow-y-auto">
         <span class="chattext prose chattext2" class:prose-invert={$ColorSchemeTypeStore === 'dark'}>
-            {#await ParseMarkdown($alertStore.msg) then msg}
+            {#await ParseMarkdown(alertMsg) then msg}
                 {@html msg}
             {/await}
         </span>
@@ -768,6 +789,7 @@
 
 <ShAlertDialog
     open={$alertStore.type === 'ask'}
+    onRenderError={closeOnRenderError('ask', 'no')}
     closeOnOutsideClick={true}
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'ask') {
@@ -775,7 +797,7 @@
         }
     }}
 >
-    <span class="whitespace-pre-wrap text-textcolor">{$alertStore.msg}</span>
+    <span class="whitespace-pre-wrap text-textcolor">{alertMsg}</span>
     {#snippet footer()}
         <ShButton variant="outline" onclick={() => alertStore.set({ type: 'none', msg: 'no' })}>{language.no}</ShButton>
         <ShButton onclick={() => alertStore.set({ type: 'none', msg: 'yes' })}>{language.yes}</ShButton>
@@ -784,6 +806,7 @@
 
 <ShAlertDialog
     open={$alertStore.type === 'pluginconfirm'}
+    onRenderError={closeOnRenderError('pluginconfirm', 'no')}
     closeOnOutsideClick={true}
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'pluginconfirm') {
@@ -792,7 +815,7 @@
     }}
 >
     {#if $alertStore.type === 'pluginconfirm'}
-        {@const parts = $alertStore.msg.split('\n\n')}
+        {@const parts = alertMsg.split('\n\n')}
         {@const mainPart = parts[0] ?? ''}
         {@const confirmMessage = parts[1] ?? ''}
         {@const mainParts = mainPart.split('\n')}
@@ -820,12 +843,13 @@
 
 <ShDialog
     open={$alertStore.type === 'select'}
+    onRenderError={closeOnRenderError('select', '')}
     closable={false}
     closeOnOutsideClick={false}
 >
     {#if $alertStore.type === 'select'}
-        {@const hasDisplay = $alertStore.msg.startsWith('__DISPLAY__')}
-        {@const raw = hasDisplay ? $alertStore.msg.substring(11) : $alertStore.msg}
+        {@const hasDisplay = alertMsg.startsWith('__DISPLAY__')}
+        {@const raw = hasDisplay ? alertMsg.substring(11) : alertMsg}
         {@const parts = raw.split('||')}
         {@const prompt = hasDisplay ? parts[0] : ''}
         {@const options = hasDisplay ? parts.slice(1) : parts}
@@ -850,6 +874,7 @@
 
 <ShAlertDialog
     open={$alertStore.type === 'confirmMulti'}
+    onRenderError={closeOnRenderError('confirmMulti', 'cancel')}
     closeOnEscape={true}
     closeOnOutsideClick={true}
     onOpenChange={(v) => {
@@ -859,11 +884,11 @@
     }}
 >
     {#snippet title()}
-        {$alertStore.msg}
+        {alertMsg}
     {/snippet}
     {#snippet description()}
         {#if $alertStore.submsg}
-            <span class="whitespace-pre-wrap">{$alertStore.submsg}</span>
+            <span class="whitespace-pre-wrap">{alertSubmsg}</span>
         {/if}
     {/snippet}
     {#if $alertStore.type === 'confirmMulti'}
@@ -887,12 +912,13 @@
 
 <ShDialog
     open={$alertStore.type === 'input'}
+    onRenderError={closeOnRenderError('input', '')}
     closable={false}
     closeOnOutsideClick={false}
 >
     <div class="flex flex-col gap-3">
         {#if $alertStore.msg}
-            <p class="text-textcolor whitespace-pre-wrap">{$alertStore.msg}</p>
+            <p class="text-textcolor whitespace-pre-wrap">{alertMsg}</p>
         {/if}
         <TextInput
             bind:value={input}
@@ -930,13 +956,14 @@
 
 <ShLoadingDialog
     open={$alertStore.type === 'wait' || $alertStore.type === 'wait2' || $alertStore.type === 'progress'}
-    message={$alertStore.msg}
-    submessage={$alertStore.type !== 'progress' ? ($alertStore.submsg ?? '') : ''}
-    progress={$alertStore.type === 'progress' ? parseFloat($alertStore.submsg ?? '0') : null}
+    message={alertMsg}
+    submessage={$alertStore.type !== 'progress' ? alertSubmsg : ''}
+    progress={$alertStore.type === 'progress' ? parseFloat(alertSubmsg || '0') : null}
 />
 
 <ShAlertDialog
     open={$alertStore.type === 'tos'}
+    onRenderError={closeOnRenderError('tos', 'no')}
     onOpenChange={(v) => {
         if (!v && $alertStore.type === 'tos') {
             alertStore.set({ type: 'none', msg: 'no' })

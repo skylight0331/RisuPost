@@ -519,3 +519,32 @@
   display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%;
   padding: var(--nu-s-2) 0; border-top: 1px solid var(--nu-line); flex-shrink: 0;
 }
+
+/* ── Header popup (0.8.3: "Change model") ─────────────────── */
+/* Scrim catches the press outside; transparent on desktop, dimmed under a sheet. */
+.nu-root .nu-popup-scrim {
+  position: fixed; inset: 0; z-index: var(--nu-z-palette); border: 0; padding: 0; margin: 0;
+  background: transparent; cursor: default;
+}
+.nu-root .nu-popup-scrim-dim { background: var(--nu-scrim); animation: nu-fade var(--nu-t-overlay) var(--nu-ease); }
+.nu-root .nu-popup {
+  position: fixed; z-index: var(--nu-z-palette); /* top/right set from the button */
+  width: min(420px, calc(100vw - 2 * var(--nu-s-2))); max-height: min(75vh, 640px);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--nu-bg-1); border: 1px solid var(--nu-line); border-radius: var(--nu-r-md); box-shadow: var(--nu-shadow-float);
+  animation: nu-fade var(--nu-t-overlay) var(--nu-ease);
+}
+.nu-root .nu-popup:focus { outline: none; }
+.nu-root .nu-popup-sheet {
+  inset: auto 0 0 0; width: auto; max-height: 85%;
+  border-radius: var(--nu-r-lg) var(--nu-r-lg) 0 0; border-bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  animation: nu-rise var(--nu-t-pane) var(--nu-ease);
+}
+.nu-root .nu-popup-head { display: flex; align-items: center; gap: var(--nu-s-2); height: var(--nu-topbar); padding: 0 var(--nu-s-2) 0 var(--nu-s-4); border-bottom: 1px solid var(--nu-line); flex-shrink: 0; }
+.nu-root .nu-popup-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--nu-s-1) 0 var(--nu-s-2); }
+.nu-root .nu-popup-note {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--nu-s-2);
+  margin: var(--nu-s-2) var(--nu-s-3) 0; padding: var(--nu-s-3); border-radius: var(--nu-r-sm);
+  background: var(--nu-bg-2); color: var(--nu-text-2); font-size: var(--nu-text-sm);
+}

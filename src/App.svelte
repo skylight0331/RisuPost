@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore } from './ts/stores.svelte';
+    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, selectedCharID, SettingsMenuIndex } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
     import { DBState } from './ts/stores.svelte';
     import ChatScreen from './lib/ChatScreens/ChatScreen.svelte';
@@ -10,6 +10,7 @@
     import BookmarkList from './lib/Others/BookmarkList.svelte';
     import Settings from './lib/Setting/Settings.svelte';
     import NewApp from './lib/NewUI/NewApp.svelte';
+    import RenderBoundary from './lib/UI/RenderGuard/RenderBoundary.svelte';
     import { uiMode } from './lib/NewUI/uiMode.svelte';
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
     import { showRealmInfoStore } from './ts/characterCards';
@@ -51,9 +52,16 @@
     import AppUpdateDialog from './lib/Others/AppUpdateDialog.svelte';
     import GlobalSearch from './lib/Search/GlobalSearch.svelte';
     import ContextMenuHost from './lib/UI/ContextMenu/ContextMenuHost.svelte';
+    // Tells whether the App root still updates, and offers a reload when it stopped (0.8.3).
+    import FreezeProbe from './lib/UI/RenderGuard/FreezeProbe.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
     import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './ts/dragTypes';
 
+    // What the Classic chat screen shows: a failed screen is drawn again when it changes (RenderBoundary resetKey).
+    const shownChatKey = $derived.by(() => {
+        const chara = DBState.db.characters?.[$selectedCharID]
+        return `${$selectedCharID}:${chara?.chatPage ?? -1}:${chara?.chats?.[chara?.chatPage]?.id ?? ''}`
+    })
     let aprilFools = $state(new Date().getMonth() === 3 && new Date().getDate() === 1)
     let aprilFoolsPage = $state(0)
     let keepingSessionAlive = $state(false)
@@ -251,7 +259,7 @@
         <!-- New RisuPost UI: independent shell, same stores and data (src/lib/NewUI) -->
         <NewApp />
     {:else if $settingsOpen}
-        <Settings />
+        <RenderBoundary where="settings" autoRetry={2} resetKey={$SettingsMenuIndex}><Settings /></RenderBoundary>
     {:else if $MobileGUI}
         <div class="w-full h-full flex flex-col">
             <MobileHeader />
@@ -267,7 +275,7 @@
                 <Sidebar hidden={false} />
             </div>
         {/if}
-        <ChatScreen />
+        <RenderBoundary where="chat-screen" autoRetry={2} resetKey={shownChatKey}><ChatScreen /></RenderBoundary>
         {#if $openCharacterManager}
             <CharacterManager />
         {/if}
@@ -329,6 +337,7 @@
     <GlobalSearch />
     <!-- The one right-click / picker menu of both UIs (src/lib/UI/ContextMenu). -->
     <ContextMenuHost />
+    <FreezeProbe />
     {#if fileDragActive}
         <FileDropOverlay blocked={fileDragBlocked} />
     {/if}

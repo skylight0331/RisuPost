@@ -25,6 +25,7 @@
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { getShownCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
     import { selectedCharID } from "../../ts/stores.svelte"
+    import { safeSubscriber } from 'src/ts/safeSubscriber'
     import { HideIconStore, ReloadGUIPointer, selIdState } from "../../ts/stores.svelte"
     import AutoresizeArea from "../UI/GUI/TextAreaResizable.svelte"
     import ChatBody from './ChatBody.svelte'
@@ -124,6 +125,15 @@
     // The reroll/swipe controls follow whichever message is currently the last
     // real char message; updating them in place avoids remounting the message
     // (and collapsing its height) whenever a newer message takes over.
+    // Playground role switch. The message may be gone by the time of the
+    // click (deleted, chat switched): then nothing happens.
+    function togglePlaygroundRole() {
+        const char = DBState.db.characters[selIdState.selId]
+        const message = char?.chats?.[char.chatPage]?.message?.[idx]
+        if (!message) return
+        message.role = message.role === 'char' ? 'user' : 'char'
+    }
+
     export function updateRerollTarget(state: {
         rerollIcon: boolean|'dynamic'|'force'
         onNextSwipe: () => void
@@ -699,17 +709,19 @@
 
     onMount(()=>{
         let guiPointer: number | null = null
-        unsubscribers.push(ReloadGUIPointer.subscribe((v) => {
+        // Runs the chat parser and plugin macros right inside the store's
+        // set(): a throw here must not reach svelte/store (safeSubscriber.ts).
+        unsubscribers.push(ReloadGUIPointer.subscribe(safeSubscriber('chat-reload-gui', (v: number) => {
             if (guiPointer !== null && v !== guiPointer) holdBodyForReload()
             guiPointer = v
             updateDisplayedMessage()
-        }))
+        })))
         let chatPointer: number | null = null
-        unsubscribers.push(ReloadChatPointer.subscribe((pointers) => {
+        unsubscribers.push(ReloadChatPointer.subscribe(safeSubscriber('chat-reload-chat', (pointers: Record<number, number>) => {
             const v = pointers[untrack(() => idx)] ?? 0
             if (chatPointer !== null && v !== chatPointer) holdBodyForReload()
             chatPointer = v
-        }))
+        })))
     })
 
     onDestroy(()=>{
@@ -816,8 +828,8 @@
 
     let isBookmarked = $derived(
         DBState.db.characters[selIdState.selId]
-            ?.chats[DBState.db.characters[selIdState.selId].chatPage]
-            ?.bookmarks?.includes(DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]?.chatId) ?? false
+            ?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]
+            ?.bookmarks?.includes(DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId) ?? false
     );
 
     async function toggleBookmark() {
@@ -1077,7 +1089,7 @@
     </button>    
 {/if}
 {#if idx > -1}
-    {#if DBState.db.characters[selIdState.selId].ttsMode !== 'none' && (DBState.db.characters[selIdState.selId].ttsMode)}
+    {#if DBState.db.characters[selIdState.selId]?.ttsMode !== 'none' && (DBState.db.characters[selIdState.selId]?.ttsMode)}
         <button class="flex items-center hover:text-primary transition-colors button-icon-tts" onclick={speakMessage}>
             <Volume2Icon size={20}/>
             {#if showNames}
@@ -1432,9 +1444,9 @@
                     {@render senderIcon({rounded: DBState.db.roundIcons})}
                     {#if DBState.db.characters[selIdState.selId]?.chaId === "§playground" && DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]}
                         <span class="text-lg sm:text-xl text-textcolor flex items-center">
-                            <span>{DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'Assistant' : 'User'}</span>
+                            <span>{DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]?.role === 'char' ? 'Assistant' : 'User'}</span>
                             <button class="ml-2 text-textcolor2 hover:text-textcolor" onclick={() => {
-                                DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'user' : 'char'
+                                togglePlaygroundRole()
                                 ReloadChatPointer.update((v) => {
                                     v[idx] = (v[idx] ?? 0) + 1
                                     return v
@@ -1503,7 +1515,7 @@
                                 month: '2-digit',
                                 day: '2-digit',
                                 hour12: false
-                            }).format(DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].time)}
+                            }).format(DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]?.time ?? 0)}
                         </span>
                     {/if}
                 </div>
@@ -1543,9 +1555,9 @@
                 <div class="flexium items-center chat-width">
                     {#if DBState.db.characters[selIdState.selId]?.chaId === "§playground" && !blankMessage && DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]}
                         <span class="chat-width text-xl border-darkborderc flex items-center text-textcolor">
-                            <span>{DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'Assistant' : 'User'}</span>
+                            <span>{DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]?.role === 'char' ? 'Assistant' : 'User'}</span>
                             <button class="ml-2 text-textcolor2 hover:text-textcolor" onclick={() => {
-                                DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'user' : 'char'
+                                togglePlaygroundRole()
                                 ReloadChatPointer.update((v) => {
                                     v[idx] = (v[idx] ?? 0) + 1
                                     return v
@@ -1576,9 +1588,9 @@
                 <div class="flexium items-center chat-width">
                     {#if DBState.db.characters[selIdState.selId]?.chaId === "§playground" && !blankMessage && DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]}
                         <span class="chat-width text-xl border-darkborderc flex items-center text-textcolor">
-                            <span>{DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'Assistant' : 'User'}</span>
+                            <span>{DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]?.role === 'char' ? 'Assistant' : 'User'}</span>
                             <button class="ml-2 text-textcolor2 hover:text-textcolor" onclick={() => {
-                                DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].role === 'char' ? 'user' : 'char'
+                                togglePlaygroundRole()
                                 ReloadChatPointer.update((v) => {
                                     v[idx] = (v[idx] ?? 0) + 1
                                     return v

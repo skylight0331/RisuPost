@@ -51,6 +51,7 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - Narrow (720–1023px): chat only; navigator opens as a drawer from the top bar; chat panel as an overlay.
 - Phone (< 720px): one pane. Home and Characters tabs with a bottom tab bar; a chat takes the full screen with the composer at the bottom and a back button; the chat panel is a full-screen sheet. Every layer owns a history entry, so the Android back button closes the top layer.
 - Chat panel tabs (icons only, 0.8.2), left to right: This chat (sliders), Chats (speech bubbles), Edit character (pencil), Modules (package), Plugins (code). Each tab has a tooltip and an accessible name; the open one has the accent tint and underline. A fresh install opens on Chats; the choice is remembered per device (`risupost-newui-inspectorTab`).
+- Chat top bar, right side (0.8.3): notifications (narrow/phone), Switch proxy (only while Yumi Provider runs: opens the screen the plugin registered, it offers no direct switch), Change model (popup with Settings > Chat Bot's main / sub model fields, a bottom sheet on phones; Esc, a press outside and back close it), chat panel. New chat and Edit character live in the panel and the command palette only. Yumi's status window can be dragged (mouse or touch, kept inside the window, remembered per device as `risupost-newui-yumiFloatPos`).
 
 ## Compatibility rules
 

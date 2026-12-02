@@ -3,6 +3,7 @@
     import { language } from 'src/lang'
     import { settingsOpen, SettingsMenuIndex } from 'src/ts/stores.svelte'
     import Settings from 'src/lib/Setting/Settings.svelte'
+    import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte'
 
     // Below 700px the embedded Classic settings shows either the menu or one
     // page, and its own (hidden) corner button stepped back to the menu.
@@ -25,6 +26,6 @@
         <div class="nu-topbar-title"><strong>{language.newUi.settings}</strong></div>
     </header>
     <div class="nu-embed">
-        <Settings />
+        <RenderBoundary where="settings" autoRetry={2} resetKey={$SettingsMenuIndex}><Settings /></RenderBoundary>
     </div>
 </div>

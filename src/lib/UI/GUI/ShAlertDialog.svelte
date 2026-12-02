@@ -8,6 +8,8 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { AlertDialog } from 'bits-ui';
+    // Portal content is a root of its own: keep a render error inside it (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../RenderGuard/RenderBoundary.svelte';
     import { cn } from 'src/lib/utils';
     import type { ShDialogTier } from './ShDialog.svelte';
     import { handleDialogCloseAutoFocus } from './dialogFocusPolicy';
@@ -29,6 +31,8 @@
          *  screen readers have no name to announce. Rendered as a sr-only
          *  Title in that case. Defaults to "Alert". */
         ariaLabel?: string;
+        /** A part of the dialog could not be drawn (its notice shows in place): e.g. close the dialog. */
+        onRenderError?: (error: unknown) => void;
     }
 
     let {
@@ -44,6 +48,7 @@
         footer,
         children,
         ariaLabel,
+        onRenderError,
     }: Props = $props();
 
     const sizeClasses: Record<ShAlertDialogSize, string> = {
@@ -80,16 +85,18 @@
             interactOutsideBehavior={closeOnOutsideClick ? 'close' : 'ignore'}
             onCloseAutoFocus={handleDialogCloseAutoFocus}
         >
+            <!-- Boundaries inside Content, one per part: a failing body leaves the
+                 dialog itself (scroll lock, focus, Esc, X) and its buttons working. -->
             {#if title || description}
                 <div class="flex flex-col gap-1">
                     {#if title}
                         <AlertDialog.Title class="text-lg font-semibold text-textcolor leading-tight">
-                            {@render title()}
+                            <RenderBoundary where="dialog-title" onfail={onRenderError}>{@render title()}</RenderBoundary>
                         </AlertDialog.Title>
                     {/if}
                     {#if description}
                         <AlertDialog.Description class="text-sm text-textcolor2">
-                            {@render description()}
+                            <RenderBoundary where="dialog-title" onfail={onRenderError}>{@render description()}</RenderBoundary>
                         </AlertDialog.Description>
                     {/if}
                 </div>
@@ -103,13 +110,13 @@
 
             {#if children}
                 <div class="text-textcolor wrap-break-word">
-                    {@render children()}
+                    <RenderBoundary where="dialog" onfail={onRenderError}>{@render children()}</RenderBoundary>
                 </div>
             {/if}
 
             {#if footer}
                 <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                    {@render footer()}
+                    <RenderBoundary where="dialog-footer" onfail={onRenderError}>{@render footer()}</RenderBoundary>
                 </div>
             {/if}
         </AlertDialog.Content>

@@ -10,6 +10,7 @@ import { forageStorage } from "../globalApi.svelte"
 import { language } from "src/lang"
 import { alertConfirm, notifyError } from "../alert"
 import { isAnyGenerating } from "../process/generationState"
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 
 type AndroidBridge = {
     notify(title: string, body: string): void
@@ -210,7 +211,7 @@ export function startAppShell() {
         // Opened files and the like come through the server, as on Windows.
         void pollPageEvents()
         // While generating, the shell asks iOS for a little background time.
-        isAnyGenerating.subscribe((busy) => postToIOS({ type: 'busy', busy }))
+        isAnyGenerating.subscribe(safeSubscriber('ios-busy', (busy) => postToIOS({ type: 'busy', busy })))
         postToIOS({ type: 'ready' })
     }
 }

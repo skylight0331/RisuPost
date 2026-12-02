@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store"
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { toast } from "svelte-sonner"
 import { sleep } from "./util"
 import { language } from "../lang"
@@ -453,7 +454,7 @@ export async function alertTogglePresets(): Promise<void> {
     // back through this function's return value.
     return new Promise<void>(resolve => {
         togglePresetsOpenStore.set(true)
-        const unsub = togglePresetsOpenStore.subscribe(v => {
+        const unsub = togglePresetsOpenStore.subscribe(safeSubscriber('toggle-presets-open', v => {
             if (!v) {
                 // subscribe fires once on subscribe with current value (true),
                 // then again only on changes. Skip initial true and resolve
@@ -461,6 +462,6 @@ export async function alertTogglePresets(): Promise<void> {
                 unsub()
                 resolve()
             }
-        })
+        }))
     })
 }

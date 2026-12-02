@@ -267,6 +267,32 @@ describe('createRequestLogScope', () => {
         expect(entry.responseBody).toBe('partial')
     })
 
+    // Regression (0.8.3): the log branch of the tee kept reading after the
+    // caller cancelled (a reader that stops at [DONE]), so an upstream that
+    // never closes held the connection — and a browser slot — for good.
+    it('cancels the source when the caller cancels its stream', async () => {
+        const encoder = new TextEncoder()
+        let cancelled = false
+        const stream = new ReadableStream<Uint8Array>({
+            start(c) { c.enqueue(encoder.encode('data: a\n\ndata: [DONE]\n\n')) },
+            cancel() { cancelled = true },
+            // never closes
+        })
+
+        const scope = createRequestLogScope({ category: 'llm', source: 'plugin', streaming: true })
+        const wrapped = scope.wrap(async () => new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+        const res = await wrapped('https://x.test/v1', { method: 'POST', body: '{}' })
+        const reader = res.body!.getReader()
+        const first = await reader.read()
+        expect(new TextDecoder().decode(first.value)).toContain('[DONE]')
+        await reader.cancel()
+        await scope.close()
+
+        expect(cancelled).toBe(true)
+        const [entry] = posted[0]
+        expect(entry.responseBody).toContain('data: a')
+    })
+
     it('passes a non-Response transport result through untouched', async () => {
         const fake = { status: 200, weird: true } as unknown as Response
         const scope = createRequestLogScope({ category: 'llm', source: 'main' })

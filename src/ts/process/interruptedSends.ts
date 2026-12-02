@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { language } from "src/lang"
 import { notify } from "../notifications/center.svelte"
 import { generationStates } from "./generationState"
@@ -112,7 +113,7 @@ function startTracking(tab: string): void {
         window.addEventListener('pagehide', () => { leaving = true })
         window.addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted) leaving = false })
     } catch { /* no window (tests) */ }
-    generationStates.subscribe(() => {
+    generationStates.subscribe(safeSubscriber('live-sends', () => {
         if (leaving) return
         const ids = liveChatIds()
         const sig = ids.join('|')
@@ -125,7 +126,7 @@ function startTracking(tab: string): void {
             clearInterval(heartbeat)
             heartbeat = null
         }
-    })
+    }))
 }
 
 export interface InterruptedChat { chatId: string, chaId?: string, name: string }

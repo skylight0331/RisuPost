@@ -1,14 +1,15 @@
 /**
  * Imports files dropped on the app window, through the same importers the
- * file pickers use: presets, then modules, then characters (one batch each,
- * see batchImport.ts for progress and the multi-file summary).
+ * file pickers use: presets, then modules, then characters, then plugins (one
+ * batch each, see batchImport.ts for progress and the multi-file summary).
  */
 import { get } from 'svelte/store'
 import { toast } from 'svelte-sonner'
 import { language } from 'src/lang'
-import { accountImportBlocking, alertStore, loadedStore } from './stores.svelte'
-import { notifyError, notifySuccess, notifyWarning } from './alert'
-import { classifyDroppedFiles, dropBlockReason, type DropBlockReason } from './fileDrop'
+import { accountImportBlocking, alertStore, DBState, loadedStore } from './stores.svelte'
+import { alertConfirm, notifyError, notifySuccess, notifyWarning } from './alert'
+import { classifyDroppedFiles, dropBlockReason, readPluginHeader, type DropBlockReason } from './fileDrop'
+import { isLite } from './lite'
 import { lowerCaseExtension } from './cardImportRules'
 
 let importing = false
@@ -36,13 +37,14 @@ export async function importDroppedFiles(files: readonly File[]): Promise<void> 
         toast.warning(blockedMessage(blocked))
         return
     }
-    const { presets, modules, characters, unsupported } = classifyDroppedFiles(files)
+    // The lite build has no plugin screen: .js/.ts are not taken there either.
+    const { presets, modules, characters, plugins, unsupported } = classifyDroppedFiles(files, { plugins: !get(isLite) })
     if (unsupported.length > 0) {
         notifyWarning(language.fileDrop.unsupported(unsupported.length), {
             description: unsupported.slice(0, 10).map((f) => f.name).join(', ') + (unsupported.length > 10 ? ` … +${unsupported.length - 10}` : ''),
         })
     }
-    if (presets.length + modules.length + characters.length === 0) return
+    if (presets.length + modules.length + characters.length + plugins.length === 0) return
 
     importing = true
     try {
@@ -71,6 +73,7 @@ export async function importDroppedFiles(files: readonly File[]): Promise<void> 
             const result = await importCharacterFiles(characters)
             reportSingleFailure(characters.length, result?.failed)
         }
+        if (plugins.length > 0) await importDroppedPlugins(plugins)
     } finally {
         importing = false
     }
@@ -85,4 +88,34 @@ function reportSingleFailure(total: number, failed: { name: string; reason: stri
     const [{ name, reason }] = failed
     // toast directly: the importer's error dialog with the reason stays open.
     toast.error(language.fileDrop.failedOne(name), { description: reason })
+}
+
+/**
+ * Dropped .js/.ts files go through importPluginFiles, the same path as the
+ * file picker in Settings > Plugins (every check, the duplicate question, and
+ * the plugin's permission prompts when it runs). That path installs a new
+ * plugin without asking, which is fine for a button press on the plugin page
+ * but too loose for a file dropped anywhere, so a drop first asks once per
+ * plugin with its name and version. A file whose name is already installed
+ * skips this question: importPlugin asks whether to update it instead. A file
+ * without a plugin header is not asked about and gets importPlugin's error.
+ */
+async function importDroppedPlugins(files: readonly File[]) {
+    const installed = new Set((DBState.db.plugins ?? []).map((p) => p?.name))
+    const chosen: { name: string, data: Uint8Array }[] = []
+    for (const file of files) {
+        const data = new Uint8Array(await file.arrayBuffer())
+        const header = readPluginHeader(new TextDecoder().decode(data))
+        if (header && !installed.has(header.name)) {
+            const label = header.displayName && header.displayName !== header.name ? `${header.displayName} (${header.name})` : header.name
+            const ok = await alertConfirm(language.fileDrop.confirmPlugin(label, header.version ?? '', file.name))
+            if (!ok) continue
+        }
+        // importPluginFiles compares the extension exactly ('.ts' = TypeScript)
+        chosen.push({ name: lowerCaseExtension(file.name), data })
+    }
+    if (chosen.length === 0) return
+    const { importPluginFiles } = await import('./plugins/plugins.svelte')
+    const result = await importPluginFiles(chosen)
+    reportSingleFailure(chosen.length, result?.failed)
 }

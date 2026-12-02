@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store";
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { language } from "../../lang";
 import { getCharacterByIndex, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { pluginCharIndex, pluginWriteCharIndex } from "../process/generationPin";
@@ -513,12 +514,12 @@ export async function loadPlugins() {
             notifyInfo(language.errors.pluginReloadAfterGeneration)
             deferredPluginLoad = new Promise<void>((resolve) => {
                 let unsubscribe: (() => void) | null = null
-                unsubscribe = generationStates.subscribe(() => {
+                unsubscribe = generationStates.subscribe(safeSubscriber('plugin-reload-after-generation', () => {
                     if (liveGenerationRunning()) return
                     queueMicrotask(() => unsubscribe?.())
                     deferredPluginLoad = null
                     void loadPlugins().finally(resolve)
-                })
+                }))
             })
         }
         return deferredPluginLoad

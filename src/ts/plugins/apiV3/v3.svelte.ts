@@ -4,6 +4,9 @@ import { getCurrentChat, getDatabase } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
 import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterChats, fillPluginDatabaseChats, loadPluginChat } from "../pluginChatAccess.svelte";
 import { tapProviderResponse } from "../../notifications/generationTracker.svelte";
+import { guardSseResponse } from "../../network/sseDoneGuard";
+import { createProviderFetchTracker } from "./providerFetchTracker";
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
 import { recordOwner, removeOwner, clearOwners } from "../pluginStorageMeta";
 import * as pluginStorageStore from "../pluginStorageStore";
@@ -629,11 +632,12 @@ const waitForAppAlertToClose = (signal: AbortSignal) => new Promise<void>((resol
         resolve()
     }
     signal.addEventListener('abort', finish)
-    unsubscribe = alertStateStore.subscribe((alert) => { if (alert.type === 'none') finish() })
+    unsubscribe = alertStateStore.subscribe(safeSubscriber('plugin-permission-wait-alert', (alert) => { if (alert.type === 'none') finish() }))
     if (finished) unsubscribe()
 })
 const showPluginPermissionPrompt = async (prompt: PluginPermissionPrompt): Promise<PluginPermissionAnswer> => {
     const { default: PluginPermissionDialog } = await import('src/lib/Others/PluginPermissionDialog.svelte')
+    const { default: GuardedRoot } = await import('src/lib/UI/RenderGuard/GuardedRoot.svelte')
     // Let an open app alert (e.g. the duplicate-plugin question of a multi-file
     // install) finish first; requests made meanwhile still join this dialog.
     await waitForAppAlertToClose(prompt.signal)
@@ -651,9 +655,24 @@ const showPluginPermissionPrompt = async (prompt: PluginPermissionPrompt): Promi
                 // Leave time for the close animation.
                 setTimeout(() => { void unmount(instance) }, 300)
             }
-            const instance = mount(PluginPermissionDialog, {
+            // A root of its own: inside a render boundary (RenderGuard), so an
+            // error drawing the dialog does not freeze the rest of the app.
+            // If it cannot be drawn, the request gets no answer (as when the
+            // dialog is closed) and the notice stays until dismissed.
+            const instance = mount(GuardedRoot, {
                 target: document.body,
-                props: { prompt, onDone: finish },
+                props: {
+                    component: PluginPermissionDialog,
+                    props: { prompt, onDone: finish },
+                    where: 'plugin-permission',
+                    onfail: () => {
+                        if (done) return
+                        done = true
+                        setPermissionPromptDismiss(null)
+                        resolve(null)
+                    },
+                    ondismiss: () => { void unmount(instance) },
+                },
             })
             // The back key dismisses it like its close button (no answer).
             setPermissionPromptDismiss(() => finish(null))
@@ -699,10 +718,10 @@ function refreshFullscreenFrameLayers() {
 function watchAlertLayer() {
     if (alertLayerWatched) return
     alertLayerWatched = true
-    alertStateStore.subscribe((alert) => {
+    alertStateStore.subscribe(safeSubscriber('plugin-alert-layer', (alert) => {
         appAlertOpen = alert.type !== 'none'
         for (const frame of fullscreenPluginFrames) applyFullscreenFrameLayer(frame)
-    })
+    }))
 }
 
 export async function resetAllPluginPermissions() {
@@ -757,6 +776,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         ...(options?.logCategory ? {} : { logCategory: 'other', logSource: 'plugin' }),
         logPlugin: plugin.name,
     })
+    // Responses opened during this plugin's provider calls, cancelled if still
+    // open a while after the last call ended (providerFetchTracker.ts).
+    const providerFetches = createProviderFetchTracker()
     return {
 
         //Old APIs from v2.1
@@ -793,7 +815,14 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
             // A provider plugin that hands back the whole reply at the end
             // (no stream) still shows on the reply card that data arrives.
-            return oldApis.nativeFetch(url, withPluginName(options)).then(tapProviderResponse);
+            // An event stream ends at [DONE] even if the upstream keeps the
+            // connection open (sseDoneGuard.ts): a plugin that stops reading
+            // there would otherwise hold a connection to the app's server.
+            const duringProviderCall = providerFetches.active() > 0
+            return oldApis.nativeFetch(url, withPluginName(options))
+                .then(guardSseResponse)
+                .then(tapProviderResponse)
+                .then((res) => providerFetches.track(res, duringProviderCall));
         },
         getChar: getCharacterForPlugin,
         setChar: setCharacterForPlugin,
@@ -809,7 +838,19 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                //mode is overridden to v3, due to vulnerabilities using mode.
                //Alternative to mode will be added in future
                arg.mode = 'v3'
-               return await func(arg, abortSignal);
+               const call = providerFetches.begin()
+               abortSignal?.addEventListener('abort', () => call.end(), { once: true })
+               try {
+                   const result = await func(arg, abortSignal);
+                   if (result && result.content instanceof ReadableStream) {
+                       return { ...result, content: call.wrapContent(result.content) };
+                   }
+                   call.end()
+                   return result
+               } catch (err) {
+                   call.end()
+                   throw err
+               }
             }
             pluginV2.providers.set(name, provider)
             pluginV2.providerOptions.set(name, options ?? {})
@@ -1238,7 +1279,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 name,
                 icon,
                 iconType,
-                callback
+                callback,
+                pluginName: plugin.name,
             }
             const existingIndex = additionalSettingsMenu.findIndex(item => item.id === menuId)
             if(existingIndex !== -1){
@@ -1310,7 +1352,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 icon,
                 iconType,
                 callback,
-                id
+                id,
+                pluginName: plugin.name,
             }
 
             const buttonStores = [additionalFloatingActionButtons, additionalHamburgerMenu, additionalChatMenu]

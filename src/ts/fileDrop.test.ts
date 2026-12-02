@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyDroppedFiles, dropBlockReason, fileExtension, isExternalFileDrag } from './fileDrop'
+import { classifyDroppedFiles, dropBlockReason, fileExtension, isExternalFileDrag, readPluginHeader } from './fileDrop'
 import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './dragTypes'
 
 const f = (name: string) => ({ name })
@@ -26,7 +26,33 @@ describe('classifyDroppedFiles', () => {
     it('leaves other files out', () => {
         const r = classifyDroppedFiles([f('notes.txt'), f('plugin.js'), f('archive.zip'), f('noext'), f('bot.charx.part')])
         expect(r.characters).toEqual([])
+        expect(r.plugins).toEqual([])
         expect(r.unsupported.map((x) => x.name)).toEqual(['notes.txt', 'plugin.js', 'archive.zip', 'noext', 'bot.charx.part'])
+    })
+
+    it('takes .js/.ts as plugins only when plugins are on, any case', () => {
+        const files = [f('a.js'), f('B.JS'), f('c.ts'), f('d.mjs'), f('e.jsx'), f('bot.charx')]
+        const on = classifyDroppedFiles(files, { plugins: true })
+        expect(on.plugins.map((x) => x.name)).toEqual(['a.js', 'B.JS', 'c.ts'])
+        expect(on.characters.map((x) => x.name)).toEqual(['bot.charx'])
+        expect(on.unsupported.map((x) => x.name)).toEqual(['d.mjs', 'e.jsx'])
+        const off = classifyDroppedFiles(files, { plugins: false })
+        expect(off.plugins).toEqual([])
+        expect(off.unsupported.map((x) => x.name)).toEqual(['a.js', 'B.JS', 'c.ts', 'd.mjs', 'e.jsx'])
+    })
+})
+
+describe('readPluginHeader', () => {
+    it('reads name, display name and version', () => {
+        const code = '\uFEFF//@name my-plugin\r\n//@display-name My Plugin\r\n//@version 1.2.3\r\n//@api 3.0\r\nconsole.log(1)'
+        expect(readPluginHeader(code)).toEqual({ name: 'my-plugin', displayName: 'My Plugin', version: '1.2.3' })
+        expect(readPluginHeader('//@name only')).toEqual({ name: 'only', displayName: undefined, version: undefined })
+    })
+    it('is null for a script that is not a plugin', () => {
+        expect(readPluginHeader('console.log("hello")')).toBeNull()
+        expect(readPluginHeader('//@name   \nfoo()')).toBeNull()
+        expect(readPluginHeader('// @name spaced\nfoo()')).toBeNull()
+        expect(readPluginHeader('')).toBeNull()
     })
 })
 

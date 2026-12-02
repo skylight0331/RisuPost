@@ -1,6 +1,7 @@
 // App side of pluginChatHydration.ts: where plugin copies get their chats
 // filled, and where plugin write-backs land in DBState and the save tracker.
 import { get } from "svelte/store"
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import isEqual from "lodash/isEqual"
 import { DBState, selectedCharID } from "../stores.svelte"
 import { normalizeChat, type Chat } from "../storage/database.svelte"
@@ -177,9 +178,9 @@ function waitForGenerationEnd(key: string): Promise<boolean> {
             resolve(ended)
         }
         const timer = setTimeout(() => finish(false), GENERATION_WAIT_LIMIT_MS)
-        unsubscribe = generationStates.subscribe((states) => {
+        unsubscribe = generationStates.subscribe(safeSubscriber('plugin-chat-wait-generation', (states) => {
             if (!states.has(key)) finish(true)
-        })
+        }))
     })
 }
 

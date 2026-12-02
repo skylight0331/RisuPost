@@ -12,6 +12,8 @@ import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './dragTypes
 export const CHARACTER_EXTENSIONS = ['charx', 'png', 'json', 'jpg', 'jpeg'] as const
 export const PRESET_EXTENSIONS = ['risup'] as const
 export const MODULE_EXTENSIONS = ['risum'] as const
+/** Plugins: the same set Settings > Plugins' file picker takes (importPlugin). */
+export const PLUGIN_EXTENSIONS = ['js', 'ts'] as const
 
 export function fileExtension(name: string): string {
     const dot = name.lastIndexOf('.')
@@ -22,20 +24,48 @@ export interface DroppedFiles<T> {
     presets: T[]
     modules: T[]
     characters: T[]
+    plugins: T[]
     /** Not imported; reported back to the user by name. */
     unsupported: T[]
 }
 
-export function classifyDroppedFiles<T extends { name: string }>(files: readonly T[]): DroppedFiles<T> {
-    const out: DroppedFiles<T> = { presets: [], modules: [], characters: [], unsupported: [] }
+/**
+ * `plugins: false` (the lite build, which has no plugin screen) leaves .js/.ts
+ * files out like any other unknown file.
+ */
+export function classifyDroppedFiles<T extends { name: string }>(files: readonly T[], opts: { plugins?: boolean } = {}): DroppedFiles<T> {
+    const out: DroppedFiles<T> = { presets: [], modules: [], characters: [], plugins: [], unsupported: [] }
     for (const file of files) {
         const ext = fileExtension(file.name)
         if ((PRESET_EXTENSIONS as readonly string[]).includes(ext)) out.presets.push(file)
         else if ((MODULE_EXTENSIONS as readonly string[]).includes(ext)) out.modules.push(file)
         else if ((CHARACTER_EXTENSIONS as readonly string[]).includes(ext)) out.characters.push(file)
+        else if (opts.plugins && (PLUGIN_EXTENSIONS as readonly string[]).includes(ext)) out.plugins.push(file)
         else out.unsupported.push(file)
     }
     return out
+}
+
+export interface PluginHeader { name: string, displayName?: string, version?: string }
+
+/**
+ * The plugin header lines importPlugin reads (`//@name`, `//@display-name`,
+ * `//@version`), for the drop's install question. Null when there is no
+ * `//@name`: such a file is not a plugin and importPlugin refuses it with its
+ * own error. Reading only; importPlugin still does every check.
+ */
+export function readPluginHeader(code: string): PluginHeader | null {
+    let name = ''
+    let displayName: string | undefined
+    let version: string | undefined
+    for (const raw of code.split(/\r?\n/)) {
+        const line = raw.replace(/^\uFEFF/, '')
+        // importPlugin keeps the last //@name line it sees
+        if (line.startsWith('//@name')) name = line.slice('//@name'.length).trim()
+        else if (displayName === undefined && line.startsWith('//@display-name')) displayName = line.slice('//@display-name'.length).trim() || undefined
+        else if (version === undefined && line.startsWith('//@version')) version = line.slice('//@version'.length).trim() || undefined
+    }
+    return name ? { name, displayName, version } : null
 }
 
 /**

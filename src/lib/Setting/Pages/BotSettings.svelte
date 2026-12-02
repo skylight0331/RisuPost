@@ -45,6 +45,12 @@
     import { selectSingleFile } from "src/ts/util";
     import { alertError } from "src/ts/alert";
 
+    interface Props {
+        /** Only the main / sub model pickers and their fields (New UI model popup). */
+        compact?: boolean
+    }
+    let { compact = false }: Props = $props()
+
     // Generation reads each entry as [token string, finite weight].
     function isBiasList(value: unknown): value is [string, number][] {
         return Array.isArray(value) && value.every((entry) =>
@@ -122,35 +128,9 @@
     }
 </script>
 
-<SettingPage title={language.chatBot}>
-<ShAlert variant="info" className="mb-4">
-    {#snippet icon()}<InfoIcon />{/snippet}
-    {language.botSettingsPresetMovedDesc}
-    {#snippet action()}
-        <ShButton variant="outline" size="sm" onclick={() => openSettings(SettingsRoute.PromptPreset)}>
-            {language.promptPresetMenu}
-            <ArrowRightIcon size={14} />
-        </ShButton>
-    {/snippet}
-</ShAlert>
-<SettingTabs tabs={[
-    { label: language.model, value: 0 },
-    { label: language.parameters, value: 1 },
-    { label: language.customModels, value: 2 },
-]} bind:selected={$BotSubmenuIndex} />
-
-{#if $BotSubmenuIndex === 0}
-    <ShAlert variant="warning" className="mt-4">
-        {#snippet icon()}<TriangleAlertIcon />{/snippet}
-        {#snippet title()}{language.botSettingsLegacyTitle}{/snippet}
-        {language.botSettingsLegacyDesc}
-        {#snippet action()}
-            <ShButton variant="outline" size="sm" onclick={() => openSettings(SettingsRoute.ModelPreset)}>
-                {language.modelPresetMenu}
-                <ArrowRightIcon size={14} />
-            </ShButton>
-        {/snippet}
-    </ShAlert>
+<!-- Main / sub model and the fields those models need (API keys, URLs).
+     Also shown alone in the New UI chat header's model popup (compact). -->
+{#snippet modelFields()}
 <div class="py-3 border-t border-darkborderc flex flex-col gap-2">
         <SettingFieldLabel label={language.model} helpKey="model" />
     <ModelList bind:value={DBState.db.aiModel}/>
@@ -441,6 +421,43 @@
     {#if DBState.db.aiModel.startsWith("horde") || DBState.db.aiModel === 'kobold' }
         <ChatFormatSettings />
     {/if}
+{/snippet}
+
+{#if compact}
+<div class="flex flex-col [&>*:first-child]:border-t-0" data-bot-settings="compact">
+    {@render modelFields()}
+</div>
+{:else}
+<SettingPage title={language.chatBot}>
+<ShAlert variant="info" className="mb-4">
+    {#snippet icon()}<InfoIcon />{/snippet}
+    {language.botSettingsPresetMovedDesc}
+    {#snippet action()}
+        <ShButton variant="outline" size="sm" onclick={() => openSettings(SettingsRoute.PromptPreset)}>
+            {language.promptPresetMenu}
+            <ArrowRightIcon size={14} />
+        </ShButton>
+    {/snippet}
+</ShAlert>
+<SettingTabs tabs={[
+    { label: language.model, value: 0 },
+    { label: language.parameters, value: 1 },
+    { label: language.customModels, value: 2 },
+]} bind:selected={$BotSubmenuIndex} />
+
+{#if $BotSubmenuIndex === 0}
+    <ShAlert variant="warning" className="mt-4">
+        {#snippet icon()}<TriangleAlertIcon />{/snippet}
+        {#snippet title()}{language.botSettingsLegacyTitle}{/snippet}
+        {language.botSettingsLegacyDesc}
+        {#snippet action()}
+            <ShButton variant="outline" size="sm" onclick={() => openSettings(SettingsRoute.ModelPreset)}>
+                {language.modelPresetMenu}
+                <ArrowRightIcon size={14} />
+            </ShButton>
+        {/snippet}
+    </ShAlert>
+    {@render modelFields()}
 
     <AuxModelSelectors />
 
@@ -771,3 +788,4 @@
 
 
 </SettingPage>
+{/if}

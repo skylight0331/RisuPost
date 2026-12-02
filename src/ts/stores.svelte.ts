@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store";
+import { safeSubscriber } from './safeSubscriber'
 import { untrack } from "svelte";
 import { MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryPreset, resolveMemoryPresetId, setChatMemoryPreset } from './process/memory/memoryPresets'
 import type { character, Database } from "./storage/database.svelte";
@@ -138,7 +139,7 @@ export const selIdState = $state({
 })
 
 
-CustomCSSStore.subscribe((css) => {
+CustomCSSStore.subscribe(safeSubscriber('custom-css', (css: string) => {
     console.log(css)
     const q = document.querySelector('#customcss')
     if(q){
@@ -150,7 +151,7 @@ CustomCSSStore.subscribe((css) => {
         s.innerHTML = css
         document.body.appendChild(s)
     }
-})
+}))
 
 export function createSimpleCharacter(char:character){
     if(!char){
@@ -205,15 +206,29 @@ export const loadingOverlayStore = writable<{
  * while that operation still owns it, so a slow earlier load finishing late
  * cannot hide the overlay of the load that replaced it.
  */
-export function claimLoadingOverlay(text: string, onCancel: (() => void) | null = null): () => void {
+export function claimLoadingOverlay(
+    text: string,
+    onCancel: (() => void) | null = null,
+    opts: { maxMs?: number } = {},
+): () => void {
     const owner = Symbol('loading-overlay')
     loadingOverlayStore.set({ active: true, text, onCancel, owner })
-    return () => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const release = () => {
+        if (timer) { clearTimeout(timer); timer = null }
         if (get(loadingOverlayStore).owner === owner) {
             loadingOverlayStore.set({ active: false, text: '', onCancel: null })
         }
     }
+    // A load that never answers (server connections all busy) must not keep the
+    // whole screen covered: after maxMs the cover steps aside and the load goes on
+    // in the background (the chat area shows its own "loading" line meanwhile).
+    if (opts.maxMs && opts.maxMs > 0) timer = setTimeout(release, opts.maxMs)
+    return release
 }
+
+/** How long a chat-body load may cover the whole screen before it steps aside. */
+export const CHAT_LOAD_OVERLAY_MAX_MS = 6000
 
 export const QuickSettings = $state({
     open: false,
@@ -249,6 +264,8 @@ export type MenuDef = {
     iconType:'html'|'img'|'none',
     callback: any,
     id: string,
+    /** Name of the plugin that registered it (v3 registerSetting / registerButton). */
+    pluginName?: string,
 }
 
 export type ChatPanelDef = {
@@ -284,13 +301,13 @@ export const popUpEditorStore = $state({
 //Set might be more ideal, however since Svelte doesn't support reactive Sets, using array for now
 export const hotReloading = $state<string[]>([])
 
-ReloadGUIPointer.subscribe(() => {
+ReloadGUIPointer.subscribe(safeSubscriber('reload-gui-pointer', () => {
     ReloadChatPointer.set({})
     resetScriptCache()
-})
+}))
 
 $effect.root(() => {
-    selectedCharID.subscribe((v) => {
+    selectedCharID.subscribe(safeSubscriber('selected-char', (v: number) => {
         selIdState.selId = v
 
         if (DBState?.db?.characters?.[selIdState.selId]) {
@@ -307,7 +324,7 @@ $effect.root(() => {
                 }
             }
         }
-    })
+    }))
     $effect(() => {
         try { deepTouch(DBState.db.modules) } catch (e) {
             console.warn('[ModuleUpdate] deepTouch(modules) failed:', e)

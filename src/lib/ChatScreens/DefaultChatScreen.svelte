@@ -2,6 +2,8 @@
     import { getActiveHypaV3Preset } from "src/ts/process/memory/memoryPresets";
 
     import Suggestion from './Suggestion.svelte';
+    // The greeting is drawn in the App root: a render error in it must not freeze the app (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte';
     import { CameraIcon, ChevronUpIcon, ChevronDownIcon, ChevronsUpIcon, ChevronsDownIcon, DatabaseIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, ZapIcon, Maximize2, Minimize2 } from "@lucide/svelte";
     import ShDropdownMenu from 'src/lib/UI/GUI/ShDropdownMenu.svelte';
     import ShDropdownMenuTrigger from 'src/lib/UI/GUI/ShDropdownMenuTrigger.svelte';
@@ -348,6 +350,15 @@ import { isMobile } from 'src/ts/platform'
         }
     }
 
+    // "Continue" needs a last message from the character. Read with guards:
+    // this runs while drawing, and a throw there can freeze the screen
+    // (src/lib/UI/RenderGuard/renderGuard.ts).
+    function continueDisabled(): boolean {
+        const char = DBState.db.characters[$selectedCharID]
+        const msgs = char?.chats?.[char.chatPage]?.message
+        return !msgs || msgs.length < 2 || msgs[msgs.length - 1]?.role !== 'char'
+    }
+
     async function send(){
         return sendMain(false)
     }
@@ -516,7 +527,7 @@ import { isMobile } from 'src/ts/platform'
     function lastCharMsgOf(msgs: Message[] | undefined) {
         if (!msgs || msgs.length === 0) return null
         for (let i = msgs.length - 1; i >= 0; i--) {
-            if (msgs[i].role === 'char' && !msgs[i].isComment && !msgs[i].disabled) return msgs[i]
+            if (msgs[i]?.role === 'char' && !msgs[i].isComment && !msgs[i].disabled) return msgs[i]
         }
         return null
     }
@@ -531,20 +542,27 @@ import { isMobile } from 'src/ts/platform'
 
         // Generate new response
         // Preserve trailing comment/disabled messages (e.g. branch comments)
-        let cha = safeStructuredClone(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message)
+        // The click waits a tick (Chat.svelte): the chat may be gone or shorter by now.
+        const selectedChar = DBState.db.characters[$selectedCharID]
+        const sourceMessages = selectedChar?.chats?.[selectedChar.chatPage]?.message
+        if (!Array.isArray(sourceMessages)) return
+        let cha = safeStructuredClone(sourceMessages)
         const originalMessages = safeStructuredClone(cha)
         if(cha.length === 0) return
         openMenu = false
 
         const trailingComments = []
-        while(cha.length > 0 && (cha[cha.length - 1].isComment || cha[cha.length - 1].disabled)) {
+        while(cha.length > 0 && (cha[cha.length - 1]?.isComment || cha[cha.length - 1]?.disabled)) {
             trailingComments.unshift(cha.pop())
         }
 
         if(cha.length === 0) return
-        const saying = cha[cha.length - 1].saying
+        const saying = cha[cha.length - 1]?.saying
         let sayingQu = 2
-        while(cha[cha.length - 1].role !== 'user'){
+        while(cha[cha.length - 1]?.role !== 'user'){
+            // No user message left to reply to: nothing to reroll (this used
+            // to end in a TypeError on .role before anything was changed).
+            if(cha.length === 0) return
             if(cha[cha.length - 1].saying === saying){
                 sayingQu -= 1
                 if(sayingQu === 0) break
@@ -1109,13 +1127,13 @@ import { isMobile } from 'src/ts/platform'
                             {/snippet}
                         </ShDropdownMenuTrigger>
                         <ShDropdownMenuContent side="top" align="start" class="min-w-48 max-h-[70vh] overflow-y-auto">
-                            {#if DBState.db.characters[$selectedCharID].ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID].ttsMode === 'elevenlab'}
+                            {#if DBState.db.characters[$selectedCharID]?.ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID]?.ttsMode === 'elevenlab'}
                                 <ShDropdownMenuItem onSelect={() => stopTTS()}>
                                     <MicOffIcon /><span>{language.ttsStop}</span>
                                 </ShDropdownMenuItem>
                             {/if}
                             <ShDropdownMenuItem
-                                disabled={(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')}
+                                disabled={continueDisabled()}
                                 onSelect={() => sendContinue()}>
                                 <StepForwardIcon /><span>{language.continueResponse}</span>
                             </ShDropdownMenuItem>
@@ -1466,6 +1484,7 @@ import { isMobile } from 'src/ts/platform'
             />
 
             {#if currentChat.length <= loadPages && !chatsStaging}
+                <RenderBoundary where="chat-greeting">
                 <Chat
                     character={createSimpleCharacter(DBState.db.characters[$selectedCharID])}
                     name={DBState.db.characters[$selectedCharID].name}
@@ -1480,16 +1499,16 @@ import { isMobile } from 'src/ts/platform'
                     firstMessage={true}
                     onReroll={() => {
                         const cha = DBState.db.characters[$selectedCharID]
-                        const chat = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage]
-                        if (chat._placeholder) return
+                        const chat = cha?.chats?.[cha.chatPage]
+                        if (!chat || chat._placeholder) return
                         const cur = Number.isFinite(chat.fmIndex as number) ? (chat.fmIndex as number) : -1
                         chat.fmIndex = (cur >= cha.alternateGreetings.length - 1) ? -1 : cur + 1
                         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage] = chat
                     }}
                     unReroll={() => {
                         const cha = DBState.db.characters[$selectedCharID]
-                        const chat = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage]
-                        if (chat._placeholder) return
+                        const chat = cha?.chats?.[cha.chatPage]
+                        if (!chat || chat._placeholder) return
                         const cur = Number.isFinite(chat.fmIndex as number) ? (chat.fmIndex as number) : -1
                         chat.fmIndex = (cur === -1) ? cha.alternateGreetings.length - 1 : cur - 1
                         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage] = chat
@@ -1511,6 +1530,7 @@ import { isMobile } from 'src/ts/platform'
                         DBState.db.characters[$selectedCharID] = cha
                     }} />
                 {/if}
+                </RenderBoundary>
             {/if}
 
             {/if}

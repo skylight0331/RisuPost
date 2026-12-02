@@ -6,6 +6,8 @@
     // progress bar when a percentage is provided.
     import type { Snippet } from 'svelte';
     import { Dialog } from 'bits-ui';
+    // Portal content is a root of its own: keep a render error inside it (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../RenderGuard/RenderBoundary.svelte';
     import { LoaderCircleIcon } from '@lucide/svelte';
     import { cn } from 'src/lib/utils';
     import { handleDialogCloseAutoFocus } from './dialogFocusPolicy';
@@ -63,6 +65,8 @@
             interactOutsideBehavior="ignore"
             onCloseAutoFocus={handleDialogCloseAutoFocus}
         >
+            <!-- Inside Content: a failing body leaves the dialog itself (scroll lock, focus, Esc, X) working. -->
+            <RenderBoundary where="dialog">
             <Dialog.Title class="sr-only">Loading</Dialog.Title>
             <Dialog.Description class="sr-only">
                 {message || 'Loading in progress. Please wait.'}
@@ -99,6 +103,7 @@
             {#if extra}
                 {@render extra()}
             {/if}
+            </RenderBoundary>
         </Dialog.Content>
     </Dialog.Portal>
 </Dialog.Root>

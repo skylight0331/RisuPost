@@ -12,6 +12,8 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { Dialog } from 'bits-ui';
+    // Portal content is a root of its own: keep a render error inside it (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../RenderGuard/RenderBoundary.svelte';
     import { XIcon } from '@lucide/svelte';
     import { handleDialogCloseAutoFocus } from './dialogFocusPolicy';
     import { cn } from 'src/lib/utils';
@@ -36,6 +38,8 @@
          *  This prop is rendered as a visually-hidden Dialog.Title in that
          *  case. Defaults to "Dialog" for callers that don't specify. */
         ariaLabel?: string;
+        /** A part of the dialog could not be drawn (its notice shows in place): e.g. close the dialog. */
+        onRenderError?: (error: unknown) => void;
     }
 
     let {
@@ -53,6 +57,7 @@
         footer,
         children,
         ariaLabel,
+        onRenderError,
     }: Props = $props();
 
     const sizeClasses: Record<ShDialogSize, string> = {
@@ -90,16 +95,18 @@
             interactOutsideBehavior={closeOnOutsideClick ? 'close' : 'ignore'}
             onCloseAutoFocus={handleDialogCloseAutoFocus}
         >
+            <!-- Boundaries inside Content, one per part: a failing body leaves the
+                 dialog itself (scroll lock, focus, Esc, X) and its buttons working. -->
             {#if title || description || closable}
                 <div class="flex flex-col gap-1 pr-8 relative z-10">
                     {#if title}
                         <Dialog.Title class="text-lg font-semibold text-textcolor leading-tight">
-                            {@render title()}
+                            <RenderBoundary where="dialog-title" onfail={onRenderError}>{@render title()}</RenderBoundary>
                         </Dialog.Title>
                     {/if}
                     {#if description}
                         <Dialog.Description class="text-sm text-textcolor2">
-                            {@render description()}
+                            <RenderBoundary where="dialog-title" onfail={onRenderError}>{@render description()}</RenderBoundary>
                         </Dialog.Description>
                     {/if}
                     {#if closable}
@@ -121,13 +128,13 @@
 
             {#if children}
                 <div class="text-textcolor wrap-break-word">
-                    {@render children()}
+                    <RenderBoundary where="dialog" onfail={onRenderError}>{@render children()}</RenderBoundary>
                 </div>
             {/if}
 
             {#if footer}
                 <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                    {@render footer()}
+                    <RenderBoundary where="dialog-footer" onfail={onRenderError}>{@render footer()}</RenderBoundary>
                 </div>
             {/if}
         </Dialog.Content>

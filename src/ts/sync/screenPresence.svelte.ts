@@ -5,6 +5,7 @@
 // every few seconds while visible; a hidden or closed page says so (and its
 // reports stop, so the server forgets it soon either way).
 import { get } from "svelte/store"
+import { safeSubscriber } from 'src/ts/safeSubscriber'
 import {
     bookmarkListOpen, openCharacterManager, openMemoryPresetList, openModelPresetList, openModelProfileBrowser,
     openPersonaList, openPresetList, openThemePresetList, selectedCharID, settingsOpen, SettingsMenuIndex,
@@ -128,7 +129,7 @@ export function startScreenPresence() {
         sessionStorage.removeItem(RELOAD_MARK)
     } catch { /* nothing to reopen */ }
     for (const store of [settingsOpen, SettingsMenuIndex, selectedCharID, isAnyGenerating, ...overlays]) {
-        unsubscribers.push((store as { subscribe: (fn: () => void) => () => void }).subscribe(() => queueMicrotask(onMove)))
+        unsubscribers.push((store as { subscribe: (fn: () => void) => () => void }).subscribe(safeSubscriber('screen-presence', () => queueMicrotask(onMove))))
     }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)

@@ -102,4 +102,37 @@ describe('parseSseStream', () => {
         const events = await collect(parseSseStream(stream))
         expect(events.map((e) => e.data)).toEqual(['only'])
     })
+
+    test('cancels the source when the caller stops early (e.g. at [DONE])', async () => {
+        // An upstream that sends [DONE] and then keeps the connection open.
+        let cancelled: unknown = 'not cancelled'
+        const encoder = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(encoder.encode('data: a\n\ndata: [DONE]\n\n'))
+            },
+            cancel(reason) { cancelled = reason },
+        })
+        for await (const ev of parseSseStream(stream)) {
+            if (ev.data === '[DONE]') break
+        }
+        expect(cancelled).toBeUndefined()
+        // The lock is released as well, so the stream is not left locked.
+        expect(stream.locked).toBe(false)
+    })
+
+    test('does not cancel a stream that ended on its own', async () => {
+        let cancels = 0
+        const encoder = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(encoder.encode('data: a\n\n'))
+                controller.close()
+            },
+            cancel() { cancels++ },
+        })
+        const events = await collect(parseSseStream(stream))
+        expect(events.map((e) => e.data)).toEqual(['a'])
+        expect(cancels).toBe(0)
+    })
 })

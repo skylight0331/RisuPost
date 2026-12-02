@@ -523,8 +523,29 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
             // drained continuously — an unread branch applies backpressure and
             // would stall the caller's branch.
             const [forCaller, forLog] = response.body.tee()
-            settling.push(assemble(forLog, entry, started, reqInit?.signal ?? undefined))
-            return new Response(forCaller, {
+            // tee() cancels the source only when both branches cancel. When the
+            // caller stops reading (a cancel at [DONE], a plugin closing its
+            // stream), the log branch must stop too, or it keeps the connection
+            // open until the upstream closes it — some never do (0.8.3).
+            const callerGone = new AbortController()
+            settling.push(assemble(forLog, entry, started, reqInit?.signal ?? undefined, callerGone.signal))
+            const callerReader = forCaller.getReader()
+            const callerStream = new ReadableStream<Uint8Array>({
+                async pull(c) {
+                    try {
+                        const { done, value } = await callerReader.read()
+                        if (done) c.close()
+                        else c.enqueue(value)
+                    } catch (err) {
+                        c.error(err)
+                    }
+                },
+                cancel(reason) {
+                    callerGone.abort()
+                    return callerReader.cancel(reason)
+                },
+            })
+            return new Response(callerStream, {
                 status: response.status,
                 statusText: response.statusText,
                 headers: response.headers,
@@ -541,12 +562,15 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
         entry: PendingEntry,
         started: number,
         signal?: AbortSignal,
+        callerGone?: AbortSignal,
     ) {
         const reader = stream.getReader()
         const decoder = new TextDecoder()
         let text = ''
         let overflowed = false
         let onAbort: (() => void) | undefined
+        const onCallerGone = () => { reader.cancel().catch(() => {}) }
+        callerGone?.addEventListener('abort', onCallerGone, { once: true })
         try {
             if (signal) {
                 if (signal.aborted) reader.cancel().catch(() => {})
@@ -572,6 +596,7 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
             entry.errorMessage ??= (err as Error)?.message ?? String(err)
         } finally {
             if (onAbort) signal?.removeEventListener('abort', onAbort)
+            callerGone?.removeEventListener('abort', onCallerGone)
             reader.cancel().catch(() => {})
             // A generation the user cancelled mid-stream is not a success, even
             // though its HTTP response was 200 and partial text arrived.

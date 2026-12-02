@@ -1,7 +1,8 @@
 <script lang="ts">
     import type { character, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
     import { mount, onDestroy, unmount, untrack } from 'svelte';
-    import Chat from './Chat.svelte';
+    // Each message is its own root; ChatRoot keeps a render error inside it (0.8.3).
+    import ChatRoot from './ChatRoot.svelte';
     import { getCharImage } from 'src/ts/characters';
     import { createSimpleCharacter, DBState, selectedCharID, ReloadChatPointer } from 'src/ts/stores.svelte';
     import { chatFoldedStateMessageIndex } from 'src/ts/globalApi.svelte';
@@ -214,12 +215,12 @@
         let lastRealCharIdx = -1;
         let lastNonDisabledIdx = -1;
         for (let i = messages.length - 1; i >= 0; i--) {
-            if (!messages[i].isComment && !messages[i].disabled) {
+            if (messages[i] && !messages[i].isComment && !messages[i].disabled) {
                 lastNonDisabledIdx = i;
                 break;
             }
         }
-        if (lastNonDisabledIdx >= 0 && messages[lastNonDisabledIdx].role === 'char') {
+        if (lastNonDisabledIdx >= 0 && messages[lastNonDisabledIdx]?.role === 'char') {
             lastRealCharIdx = lastNonDisabledIdx;
         }
 
@@ -227,6 +228,9 @@
             loadStart = chatFoldedStateMessageIndex.index
             loadEnd = Math.max(0, chatFoldedStateMessageIndex.index - loadPages)
         }
+        // The fold index (or a chat that just got shorter, mid-switch) can
+        // point past the end: never read beyond the messages that are there.
+        loadStart = Math.min(loadStart, messages.length - 1)
 
         const reloadPointerMap = get(ReloadChatPointer);
         // A whole chat mounting at once (opened, switched to): messages beyond
@@ -268,6 +272,8 @@
         for(let i=loadStart ; i >= loadEnd; i--){
             if(i < 0) break; // Prevent out of bounds
             const message = messages[i];
+            // A hole in the array (an entry gone while switching): skip it.
+            if (!message) continue;
             const charsBefore = charsFromNewest;
             charsFromNewest += typeof message.data === 'string' ? message.data.length : 0;
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
@@ -287,7 +293,7 @@
                 b.setAttribute('x-hashed', currentHash.toString());
                 b.classList.add('chat-message-container');
                 b.setAttribute(MESSAGE_KEY_ATTR, messageKey);
-                const inst = mount(Chat, {
+                const inst = mount(ChatRoot, {
                     target: b,
                     props: {
                         message: message.data,

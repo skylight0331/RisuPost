@@ -6,6 +6,7 @@ export async function* parseSseStream(
     const reader = input.getReader()
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
+    let ended = false
 
     try {
         while (true) {
@@ -15,9 +16,15 @@ export async function* parseSseStream(
             for (const ev of drainEvents(buffer, false)) yield ev
             buffer = remainderAfterDrain(buffer)
         }
+        ended = true
         buffer += decoder.decode()
         for (const ev of drainEvents(buffer, true)) yield ev
     } finally {
+        // The caller stopped early (a `[DONE]` or stop event, an error, an
+        // abort): cancel the source too. Releasing the lock alone leaves the
+        // response body, and the connection under it, open until the upstream
+        // closes it — some never do after `[DONE]`.
+        if (!ended) reader.cancel().catch(() => {})
         reader.releaseLock()
     }
 }

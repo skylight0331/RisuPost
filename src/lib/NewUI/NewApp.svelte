@@ -19,6 +19,8 @@
     import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { setNavCollapsed } from './nav.svelte'
     import { isNavToggleShortcut } from './navRail'
+    import { yumi } from './yumi'
+    import { installYumiFloatingDrag } from './yumiFloatingDrag'
 
     // The all-chats search screen is built separately; use it when present.
     const globalSearchModules = import.meta.glob('../Search/GlobalSearch.svelte')
@@ -37,6 +39,9 @@
     $effect(() => { syncLayer('palette', nuState.paletteOpen, () => { nuState.paletteOpen = false }) })
     $effect(() => { syncLayer('mobileChars', layout === 'phone' && nuState.mobileTab === 'characters',() => { nuState.mobileTab = 'home' }) })
     $effect(() => { if (layout === 'wide') nuState.navOpen = false })
+    // Yumi Provider's status window can be dragged while the plugin runs (yumiFloatingDrag.ts).
+    const yumiRunning = $derived(yumi.active)
+    $effect(() => { if (yumiRunning) return installYumiFloatingDrag() })
     // Leaving a character closes its editor.
     $effect(() => { if ($selectedCharID < 0) nuState.charEdit = false })
 

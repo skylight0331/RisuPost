@@ -4,6 +4,8 @@
     // inside a base-tier dialog (z-40) so nested alerts (z-50) cover them.
     // See .agent/guide/ui.md "Dialog z-index 컨벤션".
     import { DropdownMenu } from 'bits-ui';
+    // Portal content is a root of its own: keep a render error inside it (RenderGuard/renderGuard.ts).
+    import RenderBoundary from '../RenderGuard/RenderBoundary.svelte';
     import { cn } from 'src/lib/utils';
 
     let {
@@ -11,6 +13,7 @@
         sideOffset = 4,
         align = 'start',
         class: className,
+        children,
         ...restProps
     }: DropdownMenu.ContentProps = $props();
 </script>
@@ -31,5 +34,8 @@
             className
         )}
         {...restProps}
-    />
+    >
+        <!-- Inside Content: a failing item list leaves the menu itself (close, focus) working. -->
+        <RenderBoundary where="menu">{@render children?.()}</RenderBoundary>
+    </DropdownMenu.Content>
 </DropdownMenu.Portal>

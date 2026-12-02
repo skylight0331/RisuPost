@@ -1,0 +1,55 @@
+diff --git a/src/store/shared/index.js b/src/store/shared/index.js
+index 2b923609d16b653dca7e8a7fb6608df24c5df42f..5cb34d6821f38b0a08e06838d7a0956b9130858d 100644
+--- a/src/store/shared/index.js
++++ b/src/store/shared/index.js
+@@ -48,16 +48,42 @@ export function writable(value, start = noop) {
+ 			if (stop) {
+ 				// store is ready
+ 				const run_queue = !subscriber_queue.length;
+-				for (const subscriber of subscribers) {
+-					subscriber[1]();
+-					subscriber_queue.push(subscriber, value);
+-				}
+-				if (run_queue) {
+-					for (let i = 0; i < subscriber_queue.length; i += 2) {
+-						subscriber_queue[i][0](subscriber_queue[i + 1]);
++				// RisuPost patch (0.8.3): a subscriber that throws must not leave
++				// the module-wide queue filled. Unpatched, the queue was not
++				// emptied, every later set() of every store only queued its
++				// subscribers and none ran again until a reload. Now each
++				// subscriber runs in its own try, the queue is always emptied,
++				// and the first error is thrown on to the caller as before.
++				let failed = false;
++				let first_error;
++				try {
++					for (const subscriber of subscribers) {
++						try {
++							subscriber[1]();
++						} catch (error) {
++							if (!failed) {
++								failed = true;
++								first_error = error;
++							}
++						}
++						subscriber_queue.push(subscriber, value);
++					}
++					if (run_queue) {
++						for (let i = 0; i < subscriber_queue.length; i += 2) {
++							try {
++								subscriber_queue[i][0](subscriber_queue[i + 1]);
++							} catch (error) {
++								if (!failed) {
++									failed = true;
++									first_error = error;
++								}
++							}
++						}
+ 					}
+-					subscriber_queue.length = 0;
++				} finally {
++					if (run_queue) subscriber_queue.length = 0;
+ 				}
++				if (failed) throw first_error;
+ 			}
+ 		}
+ 	}
