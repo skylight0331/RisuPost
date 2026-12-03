@@ -9,7 +9,8 @@ import {
 import { globalFetch } from "../globalApi.svelte"
 import { notifyError } from "../alert"
 import { requestChatData } from "../process/request/request"
-import { doingChat, type OpenAIChat } from "../process/index.svelte"
+import { type OpenAIChat } from "../process/index.svelte"
+import { isShownChatGenerating } from "../process/generationPin"
 import { applyMarkdownToNode, risuChatParser, type simpleCharacterArgument } from "../parser/parser.svelte"
 import { selectedCharID } from "../stores.svelte"
 import { clearPersistentPrefix, listPersistentKeys, makeHashedStorageKey, readPersistentJson, writePersistentJson } from "../storage/persistentKv"
@@ -300,7 +301,9 @@ export async function translateHTML(html: string, reverse:boolean, charArg:simpl
         }
     }
     let db = getDatabase()
-    let DoingChat = get(doingChat)
+    // The chat on screen is generating (0.8.5: not "any chat": another
+    // chat's reply does not hold back translating this one).
+    let DoingChat = isShownChatGenerating()
     if(DoingChat){
         if(isExpTranslator()){
             if(!(db.translatorType === 'llm' && await getLLMCache(html) !== null)){

@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import { type character, type MessageGenerationInfo, type Chat, type MessagePresetInfo, changeToPreset, setCurrentChat, type Message, normalizeChat, type StreamingDisplayOptimizationMode } from "../storage/database.svelte";
+import { type character, type MessageGenerationInfo, type Chat, type MessagePresetInfo, changeToPreset, type Message, normalizeChat, type StreamingDisplayOptimizationMode } from "../storage/database.svelte";
 import { DBState } from '../stores.svelte';
 import { CharEmotion, selectedCharID } from "../stores.svelte";
 import { ChatTokenizer, tokenize, tokenizeNum } from "../tokenizer";
@@ -32,9 +32,9 @@ import { resolveModelPresetContextBudget } from "./request/contextBudget"
 import { getModuleAssets, getModuleLorebooks, getModules, getModuleToggles, getModuleTriggers } from "./modules";
 import { hydrateAssetListsForCbs, serializeForCbsScan } from "../parser/assetListHydration";
 import { forageStorage, readImage, requestImmediateSave, resolvePrioritizedAssetManifestNames, trackCharacterForSave, trackChatForSave } from "../globalApi.svelte";
-import { activeCharIndex, activeChatIndexOf, conflictingGenerationPin, hasGenerationPin, pinGenerationTarget, releaseGenerationPin } from "./generationPin";
+import { activeCharIndex, activeChatIndexOf, inLane, isLanePinned, LaneReleasedError, lockHeldByAwaitingSend, runPinned, tagLaneGeneration, withSendScope, yieldLane, type LaneHold } from "./generationPin";
 import { pluginV2 } from "../plugins/plugins.svelte";
-import { abortGeneration, chatGenKey, chatProcessStage, endGeneration, generationStates, isChatGenerating, onDatabaseRebased, raceAbort, raceAbortAfterGrace, registerAbort, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
+import { abortGeneration, chatGenKey, endGeneration, generationSlotAvailable, generationStates, isChatGenerating, isStoppedError, onDatabaseRebased, otherLiveGeneration, raceAbort, raceAbortAfterGrace, registerAbort, rememberGenerationRef, runAwaitedPluginHook, setGenerationStage, setReplyStreaming, startGeneration } from "./generationState";
 import { clearPendingSend, registerPendingSend } from "./request/pendingSends";
 import { isTargetShown, locateSendTarget, type SendTargetRef } from "./sendTarget";
 import { systemNoticeBody, trackGenerationChunk, trackGenerationPrepare, trackGenerationReceived, trackGenerationResponse, trackGenerationStart } from "../notifications/generationTracker.svelte";
@@ -145,13 +145,25 @@ type SendChatArg = {
     preview?:boolean
     previewPrompt?:boolean
     responseStartedAt?:number
-    /** Auto-continue / resend: the chat the first send wrote to. */
+    /** Auto-continue / resend: the chat the first send wrote to. The screen
+     *  also names the chat the user pressed Send in (0.8.5), so a send never
+     *  reads the selection after an await. */
     target?:SendTargetRef
+    /** Where `target` was when the user pressed Send (legacy chats without ids are found by it). */
+    targetIndex?:{ charIndex:number, chatIndex:number }
+    /** Prompt toggle values when the user pressed Send (the screen takes
+     *  them then: opening another chat meanwhile applies that chat's). */
+    toggles?:Record<string, string>
+    /** Auto-continue / resend: the hold of the send it continues (generationPin). */
+    laneHold?:LaneHold
+    /** The user started it on screen (Send, reroll, auto-resume): never from
+     *  inside a script or plugin hook another send is awaiting. */
+    fromUser?:boolean
 }
 
 // Prompt toggle values when a send starts: opening another chat mid-reply
 // applies that chat's toggles globally, and the running send keeps its own.
-function snapshotPromptToggles():Record<string, string> {
+export function snapshotPromptToggles():Record<string, string> {
     const out:Record<string, string> = {}
     for(const [key, value] of Object.entries(DBState.db.globalChatVariables ?? {})){
         if(key.startsWith('toggle_') && typeof value === 'string') out[key] = value
@@ -165,6 +177,11 @@ function snapshotPromptToggles():Record<string, string> {
  * reply generates (0.7.2): the send pins its chat (process/generationPin.ts)
  * so every "current chat" read in the pipeline keeps meaning that chat, and
  * the reply reaches the server even when the chat is no longer on screen.
+ *
+ * 0.8.5: sends for different chats can run at once (up to
+ * MAX_CONCURRENT_GENERATIONS). They take turns at the send lock
+ * (generationPin.runPinned) and let it go only while waiting on the model,
+ * so "the current chat" still means one chat at any moment.
  */
 export async function sendChat(chatProcessIndex = -1,arg:SendChatArg = {}):Promise<boolean> {
     const chars = DBState.db.characters ?? []
@@ -172,9 +189,11 @@ export async function sendChat(chatProcessIndex = -1,arg:SendChatArg = {}):Promi
     let at:{ charIndex:number, chatIndex:number }
     if(arg.target){
         // A follow-up send continues the chat it started in, on screen or
-        // not; it ends quietly when that chat is gone.
-        const lastChar = activeCharIndex()
-        const found = locateSendTarget(chars, arg.target, { charIndex: lastChar, chatIndex: activeChatIndexOf(chars[lastChar]) })
+        // not; it ends quietly when that chat is gone. The screen names the
+        // chat Send was pressed in, with where it was then.
+        const lastChar = arg.targetIndex?.charIndex ?? activeCharIndex()
+        const lastChat = arg.targetIndex?.chatIndex ?? activeChatIndexOf(chars[lastChar])
+        const found = locateSendTarget(chars, arg.target, { charIndex: lastChar, chatIndex: lastChat })
         if(!found){
             return false
         }
@@ -187,15 +206,68 @@ export async function sendChat(chatProcessIndex = -1,arg:SendChatArg = {}):Promi
         ref = { chaId: shown?.chaId, chatId: shown?.chats?.[shown?.chatPage ?? -1]?.id }
         at = { charIndex, chatIndex: shown?.chatPage ?? -1 }
     }
-    // "The current chat" can mean one chat at a time: a second, unrelated
-    // send beside a live one (a chat file posted from another chat, a plugin)
-    // would make the first send read and write the second one's chat.
-    // Follow-ups of the same chat (auto-continue, resend, /send) are fine.
-    if(conflictingGenerationPin(ref, (other) => get(generationStates).get(chatGenKey(other.chatId))?.kind === 'live')){
-        notifyInfo(language.errors.otherChatGenerating)
+    const genKey = chatGenKey(ref.chatId)
+    // Auto-continue / resend continue the send that started them (they pass
+    // its hold) and are not counted again. Nothing else is a follow-up: work
+    // that merely holds this chat's turn right now (a suggestion request,
+    // the screen's input trigger) is not the send.
+    const followUp = !!arg.laneHold
+    if(!followUp){
+        // Started from code another chat's send is awaiting (a script's
+        // /send, a plugin hook): that send holds the lock until the code
+        // returns, so waiting for it would hang both.
+        if(!arg.fromUser && lockHeldByAwaitingSend(ref, at)){
+            notifyInfo(language.errors.otherChatGenerating)
+            return false
+        }
+        // presetChain switches the global preset at the start of a send:
+        // beside another send it would change that one's preset mid-way.
+        if(DBState.db.presetChain && otherLiveGeneration(genKey)){
+            notifyInfo(language.errors.otherChatGenerating)
+            return false
+        }
+        if(!arg.preview && !arg.previewPrompt && !generationSlotAvailable(genKey)){
+            notifyInfo(language.errors.tooManyGenerations)
+            return false
+        }
+    }
+    // Concurrency guard, per chat: block a new send only when THIS chat is
+    // already generating. Keyed by the real chat id (chat.id); legacy chats
+    // without an id share one fallback key. See generationState.ts.
+    if(isChatGenerating(genKey) && chatProcessIndex === -1){
         return false
     }
-    const token = pinGenerationTarget(ref, at, arg.target ? undefined : snapshotPromptToggles())
+    // Registered before waiting for the send lock, so the chat shows as
+    // generating (Stop works, a second Send is refused) while it waits.
+    // Callers without a signal (multisend, commands, dev tools) get an
+    // internal controller that is registered with the generation entry, so
+    // abortGeneration() reaches every send, not only UI-initiated ones.
+    const internalAbort = arg.signal ? null : new AbortController()
+    const abortSignal = arg.signal ?? internalAbort.signal
+    // A follow-up of a send Stop force-released, or a send stopped before it
+    // started: it must not register a generation (it would replace the entry
+    // of a newer send of the same chat, started after the release).
+    if(arg.laneHold?.lane.dead || (followUp && abortSignal.aborted)){
+        return false
+    }
+    const generationId = v4()
+    if (internalAbort) registerAbort(genKey, internalAbort)
+    startGeneration(genKey, generationId)
+    setGenerationStage(genKey, 0)
+    rememberGenerationRef(generationId, ref)
+    if (!arg.preview && !arg.previewPrompt) {
+        const shownChar = chars[at.charIndex]
+        trackGenerationPrepare({ generationId, chatKey: genKey, chaId: ref.chaId, chatId: ref.chatId, charName: shownChar?.name, chatName: shownChar?.chats?.[at.chatIndex]?.name, abortSignal })
+    }
+    // Resumable-send tombstone (pendingSends.ts): registered BEFORE the
+    // pipeline so a tab death anywhere in it (translate → memory → request)
+    // leaves the marker; cleared on every conclude path. Previews never
+    // register (they end without a message, which would read as resumable).
+    // No-op unless the server-side requests toggle is on.
+    if (ref.chatId && !arg.preview && !arg.previewPrompt) {
+        registerPendingSend(ref.chatId, generationId)
+    }
+    const toggles = arg.toggles ?? (arg.target ? undefined : snapshotPromptToggles())
     // Only the chat on screen is saved as it changes. While the user is
     // elsewhere, the reply streaming into this chat is queued for saving
     // every few seconds, so a crash keeps about as much of it as before.
@@ -215,14 +287,31 @@ export async function sendChat(chatProcessIndex = -1,arg:SendChatArg = {}):Promi
         }
         catch{ /* best effort; the final save below still runs */ }
     }, OFFSCREEN_SAVE_INTERVAL_MS) : null
+    // Stop finds this send's lane by its generation (generationPin).
+    tagLaneGeneration(ref, at, generationId)
     try{
-        return await sendChatPinned(chatProcessIndex, arg)
+        return await runPinned(ref, at, toggles, (hold) => sendChatPinned(chatProcessIndex, arg, {
+            genKey, generationId, abortSignal, hold, realChatId: ref.chatId,
+        }), arg.laneHold, abortSignal)
+    }
+    catch(error){
+        // Stopped while it waited for its turn, or Stop force-released it
+        // during a network wait: it is over, nothing more may run for it,
+        // and it must not be resumed later either.
+        // Or Stop's own abort came back out of an await as an error (a fetch
+        // waiting for the response headers rejects with the signal's reason):
+        // stopped, not failed, so no error dialog either.
+        if(error instanceof LaneReleasedError || isStoppedError(error, abortSignal)){
+            if(!(error instanceof LaneReleasedError)) console.warn('[sendChat] stopped:', error)
+            if(ref.chatId && !arg.preview && !arg.previewPrompt) clearPendingSend(ref.chatId)
+            return false
+        }
+        throw error
     }
     finally{
         if(keepSaving) clearInterval(keepSaving)
-        releaseGenerationPin(token)
         if(!arg.preview && !arg.previewPrompt){
-            settleSentChat(ref)
+            settleSentChat(ref, at)
         }
     }
 }
@@ -232,14 +321,15 @@ const OFFSCREEN_SAVE_INTERVAL_MS = 4000
 // After a send: its chat body (and the character's own fields) is saved even
 // when it is not the chat on screen (only that one is tracked by itself), and
 // the screen re-reads anything it showed from the generating chat meanwhile.
-function settleSentChat(ref:SendTargetRef){
+function settleSentChat(ref:SendTargetRef, at:{ charIndex:number, chatIndex:number }){
     try{
         if(ref.chaId){
             trackCharacterForSave(ref.chaId)
             if(ref.chatId) trackChatForSave(ref.chaId, ref.chatId)
             void requestImmediateSave()
         }
-        if(!hasGenerationPin()){
+        // Once the whole send is over (not after a follow-up it awaited).
+        if(!isLanePinned(ref, at)){
             const shownIndex = get(selectedCharID)
             const shown = DBState.db.characters?.[shownIndex]
             if(shown && ref.chaId && !isTargetShown(DBState.db.characters ?? [], shownIndex, ref)){
@@ -252,14 +342,45 @@ function settleSentChat(ref:SendTargetRef){
     }
 }
 
-async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<boolean> {
+interface PinnedRun {
+    genKey:string
+    generationId:string
+    abortSignal:AbortSignal
+    /** This send's claim on the send lock (generationPin). */
+    hold:LaneHold
+    /** The REAL chat id (chat.id) of the chat this send writes to. */
+    realChatId:string|undefined
+}
 
-    chatProcessStage.set(0)
-    // Callers without a signal (multisend, commands, dev tools) get an
-    // internal controller that is registered with the generation entry below,
-    // so abortGeneration() reaches every send, not only UI-initiated ones.
-    const internalAbort = arg.signal ? null : new AbortController()
-    const abortSignal = arg.signal ?? internalAbort.signal
+async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg, run:PinnedRun):Promise<boolean> {
+
+    // Generation entry, abort controller and pending-send tombstone were
+    // registered by sendChat before it waited for the send lock.
+    const { genKey, generationId, abortSignal, hold, realChatId } = run
+    // Whether this send may still write. Stop (and, when the send does not
+    // wind down, its force release some seconds later) can land while it
+    // waits on an await; once released, "the current chat" may be another
+    // chat's (generationPin), so a write that resolves through it must not
+    // run. Writes below locate the chat by id (relocateSendTarget) instead.
+    const stillOwned = () => !abortSignal.aborted && !hold.lane.dead
+    // ─── Every await in this function goes through owned() ───────────────
+    // Code after an await may run long after Stop force-released this send,
+    // while another chat's send holds the send lock: "the current chat" is
+    // then that chat (generationPin), and any read or write through it would
+    // land there. owned() stops the send there instead (LaneReleasedError;
+    // sendChat returns false, the finally blocks below clean up by id). Until
+    // the main request goes out, Stop ends the send at the next await too;
+    // after it, Stop is handled where it lands (the partial reply is kept and
+    // finished), so only the force release stops it. An await left without
+    // owned() says why it is safe. Callees that run scripts are given this
+    // send's hold (processScriptFull, runLuaEditTrigger), so they work on its
+    // own chat whichever send holds the lock.
+    let stopEndsSend = true
+    const owned = async <T,>(pending: T | PromiseLike<T>): Promise<T> => {
+        const value = await pending
+        if(hold.lane.dead || (stopEndsSend && abortSignal.aborted)) throw new LaneReleasedError()
+        return value
+    }
     const responseStartedAt = arg.responseStartedAt ?? performance.now()
     
     // NOTE: `throwError()` can be called before these are populated (e.g. HypaV3 early validation errors).
@@ -311,12 +432,16 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     }
 
 
+    // {{setvar}} and the like in the messages write "the current chat": this
+    // send's own, whichever send holds the lock (throws if it was released).
     function runCurrentChatFunction(chat:Chat){
-        chat.message = chat.message.map((v) => {
-            v.data = risuChatParser(v.data, {chara: currentChar, runVar: true})
-            return v
+        return withSendScope(hold, () => {
+            chat.message = chat.message.map((v) => {
+                v.data = risuChatParser(v.data, {chara: currentChar, runVar: true})
+                return v
+            })
+            return chat
         })
-        return chat
     }
 
     function reformatContent(data:string){
@@ -379,30 +504,10 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         }
     }
 
-    // Concurrency guard, per chat: block a new send only when THIS chat is
-    // already generating. Keyed by the real chat id (chat.id); legacy chats
-    // without an id share one fallback key. See generationState.ts.
-    // The pinned chat (see sendChat): the one on screen when the send began.
-    const guardChar = DBState.db.characters[activeCharIndex()]
-    const realChatId = guardChar?.chats?.[activeChatIndexOf(guardChar)]?.id
-    const genKey = chatGenKey(realChatId)
-
-    if(isChatGenerating(genKey)){
-        if(chatProcessIndex === -1){
-            return false
-        }
-    }
-    const generationId = v4()
-    if (internalAbort) registerAbort(genKey, internalAbort)
-    startGeneration(genKey, generationId)
-    if (!arg.preview && !arg.previewPrompt) trackGenerationPrepare({ generationId, chatKey: genKey, chaId: guardChar?.chaId, chatId: realChatId, charName: guardChar?.name, chatName: guardChar?.chats?.[activeChatIndexOf(guardChar)]?.name, abortSignal })
-    // Resumable-send tombstone (pendingSends.ts): registered BEFORE the
-    // pipeline so a tab death anywhere in it (translate → memory → request)
-    // leaves the marker; cleared on every conclude path. Previews never
-    // register (they end without a message, which would read as resumable).
-    // No-op unless the server-side requests toggle is on.
-    if (realChatId && !arg.preview && !arg.previewPrompt) {
-        registerPendingSend(realChatId, generationId)
+    // Stopped while it waited for its turn at the send lock.
+    if(abortSignal.aborted){
+        if (realChatId) clearPendingSend(realChatId)
+        return false
     }
     // Module-scoped result of the last preview: cleared up front so a failed
     // preview cannot hand the previous prompt to the caller as if it were new.
@@ -518,7 +623,11 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     // Everything below runs the synchronous parser (messages, prompt, lorebook,
     // triggers). Asset-list CBS in any of those sources needs its manifests
     // loaded first — same rule as the display path (#82).
-    await hydrateAssetListsForCbs(currentChar, promptCbsSources(currentChar, nowChatroom.chats[selectedChat]))
+    await owned(hydrateAssetListsForCbs(currentChar, promptCbsSources(currentChar, nowChatroom.chats[selectedChat])))
+    if(!stillOwned() || !relocateSendTarget()){
+        if (realChatId) clearPendingSend(realChatId)
+        return false
+    }
 
     let chatAdditonalTokens = arg.chatAdditonalTokens ?? caculatedChatTokens
     const tokenizer = new ChatTokenizer(chatAdditonalTokens, mainModel.startsWith('gpt') ? 'noName' : 'name', mainModel)
@@ -680,7 +789,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     {
         let description = risuChatParser((DBState.db.promptPreprocess ? DBState.db.descriptionPrefix: '') + currentChar.desc, {chara: currentChar})
 
-        const additionalInfo = await additionalInformations(currentChar, currentChat)
+        const additionalInfo = await owned(additionalInformations(currentChar, currentChat))
 
         if(additionalInfo){
             description += '\n\n' + risuChatParser(additionalInfo, {chara:currentChar})
@@ -702,7 +811,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
     }
 
-    const lorepmt = await loadLoreBookV3Prompt()
+    const lorepmt = await owned(loadLoreBookV3Prompt())
 
     const positionRegex = /{{position::(.+?)}}/g
     const replaceposition = (text:string):{text:string, replaced:boolean} => {
@@ -886,7 +995,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
         async function tokenizeChatArray(chats:OpenAIChat[]){
             for(const chat of chats){
-                const tokens = await tokenizer.tokenizeChat(chat)
+                const tokens = await owned(tokenizer.tokenizeChat(chat))
                 currentTokens += tokens
             }
         }
@@ -902,7 +1011,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         }
                     }
 
-                    await tokenizeChatArray(pmt)
+                    await owned(tokenizeChatArray(pmt))
                     break
                 }
                 case 'description':{
@@ -913,7 +1022,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         }
                     }
 
-                    await tokenizeChatArray(pmt)
+                    await owned(tokenizeChatArray(pmt))
                     break
                 }
                 case 'authornote':{
@@ -925,20 +1034,20 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         }
                     }
 
-                    await tokenizeChatArray(pmt)
+                    await owned(tokenizeChatArray(pmt))
                     break
                 }
                 case 'lorebook':{
-                    await tokenizeChatArray(unformated.lorebook)
+                    await owned(tokenizeChatArray(unformated.lorebook))
                     break
                 }
                 case 'postEverything':{
-                    await tokenizeChatArray(unformated.postEverything)
+                    await owned(tokenizeChatArray(unformated.postEverything))
                     if(usingPromptTemplate && DBState.db.promptSettings.postEndInnerFormat){
-                        await tokenizeChatArray([{
+                        await owned(tokenizeChatArray([{
                             role: 'system',
                             content: DBState.db.promptSettings.postEndInnerFormat
-                        }])
+                        }]))
                     }
                     break
                 }
@@ -977,12 +1086,12 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         content: content
                     }
 
-                    await tokenizeChatArray([prompt])
+                    await owned(tokenizeChatArray([prompt]))
                     break
                 }
                 case 'chatML':{
                     let prompts = parseChatML(card.text)
-                    await tokenizeChatArray(prompts)
+                    await owned(tokenizeChatArray(prompts))
                     break
                 }
                 case 'chat':{
@@ -1013,7 +1122,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     if(usingPromptTemplate && DBState.db.promptSettings.sendChatAsSystem && (!card.chatAsOriginalOnSystem)){
                         chats = systemizeChat(chats)
                     }
-                    await tokenizeChatArray(chats)
+                    await owned(tokenizeChatArray(chats))
                     break
                 }
                 case 'memory':{
@@ -1031,7 +1140,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         for(const key in unformated){
             const chats = unformated[key] as OpenAIChat[]
             for(const chat of chats){
-                currentTokens += await tokenizer.tokenizeChat(chat)
+                currentTokens += await owned(tokenizer.tokenizeChat(chat))
             }
         }
     }
@@ -1039,7 +1148,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     const examples = exampleMessage(currentChar, getUserName())
 
     for(const example of examples){
-        currentTokens += await tokenizer.tokenizeChat(example)
+        currentTokens += await owned(tokenizer.tokenizeChat(example))
     }
 
     let chats:OpenAIChat[] = examples
@@ -1078,9 +1187,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
         const chat:OpenAIChat = {
             role: 'assistant',
-            content: await (processScript(nowChatroom,
+            content: await owned(processScript(nowChatroom,
                 risuChatParser(firstMsg, {chara: currentChar}),
-            'editprocess'))
+            'editprocess', {}, hold))
         }
 
         if(usingPromptTemplate && DBState.db.promptSettings.sendName){
@@ -1088,15 +1197,20 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             chat.attr = ['nameAdded']
         }
         chats.push(chat)
-        currentTokens += await tokenizer.tokenizeChat(chat)
+        currentTokens += await owned(tokenizer.tokenizeChat(chat))
     }
     
     console.log('Prepared messages for token calculation:', ms)
 
-    const triggerResult = await runTrigger(currentChar, 'start', {chat: currentChat})
+    const triggerResult = await owned(runTrigger(currentChar, 'start', {chat: currentChat}))
     if(triggerResult){
+        // By id, not through "the current chat" (see stillOwned).
+        if(!stillOwned() || !relocateSendTarget()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         currentChat = triggerResult.chat
-        setCurrentChat(currentChat)
+        DBState.db.characters[selectedChar].chats[selectedChat] = normalizeChat(currentChat)
         ms = makeMs(currentChat)
         currentTokens += triggerResult.tokens
         if(triggerResult.stopSending){
@@ -1108,9 +1222,11 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
     let index = 0
     for(const msg of ms){
-        let formatedChat = (await processScriptFull(nowChatroom,risuChatParser(msg.data, {chara: currentChar, role: msg.role}), 'editprocess', index, {
+        // risuChatParser here runs right after the previous message's await,
+        // which owned() checked; this send holds the lock.
+        let formatedChat = (await owned(processScriptFull(nowChatroom,risuChatParser(msg.data, {chara: currentChar, role: msg.role}), 'editprocess', index, {
             chatRole: msg.role,
-        })).data
+        }, hold))).data
         let name = ''
         if(msg.role === 'char'){
             if(msg.saying){
@@ -1153,7 +1269,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         if(inlays.length > 0){
             for(const inlay of inlays){
                 const inlayName = inlay.replace('{{inlayed::', '').replace('{{inlay::', '').replace('}}', '').replace('{{inlayeddata::', '')
-                const inlayData = await getInlayAsset(inlayName)
+                const inlayData = await owned(getInlayAsset(inlayName))
                 if(inlayData?.type === 'image'){
                     if(modelinfo.flags.includes(LLMFlags.hasImageInput) || presetVisionCapable){
                         multimodal.push({
@@ -1164,7 +1280,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         })
                     }
                     else{
-                        const captionResult = await runImageEmbedding(inlayData.data) 
+                        const captionResult = await owned(runImageEmbedding(inlayData.data))
                         formatedChat += `[${captionResult[0].generated_text}]`
                     }
                 }
@@ -1209,6 +1325,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             const asset = assets.find(v => {
                 return v[0] === p1
             })
+            // The awaits inside these only fill this message's local
+            // multimodal list; the send resumes at owned(Promise.all) below.
             if(asset){
                 assetPromises.push((async () => {
                     const assetDataBuf = await readImage(asset[1])
@@ -1245,7 +1363,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             }
             return ''          
         })
-        await Promise.all(assetPromises)
+        await owned(Promise.all(assetPromises))
 
         const chat:OpenAIChat = {
             role: role,
@@ -1259,7 +1377,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             delete chat.multimodals
         }
         chats.push(chat)
-        currentTokens += await tokenizer.tokenizeChat(chat)
+        currentTokens += await owned(tokenizer.tokenizeChat(chat))
         index++
     }
     console.log(JSON.stringify(chats, null, 2))
@@ -1273,7 +1391,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             role: depthPrompt.role,
             content: risuChatParser(resolvePosition(depthPrompt.prompt), {chara: currentChar})
         }
-        currentTokens += await tokenizer.tokenizeChat(chat)
+        currentTokens += await owned(tokenizer.tokenizeChat(chat))
     }
     
     if(getActiveHypaV3Preset(DBState.db, nowChatroom, currentChat)){
@@ -1281,7 +1399,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         setGenerationStage(genKey, 2)
         stageTimings.stage2Start = Date.now()
         console.log("Current chat's hypaV3 Data: ", currentChat.hypaV3Data)
-        const sp = await hypaMemoryV3(chats, currentTokens, maxContextTokens, currentChat, nowChatroom, tokenizer)
+        // Not owned(): the summary is written by id (it cost a request), also
+        // after Stop; only that runs before the check below.
+        const sp = await hypaMemoryV3(chats, currentTokens, maxContextTokens, currentChat, nowChatroom, tokenizer, hold)
         if(!relocateSendTarget()){
             if (realChatId) clearPendingSend(realChatId)
             return false
@@ -1301,6 +1421,10 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         currentTokens = sp.currentTokens
         currentChat.hypaV3Data = sp.memory ?? currentChat.hypaV3Data
         DBState.db.characters[selectedChar].chats[selectedChat].hypaV3Data = currentChat.hypaV3Data
+        if(!stillOwned()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
 
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat];
         console.log("[Expected to be updated] chat's HypaV3Data: ", currentChat.hypaV3Data)
@@ -1320,7 +1444,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 return false
             }
 
-            currentTokens -= await tokenizer.tokenizeChat(chats[0])
+            currentTokens -= await owned(tokenizer.tokenizeChat(chats[0]))
             chats.splice(0, 1)
         }
     }
@@ -1662,10 +1786,10 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         })
     }
 
-    formated = await runLuaEditTrigger(currentChar, 'editRequest', formated)
+    formated = await owned(runLuaEditTrigger(currentChar, 'editRequest', formated, undefined, hold))
 
     if(DBState.db.promptInfoInsideChat && DBState.db.promptTextInfoInsideChat){
-        promptBodyformatedForChatStore = await runLuaEditTrigger(currentChar, 'editRequest', promptBodyformatedForChatStore)
+        promptBodyformatedForChatStore = await owned(runLuaEditTrigger(currentChar, 'editRequest', promptBodyformatedForChatStore, undefined, hold))
         promptInfo.promptText = promptBodyformatedForChatStore
     }
 
@@ -1673,7 +1797,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     let inputTokens = 0
 
     for(const chat of formated){
-        inputTokens += await tokenizer.tokenizeChat(chat)
+        inputTokens += await owned(tokenizer.tokenizeChat(chat))
     }
 
     if(inputTokens > maxContextTokens){
@@ -1685,7 +1809,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 return false
             }
             if(formated[pointer].removable){
-                inputTokens -= await tokenizer.tokenizeChat(formated[pointer])
+                inputTokens -= await owned(tokenizer.tokenizeChat(formated[pointer]))
                 formated[pointer].content = ''
             }
             pointer++
@@ -1748,7 +1872,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     }
 
     if(!arg.previewPrompt) trackGenerationStart({ generationId, chatKey: genKey, chaId: currentChar?.chaId, chatId: realChatId, charName: currentChar?.name, chatName: nowChatroom.chats?.[selectedChat]?.name, model: generationModel, inputTokens, abortSignal })
-    const req = await requestChatData({
+    // From here Stop is handled where it lands (see owned).
+    stopEndsSend = false
+    const req = await owned(requestChatData({
         formated: formated,
         biasString: biases,
         currentChar: currentChar,
@@ -1763,7 +1889,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         escape: nowChatroom.type === 'character' && nowChatroom.escapeOutput,
         rememberToolUsage: DBState.db.rememberToolUsage,
         generationInfo,
-    }, 'model', abortSignal)
+        // Lets the send lock go while the model request waits on the network.
+        laneHold: hold,
+    }, 'model', abortSignal))
 
     console.log(req)
     if(req.model){
@@ -1864,7 +1992,10 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 streamingFlushQueued = true
                 return streamingFlushPromise
             }
-            streamingFlushPromise = (async () => {
+            // Runs scripts (editoutput) and reads "the current chat": only in
+            // this send's turn at the send lock (the stream itself is read
+            // without it, see below).
+            streamingFlushPromise = inLane(hold, async () => {
                 do {
                     streamingFlushQueued = false
                     const nextResult = pendingStreamingResult
@@ -1881,7 +2012,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         DBState.db.characters[selectedChar].reloadKeys += 1
                         continue
                     }
-                    let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + nextResult), 'editoutput', msgIndex)
+                    let result2 = await owned(processScriptFull(nowChatroom, reformatContent(prefix + nextResult), 'editoutput', msgIndex, {}, hold))
                     if(!relocateSendTarget()){
                         continue
                     }
@@ -1890,7 +2021,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     emoChanged = result2.emoChanged
                     DBState.db.characters[selectedChar].reloadKeys += 1
                 } while(streamingFlushQueued || pendingStreamingResult !== null)
-            })().finally(() => {
+            }).finally(() => {
                 streamingFlushPromise = null
             })
             return streamingFlushPromise
@@ -1915,10 +2046,18 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             void reader.cancel().catch(() => {})
         }
         abortSignal.addEventListener('abort', abortReader, { once: true })
-        try {
+        // Reading the stream is waiting on the network: the send lets the
+        // send lock go meanwhile, so another chat's send can prepare and
+        // stream too. Only plain bookkeeping runs here; whatever runs
+        // scripts or reads "the current chat" takes this send's turn first
+        // (inLane). A response may still ask to keep the lock (holdLane);
+        // plugin provider streams no longer do (see request.ts).
+        const readStream = async () => {
             while(streamAborted === false){
                 let readed: ReadableStreamReadResult<{ [key: string]: string }>
                 try {
+                    // Not owned(): read without the lock; what follows until
+                    // the inLane below is bookkeeping that reads no chat.
                     readed = await reader.read()
                 }
                 catch(error){
@@ -1945,28 +2084,43 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                         scheduleStreamingDisplayFlush()
                     }
                     else{
-                        let result2: Awaited<ReturnType<typeof processScriptFull>>
-                        try {
-                            result2 = await raceAbortAfterGrace(processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex), abortSignal, STOP_POSTPROCESS_GRACE_MS)
-                        } catch(error) {
-                            if(abortSignal.aborted){
-                                streamAborted = true
-                                break
+                        const chunkText = result
+                        const keepReading = await owned(inLane(hold, async () => {
+                            let result2: Awaited<ReturnType<typeof processScriptFull>>
+                            try {
+                                result2 = await owned(raceAbortAfterGrace(processScriptFull(nowChatroom, reformatContent(prefix + chunkText), 'editoutput', msgIndex, {}, hold), abortSignal, STOP_POSTPROCESS_GRACE_MS))
+                            } catch(error) {
+                                if(abortSignal.aborted){
+                                    streamAborted = true
+                                    return false
+                                }
+                                throw error
                             }
-                            throw error
-                        }
-                        if(!relocateSendTarget()){
+                            if(!relocateSendTarget()){
+                                return false
+                            }
+                            const target = streamTargetMessage()
+                            if(target) target.data = result2.data
+                            emoChanged = result2.emoChanged
+                            DBState.db.characters[selectedChar].reloadKeys += 1
+                            return true
+                        }))
+                        if(!keepReading){
                             break
                         }
-                        const target = streamTargetMessage()
-                        if(target) target.data = result2.data
-                        emoChanged = result2.emoChanged
-                        DBState.db.characters[selectedChar].reloadKeys += 1
                     }
                 }
                 if(readed.done){
                     break
                 }
+            }
+        }
+        try {
+            if(req.holdLane){
+                await owned(readStream())
+            }
+            else{
+                await owned(yieldLane(hold, readStream))
             }
         }
         finally {
@@ -1976,6 +2130,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     try {
                         // After Stop, a plugin output handler that never
                         // returns must not hold the stopped send.
+                        // Not owned(): a force-released send was stopped first
+                        // (aborted), so whatever this throws is dropped below;
+                        // the flush itself runs in this send's turn (inLane).
                         await raceAbortAfterGrace(flushStreamingDisplay(), abortSignal, STOP_POSTPROCESS_GRACE_MS)
                     }
                     catch(error){
@@ -1991,9 +2148,11 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 if(deferStreamingPostProcessing && receivedStreamingResult && relocateSendTarget() && DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[msgIndex]){
                     let result2: Awaited<ReturnType<typeof processScriptFull>> | null = null
                     try {
-                        result2 = await raceAbortAfterGrace(processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex), abortSignal, STOP_POSTPROCESS_GRACE_MS)
+                        // In this send's turn: also when the stream ended with
+                        // an error before the send took the lock back.
+                        result2 = await owned(raceAbortAfterGrace(inLane(hold, () => processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex, {}, hold)), abortSignal, STOP_POSTPROCESS_GRACE_MS))
                     } catch(error) {
-                        if(!abortSignal.aborted) throw error
+                        if(!abortSignal.aborted || error instanceof LaneReleasedError) throw error
                     }
                     if(result2 && relocateSendTarget()){
                         const target = streamTargetMessage()
@@ -2022,7 +2181,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
         DBState.db.characters[selectedChar].chats[selectedChat] = runCurrentChatFunction(DBState.db.characters[selectedChar].chats[selectedChat])
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]        
-        const triggerResult = await runTrigger(currentChar, 'output', {chat:currentChat})
+        const triggerResult = await owned(runTrigger(currentChar, 'output', {chat:currentChat}))
         if(triggerResult && triggerResult.chat){
             currentChat = normalizeChat(triggerResult.chat)
         }
@@ -2042,7 +2201,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             outputMessage.data = inlayr.text
             DBState.db.characters[selectedChar].chats[selectedChat] = currentChat
             if(inlayr.promise){
-                const t = await inlayr.promise
+                const t = await owned(inlayr.promise)
                 if(!relocateSendTarget()){
                     if (realChatId) clearPendingSend(realChatId)
                     return false
@@ -2057,9 +2216,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         }
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
         const listenerMessageIndex = findMessageIndexByChatId(currentChat, outputMessageId)
-        await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, listenerMessageIndex, abortSignal)
+        await owned(runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, listenerMessageIndex, abortSignal))
         if(DBState.db.ttsAutoSpeech){
-            await sayTTS(currentChar, result)
+            await owned(sayTTS(currentChar, result))
         }
     }
     else{
@@ -2073,7 +2232,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             let msg = msgs[i]
             let mess = msg[1]
             let msgIndex = DBState.db.characters[selectedChar].chats[selectedChat].message.length
-            let result2 = await processScriptFull(nowChatroom, reformatContent(mess), 'editoutput', msgIndex)
+            let result2 = await owned(processScriptFull(nowChatroom, reformatContent(mess), 'editoutput', msgIndex, {}, hold))
             if(!relocateSendTarget()){
                 if (realChatId) clearPendingSend(realChatId)
                 return false
@@ -2081,7 +2240,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             if(i === 0 && arg.continue){
                 msgIndex -= 1
                 let beforeChat = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]
-                result2 = await processScriptFull(nowChatroom, reformatContent((beforeChat?.data ?? "") + mess), 'editoutput', msgIndex)
+                result2 = await owned(processScriptFull(nowChatroom, reformatContent((beforeChat?.data ?? "") + mess), 'editoutput', msgIndex, {}, hold))
                 if(!relocateSendTarget()){
                     if (realChatId) clearPendingSend(realChatId)
                     return false
@@ -2107,7 +2266,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                     chatId: DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.chatId ?? generationId,
                 }       
                 if(inlayResult.promise){
-                    const p = await inlayResult.promise
+                    const p = await owned(inlayResult.promise)
                     const target = relocateSendTarget() ? DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[msgIndex] : null
                     if(target) target.data = p
                 }
@@ -2126,7 +2285,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 })
                 const ind = DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1
                 if(inlayResult.promise){
-                    const p = await inlayResult.promise
+                    const p = await owned(inlayResult.promise)
                     const target = relocateSendTarget() ? DBState.db.characters[selectedChar]?.chats?.[selectedChat]?.message?.[ind] : null
                     if(target) target.data = p
                 }
@@ -2139,7 +2298,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             }
             DBState.db.characters[selectedChar].reloadKeys += 1
             if(DBState.db.ttsAutoSpeech){
-                await sayTTS(currentChar, result)
+                await owned(sayTTS(currentChar, result))
             }
         }
 
@@ -2150,7 +2309,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         DBState.db.characters[selectedChar].chats[selectedChat] = runCurrentChatFunction(DBState.db.characters[selectedChar].chats[selectedChat])
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
 
-        const triggerResult = await runTrigger(currentChar, 'output', {chat:currentChat})
+        const triggerResult = await owned(runTrigger(currentChar, 'output', {chat:currentChat}))
         if(!relocateSendTarget()){
             if (realChatId) clearPendingSend(realChatId)
             return false
@@ -2164,12 +2323,12 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]
         if(outputMessageId){
             outputMessageIndex = findMessageIndexByChatId(currentChat, outputMessageId)
-            await runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, outputMessageIndex, abortSignal)
+            await owned(runChatOutputListeners(currentChar, currentChat, selectedChar, selectedChat, outputMessageIndex, abortSignal))
         }
     }
 
     let needsAutoContinue = false
-    const resultTokens = await tokenize(result) + (arg.usedContinueTokens || 0)
+    const resultTokens = await owned(tokenize(result)) + (arg.usedContinueTokens || 0)
     if(DBState.db.autoContinueMinTokens > 0 && resultTokens < DBState.db.autoContinueMinTokens){
         needsAutoContinue = true
     }
@@ -2180,7 +2339,13 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     }
 
     if(needsAutoContinue){
+        // Stopped meanwhile: no follow-up (it would start a new generation).
+        if(!stillOwned()){
+            if (realChatId) clearPendingSend(realChatId)
+            return false
+        }
         endGeneration(genKey, { keepPendingAbort: true, generationId })
+        // Not owned(): the follow-up is the rest of this send; nothing runs after it.
         return await sendChat(chatProcessIndex, {
             responseStartedAt,
             chatAdditonalTokens: arg.chatAdditonalTokens,
@@ -2188,6 +2353,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             signal: abortSignal,
             usedContinueTokens: resultTokens,
             target: sendTarget,
+            laneHold: hold,
         })
     }
 
@@ -2196,13 +2362,31 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
     // Stop can land while the output triggers above were still running.
     if(igp && !abortSignal.aborted){
         const igpFormated = parseChatML(igp)
-        const rq = await requestChatData({
+        let rq = await owned(requestChatData({
             formated: igpFormated,
-            bias: {}
-        },'emotion', abortSignal)
+            bias: {},
+            laneHold: hold,
+        },'emotion', abortSignal))
+        if(rq.type === 'streaming'){
+            try {
+                rq = { type: 'success', result: await owned(raceAbort(collectStreamingText(rq.result), abortSignal)) }
+            } catch (error) {
+                if(error instanceof LaneReleasedError) throw error
+                rq = { type: 'fail', result: `${error}` }
+            }
+        }
 
+        // The reply's text (it used to append the response object itself,
+        // "[object Object]"); a failure is reported, not appended.
         if(!abortSignal.aborted && relocateSendTarget()){
-            DBState.db.characters[selectedChar].chats[selectedChat].message[DBState.db.characters[selectedChar].chats[selectedChat].message.length - 1].data += rq
+            if(rq.type === 'success'){
+                const igpMessages = DBState.db.characters[selectedChar].chats[selectedChat].message
+                const lastIgp = igpMessages[igpMessages.length - 1]
+                if(lastIgp) lastIgp.data += rq.result
+            }
+            else if(rq.type === 'fail'){
+                throwError(rq.result)
+            }
         }
     }
 
@@ -2224,7 +2408,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             generationInfo.stageTiming.stage4 = stageTimings.stage4Duration
         }
         
-        if(!relocateSendTarget()){
+        if(!stillOwned() || !relocateSendTarget()){
             if (realChatId) clearPendingSend(realChatId)
             return false
         }
@@ -2234,16 +2418,20 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
         }
 
         endGeneration(genKey, { keepPendingAbort: true, generationId })
+        // Not owned(): the resend is the rest of this send; nothing runs after it.
         return await sendChat(chatProcessIndex, {
             responseStartedAt,
             signal: abortSignal,
             target: sendTarget,
+            laneHold: hold,
         })
     }
 
     if(DBState.db.notification){
         // "model · done · N words", then the reply (0.6.3).
         const noticeText = systemNoticeBody(generationId, String(result ?? ''))
+        // Not owned(): detached, and it only shows a notice (its text and the
+        // character name were taken above).
         void (async () => {
             // Native app shell (Windows/Android) first; false means a plain browser.
             try {
@@ -2342,8 +2530,8 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
 
             if(DBState.db.emotionProcesser === 'embedding'){
                 const hypaProcesser = new HypaProcesser()
-                await hypaProcesser.addText(emotionList.map((v) => 'emotion:' + v))
-                let searched = (await hypaProcesser.similaritySearchScored(result)).map((v) => {
+                await owned(hypaProcesser.addText(emotionList.map((v) => 'emotion:' + v)))
+                let searched = (await owned(hypaProcesser.similaritySearchScored(result))).map((v) => {
                     v[0] = v[0].replace("emotion:",'')
                     return v
                 })
@@ -2397,7 +2585,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             let emobias:{[key:number]:number} = {}
 
             for(const emo of emotionList){
-                const tokens = await tokenizeNum(emo)
+                const tokens = await owned(tokenizeNum(emo))
                 for(const token of tokens){
                     emobias[token] = 10
                 }
@@ -2406,7 +2594,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             for(let i =0;i<tempEmotion.length;i++){
                 const emo = tempEmotion[i]
 
-                const tokens = await tokenizeNum(emo[0])
+                const tokens = await owned(tokenizeNum(emo[0]))
                 const modifier = 20 - ((tempEmotion.length - (i + 1)) * (20/4))
 
                 for(const token of tokens){
@@ -2436,12 +2624,13 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
                 },
             ]
 
-            let rq = await requestChatData({
+            let rq = await owned(requestChatData({
                 formated: promptbody,
                 bias: emobias,
                 currentChar: currentChar,
                 maxTokens: 30,
-            }, 'emotion', abortSignal)
+                laneHold: hold,
+            }, 'emotion', abortSignal))
 
             // A streaming provider plugin (it streams whatever the request) or
             // a model preset with streaming on answers with a stream: read it
@@ -2449,8 +2638,9 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             // Stop ends the wait even when the provider keeps its stream open.
             if(rq.type === 'streaming'){
                 try {
-                    rq = { type: 'success', result: await raceAbort(collectStreamingText(rq.result), abortSignal) }
+                    rq = { type: 'success', result: await owned(raceAbort(collectStreamingText(rq.result), abortSignal)) }
                 } catch (error) {
+                    if(error instanceof LaneReleasedError) throw error
                     rq = { type: 'fail', result: `${error}` }
                 }
                 // stopped while the stream was read, even if it then closed normally: no emotion
@@ -2517,7 +2707,7 @@ async function sendChatPinned(chatProcessIndex:number, arg:SendChatArg):Promise<
             }
 
 
-            await stableDiff(currentChar, msgStr)
+            await owned(stableDiff(currentChar, msgStr))
         }
     }
 

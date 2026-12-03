@@ -9,7 +9,7 @@ import luaWasmUrl from "wasmoon/dist/glue.wasm?url";
 import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type Chat, type character, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
 import { ReloadChatPointer, ReloadGUIPointer } from "../stores.svelte";
-import { activeCharIndex, activeChatIndexOf, withCharacterScope, withShownScope } from "./generationPin";
+import { activeCharIndex, activeChatIndexOf, enterScriptRun, exitScriptRun, type Lane, type LaneHold, LaneReleasedError, withCharacterScope, withChatScope, withSendScope, withShownScope } from "./generationPin";
 import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "../alert";
 import { HypaProcesser } from "./memory/hypamemory";
 import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
@@ -118,30 +118,55 @@ export async function runScripted(code:string, arg:{
     meta?: object,
     mode?: string,
     type?: 'lua'|'py',
-    moduleId?: string
+    moduleId?: string,
+    /** The send this script runs for (see processScriptFull): its chat, its
+     *  variables and its count, whichever send holds the send lock. */
+    owner?: LaneHold
 }){
     const type: 'lua'|'py' = arg.type ?? 'lua'
-    const char = arg.char ?? getCurrentCharacter()
+    const owner = arg.owner
+    const stillOwner = () => { if(owner?.lane.dead) throw new LaneReleasedError() }
+    stillOwner()
+    const char = arg.char ?? (owner ? withSendScope(owner, () => getCurrentCharacter()) : getCurrentCharacter())
     const data = arg.data ?? ''
-    const setVar = arg.setVar ?? setChatVar
-    const getVar = arg.getVar ?? getChatVar
+    // With an owner, the default variables are that send's chat's, found
+    // again by id at each call; none are written once it was force-released.
+    const ownedVar = <T>(fn: () => T, fallback: T): T => {
+        try { return withSendScope(owner!, fn) }
+        catch(e){ if(e instanceof LaneReleasedError) return fallback; throw e }
+    }
+    const setVar = arg.setVar ?? (owner ? ((key:string, value:string) => ownedVar(() => setChatVar(key, value), false)) : setChatVar)
+    const getVar = arg.getVar ?? (owner ? ((key:string) => ownedVar(() => getChatVar(key), 'null')) : getChatVar)
     const meta = arg.meta ?? {}
     const mode = arg.mode ?? 'manual'
 
-    let chat = arg.chat ?? getCurrentChat()
+    let chat = arg.chat ?? (owner ? withSendScope(owner, () => getCurrentChat()) : getCurrentChat())
     let stopSending = false
     let lowLevelAccess = arg.lowLevelAccess ?? false
 
     if(type === 'lua'){
         await ensureLuaFactory()
+        stillOwner()
     }
     let ScriptingEngineState = await getOrCreateEngineState(mode, type);
+    stillOwner()
 
-    return await ScriptingEngineState.mutex.runExclusive(async () => {
+    // Counted while it runs: a send must not let the send lock go meanwhile
+    // (generationPin.yieldLane; the engine of this mode is shared).
+    return await ScriptingEngineState.mutex.runExclusive(() => countScriptRun(async (lane) => {
+        // Waited for the engine: the send may have been force-released meanwhile.
+        stillOwner()
         ScriptingEngineState.moduleId = arg.moduleId
         ScriptingEngineState.chat = chat
         ScriptingEngineState.chaId = (char as character)?.chaId
-        ScriptingEngineState.setVar = setVar
+        // A script of a send that Stop force-released may still finish: a
+        // variable write through "the current chat" would then land in
+        // another chat (generationPin), so it is dropped. The send is the
+        // owner the caller names; without one, the send holding the lock
+        // when the script started (a caller's own setVar writes where it says).
+        ScriptingEngineState.setVar = owner ? ((key: string, value: string) => owner.lane.dead ? false : setVar(key, value))
+            : (lane && !arg.setVar) ? ((key: string, value: string) => lane.dead ? false : setVar(key, value))
+            : setVar
         ScriptingEngineState.getVar = getVar
         if (code !== ScriptingEngineState.code) {
             let declareAPI:(name: string, func:Function) => void
@@ -1273,7 +1298,20 @@ export async function runScripted(code:string, arg:{
         return {
             stopSending, chat, res
         }
-    })
+    }, owner))
+}
+
+async function countScriptRun<T>(fn: (lane: Lane | null) => Promise<T>, owner?: LaneHold): Promise<T> {
+    // Counted for the send the script runs for (the one holding the lock now
+    // when the caller names none): that send does not yield until it ends.
+    // A force-released send runs nothing more (and is counted for no one).
+    if(owner?.lane.dead) throw new LaneReleasedError()
+    const token = enterScriptRun(owner ? owner.lane : undefined)
+    try {
+        return await fn(token)
+    } finally {
+        exitScriptRun(token)
+    }
 }
 
 async function makeLuaFactory(){
@@ -1530,7 +1568,13 @@ ${code}
 `
 }
 
-export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:character|simpleCharacterArgument, mode:string, content:T, meta?:object):Promise<T>{
+/**
+ * `owner`: the send this runs for (sendChatPinned passes its hold). Its
+ * scripts then work on that send's chat and variables, found by id, whichever
+ * send holds the send lock, and a force-released send runs none of them
+ * (throws LaneReleasedError). Without one (the screen), as before.
+ */
+export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:character|simpleCharacterArgument, mode:string, content:T, meta?:object, owner?:LaneHold):Promise<T>{
     switch(mode){
         case 'editinput':
             mode = 'editInput'
@@ -1563,7 +1607,7 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
         const triggers = char.triggerscript.map((v) => {
             v.lowLevelAccess = false
             return v
-        }).concat(display ? withShownScope(() => getModuleTriggers()) : getModuleTriggers())
+        }).concat(display ? withShownScope(() => getModuleTriggers()) : owner ? withSendScope(owner, () => getModuleTriggers()) : getModuleTriggers())
     
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
@@ -1574,6 +1618,7 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
                     data,
                     meta,
                     ...displayVars,
+                    ...(display ? {} : { owner }),
                 })
                 data = runResult.res ?? data
             }
@@ -1582,6 +1627,9 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
     
         return data   
     } catch (error) {
+        // A force-released send stops (see owner); any other script error
+        // leaves the content as it was.
+        if(error instanceof LaneReleasedError) throw error
         return content
     }
 }
@@ -1599,7 +1647,7 @@ export async function runLuaInteractionTrigger(type: 'button'|'form', char: char
         const triggers = char.triggerscript.map<triggerscript>((v) => ({
             ...v,
             lowLevelAccess: char.type !== 'simple' ? char.lowLevelAccess ?? false : false
-        })).concat(getModuleTriggers())
+        })).concat(withChatScope(char as character, chat, () => getModuleTriggers()))
 
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){

@@ -1,5 +1,5 @@
 import { DBState } from '../stores.svelte'
-import { activeCharIndex, activeChatIndexOf, pinnedToggleValue } from '../process/generationPin'
+import { activeCharIndex, activeChatIndexOf, currentIsReleased, pinnedToggleValue } from '../process/generationPin'
 import type { Chat } from '../storage/database.svelte'
 import { parseKeyValue } from '../util'
 
@@ -36,6 +36,10 @@ export function getChatVarOf(chat:Chat, key:string, defaultVariables?:string): s
 }
 
 export function setChatVar(key:string, value:string): boolean {
+    // "Current" is a send Stop force-released (its late code): no write.
+    if(currentIsReleased()){
+        return false
+    }
     const char = DBState.db.characters[activeCharIndex()]
     const chat = char?.chats?.[activeChatIndexOf(char)]
     if(!chat){

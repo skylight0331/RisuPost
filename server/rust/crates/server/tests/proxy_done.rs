@@ -231,6 +231,61 @@ async fn proxy2_client_leaving_drops_the_upstream() {
     assert_eq!(settle(&open, Duration::from_secs(3)).await, 0, "upstream still open after the page left");
 }
 
+/// A model job whose upstream sends its headers and one chunk, then goes
+/// silent without ever closing (a half-dead connection): the job ends as
+/// `failed` once its idle timeout passes, keeps the bytes it got, and lets
+/// the upstream go — the page's stall watchdog relies on that end state.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn model_job_fails_when_upstream_stalls_without_fin() {
+    let (mock, open) = start_mock().await;
+    let s = start_server().await;
+    let c = client();
+    let r: Value = serde_json::from_slice(
+        &c.post(format!("{}/api/model-jobs", s.base))
+            .header("risu-auth", &s.token)
+            .header("content-type", "application/json")
+            .body(
+                json!({
+                    "targetUrl": format!("{mock}/sse?n=1"),
+                    "method": "POST",
+                    "headers": {},
+                    "body": "{}",
+                    "chatId": "stall-chat",
+                    "generationId": "stall-gen",
+                    "adapterKind": "test",
+                    "kind": "main",
+                    "streaming": true,
+                    "timeoutMs": 800
+                })
+                .to_string(),
+            )
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let id = r["jobId"].as_str().expect("job id").to_string();
+    let t0 = Instant::now();
+    let mut job = Value::Null;
+    while t0.elapsed() < Duration::from_secs(8) {
+        job = serde_json::from_slice(
+            &c.get(format!("{}/api/model-jobs/{id}", s.base)).header("risu-auth", &s.token).send().await.unwrap().bytes().await.unwrap(),
+        )
+        .unwrap();
+        if job["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(job["status"], "failed", "job: {job}");
+    assert!(job["error"].as_str().unwrap_or("").contains("timed out"), "job: {job}");
+    assert_eq!(job["bytes"].as_i64().unwrap_or(0), events(1).len() as i64, "job: {job}");
+    assert_eq!(settle(&open, Duration::from_secs(3)).await, 0, "upstream still open after the job failed");
+}
+
 /// `/proxy-stream-jobs` (WebSocket relay for local-network targets): the job
 /// ends with `done` shortly after `[DONE]` and lets the upstream go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

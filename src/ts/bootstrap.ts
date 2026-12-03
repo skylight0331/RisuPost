@@ -21,6 +21,7 @@ import { updateGuisize } from "./gui/guisize";
 import { changeChar, updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
+import { isStoppedError } from "./process/generationState";
 import {
     forageStorage,
     saveDb,
@@ -388,6 +389,12 @@ function updateErrorHandling() {
         }
     };
     const rejectHandler = (event: PromiseRejectionEvent) => {
+        // An abort nobody awaited any more (Stop's abort left behind by a
+        // promise the stopped send dropped) is a stop, not an error: no dialog.
+        if (isStoppedError(event.reason)) {
+            console.warn('[unhandledrejection] aborted:', event.reason);
+            return;
+        }
         console.error(event.reason);
         alertError(event.reason);
     };

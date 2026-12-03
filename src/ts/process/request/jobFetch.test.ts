@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { makeJobFetch, ModelJobBusyError, ModelJobConnectionLostError, type JobFetchOptions } from './jobFetch'
+import { makeJobFetch, ModelJobBusyError, ModelJobConnectionLostError, ModelJobStalledError, type JobFetchOptions } from './jobFetch'
+import type { VisibilitySource } from './streamWatchdog'
 
 vi.mock('src/ts/globalApi.svelte', () => ({
     forageStorage: { createAuth: async () => 'test-auth' },
 }))
+vi.mock('src/ts/log', () => ({ addLog: vi.fn() }))
 
 // --- harness ----------------------------------------------------------------
 //
@@ -42,10 +44,16 @@ interface ServerBehavior {
      *  x-model-job-* headers) before serving — for gateway-timeout tests. */
     streamIntermediaryTimes?: number
     /** GET /api/model-jobs/:id after the stream ends. */
-    job?: { status: string, error?: string }
+    job?: { status: string, error?: string, bytes?: number }
     /** Successive GET /api/model-jobs/:id responses (last repeats). Overrides job. */
-    jobQueue?: { status: string, error?: string }[]
+    jobQueue?: { status: string, error?: string, bytes?: number }[]
     jobReject?: Error
+    /** GET /api/model-jobs/:id answers 404 (job rotated away). */
+    jobGone?: boolean
+    /** Per-attach body factories (successive GET /stream calls consume
+     *  successive entries; the last repeats). Overrides the chunk options —
+     *  for watchdog tests that need a body which stays open. */
+    streamFactories?: (() => ReadableStream<Uint8Array>)[]
 }
 
 function setupServer(behavior: ServerBehavior) {
@@ -80,7 +88,13 @@ function setupServer(behavior: ServerBehavior) {
                     ? behavior.streamChunksQueue.shift()!
                     : behavior.streamChunksQueue[0] ?? []
             }
-            const body = behavior.streamNeverEnds
+            let factory: (() => ReadableStream<Uint8Array>) | undefined
+            if (behavior.streamFactories && behavior.streamFactories.length > 0) {
+                factory = behavior.streamFactories.length > 1 ? behavior.streamFactories.shift()! : behavior.streamFactories[0]
+            }
+            const body = factory
+                ? factory()
+                : behavior.streamNeverEnds
                 ? new ReadableStream<Uint8Array>({ start() { /* never closes */ } })
                 : streamOf(...chunks)
             return new Response(body, { status: behavior.streamHttpStatus ?? 200, headers })
@@ -90,6 +104,7 @@ function setupServer(behavior: ServerBehavior) {
         }
         if (url === '/api/model-jobs/job-1' && method === 'GET') {
             if (behavior.jobReject) throw behavior.jobReject
+            if (behavior.jobGone) return new Response('{"error":"Job not found"}', { status: 404 })
             let job = behavior.job ?? { status: 'done' }
             if (behavior.jobQueue && behavior.jobQueue.length > 0) {
                 job = behavior.jobQueue.length > 1 ? behavior.jobQueue.shift()! : behavior.jobQueue[0]
@@ -457,5 +472,179 @@ describe('makeJobFetch', () => {
             signal: controller.signal,
         })).rejects.toThrow('aborted')
         expect(opts.fallbackFetch).not.toHaveBeenCalled()
+    })
+})
+
+// --- stream watchdog ----------------------------------------------------------
+//
+// A journal connection that died without a FIN never ends: the watchdog wakes
+// on silence (streamCheckMs) or on the screen coming back and asks the server.
+
+const enc = new TextEncoder()
+
+/** Body that delivers `chunks`, then stays open; `push`/`close` drive it later. */
+function openBody(...chunks: string[]) {
+    let c!: ReadableStreamDefaultController<Uint8Array>
+    const state = { cancelled: false }
+    const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+            c = controller
+            for (const chunk of chunks) controller.enqueue(enc.encode(chunk))
+        },
+        cancel() { state.cancelled = true },
+    })
+    return { stream, state, push: (s: string) => c.enqueue(enc.encode(s)), close: () => c.close() }
+}
+
+function fakeVisibility(hidden = false) {
+    const listeners = new Set<() => void>()
+    const source: VisibilitySource = {
+        isHidden: () => hidden,
+        subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb) },
+    }
+    return { source, set(h: boolean) { hidden = h; for (const cb of [...listeners]) cb() } }
+}
+
+const quietVisibility = () => fakeVisibility().source
+
+describe('makeJobFetch stream watchdog', () => {
+    test('job running with more bytes than this connection got: reattach and finish, no duplicates', async () => {
+        const first = openBody('hel')
+        const { calls } = setupServer({
+            streamFactories: [() => first.stream, () => streamOf('hello world')],
+            jobQueue: [{ status: 'running', bytes: 11 }, { status: 'done', bytes: 11 }],
+        })
+        const res = await makeJobFetch(makeOpts({ reconnectBaseDelayMs: 1, streamCheckMs: 20, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        expect(await drain(res)).toBe('hello world')
+        expect(callsFor(calls, '/api/model-jobs/job-1/stream')).toHaveLength(2)
+        expect(first.state.cancelled).toBe(true) // the stuck connection is let go
+        await vi.waitFor(() => {
+            expect(callsFor(calls, '/api/model-jobs/job-1/claim', 'POST')).toHaveLength(1)
+        })
+    })
+
+    test('job done with every byte delivered but the stream never ended: finishes without reattaching', async () => {
+        const body = openBody('hello')
+        const { calls } = setupServer({
+            streamFactories: [() => body.stream],
+            job: { status: 'done', bytes: 5 },
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 20, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        expect(await drain(res)).toBe('hello')
+        expect(callsFor(calls, '/api/model-jobs/job-1/stream')).toHaveLength(1)
+        await vi.waitFor(() => {
+            expect(callsFor(calls, '/api/model-jobs/job-1/claim', 'POST')).toHaveLength(1)
+        })
+    })
+
+    test('job failed with every byte delivered: errors with the job error', async () => {
+        setupServer({
+            streamFactories: [() => openBody('par').stream],
+            job: { status: 'failed', error: 'Upstream request timed out after 600000ms', bytes: 3 },
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 20, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        await expect(drain(res)).rejects.toThrow('timed out')
+    })
+
+    test('a quiet job (running, no new bytes) is waited on, and a late chunk on the same read is not lost', async () => {
+        const body = openBody('think')
+        const { calls } = setupServer({
+            streamFactories: [() => body.stream],
+            job: { status: 'running', bytes: 5 },
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 10, stallLimitMs: 60_000, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        const reader = res.body!.getReader()
+        const dec = new TextDecoder()
+        expect(dec.decode((await reader.read()).value)).toBe('think')
+        const next = reader.read()
+        await new Promise((r) => setTimeout(r, 120)) // several checks: all "keep waiting"
+        expect(callsFor(calls, '/api/model-jobs/job-1').length).toBeGreaterThanOrEqual(3)
+        expect(callsFor(calls, '/api/model-jobs/job-1', 'DELETE')).toHaveLength(0)
+        body.push('ing done')
+        expect(dec.decode((await next).value)).toBe('ing done')
+        expect(callsFor(calls, '/api/model-jobs/job-1/stream')).toHaveLength(1)
+        await reader.cancel() // stop this watchdog before the next test's server
+    })
+
+    test('no progress on the server for the stall limit: DELETEs the job and errors with ModelJobStalledError', async () => {
+        const { calls } = setupServer({
+            streamFactories: [() => openBody('partial').stream],
+            job: { status: 'running', bytes: 7 },
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 10, stallLimitMs: 80, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        const reader = res.body!.getReader()
+        expect(new TextDecoder().decode((await reader.read()).value)).toBe('partial')
+        await expect(reader.read()).rejects.toThrow(ModelJobStalledError)
+        await vi.waitFor(() => {
+            expect(callsFor(calls, '/api/model-jobs/job-1', 'DELETE')).toHaveLength(1)
+        })
+        expect(callsFor(calls, '/api/model-jobs/job-1/claim', 'POST')).toHaveLength(0)
+    })
+
+    test('the stall limit never exceeds the job timeout', async () => {
+        setupServer({
+            streamFactories: [() => openBody('x').stream],
+            job: { status: 'running', bytes: 1 },
+        })
+        const started = Date.now()
+        const res = await makeJobFetch(makeOpts({ timeoutMs: 80, streamCheckMs: 10, stallLimitMs: 60_000, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        await expect(drain(res)).rejects.toThrow(ModelJobStalledError)
+        expect(Date.now() - started).toBeLessThan(5_000)
+    })
+
+    test('server bytes still growing counts as progress (reattach, never stalled)', async () => {
+        const { calls } = setupServer({
+            streamFactories: [() => openBody('a').stream, () => streamOf('ab')],
+            jobQueue: [{ status: 'running', bytes: 2 }, { status: 'done', bytes: 2 }],
+        })
+        const res = await makeJobFetch(makeOpts({ reconnectBaseDelayMs: 1, streamCheckMs: 10, stallLimitMs: 30, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        expect(await drain(res)).toBe('ab')
+        expect(callsFor(calls, '/api/model-jobs/job-1', 'DELETE')).toHaveLength(0)
+    })
+
+    test('coming back to the app checks at once (no wait for the silence timer)', async () => {
+        const vis = fakeVisibility(true) // sent, then the app went to the background
+        const { calls } = setupServer({
+            streamFactories: [() => openBody('hello').stream],
+            job: { status: 'done', bytes: 5 },
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 600_000, visibility: vis.source }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        const text = drain(res)
+        await new Promise((r) => setTimeout(r, 20))
+        expect(callsFor(calls, '/api/model-jobs/job-1')).toHaveLength(0)
+        vis.set(false)
+        expect(await text).toBe('hello')
+        expect(callsFor(calls, '/api/model-jobs/job-1')).toHaveLength(1)
+    })
+
+    test('job gone (404) on a check: ModelJobConnectionLostError, no DELETE', async () => {
+        const { calls } = setupServer({
+            streamFactories: [() => openBody('p').stream],
+            jobGone: true,
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 10, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        await expect(drain(res)).rejects.toThrow(ModelJobConnectionLostError)
+        expect(callsFor(calls, '/api/model-jobs/job-1', 'DELETE')).toHaveLength(0)
+    })
+
+    test('server unreachable on several checks in a row: ModelJobConnectionLostError, job left running', async () => {
+        const { calls } = setupServer({
+            streamFactories: [() => openBody('p').stream],
+            jobReject: new TypeError('Failed to fetch'),
+        })
+        const res = await makeJobFetch(makeOpts({ streamCheckMs: 10, visibility: quietVisibility() }))(
+            'https://provider.example/v1/chat', { method: 'POST', body: '{}' })
+        await expect(drain(res)).rejects.toThrow(ModelJobConnectionLostError)
+        expect(callsFor(calls, '/api/model-jobs/job-1')).toHaveLength(3)
+        expect(callsFor(calls, '/api/model-jobs/job-1', 'DELETE')).toHaveLength(0)
     })
 })

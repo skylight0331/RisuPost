@@ -11,6 +11,7 @@ import { v4 } from "uuid"
 import type { MultiModal } from "../index.svelte"
 import { extractJSON } from "../templates/jsonSchema"
 import { callTool, decodeToolCall, encodeToolCall } from "../mcp/mcp"
+import { inLane, yieldLane } from "../generationPin"
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from './request'
 import { toLogSource } from './logSource'
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from './shared'
@@ -479,7 +480,7 @@ export async function requestClaude(arg:RequestDataArgumentExtended):Promise<req
 
         }
 
-        const res = await globalFetch(url, {
+        const res = await yieldLane(arg.laneHold, () => globalFetch(url, {
             logCategory: 'llm',
             logSource: arg.logSource ?? toLogSource(arg.mode),
             method: "POST",
@@ -489,7 +490,7 @@ export async function requestClaude(arg:RequestDataArgumentExtended):Promise<req
             chatId: arg.chatId,
             abortSignal: arg.abortSignal,
             interceptor: 'anthropic_bedrock'
-        })
+        }))
 
         if(!res.ok){
             return {
@@ -803,11 +804,13 @@ export async function requestClaude(arg:RequestDataArgumentExtended):Promise<req
     return requestClaudeHTTP(replacerURL, headers, body, arg)
 }
 
-async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:string}, body:any, arg:RequestDataArgumentExtended):Promise<requestDataResponse> {
+/** Exported for tests (anthropicStream.test.ts). */
+export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:string}, body:any, arg:RequestDataArgumentExtended):Promise<requestDataResponse> {
     
     if(arg.useStreaming){
         
-        const res = await fetchNative(replacerURL, {
+        // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+        const res = await yieldLane(arg.laneHold, () => fetchNative(replacerURL, {
             logCategory: 'llm',
             logSource: arg.logSource ?? toLogSource(arg.mode),
             body: JSON.stringify(body),
@@ -816,7 +819,7 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
             chatId: arg.chatId,
             signal: arg.abortSignal,
             interceptor: 'anthropic_streaming'
-        })
+        }))
 
         if(res.status !== 200){
             return {
@@ -826,11 +829,14 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
         }
         let breakError = ''
         let thinking = false
+        let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+        let cancelled = false
 
         const stream = new ReadableStream<StreamResponseChunk>({
             async start(controller){
                 let text = ''
                 let reader = res.body.getReader()
+                activeReader = reader
                 let parserData = ''
                 const decoder = new TextDecoder()
                 const parseEvent = ((e:string) => {
@@ -865,7 +871,11 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
 
                         if(parsedData?.type === 'error'){
                             const errormsg:string = parsedData?.error?.message
-                            if(errormsg && errormsg.toLocaleLowerCase().includes('overload') && db.antiServerOverloads){
+                            // getDatabase() here, not the `db` const declared further down
+                            // this function: by the time an event is parsed the function
+                            // has returned without initialising it (TDZ ReferenceError,
+                            // which the catch below swallowed along with the error text).
+                            if(errormsg && errormsg.toLocaleLowerCase().includes('overload') && getDatabase().antiServerOverloads){
                                 // console.log('Overload detected, retrying...')
                                 controller.enqueue({
                                     "0": "Overload detected, retrying..."
@@ -889,7 +899,7 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
                 let prevText = ''
                 while(true){
                     try {
-                        if(arg?.abortSignal?.aborted || breakWhile){
+                        if(arg?.abortSignal?.aborted || breakWhile || cancelled){
                             break
                         }
                         const {done, value} = await reader.read() 
@@ -927,6 +937,7 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
                                     }
 
                                     reader = res.body.getReader()
+                                    activeReader = reader
                                     break
                                 }
                             }
@@ -939,18 +950,34 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
                         })
 
                     } catch (error) {
-                        await sleep(1)
+                        // A failed read() never recovers: the same reader keeps
+                        // rejecting. Retrying it used to spin forever and leave
+                        // the generation stuck. Stop instead — quietly when the
+                        // user aborted, as an error otherwise so the caller's
+                        // normal error path runs and the partial text stays.
+                        if(arg?.abortSignal?.aborted || cancelled){
+                            break
+                        }
+                        try { reader.cancel().catch(() => {}) } catch {}
+                        try { controller.error(error) } catch {}
+                        return
                     }
                 }
-                if(thinking){
-                    text += "</Thoughts>\n\n"
-                    controller.enqueue({
-                        "0": text
-                    })
+                try {
+                    if(thinking){
+                        text += "</Thoughts>\n\n"
+                        controller.enqueue({
+                            "0": text
+                        })
+                    }
+                    controller.close()
+                } catch {
+                    // Consumer already cancelled the stream.
                 }
-                controller.close()
             },
             cancel(){
+                cancelled = true
+                try { activeReader?.cancel().catch(() => {}) } catch {}
             }
         })
 
@@ -962,7 +989,8 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
     }
 
     const db = getDatabase()
-    const res = await globalFetch(replacerURL, {
+    // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+    const res = await yieldLane(arg.laneHold, () => globalFetch(replacerURL, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         body: body,
@@ -971,7 +999,7 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
         chatId: arg.chatId,
         abortSignal: arg.abortSignal,
         interceptor: 'anthropic_http'
-    })
+    }))
 
     if(!res.ok){
         const stringlified = JSON.stringify(res.data)
@@ -1024,7 +1052,8 @@ async function requestClaudeHTTP(replacerURL:string, headers:{[key:string]:strin
             }
 
             if(content.type === 'tool_use'){
-                const used = await callTool(content.name, content.input)
+                // A tool reads "the current chat" (risuaccess): in this send's turn.
+                const used = await inLane(arg.laneHold, () => callTool(content.name, content.input))
                 const r:Claude3ToolResponseBlock = {
                     type: 'tool_result',
                     tool_use_id: content.id,

@@ -6,6 +6,8 @@ import { v4 } from "uuid"
 import { saveInlayedSignature, setInlayAsset, writeInlayImage, type InlaySignature } from "../files/inlays"
 import { extractJSON, getGeneralJSONSchema } from "../templates/jsonSchema"
 import { callTool, decodeToolCall, encodeToolCall } from "../mcp/mcp"
+import { inLane, yieldLane } from "../generationPin"
+import { currentInlayOwner, type InlayOwner } from "../files/inlayMeta"
 import { notifyError } from "src/ts/alert";
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from './request'
 import { toLogSource } from './logSource'
@@ -676,7 +678,8 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
             }
         }
         
-        const f = await fetchNative(url, {
+        // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+        const f = await yieldLane(arg.laneHold, () => fetchNative(url, {
             headers: headers,
             body: JSON.stringify(body),
             method: 'POST',
@@ -686,7 +689,7 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
             logCategory: 'llm',
             logSource: arg.logSource ?? toLogSource(arg.mode),
             logModel: arg.modelInfo?.id,
-        })
+        }))
 
         if(f.status !== 200){
             const text = await textifyReadableStream(f.body)
@@ -701,7 +704,10 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
 
         const transtream = getTranStream({
             modelInfo: arg.modelInfo,
-            saveSignature: arg.saveSignatures ?? false
+            saveSignature: arg.saveSignatures ?? false,
+            // Read now (in the send's turn): the stream saves signatures later,
+            // when another chat may be "current".
+            owner: currentInlayOwner(),
         }) 
 
         // An abort errors the body mid-pipe; the readable side already
@@ -714,7 +720,8 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
         }
     }
 
-    const res = await fetchNative(url, {
+    // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+    const res = await yieldLane(arg.laneHold, () => fetchNative(url, {
         headers: headers,
         body: JSON.stringify(body),
         method: 'POST',
@@ -724,7 +731,7 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         logModel: arg.modelInfo?.id,
-    })
+    }))
     
 
     if(!res.ok){
@@ -880,7 +887,8 @@ async function requestGoogle(url:string, body:any, headers:{[key:string]:string}
             
             const tool = tools.find((t) => t.name === functionName)
             if(tool){
-                const result = (await callTool(tool.name, functionArgs)).filter((r) => {
+                // A tool reads "the current chat" (risuaccess): in this send's turn.
+                const result = (await inLane(arg.laneHold, () => callTool(tool.name, functionArgs))).filter((r) => {
                     return r.type === 'text'
                 })
                 if(result.length === 0){
@@ -1016,10 +1024,11 @@ function initStreamState(state?: {[key:string]:string}): {[key:string]:string} {
 
 function getTranStream(args:{
     modelInfo:LLMModel,
-    saveSignature:boolean
+    saveSignature:boolean,
+    owner?:InlayOwner
 }):TransformStream<Uint8Array, StreamResponseChunk> {
     let buffer = '';
-    const { modelInfo, saveSignature } = args
+    const { modelInfo, saveSignature, owner } = args
     return new TransformStream<Uint8Array, StreamResponseChunk>({
         transform(chunk, control) {
             buffer += new TextDecoder().decode(chunk);
@@ -1059,7 +1068,7 @@ function getTranStream(args:{
                                                     type: 'text',
                                                     content: part.text,
                                                 }]
-                                            })
+                                            }, owner)
                                             readed["0"] += `{{inlayeddata::${sigId}}}`;
                                         }
                                     }
@@ -1081,7 +1090,7 @@ function getTranStream(args:{
                                                     type: 'function',
                                                     content: `${part.functionCall.name}(${JSON.stringify(part.functionCall.args)})`,
                                                 }]
-                                            })
+                                            }, owner)
                                             readed["0"] += `{{inlayeddata::${sigId}}}`;
                                         }
                                     }
@@ -1112,6 +1121,8 @@ function wrapToolStream(
     url:string,
     arg:RequestDataArgumentExtended
 ):ReadableStream<StreamResponseChunk> {
+    // Read now (in the send's turn); the stream runs later.
+    const streamOwner = currentInlayOwner()
     return new ReadableStream<StreamResponseChunk>({
         async start(controller) {
 
@@ -1197,7 +1208,8 @@ function wrapToolStream(
                             const functionArgs = call.args
                             const tool = tools.find((t) => t.name === functionName)
                             if(tool){
-                                const result = (await callTool(tool.name, functionArgs)).filter((r) => {
+                                // Runs from the stream, outside the send's turn: take it.
+                                const result = (await inLane(arg.laneHold, () => callTool(tool.name, functionArgs))).filter((r) => {
                                     return r.type === 'text'
                                 })
                                 if(result.length === 0){
@@ -1292,7 +1304,8 @@ function wrapToolStream(
 
                         const transtream = getTranStream({
                             modelInfo: arg.modelInfo,
-                            saveSignature: arg.saveSignatures ?? false
+                            saveSignature: arg.saveSignatures ?? false,
+                            owner: streamOwner,
                         })
                         resRec.body.pipeTo(transtream.writable).catch(() => {})
 
@@ -1314,7 +1327,8 @@ function wrapToolStream(
 
                     for (const interceptor of bodyIntercepterStore) {
                         try {
-                            await interceptor.callback(value, 'meta_gemini_stream')
+                            // Plugin code, run from the stream: in the send's turn.
+                            await inLane(arg.laneHold, () => interceptor.callback(value, 'meta_gemini_stream'))
                         }
                         catch (e) {
                             console.error(e)

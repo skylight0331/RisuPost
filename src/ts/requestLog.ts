@@ -17,6 +17,7 @@
 
 import { getDatabase, getCurrentCharacter, getCurrentChat } from './storage/database.svelte'
 import { getClientId } from './log'
+import { generationRefOf } from './process/generationState'
 
 export type RequestLogCategory = 'llm' | 'tts' | 'image' | 'translate' | 'embedding' | 'other'
 export type RequestLogSource =
@@ -118,8 +119,12 @@ export function stripInlineMedia(body: string): string {
 
 // Attribution for the per-character cost summary: the chat open when the
 // request started. Requests issued with no character selected stay unclassified.
-function currentAttribution(): { chaId?: string, chatUid?: string } {
+// A model request carries its generation id (as chatId); that generation's chat
+// wins, because with several replies running "the current chat" can be another.
+function currentAttribution(generationId?: string): { chaId?: string, chatUid?: string } {
     try {
+        const ref = generationRefOf(generationId)
+        if (ref?.chaId) return { chaId: ref.chaId, chatUid: ref.chatId }
         const char = getCurrentCharacter()
         if (!char?.chaId) return {}
         // The chat "current" means (the generating one while a reply runs).
@@ -246,7 +251,7 @@ async function send(entries: PendingEntry[]): Promise<void> {
 /** Fire-and-forget single entry, for call sites that are not scope-shaped. */
 export function recordRequestLog(entry: Omit<PendingEntry, 'clientId'>): void {
     if (!requestLogEnabled()) return
-    void send([{ ...currentAttribution(), ...entry, clientId: getClientId() }])
+    void send([{ ...currentAttribution(entry.generationId ?? entry.chatId), ...entry, clientId: getClientId() }])
 }
 
 // ─── Reading back ────────────────────────────────────────────────────────────
@@ -451,7 +456,7 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
 
     const entries: PendingEntry[] = []
     const settling: Promise<void>[] = []
-    const attribution = init.chaId ? { chaId: init.chaId, chatUid: init.chatUid } : currentAttribution()
+    const attribution = init.chaId ? { chaId: init.chaId, chatUid: init.chatUid } : currentAttribution(init.generationId ?? init.chatId)
     let closed = false
 
     const wrap = (base: typeof fetch): typeof fetch => {

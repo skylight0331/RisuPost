@@ -1,6 +1,6 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
-import { getCurrentChat, getDatabase } from "src/ts/storage/database.svelte";
+import { getDatabase } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
 import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterChats, fillPluginDatabaseChats, loadPluginChat } from "../pluginChatAccess.svelte";
 import { tapProviderResponse } from "../../notifications/generationTracker.svelte";
@@ -29,8 +29,8 @@ import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPe
 import { mount, unmount } from "svelte";
 import { fullscreenPluginFrames, hideFullscreenPluginFrame, isFullscreenPluginFrameShown, noteFullscreenPluginFrameShown, setForceHideRecovery, setPermissionPromptDismiss } from "./pluginOverlays";
 import { createRestartScheduler } from "./restartAfterBack";
-import { endAllGenerations, generationStates } from "src/ts/process/generationState";
-import { sendChat as processSendChat, doingChat } from "src/ts/process/index.svelte";
+import { chatGenKey, endGeneration, generationStates, isChatGenerating, registerAbort } from "src/ts/process/generationState";
+import { sendChat as processSendChat, snapshotPromptToggles } from "src/ts/process/index.svelte";
 import { pluginCharIndex, pluginChatIndexOf, pluginWriteCharIndex, withCharacterScope } from "src/ts/process/generationPin";
 import { processScriptFull, type ScriptMode } from "src/ts/process/scripts";
 import { getModelInfo } from "src/ts/model/modellist";
@@ -1634,18 +1634,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 throw new Error("Message must be a string");
             }
 
-            if(get(doingChat)){
-                throw new Error("A chat is already in progress");
-            }
-
-            // The model the main request would go to: a plugin provider there
-            // (global or slot-pinned) is blocked; a ModelPreset main is not.
-            const mainModelId = resolveClassicModelId(getCurrentChat(), 'model')
-            if(mainModelId && getModelInfo(mainModelId).id.startsWith('pluginmodel:::')){
-                // Executing plugin provider is block because it can be used for loopholes for ipc right now.
-                throw new Error("Sending chat with plugin-based model is currently blocked");
-            }
-
+            // The chat on screen, taken now: the send stays with it even if
+            // the user opens another chat meanwhile.
             const charId = get(selectedCharID);
             const char = DBState.db.characters[charId];
             if(!char){
@@ -1657,6 +1647,20 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 throw new Error("No active chat found");
             }
 
+            // 0.8.5: other chats may be generating; only this one must be idle.
+            const genKey = chatGenKey(chat.id);
+            if(isChatGenerating(genKey)){
+                throw new Error("A chat is already in progress");
+            }
+
+            // The model the main request would go to: a plugin provider there
+            // (global or slot-pinned) is blocked; a ModelPreset main is not.
+            const mainModelId = resolveClassicModelId(chat, 'model')
+            if(mainModelId && getModelInfo(mainModelId).id.startsWith('pluginmodel:::')){
+                // Executing plugin provider is block because it can be used for loopholes for ipc right now.
+                throw new Error("Sending chat with plugin-based model is currently blocked");
+            }
+
             if(message){
                 chat.message.push({
                     role: 'user',
@@ -1665,12 +1669,21 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 });
             }
 
+            // Registered like the screen's own send, so Stop reaches it and
+            // the end below releases only this send (not other chats').
+            const abortController = new AbortController();
+            registerAbort(genKey, abortController);
             try {
-                await processSendChat(-1, {});
+                await processSendChat(-1, {
+                    signal: abortController.signal,
+                    target: { chaId: char.chaId, chatId: chat.id },
+                    targetIndex: { charIndex: charId, chatIndex: char.chatPage },
+                    toggles: snapshotPromptToggles(),
+                });
             } finally {
                 // Plugin API path does not pass through the UI unlock logic,
-                // so release doingChat here on both success and failure.
-                endAllGenerations();
+                // so release this chat's generation here on both success and failure.
+                endGeneration(genKey, { controller: abortController });
             }
 
             return true;

@@ -37,6 +37,15 @@ fn builder() -> reqwest::ClientBuilder {
         .referer(false) // Node fetch has no referrer client
         .pool_idle_timeout(Duration::from_secs(4))
         .tcp_nodelay(true)
+        // A half-dead upstream connection (phone radio switched, NAT entry
+        // dropped while the device slept) sends no FIN: without keepalive the
+        // read just waits for the idle timeout (10 min by default). Probing
+        // after 20 s of silence, every 10 s, gives up after ~1 min instead —
+        // a live but quiet thinking model still ACKs the probes, so it is
+        // never cut by this. (Retries are ignored where the OS can't set them.)
+        .tcp_keepalive(Duration::from_secs(20))
+        .tcp_keepalive_interval(Duration::from_secs(10))
+        .tcp_keepalive_retries(4)
 }
 
 /// undici `fetch` stand-in: decompresses, follows up to 20 redirects.

@@ -7,7 +7,8 @@ import { language } from "src/lang"
 import { updateTextThemeAndCSS } from "./gui/colorscheme"
 import { defaultHotkeys } from "./defaulthotkeys"
 import { doingChat, previewBody, sendChat } from "./process/index.svelte"
-import { endAllGenerations } from "./process/generationState"
+import { endGeneration, isChatGenerating } from "./process/generationState"
+import { shownChatGenKey } from "./process/generationPin"
 import { RISU_SIDEBAR_DRAG_TYPE } from "./dragTypes"
 import { openSettings, SettingsRoute, SystemTab } from "./routing"
 import { deselectCharacter } from "./characters"
@@ -146,8 +147,11 @@ export function initHotkey(){
                 case 'previewRequest':{
                     // Any reply generating, wherever the screen is (0.7.2:
                     // home and other chats are reachable meanwhile): a preview
-                    // is a second send and must not run beside it.
-                    if(get(doingChat)){
+                    // is a second send and must not run beside it. (0.8.5 lets
+                    // sends of several chats run at once; the preview still
+                    // waits for all of them: previewBody is one global.)
+                    const previewKey = shownChatGenKey()
+                    if(get(doingChat) || isChatGenerating(previewKey)){
                         // Consumed (break → preventDefault below) so the key
                         // does not leak to the browser's default action.
                         break
@@ -180,8 +184,9 @@ export function initHotkey(){
                         throw error
                     } finally {
                         // Without this a throw from sendChat/JSON.parse left the
-                        // generation state locked.
-                        endAllGenerations()
+                        // generation state locked. Only the preview's own entry:
+                        // another chat may have started a send meanwhile.
+                        endGeneration(previewKey)
                     }
                     return
                 }

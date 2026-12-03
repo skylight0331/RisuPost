@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import { CharEmotion } from "../stores.svelte";
-import { activeCharIndex, activeChatIndexOf, withShownScope } from "./generationPin";
+import { activeCharIndex, activeChatIndexOf, type LaneHold, LaneReleasedError, withSendScope, withShownScope } from "./generationPin";
 import { runAwaitedPluginHook } from "./generationState";
 import { type character, type customscript, getDatabase, getShownCharacter, getShownChat } from "../storage/database.svelte";
 import { downloadFile, loadAssetManifestItems } from "../globalApi.svelte";
@@ -26,8 +26,8 @@ type pScript = {
     actions: string[]
 }
 
-export async function processScript(char:character, data:string, mode:ScriptMode, cbsConditions:CbsConditions = {}){
-    return (await processScriptFull(char, data, mode, -1, cbsConditions)).data
+export async function processScript(char:character, data:string, mode:ScriptMode, cbsConditions:CbsConditions = {}, owner?:LaneHold){
+    return (await processScriptFull(char, data, mode, -1, cbsConditions, owner)).data
 }
 
 export function exportRegex(s?:customscript[]){
@@ -99,14 +99,20 @@ export function resetScriptCache(){
     processScriptCache = new Map()
 }
 
-export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}){
+export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}, owner?:LaneHold){
     let db = getDatabase()
     // Display scripts draw the screen: they read (and @@inject writes) the
     // chat on screen. The other modes run in a send and use "the current
     // chat", which is the generating one while a reply runs even when the
     // screen moved on (process/generationPin.ts).
+    // `owner`: the send this runs for. Then "the current chat" is that send's
+    // own chat, found again by id each time, whichever send holds the send
+    // lock (this may resume from an await after Stop force-released the send),
+    // and a force-released send stops here (LaneReleasedError) instead of
+    // writing anything.
     const display = mode === 'editdisplay'
-    const inScope = <T>(fn: () => T): T => display ? withShownScope(fn) : fn()
+    const inScope = <T>(fn: () => T): T => display ? withShownScope(fn) : owner ? withSendScope(owner, fn) : fn()
+    const stillOwner = () => { if(owner?.lane.dead) throw new LaneReleasedError() }
     const processedChat = () => inScope(() => {
         const c = db.characters[activeCharIndex()]
         return { char: c, chat: c?.chats?.[activeChatIndexOf(c)] }
@@ -116,7 +122,8 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // another chat is generating (see risuChatParser).
     const ownerChara = (char as character)?.chaId && (char as any).type !== 'group' ? { chara: char as character } : {}
     let emoChanged = false
-    data = await runLuaEditTrigger(char, mode, data, { index:chatID })
+    data = await runLuaEditTrigger(char, mode, data, { index:chatID }, owner)
+    stillOwner()
 
     if(mode === 'editdisplay'){
         // Display is about the screen: while a reply generates elsewhere,
@@ -144,6 +151,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         for(const plugin of pluginV2[mode]){
             // Awaited plugin code: a chat write it makes must not wait for the reply (generationState).
             const res = await runAwaitedPluginHook(() => plugin(data))
+            stillOwner()
             if(res !== null && res !== undefined){
                 data = res
             }
@@ -157,6 +165,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         data,
         ...scripts.filter((script) => script.type === mode).flatMap((script) => [script.in, script.out]),
     ], inScope(() => getModules()))
+    stillOwner()
     data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
     const hash = inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
     const cached = getScriptCache(hash)
@@ -363,6 +372,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         try {
             executeScript(script)            
         } catch (error) {
+            if(error instanceof LaneReleasedError) throw error
             console.error(error)
         }
     }
@@ -380,6 +390,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
 
         if (char.additionalAssetManifest) {
             const items = await loadAssetManifestItems(char.additionalAssetManifest)
+            stillOwner()
             assetNames.push(...items.map((item) => item[0]))
         }
 
@@ -392,6 +403,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         for (const module of inScope(() => getModules())) {
             if (!module?.assetManifest) continue
             const items = await loadAssetManifestItems(module.assetManifest)
+            stillOwner()
             assetNames.push(...items.map((item) => item[0]))
         }
 
@@ -417,7 +429,9 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                             await processer.addText(assetNames)
                         }
                         bestMatch = (await processer.similaritySearch(assetName))[0]
+                        stillOwner()
                     } catch (error) {
+                        if(error instanceof LaneReleasedError) throw error
                         // Embedding unavailable (model load / WebGPU / network):
                         // keep the tag as written rather than block the reply.
                         console.warn('[DynamicAssets] fuzzy match failed; leaving the tag as is', error)

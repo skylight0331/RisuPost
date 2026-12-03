@@ -11,7 +11,7 @@
     import { getShownCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc, resolvePrioritizedAssetManifestNames } from "src/ts/globalApi.svelte";
     import { get } from "svelte/store";
-    import { doingChat } from "src/ts/process/generationState";
+    import { isShownChatGenerating } from "src/ts/process/generationPin";
 
     interface Props {
         character?: simpleCharacterArgument|string|null
@@ -162,7 +162,7 @@
             // rendered text for the spinner each time is the flicker of #21,
             // so the spinner then only fills an empty slot. A translation the
             // user asked for, or one outside streaming, shows it as upstream.
-            if (DBState.db.showTranslationLoading && !request.preserveContent && (!hasRenderableResult(lastParsed) || request.retranslate || !get(doingChat))) {
+            if (DBState.db.showTranslationLoading && !request.preserveContent && (!hasRenderableResult(lastParsed) || request.retranslate || !isShownChatGenerating())) {
                 lastParsed = translationLoadingHTML
             }
             // Leave the $derived sync section before writing bound state (state_unsafe_mutation)

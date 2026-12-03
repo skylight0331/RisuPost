@@ -13,14 +13,14 @@
     import TextAreaInput from "../UI/GUI/TextAreaInput.svelte";
     import { HardDriveUploadIcon, PlusIcon, TrashIcon } from "@lucide/svelte";
     import { selectSingleFile } from "src/ts/util";
-    import { endAllGenerations } from "src/ts/process/generationState";
+    import { endGeneration, isChatGenerating } from "src/ts/process/generationState";
     import { doingChat, previewFormated, previewBody, sendChat } from "src/ts/process/index.svelte";
     import SelectInput from "../UI/GUI/SelectInput.svelte";
     import { applyChatTemplate, chatTemplates } from "src/ts/process/templates/chatTemplate";
     import OptionInput from "../UI/GUI/OptionInput.svelte";
   import { loadLoreBookV3Prompt } from "src/ts/process/lorebook.svelte";
   import { getModules } from "src/ts/process/modules";
-  import { withShownScope } from "src/ts/process/generationPin";
+  import { shownChatGenKey, withShownScope } from "src/ts/process/generationPin";
   // The dev tool looks at the chat on screen, also while a reply generates
   // in another chat (process/generationPin.ts).
   const shownLoreTarget = () => {
@@ -35,7 +35,10 @@
     let instructCustom = $state('')
 
     const preview = async () => {
-        if($doingChat){
+        // Waits for every reply (previewBody / previewFormated are globals).
+        // Ends only its own entry: another chat may start a send meanwhile (0.8.5).
+        const previewKey = shownChatGenKey()
+        if($doingChat || isChatGenerating(previewKey)){
             return false
         }
         alertWait("Loading...")
@@ -55,7 +58,7 @@
         if(previewJoin === 'prompt'){
             md += '### Prompt\n'
             md += '```json\n' + JSON.stringify(JSON.parse(previewBody), null, 2).replaceAll('```', '\\`\\`\\`') + '\n```\n'
-            endAllGenerations()
+            endGeneration(previewKey)
             alertMd(md)
             return
         }
@@ -86,7 +89,7 @@
 
             md += '### Instruction\n'
             md += '```\n' + instructed.replaceAll('```', '\\`\\`\\`') + '\n```\n'
-            endAllGenerations()
+            endGeneration(previewKey)
             alertMd(md)
             return
         }
@@ -110,11 +113,12 @@
 
             md += '```\n' + formated[i].content.replaceAll('```', '\\`\\`\\`') + '\n```\n'
         }
-        endAllGenerations()
+        endGeneration(previewKey)
         alertMd(md)
     }
     
     let autopilot = $state([])
+    let autopilotKey: string | null = null
 </script>
 
 <Accordion styled name={"Variables"}>
@@ -238,12 +242,14 @@
             }
             currentChar.chats[currentChar.chatPage] = currentChat
             db.characters[$selectedCharID] = currentChar
-            endAllGenerations()
+            // Only this chat's entry (0.8.5: other chats may be generating).
+            autopilotKey = shownChatGenKey()
+            endGeneration(autopilotKey)
             await sendChat(i);
             currentChar = db.characters[$selectedCharID]
             currentChat = currentChar.chats[currentChar.chatPage]
         }
-        endAllGenerations()
+        if(autopilotKey !== null) endGeneration(autopilotKey)
     }}>Run</Button>
 </Accordion>
 

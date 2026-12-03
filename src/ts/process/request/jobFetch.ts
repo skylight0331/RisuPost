@@ -1,5 +1,6 @@
 import { forageStorage } from 'src/ts/globalApi.svelte'
 import { language } from 'src/lang'
+import { logStreamWatchdog, raceRead, type RaceReadResult, type VisibilitySource } from './streamWatchdog'
 
 // Server-side model-preset requests — job-based fetchImpl (Stage 3 of
 // .agent/notes/model-preset-server-side-requests.md).
@@ -42,6 +43,25 @@ export class ModelJobConnectionLostError extends Error {
     }
 }
 
+/** The job made no progress at all (no bytes on the server either) for the
+ *  stall limit while this page waited on it. The job is stopped (DELETE) so
+ *  the chat is free again; the text received so far stays on the message. */
+export class ModelJobStalledError extends Error {
+    constructor() {
+        super(language.errors?.modelJobStalled ?? 'The response stopped arriving and was cut off.')
+        this.name = 'ModelJobStalledError'
+    }
+}
+
+/** Silence on the journal stream before the page asks the server about the job. */
+export const JOB_STREAM_CHECK_MS = 45_000
+/** No progress on the server for this long ends the wait when the job has no timeout of its own (otherwise that timeout is the limit). */
+export const JOB_STALL_LIMIT_MS = 5 * 60_000
+/** Timeout of one job status check. */
+const JOB_STATUS_CHECK_TIMEOUT_MS = 5_000
+/** Consecutive unanswered status checks before the connection counts as lost. */
+const JOB_STATUS_UNREACHABLE_LIMIT = 3
+
 export interface JobFetchOptions {
     /** Job key: the real chat.id for main generations (server enforces one
      *  running main job per chat on it). Aux side requests pass their unique
@@ -68,6 +88,12 @@ export interface JobFetchOptions {
     /** Base delay of the stream-reattach backoff (default 1000ms). Injectable
      *  so tests do not sleep for real. */
     reconnectBaseDelayMs?: number
+    /** Stream watchdog (streamWatchdog.ts): silence before a status check
+     *  (default JOB_STREAM_CHECK_MS) and the no-progress limit (default
+     *  JOB_STALL_LIMIT_MS, never above timeoutMs). Injectable for tests. */
+    streamCheckMs?: number
+    stallLimitMs?: number
+    visibility?: VisibilitySource
     /** Used when job creation fails for infra reasons (network error / 404 /
      *  5xx — older or misbehaving server): the request transparently falls
      *  back to the direct proxied path. NOT used after the job exists. */
@@ -260,6 +286,32 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
         let progressSinceAttach = true // first attach counts as progress
         let noProgressCycles = 0
 
+        // Stream watchdog (streamWatchdog.ts). A journal stream whose
+        // connection died without a FIN (phone backgrounded, radio switched)
+        // never ends and never errors: the read below would wait forever. So
+        // the read is raced against silence (checkMs, restarted by every
+        // chunk) and against the screen coming back; either only makes the
+        // page ASK the server about the job — silence alone never ends a
+        // generation, because a thinking model can be quiet for minutes.
+        // The server's answer decides: it has more bytes than this page got
+        // → only this connection is stuck, reattach; the job ended → collect
+        // the rest and finish; running with no new bytes → keep waiting, up
+        // to the stall limit without any progress (never longer than the
+        // job's own upstream timeout, after which the server fails it).
+        const checkMs = opts.streamCheckMs ?? JOB_STREAM_CHECK_MS
+        const jobTimeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : Infinity
+        // Default: the job's own timeout (the user's request timeout), so a
+        // model that thinks in silence for minutes is cut no earlier than
+        // the server would cut it. A dead upstream fails sooner by itself
+        // (TCP keepalive in the server).
+        const stallLimitMs = Math.min(opts.stallLimitMs ?? (Number.isFinite(jobTimeoutMs) ? jobTimeoutMs : JOB_STALL_LIMIT_MS), jobTimeoutMs)
+        // The read in flight. Kept across watchdog wake-ups so no chunk is
+        // dropped: a wake that decides to keep waiting races the same read.
+        let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null
+        let lastProgressAt = Date.now()
+        let lastServerBytes = -1
+        let unreachableChecks = 0
+
         // Re-attach to the journal stream. True = a fresh reader is installed
         // (replay from 0; skip what was already delivered). False = job gone
         // (404), attempts exhausted, or aborted — caller gives up.
@@ -276,6 +328,7 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
                     if (res.status === 404) return false // job rotated/deleted
                     if (!res.ok || !res.body) continue
                     reader = res.body.getReader()
+                    pendingRead = null
                     skipRemaining = bytesDelivered
                     progressSinceAttach = false
                     return true
@@ -292,13 +345,117 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
             })().catch(() => {})
         }
 
+        type JobStatus = { status?: string, error?: string, bytes?: number }
+        // GET /api/model-jobs/:id with its own short timeout: the check runs
+        // exactly when the network is suspect, and must not hang itself.
+        const checkJob = async (): Promise<{ kind: 'job', job: JobStatus } | { kind: 'gone' } | { kind: 'unreachable' }> => {
+            const ctl = new AbortController()
+            const timer = setTimeout(() => ctl.abort(), JOB_STATUS_CHECK_TIMEOUT_MS)
+            try {
+                const res = await fetch(`/api/model-jobs/${jobId}`, { headers: await authHeader(), signal: ctl.signal })
+                if (res.status === 404) return { kind: 'gone' }
+                if (!res.ok) return { kind: 'unreachable' }
+                return { kind: 'job', job: await res.json() }
+            } catch {
+                return { kind: 'unreachable' }
+            } finally {
+                clearTimeout(timer)
+            }
+        }
+
+        // The stream ended (or the watchdog learned the job ended): finish by
+        // the job's own status. False = still running / unknown — the caller
+        // reattaches.
+        const settleEnded = (controller: ReadableStreamDefaultController<Uint8Array>, job: JobStatus | null): boolean => {
+            if (job?.status === 'done') {
+                detach()
+                controller.close()
+                // Claim fire-and-forget: marks the job as collected so
+                // Stage 4's discovery skips it. The tiny crash window
+                // before the claim lands is covered by genId idempotency.
+                claim()
+                return true
+            }
+            if (job?.status === 'failed' || job?.status === 'aborted') {
+                detach()
+                if (job.status === 'failed') {
+                    // The user sees this failure live — claim it so the
+                    // next boot's discovery doesn't insert a duplicate
+                    // error into the chat. ('aborted' is excluded from
+                    // the unclaimed list; nothing to do.)
+                    claim()
+                }
+                controller.error(new Error(job.error ?? `model job ${job.status}`))
+                return true
+            }
+            return false
+        }
+
+        type WakeAction =
+            | { do: 'wait' }
+            | { do: 'reattach' }
+            | { do: 'end', job: JobStatus }
+            | { do: 'stalled' }
+            | { do: 'lost' }
+
+        const onWake = async (reason: 'idle' | 'visible'): Promise<WakeAction> => {
+            const checked = await checkJob()
+            // An abort makes the pending read reject; let that path run.
+            if (signal?.aborted) return { do: 'wait' }
+            const where = `model job ${jobId} (${reason === 'idle' ? `no data for ${Math.round((Date.now() - lastProgressAt) / 1000)}s` : 'back to the app'})`
+            if (checked.kind === 'gone') {
+                logStreamWatchdog(`${where}: job not found on the server, connection lost`)
+                return { do: 'lost' }
+            }
+            if (checked.kind === 'unreachable') {
+                if (++unreachableChecks >= JOB_STATUS_UNREACHABLE_LIMIT) {
+                    logStreamWatchdog(`${where}: server unreachable ${unreachableChecks} times in a row, connection lost`)
+                    return { do: 'lost' }
+                }
+                return { do: 'wait' }
+            }
+            unreachableChecks = 0
+            const job = checked.job ?? {}
+            const serverBytes = typeof job.bytes === 'number' ? job.bytes : null
+            if (serverBytes !== null) {
+                if (lastServerBytes >= 0 && serverBytes > lastServerBytes) lastProgressAt = Date.now()
+                lastServerBytes = serverBytes
+            }
+            const missing = serverBytes !== null && serverBytes > bytesDelivered
+            const counts = `server ${serverBytes ?? '?'} B, received ${bytesDelivered} B`
+            if (job.status === 'done' || job.status === 'failed' || job.status === 'aborted') {
+                // Without a byte count (older server) the rest may be missing:
+                // reattach, the replay ends at once and the end path finishes.
+                if (serverBytes === null || missing) {
+                    logStreamWatchdog(`${where}: job ${job.status}, this stream stopped early (${counts}) — reattaching`)
+                    return { do: 'reattach' }
+                }
+                logStreamWatchdog(`${where}: job ${job.status} but this stream never ended (${counts}) — finishing`)
+                return { do: 'end', job }
+            }
+            if (missing) {
+                logStreamWatchdog(`${where}: job running, this connection is stuck (${counts}) — reattaching`)
+                return { do: 'reattach' }
+            }
+            if (job.status === 'running' && Date.now() - lastProgressAt >= stallLimitMs) {
+                logStreamWatchdog(`${where}: job running with no progress for ${Math.round((Date.now() - lastProgressAt) / 1000)}s (${counts}) — stopping it`)
+                return { do: 'stalled' }
+            }
+            return { do: 'wait' }
+        }
+
         const wrapped = new ReadableStream<Uint8Array>({
             async pull(controller) {
                 while (true) {
-                    let read: ReadableStreamReadResult<Uint8Array>
+                    if (!pendingRead) {
+                        pendingRead = reader.read()
+                        pendingRead.catch(() => {}) // observed below; never unhandled
+                    }
+                    let raced: RaceReadResult<ReadableStreamReadResult<Uint8Array>>
                     try {
-                        read = await reader.read()
+                        raced = await raceRead(pendingRead, { idleMs: checkMs, visibility: opts.visibility })
                     } catch (err) {
+                        pendingRead = null
                         if (signal?.aborted) { detach(); throw err }
                         // Mid-stream network error — same treatment as a
                         // premature end while running: reattach.
@@ -307,6 +464,38 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
                         if (signal?.aborted) throw abortError()
                         throw new ModelJobConnectionLostError()
                     }
+                    if (raced.kind === 'wake') {
+                        const action = await onWake(raced.reason)
+                        if (action.do === 'wait') continue
+                        // Every other outcome leaves this connection behind.
+                        pendingRead = null
+                        reader.cancel().catch(() => {})
+                        if (action.do === 'reattach') {
+                            if (await tryReattach()) continue
+                            detach()
+                            if (signal?.aborted) throw abortError()
+                            controller.error(new ModelJobConnectionLostError())
+                            return
+                        }
+                        if (action.do === 'end') {
+                            if (settleEnded(controller, action.job)) return
+                            continue
+                        }
+                        detach()
+                        if (action.do === 'stalled') {
+                            // Stop the job so the chat is free again; the
+                            // text received so far stays on the message.
+                            abortJob()
+                            controller.error(new ModelJobStalledError())
+                            return
+                        }
+                        // 'lost': the job (if it still exists) keeps running
+                        // server-side; recovery picks it up on return/boot.
+                        controller.error(new ModelJobConnectionLostError())
+                        return
+                    }
+                    pendingRead = null
+                    const read = raced.value
                     if (!read.done) {
                         let chunk = read.value
                         if (skipRemaining > 0) {
@@ -320,6 +509,7 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
                         }
                         bytesDelivered += chunk.length
                         progressSinceAttach = true
+                        lastProgressAt = Date.now()
                         controller.enqueue(chunk)
                         return
                     }
@@ -329,35 +519,10 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
                         detach()
                         throw abortError()
                     }
-                    let job: { status?: string, error?: string } | null = null
-                    try {
-                        const res = await fetch(`/api/model-jobs/${jobId}`, { headers: await authHeader() })
-                        if (res.ok) job = await res.json()
-                    } catch {
-                        // Status check unreachable — same as a lost tail; the
-                        // reattach path below covers it.
-                    }
-                    if (job?.status === 'done') {
-                        detach()
-                        controller.close()
-                        // Claim fire-and-forget: marks the job as collected so
-                        // Stage 4's discovery skips it. The tiny crash window
-                        // before the claim lands is covered by genId idempotency.
-                        claim()
-                        return
-                    }
-                    if (job?.status === 'failed' || job?.status === 'aborted') {
-                        detach()
-                        if (job.status === 'failed') {
-                            // The user sees this failure live — claim it so the
-                            // next boot's discovery doesn't insert a duplicate
-                            // error into the chat. ('aborted' is excluded from
-                            // the unclaimed list; nothing to do.)
-                            claim()
-                        }
-                        controller.error(new Error(job.error ?? `model job ${job.status}`))
-                        return
-                    }
+                    // Status check unreachable — same as a lost tail; the
+                    // reattach path below covers it.
+                    const checked = await checkJob()
+                    if (settleEnded(controller, checked.kind === 'job' ? checked.job : null)) return
                     // Still 'running' (or status unknown): the tail was lost,
                     // not the generation — reattach and resume in place.
                     if (await tryReattach()) continue
@@ -369,6 +534,7 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
             },
             cancel(reason) {
                 detach()
+                pendingRead = null
                 return reader.cancel(reason)
             },
         })

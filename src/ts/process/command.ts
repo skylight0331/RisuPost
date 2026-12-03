@@ -6,9 +6,16 @@ import { sendChat } from "./index.svelte";
 import { chatGenKey, endGeneration } from "./generationState";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { runTrigger } from "./triggers";
-import { activeCharIndex, activeChatIndexOf } from "./generationPin";
+import { activeCharIndex, activeChatIndexOf, type LaneHold, LaneReleasedError, withSendScope } from "./generationPin";
 
-export async function processMultiCommand(command:string) {
+/**
+ * `owner`: the work these commands run for (the screen's send step passes its
+ * hold, generationPin). "The current chat" is then that chat, found by id each
+ * time, whichever send holds the send lock, and after every await the
+ * commands stop (LaneReleasedError) if Stop force-released it meanwhile: a
+ * late write would otherwise resolve to another chat. Without one, as before.
+ */
+export async function processMultiCommand(command:string, owner?:LaneHold) {
     let pipe = ''
     const splited:string[] = []
     let lastIndex = 0
@@ -26,7 +33,10 @@ export async function processMultiCommand(command:string) {
     splited.push(command.slice(lastIndex))
     console.log(splited)
     for(let i = 0; i<splited.length; i++){
-        const result = await processCommand(splited[i].trim(), pipe)
+        const result = await processCommand(splited[i].trim(), pipe, owner)
+        if(owner?.lane.dead){
+            throw new LaneReleasedError()
+        }
         console.log(pipe)
         if(result === false){
             return false
@@ -39,31 +49,52 @@ export async function processMultiCommand(command:string) {
 }
 
 
-async function processCommand(command:string, pipe:string):Promise<false | string>{
+async function processCommand(command:string, pipe:string, owner?:LaneHold):Promise<false | string>{
+    // Synchronous reads and writes of "the current chat": the owner's own
+    // chat when there is one (see processMultiCommand).
+    const scoped = <T,>(fn: () => T): T => owner ? withSendScope(owner, fn) : fn()
+    // After an await: the owner was force-released meanwhile, nothing more runs.
+    const stillOwner = () => {
+        if(owner?.lane.dead){
+            throw new LaneReleasedError()
+        }
+    }
+    stillOwner()
     const db = getDatabase()
-    const currentChar = db.characters[activeCharIndex()]
-    const currentChat = currentChar.chats[activeChatIndexOf(currentChar)]
+    const { currentChar, currentChat } = scoped(() => {
+        const currentChar = db.characters[activeCharIndex()]
+        return { currentChar, currentChat: currentChar.chats[activeChatIndexOf(currentChar)] }
+    })
+    // The chat these commands write to after an await: by id (the list can
+    // move meanwhile) for an owner, the object read above otherwise (as before).
+    const ownChat = () => scoped(() => {
+        const char = getDatabase().characters[activeCharIndex()]
+        return char?.chats?.[activeChatIndexOf(char)]
+    })
     let {commandName, arg, namedArg} = commandParser(command, pipe)
 
     if(!arg){
         arg = pipe
     }
 
-    arg = risuChatParser(arg, {
-        chara: currentChar.type === 'character' ? currentChar : null
-    })
-
-    const namedArgKeys = Object.keys(namedArg)
-    for(const key of namedArgKeys){
-        namedArg[key] = risuChatParser(namedArg[key], {
+    scoped(() => {
+        arg = risuChatParser(arg, {
             chara: currentChar.type === 'character' ? currentChar : null
         })
-    }
+
+        const namedArgKeys = Object.keys(namedArg)
+        for(const key of namedArgKeys){
+            namedArg[key] = risuChatParser(namedArg[key], {
+                chara: currentChar.type === 'character' ? currentChar : null
+            })
+        }
+    })
 
     switch(commandName){
         //STScript compatibility commands
         case 'input':{
             pipe = await alertInput(arg)
+            stillOwner()
             return pipe
         }
         case 'echo':
@@ -83,6 +114,7 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
                         pipe = await alertSelect(JSONLabels)
                     }
                 } catch (error) {}
+                stillOwner()
             }
             return pipe
         }
@@ -93,6 +125,7 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
         case 'speak': {
             if(currentChar){
                 await sayTTS(currentChar, arg)
+                stillOwner()
             }
             return pipe
         }
@@ -163,10 +196,16 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
                 splited.shift()
             }
             for(const e of splited){
-                if(clearMode){
-                    currentChat.message = []
+                // After the previous send: stopped, or the chat found again by id.
+                stillOwner()
+                const chat = owner ? ownChat() : currentChat
+                if(!chat){
+                    return ''
                 }
-                currentChat.message.push({
+                if(clearMode){
+                    chat.message = []
+                }
+                chat.message.push({
                     role: 'user',
                     data: e
                 })
@@ -182,56 +221,79 @@ async function processCommand(command:string, pipe:string):Promise<false | strin
         }
         case 'setvar':{
             console.log(namedArg, arg)
-            const db = getDatabase()
-            const selectedChar = activeCharIndex()
-            const char = db.characters[selectedChar]
-            const chat = char.chats[activeChatIndexOf(char)]
-            chat.scriptstate = chat.scriptstate ?? {}
-            chat.scriptstate['$' + namedArg['key']] = arg
-            console.log(chat.scriptstate)
+            scoped(() => {
+                const db = getDatabase()
+                const selectedChar = activeCharIndex()
+                const char = db.characters[selectedChar]
+                const chat = char.chats[activeChatIndexOf(char)]
+                chat.scriptstate = chat.scriptstate ?? {}
+                chat.scriptstate['$' + namedArg['key']] = arg
+                console.log(chat.scriptstate)
 
-            char.chats[activeChatIndexOf(char)] = chat
-            db.characters[selectedChar] = char
-            setDatabase(db)
+                char.chats[activeChatIndexOf(char)] = chat
+                db.characters[selectedChar] = char
+                setDatabase(db)
+            })
             return ''
         }
         case 'addvar':{
-            const db = getDatabase()
-            const selectedChar = activeCharIndex()
-            const char = db.characters[selectedChar]
-            const chat = char.chats[activeChatIndexOf(char)]
-            chat.scriptstate = chat.scriptstate ?? {}
-            chat.scriptstate['$' + namedArg['key']] = (Number(chat.scriptstate['$' + namedArg['key']]) + Number(arg)).toString()
+            scoped(() => {
+                const db = getDatabase()
+                const selectedChar = activeCharIndex()
+                const char = db.characters[selectedChar]
+                const chat = char.chats[activeChatIndexOf(char)]
+                chat.scriptstate = chat.scriptstate ?? {}
+                chat.scriptstate['$' + namedArg['key']] = (Number(chat.scriptstate['$' + namedArg['key']]) + Number(arg)).toString()
 
-            char.chats[activeChatIndexOf(char)] = chat
-            db.characters[selectedChar] = char
-            setDatabase(db)
+                char.chats[activeChatIndexOf(char)] = chat
+                db.characters[selectedChar] = char
+                setDatabase(db)
+            })
             return ''
         }
         case 'getvar':{
-            const db = getDatabase()
-            const selectedChar = activeCharIndex()
-            const char = db.characters[selectedChar]
-            const chat = char.chats[activeChatIndexOf(char)]
-            chat.scriptstate = chat.scriptstate ?? {}
-            pipe = (chat.scriptstate['$' + namedArg['key']]).toString() ?? 'null'
+            pipe = scoped(() => {
+                const db = getDatabase()
+                const selectedChar = activeCharIndex()
+                const char = db.characters[selectedChar]
+                const chat = char.chats[activeChatIndexOf(char)]
+                chat.scriptstate = chat.scriptstate ?? {}
+                return (chat.scriptstate['$' + namedArg['key']]).toString() ?? 'null'
+            })
             return pipe
         }
         case 'test_lorebook':{
-            const p = await loadLoreBookV3Prompt()
+            // Its synchronous start reads the owner's chat; it only reads.
+            const p = await scoped(() => loadLoreBookV3Prompt())
+            stillOwner()
             console.log(p)
             alertNormal(p.actives.map((e)=>e.prompt).join('§'))
             return JSON.stringify(p)
         }
         case 'trigger':{
-            const currentChar = getCurrentCharacter()
-            const triggerResult = await runTrigger(currentChar, 'manual', {
-                chat: getCurrentChat(),
+            if(!owner){
+                const currentChar = getCurrentCharacter()
+                const triggerResult = await runTrigger(currentChar, 'manual', {
+                    chat: getCurrentChat(),
+                    manualName: arg
+                });
+
+                if(triggerResult){
+                   setCurrentChat(triggerResult.chat);
+                }
+                return
+            }
+            // For an owner: its character and chat, and the result written
+            // back into that chat by id, never through "the current chat"
+            // after the await (it may be another chat's by then).
+            const { triggerChar, triggerChat } = scoped(() => ({ triggerChar: getCurrentCharacter(), triggerChat: getCurrentChat() }))
+            const triggerResult = await runTrigger(triggerChar, 'manual', {
+                chat: triggerChat,
                 manualName: arg
             });
-
+            stillOwner()
             if(triggerResult){
-               setCurrentChat(triggerResult.chat);
+                scoped(() => setCurrentChat(triggerResult.chat))
             }
             return
         }

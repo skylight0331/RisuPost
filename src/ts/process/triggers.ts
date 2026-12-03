@@ -1,7 +1,7 @@
 import { parseChatML } from "../parser/chatML";
 import { risuChatParser } from "../parser/parser.svelte";
 import { getDatabase, setDatabase, type Chat, type character } from "../storage/database.svelte";
-import { activeCharIndex, activeChatIndexOf } from "./generationPin";
+import { activeCharIndex, activeChatIndexOf, withChatScope } from "./generationPin";
 import { tokenize } from "../tokenizer";
 import { getModuleTriggers } from "./modules";
 import { get } from "svelte/store";
@@ -1069,7 +1069,10 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     const triggers = char.triggerscript.map((v) => {
         v.lowLevelAccess = CharacterlowLevelAccess
         return v
-    }).concat(getModuleTriggers())
+    // The modules of the chat this trigger runs for (arg.chat), found by id:
+    // "the current chat" names no chat in particular while two replies
+    // generate and the screen draws (a display trigger) or a button is pressed.
+    }).concat(withChatScope(char, arg.chat, () => getModuleTriggers()))
     const db = getDatabase()
     const defaultVariables = parseKeyValue(char.defaultVariables).concat(parseKeyValue(db.templateDefaultVariables))
     // Writes go to the character and chat this trigger runs for, found by id:
@@ -1078,11 +1081,13 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     const ownerChaId = char.chaId
     const ownerChatId = (arg.chat ?? char.chats?.[activeChatIndexOf(char)])?.id
     function ownerCharIndex(): number {
-        const chars = getDatabase().characters ?? []
-        const active = activeCharIndex()
-        if(!ownerChaId || chars[active]?.chaId === ownerChaId) return active
-        const found = chars.findIndex((c) => c?.chaId === ownerChaId)
-        return found !== -1 ? found : active
+        // By chaId first; "the current character" only for a character
+        // without one (or no longer in the database).
+        if(ownerChaId){
+            const found = (getDatabase().characters ?? []).findIndex((c) => c?.chaId === ownerChaId)
+            if(found !== -1) return found
+        }
+        return activeCharIndex()
     }
     function ownerChatIndex(c: character): number {
         if(ownerChatId){

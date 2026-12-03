@@ -21,7 +21,7 @@ import { applyModelPresetDefaults } from '../preset/dbDefaults';
 import type { ApiKeyPoolEntry, ModelBindingFields, ModelBindingSet, ModelPreset, ModelPresetMigrationSummary, RegistryCache } from '../preset/types';
 import { emptyModelBinding } from '../preset/types';
 import { isChatStub } from './chatStub';
-import { activeCharIndex, activeChatIndexOf } from '../process/generationPin';
+import { activeCharIndex, activeChatIndexOf, currentIsReleased } from '../process/generationPin';
 
 //APP_VERSION_POINT is to locate the app version in the database file for version bumping
 export let appVer = "2026.2.291" //<APP_VERSION_POINT>
@@ -863,6 +863,8 @@ export function getCurrentCharacter(options:getDatabaseOptions = {}):character{
 }
 
 export function setCurrentCharacter(char:character){
+    // "Current" is a send Stop force-released (its late code): no write.
+    if(currentIsReleased()) return
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
@@ -904,6 +906,7 @@ export function getCurrentChat(){
 }
 
 export function setCurrentChat(chat:Chat){
+    if(currentIsReleased()) return
     const char = getCurrentCharacter()
     char.chats[activeChatIndexOf(char)] = normalizeChat(chat)
     setCurrentCharacter(char)

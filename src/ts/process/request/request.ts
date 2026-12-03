@@ -5,6 +5,7 @@ import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/mo
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
 import { pluginProcess, pluginV2 } from "../../plugins/plugins.svelte";
 import { raceAbort, runAwaitedPluginHook } from "../generationState";
+import { inLane, yieldLane, type LaneHold } from "../generationPin";
 import { noteGenerationStage } from "../../notifications/generationTracker.svelte";
 import { getCurrentCharacter, getCurrentChat, getDatabase, type character, type MessageGenerationInfo } from "../../storage/database.svelte";
 import { tokenizeNum, encodeWithTokenizer } from "../../tokenizer";
@@ -91,6 +92,11 @@ interface requestDataArgument{
     // it to the ModelPreset bound to that module (db.moduleModelBindings).
     // Absent for character-owned scripts and normal chat sends.
     moduleId?: string
+    /** The main request of a send (sendChat): its claim on the send lock.
+     *  The model fetch lets the lock go while it waits (generationPin.yieldLane),
+     *  so other chats' sends run meanwhile; code run later from a stream takes
+     *  the send's turn again (inLane). Absent for every other request. */
+    laneHold?: LaneHold
 }
 
 export interface RequestDataArgumentExtended extends requestDataArgument{
@@ -130,6 +136,9 @@ export type requestDataResponse = {
     }
     model?: string
     modelLabel?: string
+    /** The stream runs plugin code as it is read (a plugin provider): the
+     *  send keeps the send lock while reading it (see sendChat). */
+    holdLane?: boolean
 }|{
     type: "multiline",
     result: ['user'|'char',string][],
@@ -497,6 +506,12 @@ export async function requestChatDataMain(arg:requestDataArgument, model:ModelMo
         case LLMFormat.OobaLegacy:
             return requestOobaLegacy(targ)
         case LLMFormat.Plugin:
+            // The provider call itself (until it hands back its stream) runs
+            // with the send lock: it is a plugin hook the send awaits, and
+            // the plugin's API calls then resolve to this send's chat. Its
+            // stream is then read without the lock, like any other: the
+            // plugin code running as it is read was never inside that hook
+            // (its API calls resolve to the screen there, as before 0.8.5).
             return requestPlugin(targ)
         case LLMFormat.Ooba:
             return requestOoba(targ)
@@ -814,6 +829,13 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
     // cachedContents call land where the chat request's usage belongs.
     if (useServerJob) logScope.setRoute('job')
     const fetchImpl = logScope.wrap(transportFetch)
+    // The non-streaming request and the tool loop are awaited by the send
+    // (sendChat → requestChatData → here), so their fetches may let the send
+    // lock go while they wait. A streamed request's fetch runs inside the
+    // stream (pumpPresetStream), not awaited here, so it gets the plain one.
+    const awaitedFetchImpl: typeof fetch = arg.laneHold
+        ? ((input, init) => yieldLane(arg.laneHold, () => fetchImpl(input, init))) as typeof fetch
+        : fetchImpl
 
     // Vision gate: send attached images when the adapter implements image wire AND
     // either the profile declares the 'vision' capability OR the user opted in via
@@ -938,7 +960,7 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
         // streaming tool_call assembly is a later stage. Status is NOT reported
         // for the tool path in v1 (it bypasses the pump); see the toast infra note.
         if (tools) {
-            const { result, toolsExecuted } = await runModelPresetToolLoop(arg, preset, kind, credential, fetchImpl, messages, tools, abortSignal)
+            const { result, toolsExecuted } = await runModelPresetToolLoop(arg, preset, kind, credential, awaitedFetchImpl, messages, tools, abortSignal)
             // The tool loop issues one request per turn; each is its own log
             // entry and all of them flush together here.
             void logScope.close()
@@ -1010,14 +1032,16 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
             // sendModelPreset return byte-for-byte — the chat renderer paints it
             // once instead of token-by-token.
             if(preset.decoupledStreaming){
-                const text = await collectStreamingText(stream)
+                // Reading it is waiting on the network, like a streamed reply:
+                // without the send lock (sendChat reads streams the same way).
+                const text = await yieldLane(arg.laneHold, () => collectStreamingText(stream))
                 return { type: 'success', result: text, model: wireModel, modelLabel: preset.name }
             }
             // endStatus fires from the pump's onFinish once the consumer drains
             // the stream — NOT here, because the stream outlives this return.
             return { type: 'streaming', result: stream, model: wireModel, modelLabel: preset.name }
         }
-        const response = await sendModelPreset(kind, preset, options, credential)
+        const response = await sendModelPreset(kind, preset, { ...options, fetchImpl: awaitedFetchImpl }, credential)
         logScope.setUsage(toLogUsage(response.usage))
         void logScope.close()
         if (reportStatus) {
@@ -1165,7 +1189,8 @@ async function executeModelPresetTool(
         return { text: 'Tool call has invalid JSON arguments: ' + (e instanceof Error ? e.message : String(e)), response: [] }
     }
     try {
-        const response = await callTool(call.name, parsedArgs)
+        // A tool reads "the current chat" (risuaccess): in this send's turn.
+        const response = await inLane(arg.laneHold, () => callTool(call.name, parsedArgs))
         const text = toolResponseText(response)
         return { text: text.length > 0 ? text : 'Tool call returned no text response', response }
     } catch (e) {
@@ -1260,7 +1285,7 @@ async function requestNovelAI(arg:RequestDataArgumentExtended):Promise<requestDa
         "parameters":payload
     }
 
-    const da = await globalFetch(aiModel === 'novelai_kayra' ? "https://text.novelai.net/ai/generate" : "https://api.novelai.net/ai/generate", {
+    const da = await yieldLane(arg.laneHold, () => globalFetch(aiModel === 'novelai_kayra' ? "https://text.novelai.net/ai/generate" : "https://api.novelai.net/ai/generate", {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         logModel: aiModel,
@@ -1270,7 +1295,7 @@ async function requestNovelAI(arg:RequestDataArgumentExtended):Promise<requestDa
         },
         abortSignal,
         chatId: arg.chatId,
-    })
+    }))
 
     if((!da.ok )|| (!da.data.output)){
         return {
@@ -1390,14 +1415,14 @@ async function requestOobaLegacy(arg:RequestDataArgumentExtended):Promise<reques
         }
     }
 
-    const res = await globalFetch(blockingUrl, {
+    const res = await yieldLane(arg.laneHold, () => globalFetch(blockingUrl, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         body: bodyTemplate,
         headers: headers,
         abortSignal,
         chatId: arg.chatId
-    })
+    }))
     
     const dat = res.data as any
     if(res.ok){
@@ -1473,13 +1498,13 @@ async function requestOoba(arg:RequestDataArgumentExtended):Promise<requestDataR
         }
     }
 
-    const response = await globalFetch(urlStr, {
+    const response = await yieldLane(arg.laneHold, () => globalFetch(urlStr, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         body: bodyTemplate,
         chatId: arg.chatId,
         abortSignal: arg.abortSignal
-    })
+    }))
 
     if(!response.ok){
         return {
@@ -1687,7 +1712,7 @@ async function requestKobold(arg:RequestDataArgumentExtended):Promise<requestDat
         }
     }
     
-    const da = await globalFetch(url.toString(), {
+    const da = await yieldLane(arg.laneHold, () => globalFetch(url.toString(), {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         method: "POST",
@@ -1697,7 +1722,7 @@ async function requestKobold(arg:RequestDataArgumentExtended):Promise<requestDat
         },
         abortSignal,
         chatId: arg.chatId
-    })
+    }))
 
     if(!da.ok){
         return {
@@ -1766,7 +1791,7 @@ async function requestNovelList(arg:RequestDataArgumentExtended):Promise<request
             })      
         }
     }
-    const response = await globalFetch(arg.customURL ?? api_server_url + '/api', {
+    const response = await yieldLane(arg.laneHold, () => globalFetch(arg.customURL ?? api_server_url + '/api', {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         method: 'POST',
@@ -1774,7 +1799,7 @@ async function requestNovelList(arg:RequestDataArgumentExtended):Promise<request
         body: send_body,
         chatId: arg.chatId,
         abortSignal: arg.abortSignal
-    });
+    }));
 
     if(!response.ok){
         return {
@@ -1967,7 +1992,7 @@ async function requestCohere(arg:RequestDataArgumentExtended):Promise<requestDat
         }
     }
 
-    const res = await globalFetch(arg.customURL ?? 'https://api.cohere.com/v1/chat', {
+    const res = await yieldLane(arg.laneHold, () => globalFetch(arg.customURL ?? 'https://api.cohere.com/v1/chat', {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         method: "POST",
@@ -1977,7 +2002,7 @@ async function requestCohere(arg:RequestDataArgumentExtended):Promise<requestDat
         },
         body: body,
         abortSignal: arg.abortSignal
-    })
+    }))
 
     if(!res.ok){
         return {

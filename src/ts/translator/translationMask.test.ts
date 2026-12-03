@@ -17,7 +17,7 @@ const { requestChatData, store, db } = vi.hoisted(() => ({
 vi.mock('../storage/database.svelte', () => ({ getDatabase: () => db }))
 vi.mock('../process/request/request', () => ({ requestChatData }))
 vi.mock('../process/index.svelte', () => ({ doingChat: writable(false) }))
-vi.mock('../stores.svelte', () => ({ selectedCharID: writable(-1) }))
+vi.mock('../stores.svelte', () => ({ selectedCharID: writable(-1), DBState: { db: { characters: [] } } }))
 vi.mock('../globalApi.svelte', () => ({ globalFetch: vi.fn(() => { throw new Error('no network in tests') }) }))
 vi.mock('../alert', () => ({ notifyError: vi.fn() }))
 vi.mock('../notificationSound', () => ({ playNotificationSound: vi.fn() }))

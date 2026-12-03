@@ -297,3 +297,128 @@ test('editDisplay scripts keep their variables in the chat on screen', async () 
   expect(shown.scriptstate).toEqual({ $__seen: '"B1"' })
   expect(generating.scriptstate).toEqual({ $__seen: '"A"' })
 })
+
+// 0.8.5 review #1: a script of a send that Stop force-released may still
+// finish later, when "the current chat" can be another chat's. Its variable
+// writes are then dropped instead of landing there.
+test('a script of a force-released send drops its variable writes', async () => {
+  const pin = await import('./generationPin')
+  pin.resetGenerationPins()
+  const writes: string[] = []
+  await pin.runPinned({ chaId: 'A', chatId: 'a1' }, { charIndex: 0, chatIndex: 0 }, undefined, async (hold) => {
+    await runScripted(
+      `
+        function onStart(id)
+          setChatVar(id, "before", "1")
+          getChatVar(id, "x")
+          setChatVar(id, "after", "1")
+        end
+      `,
+      {
+        char: {} as never,
+        chat: { message: [] } as never,
+        // Stands in for Stop's force release landing while the script runs.
+        getVar: () => { hold.lane.dead = true; return 'null' },
+        setVar: (key: string) => { writes.push(key); return true },
+        mode: 'start',
+        owner: hold,
+      }
+    )
+  })
+  expect(writes).toEqual(['before'])
+  pin.resetGenerationPins()
+})
+
+// 0.8.5 second review A2: an editRequest script of a send Stop force-released
+// runs after the send wakes up, while another chat's send holds the lock.
+// Without an owner it read "the current chat" (that other chat) and wrote
+// its variables there; the send now names itself, so nothing runs for it.
+async function twoChats() {
+  const pin = await import('./generationPin')
+  const gs = await import('./generationState')
+  const stores = await import('../stores.svelte')
+  const db = await import('../storage/database.svelte')
+  pin.resetGenerationPins()
+  const chatA = { id: 'a1', message: [], scriptstate: {} as Record<string, string> }
+  const chatB = { id: 'b1', message: [], scriptstate: {} as Record<string, string> }
+  const code = `
+    listenEdit('editRequest', function(id, value)
+      setChatVar(id, 'wrote', 'A')
+      return value
+    end)
+  `
+  const charA = {
+    chaId: 'A', type: 'character', chatPage: 0, chats: [chatA], defaultVariables: '',
+    triggerscript: [{ comment: '', type: 'manual', conditions: [], effect: [{ type: 'triggerlua', code }] }],
+  }
+  const charB = { chaId: 'B', type: 'character', chatPage: 0, chats: [chatB], defaultVariables: '', triggerscript: [] }
+  const before = stores.DBState.db
+  ;(stores.DBState as any).db = { characters: [charA, charB], templateDefaultVariables: '' }
+  vi.mocked(db.getCurrentChat).mockImplementation(() => pin.activeChat())
+  vi.mocked(db.getCurrentCharacter).mockImplementation(() => pin.activeCharacter())
+  const restore = () => {
+    ;(stores.DBState as any).db = before
+    vi.mocked(db.getCurrentChat).mockReset().mockReturnValue({ message: [] } as never)
+    vi.mocked(db.getCurrentCharacter).mockReset().mockReturnValue({} as never)
+    gs.endAllGenerations()
+    pin.resetGenerationPins()
+  }
+  return { pin, gs, chatA, chatB, charA, restore }
+}
+
+test('an editRequest script of a force-released send does not run as the chat holding the lock', async () => {
+  const { pin, gs, chatA, chatB, charA, restore } = await twoChats()
+  try {
+    const refA = { chaId: 'A', chatId: 'a1' }
+    const atA = { charIndex: 0, chatIndex: 0 }
+    gs.startGeneration('a1', 'gen-a')
+    pin.tagLaneGeneration(refA, atA, 'gen-a')
+    let netA!: () => void
+    let holdA: any
+    const runA = pin.runPinned(refA, atA, undefined, async (hold) => {
+      holdA = hold
+      await pin.yieldLane(hold, () => new Promise<void>((r) => { netA = r }))
+    }).catch((e) => e)
+    await new Promise((r) => setTimeout(r, 0))
+    let outcome: unknown
+    await pin.runPinned({ chaId: 'B', chatId: 'b1' }, { charIndex: 1, chatIndex: 0 }, undefined, async () => {
+      gs.stopGeneration('a1', { graceMs: 0 })
+      await new Promise((r) => setTimeout(r, 5))
+      expect(holdA.lane.dead).toBe(true)
+      // A wakes now and runs its editRequest scripts (sendChatPinned passes its hold).
+      outcome = await runLuaEditTrigger(charA as never, 'editRequest', [{ role: 'user', content: 'x' }] as never, undefined, holdA)
+        .then(() => 'ran', (e) => e)
+    })
+    netA()
+    await runA
+    expect(outcome).toBeInstanceOf(pin.LaneReleasedError)
+    expect(chatB.scriptstate).toEqual({})
+    expect(chatA.scriptstate).toEqual({})
+  } finally {
+    restore()
+  }
+})
+
+test('a script given its send works on that send\'s chat even when another chat is current', async () => {
+  const { pin, chatA, chatB, charA, restore } = await twoChats()
+  try {
+    let netA!: () => void
+    let holdA: any
+    const runA = pin.runPinned({ chaId: 'A', chatId: 'a1' }, { charIndex: 0, chatIndex: 0 }, undefined, async (hold) => {
+      holdA = hold
+      await pin.yieldLane(hold, () => new Promise<void>((r) => { netA = r }))
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    await pin.runPinned({ chaId: 'B', chatId: 'b1' }, { charIndex: 1, chatIndex: 0 }, undefined, async () => {
+      expect(pin.activeChat()).toBe(chatB)
+      await runLuaEditTrigger(charA as never, 'editRequest', [{ role: 'user', content: 'x' }] as never, undefined, holdA)
+    })
+    netA()
+    await runA
+    expect(chatA.scriptstate).toEqual({ $wrote: 'A' })
+    expect(chatB.scriptstate).toEqual({})
+  } finally {
+    restore()
+  }
+})
+

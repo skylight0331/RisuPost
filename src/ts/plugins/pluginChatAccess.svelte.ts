@@ -8,6 +8,7 @@ import { normalizeChat, type Chat } from "../storage/database.svelte"
 import { fetchChatFromServer, saveChatToServer } from "../storage/chatStorage"
 import { requestImmediateSave, trackCharacterForSave, trackChatForSave } from "../globalApi.svelte"
 import { chatGenKey, generationStates, isChatGenerating, isInAwaitedPluginHook, isReplyStreaming } from "../process/generationState"
+import { assertPluginWriteAllowed } from "../process/generationPin"
 import {
     applyStubFields,
     createPluginChatHydrator,
@@ -201,10 +202,16 @@ export async function applyChatAfterGeneration(chaId: string, chatId: string, in
     // the reply streams by position it is queued behind the reply instead,
     // without making the hook wait.
     if (isChatGenerating(key) && isInAwaitedPluginHook()) {
-        if (!isReplyStreaming(key)) {
+        // This chat's own send awaits the hook: outside the stream it re-reads
+        // the chat after the hook, so the write lands now.
+        if (isInAwaitedPluginHook(key) && !isReplyStreaming(key)) {
             applyHeldChatWrite(chaId, chatId, incoming, since)
             return
         }
+        // Streaming by position, or another chat's send awaits the hook
+        // (0.8.5): that send holds the send lock while the hook runs, so this
+        // chat's reply cannot end before the hook returns. Queued behind the
+        // reply, without making the hook wait.
         void waitThenApplyChatWrite(chaId, chatId, incoming, key, since).catch((error) => {
             console.warn('[plugin] a chat write held during generation was not applied', error)
         })
@@ -252,6 +259,8 @@ function applyHeldChatWrite(chaId: string, chatId: string, incoming: PluginChat,
  * without losing content (same message as before 0.5.0).
  */
 export async function applyPluginChatWrite(charIndex: number, chatIndex: number, chat: any): Promise<void> {
+    // A handler of a send Stop force-released, waking up: refused (generationPin).
+    assertPluginWriteAllowed()
     const char = DBState.db.characters?.[charIndex]
     const slot = char?.chats?.[chatIndex] as PluginChat | undefined
     if (!char || !slot) return

@@ -7,6 +7,7 @@ import { NodeStorage } from "../../storage/nodeStorage";
 import { forageStorage } from "../../globalApi.svelte";
 import {
     type InlayAssetMeta,
+    type InlayOwner,
     buildInlayMeta,
     getInlayMeta,
     getInlayMetasBatch,
@@ -477,13 +478,13 @@ export type InlaySignature = {
     source: string
 }
 
-export async function saveInlayedSignature(sigid: string, signature: InlaySignature) {
+export async function saveInlayedSignature(sigid: string, signature: InlaySignature, owner?: InlayOwner) {
     await setInlayAsset(sigid, {
         name: sigid,
         data: JSON.stringify(signature),
         ext: 'json',
         type: 'signature'
-    } satisfies InlayAsset)
+    } satisfies InlayAsset, owner)
     return sigid
 }
 
@@ -614,9 +615,9 @@ export async function listInlayExplorerItems(forceRefresh = false): Promise<Inla
     return items
 }
 
-export async function setInlayAsset(id: string, img: InlayAsset) {
+export async function setInlayAsset(id: string, img: InlayAsset, owner?: InlayOwner) {
     const existingMeta = await getInlayMeta(id)
-    const nextMeta = buildInlayMeta(existingMeta)
+    const nextMeta = buildInlayMeta(existingMeta, owner)
     await getInlayStorage().setItem(id, toCoreInlayAsset(img))
     await getInlayInfoStorage().setItem(id, buildInlayExplorerInfo(toCoreInlayAsset(img)))
     await setInlayMeta(id, nextMeta)

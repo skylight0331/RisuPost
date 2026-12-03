@@ -28,6 +28,7 @@ import { extractJSON, getOpenAIJSONSchema } from "../../templates/jsonSchema"
 import { applyChatTemplate } from "../../templates/chatTemplate"
 import { supportsInlayImage } from "../../files/inlays"
 import { callTool, decodeToolCall, encodeToolCall } from "../../mcp/mcp"
+import { inLane, yieldLane } from "../../generationPin"
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from '../request'
 import { toLogSource } from '../logSource'
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from '../shared'
@@ -310,7 +311,8 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         }
     
         const mistralUrl = arg.customURL ?? "https://api.mistral.ai/v1/chat/completions"
-        const res = await globalFetch(mistralUrl, { ...targs, ...getLocalNetworkRequestOptions(mistralUrl), logCategory: 'llm', logSource: arg.logSource ?? toLogSource(arg.mode), logModel: arg.modelInfo?.id })
+        // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+        const res = await yieldLane(arg.laneHold, () => globalFetch(mistralUrl, { ...targs, ...getLocalNetworkRequestOptions(mistralUrl), logCategory: 'llm', logSource: arg.logSource ?? toLogSource(arg.mode), logModel: arg.modelInfo?.id }))
 
         const dat = res.data as any
         if(res.ok){
@@ -567,7 +569,8 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                 })
             }
         }
-        const da = await fetchNative(replacerURL, {
+        // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+        const da = await yieldLane(arg.laneHold, () => fetchNative(replacerURL, {
             body: JSON.stringify(body),
             method: "POST",
             headers: headers,
@@ -578,7 +581,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
             logSource: arg.logSource ?? toLogSource(arg.mode),
             logModel: arg.modelInfo?.id,
             ...getLocalNetworkRequestOptions(replacerURL, arg.forceLocalNetwork),
-        })
+        }))
 
         if(da.status !== 200){
             return {
@@ -631,7 +634,8 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
 async function requestHTTPOpenAI(replacerURL:string,body:any, headers:Record<string,string>, arg:RequestDataArgumentExtended):Promise<requestDataResponse>{
     
     const db = getDatabase()
-    const res = await globalFetch(replacerURL, {
+    // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+    const res = await yieldLane(arg.laneHold, () => globalFetch(replacerURL, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         logModel: arg.modelInfo?.id,
@@ -641,7 +645,7 @@ async function requestHTTPOpenAI(replacerURL:string,body:any, headers:Record<str
         chatId: arg.chatId,
         interceptor: 'openai_basic',
         ...getLocalNetworkRequestOptions(replacerURL, arg.forceLocalNetwork),
-    })
+    }))
 
     function processTextResponse(dat: any):string{
         if(dat?.choices[0]?.text){
@@ -739,7 +743,8 @@ async function requestHTTPOpenAI(replacerURL:string,body:any, headers:Record<str
                             }
                             else{
                                 const parsed = functionArgs
-                                const x = (await callTool(tool.name, parsed)).filter(m => m.type === 'text')
+                                // A tool reads "the current chat" (risuaccess): in this send's turn.
+                                const x = (await inLane(arg.laneHold, () => callTool(tool.name, parsed))).filter(m => m.type === 'text')
                                 if(x.length > 0){
                                     messages.push({
                                         role: 'tool',
@@ -894,7 +899,7 @@ export async function requestOpenAILegacyInstruct(arg:RequestDataArgumentExtende
     }
 
     const completionsUrl = arg.customURL ?? "https://api.openai.com/v1/completions"
-    const response = await globalFetch(completionsUrl, {
+    const response = await yieldLane(arg.laneHold, () => globalFetch(completionsUrl, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         logModel: 'gpt-3.5-turbo-instruct',
@@ -915,7 +920,7 @@ export async function requestOpenAILegacyInstruct(arg:RequestDataArgumentExtende
         chatId: arg.chatId,
         abortSignal: arg.abortSignal,
         ...getLocalNetworkRequestOptions(completionsUrl),
-    });
+    }));
 
     if(!response.ok){
         return {
@@ -1091,7 +1096,8 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
         body.tools.push('web_search_preview')
     }
 
-    const response = await globalFetch(requestURL, {
+    // Waiting on the model: a send lets the send lock go meanwhile (generationPin).
+    const response = await yieldLane(arg.laneHold, () => globalFetch(requestURL, {
         logCategory: 'llm',
         logSource: arg.logSource ?? toLogSource(arg.mode),
         logModel: arg.modelInfo?.id,
@@ -1101,7 +1107,7 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
         abortSignal: arg.abortSignal,
         interceptor: 'openai_response_api',
         ...getLocalNetworkRequestOptions(requestURL),
-    });
+    }));
 
     if(!response.ok){
         return {
@@ -1340,7 +1346,8 @@ function wrapToolStream(
                                     }
                                     else{
                                         const parsed = functionArgs
-                                        const x = (await callTool(tool.name, parsed)).filter(m => m.type === 'text')
+                                        // A tool reads "the current chat" (risuaccess): in this send's turn.
+                                const x = (await inLane(arg.laneHold, () => callTool(tool.name, parsed))).filter(m => m.type === 'text')
                                         if(x.length > 0){
                                             messages.push({
                                                 role: 'tool',

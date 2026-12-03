@@ -11,6 +11,7 @@ import type { AssetManifestDescriptor } from '../storage/nodeStorage'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
 import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
 import {get} from "svelte/store"
+import { withShownScope } from "./generationPin"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
 import { exportCharacterCard, importCharacterProcess } from "../characterCards"
 import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, type ServerModulePart } from "./containerServer"
@@ -547,7 +548,7 @@ function getModuleById(id:string){
     return null
 }
 
-function getModuleByIds(ids:string[]){
+function getModuleByIds(ids:string[], persona?: { embeddedModule?: RisuModule } | null){
     const db = getDatabase()
     const idSet = new Set(ids)
     const modules = db.modules.filter(m =>
@@ -555,8 +556,10 @@ function getModuleByIds(ids:string[]){
     )
     // The bound persona's embedded module lives on the persona, not in
     // db.modules; getModules() lists its id but it was never resolved here.
+    // getModules hands in the persona of the chat it reads (the screen's for
+    // 'shown'), so this does not look up "the current chat's" persona again.
     if(idSet.has('$embedded')){
-        const embedded = getModuleById('$embedded')
+        const embedded = db.modules.find((m) => m.id === '$embedded') ?? persona?.embeddedModule ?? null
         if(embedded){
             modules.push(embedded)
         }
@@ -584,7 +587,9 @@ let lastModuleData:RisuModule[] = []
 export function getModules(source: 'active' | 'shown' = 'active'){
     const currentChat = source === 'shown' ? getShownChat() : getCurrentChat()
     const character = source === 'shown' ? getShownCharacter() : getCurrentCharacter()
-    const persona = checkPersonaBinded()
+    // The bound persona belongs to the same chat as the rest: for 'shown' the
+    // chat on screen, not "the current chat".
+    const persona = source === 'shown' ? withShownScope(() => checkPersonaBinded()) : checkPersonaBinded()
     const db = getDatabase()
     let ids = db.enabledModules ?? []
     if (currentChat){
@@ -608,7 +613,7 @@ export function getModules(source: 'active' | 'shown' = 'active'){
         return lastModuleData
     }
 
-    let modules:RisuModule[] = getModuleByIds(ids)
+    let modules:RisuModule[] = getModuleByIds(ids, persona)
     lastModules = idsJoined
     lastModuleData = modules
     return modules

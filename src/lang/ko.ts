@@ -224,12 +224,24 @@ export const languageKorean = {
       "이 채팅은 서버에서 아직 생성 중이에요. 완료되면 자동으로 채워지니 잠시 기다려주세요.",
     modelJobConnectionLost:
       "연결이 끊겼지만 서버에서 계속 생성 중이에요. 다시 돌아오면 자동으로 이어집니다 — 다시 보내지 않아도 돼요.",
+    modelJobStalled:
+      "응답이 더 이상 오지 않아 끊었어요. 받은 부분까지는 남아 있으니 다시 보내 주세요.",
+    streamStalled:
+      "응답이 더 이상 오지 않아 연결을 끊었어요. 받은 부분까지는 남아 있으니 다시 보내 주세요.",
     chatStillGenerating:
       "이 채팅은 아직 생성 중이에요. 완료되거나 중지한 뒤 다시 보내주세요.",
     otherChatGenerating:
       "다른 채팅에서 생성이 진행 중이에요. 그 채팅이 완료되거나 중지된 뒤 다시 보내주세요.",
     otherChatGenerationStopConfirm:
       "다른 채팅에서 3분 넘게 생성 중이라 멈췄을 수 있어요. 그 생성을 중지하고 여기서 보낼 수 있게 할까요?",
+    tooManyGenerations:
+      "동시에 받을 수 있는 응답은 3개까지입니다. 하나가 끝나거나 중지한 뒤 다시 보내주세요.",
+    waitingForOtherChat:
+      "다른 채팅({name})이 처리 중이라 이 채팅은 차례를 기다리고 있어요.",
+    waitingForOtherChatStop:
+      "그 채팅의 생성을 중지하고 이 채팅을 먼저 진행할까요?",
+    tooManyGenerationsStopConfirm:
+      "동시에 받을 수 있는 응답은 3개까지인데, 그중 하나가 3분 넘게 생성 중이라 멈췄을 수 있어요. 그 생성을 중지하고 여기서 보낼 수 있게 할까요?",
     generationForceReleased:
       "응답이 스스로 멈추지 않아 생성 상태를 강제로 정리했어요. 다시 보낼 수 있어요.",
     deleteChatWhileGenerating:

@@ -31,7 +31,7 @@ import { inlayTokenRegex } from "src/ts/util/inlayTokens";
 export { createHypaV3Preset, type HypaV3Preset, type HypaV3Settings } from "./hypav3Preset";
 import { type HypaV3Preset, type HypaV3Settings } from "./hypav3Preset";
 import { getActiveHypaV3Preset } from "./memoryPresets";
-import { activeChatIndexOf } from '../generationPin'
+import { activeChatIndexOf, type LaneHold, LaneReleasedError } from '../generationPin'
 
 interface HypaV3Data {
     summaries: Summary[];
@@ -104,7 +104,9 @@ export async function hypaMemoryV3(
     maxContextTokens: number,
     room: Chat,
     char: character,
-    tokenizer: ChatTokenizer
+    tokenizer: ChatTokenizer,
+    /** The send's hold: a summary request lets the send lock go while it waits (generationPin). */
+    laneHold?: LaneHold
 ): Promise<HypaV3Result> {
     const settings = getCurrentHypaV3Preset().settings;
 
@@ -118,7 +120,8 @@ export async function hypaMemoryV3(
                 maxContextTokens,
                 room,
                 char,
-                tokenizer
+                tokenizer,
+                laneHold
             );
         }
 
@@ -128,7 +131,8 @@ export async function hypaMemoryV3(
             maxContextTokens,
             room,
             char,
-            tokenizer
+            tokenizer,
+            laneHold
         );
     } catch (error) {
         if (error instanceof Error) {
@@ -162,7 +166,8 @@ async function hypaMemoryV3MainExp(
     maxContextTokens: number,
     room: Chat,
     char: character,
-    tokenizer: ChatTokenizer
+    tokenizer: ChatTokenizer,
+    laneHold?: LaneHold
 ): Promise<HypaV3Result> {
     const db = getDatabase();
     const settings = getCurrentHypaV3Preset().settings;
@@ -385,8 +390,11 @@ async function hypaMemoryV3MainExp(
             });
         };
 
+        // Several at once share the send's one hold, which cannot be let go
+        // and taken back by each of them: only one at a time yields.
+        const summaryHold = (settings.summarizationModel !== "subModel" || settings.summarizationMaxConcurrent <= 1) ? laneHold : undefined;
         const summarizationTasks = toSummarizeArray.map(
-            (item) => () => summarize(item)
+            (item) => () => summarize(item, false, summaryHold)
         );
 
         // Start of performance measurement: summarize
@@ -423,6 +431,9 @@ async function hypaMemoryV3MainExp(
 
             // Push consecutive successes
             if (!result.success || !result.data) {
+                // Stop force-released the send meanwhile: it is over, not a
+                // failed summary (no second notice in a chat already stopped).
+                if (laneHold?.lane.dead) throw new LaneReleasedError();
                 const errorMessage = !result.success
                     ? result.error
                     : "Empty summary returned";
@@ -942,7 +953,8 @@ async function hypaMemoryV3Main(
     maxContextTokens: number,
     room: Chat,
     char: character,
-    tokenizer: ChatTokenizer
+    tokenizer: ChatTokenizer,
+    laneHold?: LaneHold
 ): Promise<HypaV3Result> {
     const db = getDatabase();
     const settings = getCurrentHypaV3Preset().settings;
@@ -1133,7 +1145,7 @@ async function hypaMemoryV3Main(
             );
 
             try {
-                const summarizeResult = await summarize(toSummarize);
+                const summarizeResult = await summarize(toSummarize, false, laneHold);
 
                 data.summaries.push({
                     text: summarizeResult,
@@ -1143,6 +1155,8 @@ async function hypaMemoryV3Main(
                     tags: [],
                 });
             } catch (error) {
+                // Stop force-released the send: over, not a failed summary.
+                if (error instanceof LaneReleasedError || laneHold?.lane.dead) throw new LaneReleasedError();
                 console.log(logPrefix, "Summarization failed:", `\n${error}`);
 
                 return {
@@ -1366,10 +1380,12 @@ async function hypaMemoryV3Main(
                 );
 
                 try {
-                    const summarizeResult = await summarize(recentChats);
+                    const summarizeResult = await summarize(recentChats, false, laneHold);
 
                     queries.push(summarizeResult);
                 } catch (error) {
+                    // Stop force-released the send: over, not a failed summary.
+                    if (error instanceof LaneReleasedError || laneHold?.lane.dead) throw new LaneReleasedError();
                     console.log(logPrefix, "Summarization failed:", `\n${error}`);
 
                     return {
@@ -1663,7 +1679,7 @@ function sanitizeSummaryContent(content: string): string {
     return content.replace(inlayTokenRegex, "[Image]");
 }
 
-export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolean = false): Promise<string> {
+export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolean = false, laneHold?: LaneHold): Promise<string> {
     const db = getDatabase();
     const settings = getCurrentHypaV3Preset().settings;
 
@@ -1712,6 +1728,7 @@ export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolea
                 useStreaming: false,
                 noMultiGen: true,
                 forceLocalNetwork: isLocalNetworkUrl(subModelUrl),
+                laneHold,
             },
             "memory"
         );

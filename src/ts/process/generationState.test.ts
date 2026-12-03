@@ -10,6 +10,7 @@ import {
     generationStates,
     isAnyGenerating,
     isChatGenerating,
+    isStoppedError,
     registerAbort,
     setGenerationStage,
     startGeneration,
@@ -311,5 +312,156 @@ describe('stopGeneration (#85)', () => {
         expect(endGeneration('c1', { generationId: 'g1' })).toBe(false)
         expect(endGeneration('c1', { controller: oldCtl })).toBe(false)
         expect(get(generationStates).get('c1')?.generationId).toBe('g2')
+    })
+})
+
+// ── 0.8.5: several replies at once ──
+describe('several replies at once', () => {
+    it('keeps the prompt stage per chat; the compat store is the last one written', async () => {
+        const { generationStages, generationStageOf } = await import('./generationState')
+        startGeneration('a', 'ga')
+        startGeneration('b', 'gb')
+        setGenerationStage('a', 2)
+        setGenerationStage('b', 1)
+        expect(generationStageOf('a')).toBe(2)
+        expect(generationStageOf('b')).toBe(1)
+        expect(get(chatProcessStage)).toBe(1)
+        endGeneration('a')
+        expect(get(generationStages).has('a')).toBe(false)
+        expect(generationStageOf('b')).toBe(1)
+        // A follow-up restart keeps its stage until it sets its own.
+        endGeneration('b', { keepPendingAbort: true })
+        expect(generationStageOf('b')).toBe(1)
+        endAllGenerations()
+        expect(get(generationStages).size).toBe(0)
+    })
+
+    it('doingChat still means "any live reply"', () => {
+        startGeneration('a', 'ga')
+        startGeneration('b', 'gb')
+        endGeneration('a')
+        expect(get(doingChat)).toBe(true)
+        endGeneration('b')
+        expect(get(doingChat)).toBe(false)
+    })
+
+    it('caps concurrent replies at 3, background jobs included, own chat not counted', async () => {
+        const { generationSlotAvailable, otherLiveGeneration, MAX_CONCURRENT_GENERATIONS } = await import('./generationState')
+        expect(MAX_CONCURRENT_GENERATIONS).toBe(3)
+        startGeneration('a', 'ga')
+        startGeneration('b', 'gb')
+        expect(generationSlotAvailable('c')).toBe(true)
+        startGeneration('j', 'gj', 'background')
+        expect(generationSlotAvailable('c')).toBe(false)
+        // The chat's own entry does not count against itself.
+        expect(generationSlotAvailable('a')).toBe(true)
+        expect(otherLiveGeneration('a')?.[0]).toBe('b')
+        expect(otherLiveGeneration('j')).not.toBeNull()
+        endGeneration('a'); endGeneration('b')
+        expect(otherLiveGeneration('c')).toBeNull()
+        generationStates.set(new Map())
+    })
+
+    it('remembers which chat a generation id writes to (request log attribution)', async () => {
+        const { rememberGenerationRef, generationRefOf } = await import('./generationState')
+        rememberGenerationRef('g-1', { chaId: 'A', chatId: 'a1' })
+        expect(generationRefOf('g-1')).toEqual({ chaId: 'A', chatId: 'a1' })
+        for (let i = 0; i < 70; i++) rememberGenerationRef('x' + i, { chaId: 'X' })
+        expect(generationRefOf('g-1')).toBeUndefined()
+        expect(generationRefOf(undefined)).toBeUndefined()
+    })
+
+    it('counts awaited plugin hooks per send', async () => {
+        const { runAwaitedPluginHook, isInAwaitedPluginHook, setPluginHookScopeProvider, currentGenerationScope } = await import('./generationState')
+        let scope: string | null = 'a'
+        setPluginHookScopeProvider(() => scope)
+        try {
+            let release!: () => void
+            const hook = runAwaitedPluginHook(() => new Promise<void>((r) => { release = r }))
+            expect(currentGenerationScope()).toBe('a')
+            expect(isInAwaitedPluginHook('a')).toBe(true)
+            expect(isInAwaitedPluginHook('b')).toBe(false)
+            // While B's send holds the lock, A's open hook is not B's.
+            scope = 'b'
+            expect(isInAwaitedPluginHook()).toBe(false)
+            scope = null
+            expect(isInAwaitedPluginHook()).toBe(true)
+            release()
+            await hook
+            expect(isInAwaitedPluginHook('a')).toBe(false)
+            // A hook outside any send (no holder) counts for everyone, as before.
+            const free = runAwaitedPluginHook(() => isInAwaitedPluginHook('b'))
+            expect(await free).toBe(true)
+        } finally {
+            setPluginHookScopeProvider(null)
+        }
+    })
+})
+
+describe('sends being prepared (0.8.5 review)', () => {
+    it('a send being prepared in another chat takes a slot, so the third Send is refused before its message goes in', async () => {
+        const { beginPreparing, endPreparing, generationSlotAvailable, preparingGenerations } = await import('./generationState')
+        startGeneration('a', 'ga')
+        const b = beginPreparing('b')!
+        expect(generationSlotAvailable('c')).toBe(true)
+        const c = beginPreparing('c')!
+        // a generating + b, c preparing: a fourth chat must wait.
+        expect(generationSlotAvailable('d')).toBe(false)
+        // A chat's own preparation does not count against itself.
+        expect(generationSlotAvailable('c')).toBe(true)
+        // Preparing twice in one chat is refused.
+        expect(beginPreparing('b')).toBeNull()
+        endPreparing('b', b)
+        expect(generationSlotAvailable('d')).toBe(true)
+        // Only the owner ends it.
+        endPreparing('c', new AbortController())
+        expect(get(preparingGenerations).has('c')).toBe(true)
+        endPreparing('c', c)
+        expect(get(preparingGenerations).size).toBe(0)
+        endGeneration('a')
+    })
+})
+
+// 0.8.5 browser check: Stop on a chat whose request still waited for the
+// response headers, while another chat generated, opened "signal is aborted
+// without reason" over the screen. A fetch waiting on an aborted signal
+// rejects with the signal's reason; sendChat rethrew it and the screen showed
+// it. The send and the screen now tell such an error apart from a failure.
+describe('isStoppedError', () => {
+    // What a fetch waiting for headers does when its signal aborts.
+    const pendingFetch = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+
+    it("Stop's abort (stopGeneration -> abortGeneration), come back from a waiting fetch, is a stop", async () => {
+        startGeneration('chat-a', 'gen-a')
+        startGeneration('chat-b', 'gen-b')
+        const a = new AbortController()
+        const b = new AbortController()
+        registerAbort('chat-a', a)
+        registerAbort('chat-b', b)
+        const waitingB = pendingFetch(b.signal)
+        stopGeneration('chat-b', { graceMs: 60_000 })
+        const error = await waitingB.then(() => null, (e) => e)
+        expect(error?.name).toBe('AbortError')
+        expect(isStoppedError(error, b.signal)).toBe(true)
+        // The other chat was not stopped: the same error there is not "its" stop.
+        expect(isStoppedError(error, a.signal)).toBe(false)
+        endGeneration('chat-a')
+        endGeneration('chat-b')
+    })
+
+    it('a real failure after Stop is still a failure; an AbortError without a stop is not', () => {
+        const c = new AbortController()
+        c.abort()
+        expect(isStoppedError(new Error('HTTP 500'), c.signal)).toBe(false)
+        expect(isStoppedError(c.signal.reason, c.signal)).toBe(true)
+        const notStopped = new AbortController()
+        expect(isStoppedError(new DOMException('x', 'AbortError'), notStopped.signal)).toBe(false)
+        // Without a signal (an unhandled rejection): the name decides.
+        expect(isStoppedError(new DOMException('x', 'AbortError'))).toBe(true)
+        expect(isStoppedError(new Error('boom'))).toBe(false)
+        expect(isStoppedError(undefined)).toBe(false)
+        expect(isStoppedError(null)).toBe(false)
     })
 })

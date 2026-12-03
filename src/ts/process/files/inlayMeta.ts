@@ -104,12 +104,28 @@ export async function getInlayMetasBatch(ids: string[]): Promise<Record<string, 
     return await getStorage().getItems(ids)
 }
 
-export function buildInlayMeta(existingMeta?: InlayAssetMeta | null): InlayAssetMeta {
-    const now = Date.now()
+export interface InlayOwner {
+    charId?: string
+    chatId?: string
+}
+
+/** The character and chat "current" means now (the generating one while a send runs). */
+export function currentInlayOwner(): InlayOwner {
     const currentChar = getCurrentCharacter()
-    const currentCharId = typeof currentChar?.chaId === 'string' ? currentChar.chaId : undefined
+    const charId = typeof currentChar?.chaId === 'string' ? currentChar.chaId : undefined
     const currentChat = currentChar?.chats?.[activeChatIndexOf(currentChar)]
-    const currentChatId = typeof currentChat?.id === 'string' ? currentChat.id : undefined
+    const chatId = typeof currentChat?.id === 'string' ? currentChat.id : undefined
+    return { charId, chatId }
+}
+
+/**
+ * `owner`: who the asset belongs to, when the caller knows it better than
+ * "current" does now (an asset saved from a streamed reply, while another
+ * chat's send may hold "the current chat"; see generationPin).
+ */
+export function buildInlayMeta(existingMeta?: InlayAssetMeta | null, owner?: InlayOwner): InlayAssetMeta {
+    const now = Date.now()
+    const { charId: currentCharId, chatId: currentChatId } = owner ?? currentInlayOwner()
 
     return {
         createdAt: (existingMeta?.createdAt && existingMeta.createdAt > 0) ? existingMeta.createdAt : now,

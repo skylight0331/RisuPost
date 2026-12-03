@@ -188,3 +188,42 @@ describe('generation card phases and words', () => {
         expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(3000)
     })
 })
+
+describe('errors of several replies (0.8.5)', () => {
+    it('an error the screen shows for reply A lands on A only, while B holds the send lock', async () => {
+        const { setPluginHookScopeProvider } = await import('../process/generationState')
+        const { alertStore } = await import('../stores.svelte') as any
+        const { alertGenerationError } = await import('./generationTracker.svelte')
+        begin('ea', 'chat-ea')
+        begin('eb', 'chat-eb')
+        setPluginHookScopeProvider(() => 'chat-eb') // B's send holds the lock now
+        try {
+            alertGenerationError('chat-ea', new Error('A failed'), (e) => alertStore.set({ type: 'error', msg: String((e as Error).message) }))
+        } finally {
+            setPluginHookScopeProvider(null)
+            alertStore.set(null)
+        }
+        generationStates.set(new Map())
+        vi.advanceTimersByTime(200)
+        expect(card('ea')?.phase).toBe('failed')
+        expect(card('eb')?.phase).toBe('done')
+    })
+
+    it('an error raised in the send holding the lock still lands on that send', async () => {
+        const { setPluginHookScopeProvider } = await import('../process/generationState')
+        const { alertStore } = await import('../stores.svelte') as any
+        begin('ha', 'chat-ha')
+        begin('hb', 'chat-hb')
+        setPluginHookScopeProvider(() => 'chat-hb')
+        try {
+            alertStore.set({ type: 'error', msg: 'B failed' })
+        } finally {
+            setPluginHookScopeProvider(null)
+            alertStore.set(null)
+        }
+        generationStates.set(new Map())
+        vi.advanceTimersByTime(200)
+        expect(card('hb')?.phase).toBe('failed')
+        expect(card('ha')?.phase).toBe('done')
+    })
+})

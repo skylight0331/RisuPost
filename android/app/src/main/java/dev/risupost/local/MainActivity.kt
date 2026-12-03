@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -69,6 +71,9 @@ class MainActivity : Activity() {
          * good. The code stays; its state is now per process (below).
          */
         private const val PAUSE_TIMERS_WHEN_HIDDEN = false
+        /** Longest a generation keeps the CPU and Wi-Fi awake, should the page never say it is done. */
+        private const val GENERATION_LOCK_MAX_MS = 20 * 60_000L
+        private const val GENERATION_LOCK_TAG = "RisuPost:generation"
         /** How long "Starting the local server..." may show before it offers a retry. */
         private const val START_TIMEOUT_MS = 30_000L
         /** A page that has not said what back means this long gets the default: the app goes to the background. */
@@ -132,6 +137,12 @@ class MainActivity : Activity() {
     private var lastLoadAt = 0L
     private val pauseWhenIdle = Runnable { pauseIfIdle() }
     private val startTimedOut = Runnable { onStartTimeout() }
+    private var generationWakeLock: PowerManager.WakeLock? = null
+    private var generationWifiLock: WifiManager.WifiLock? = null
+    private val releaseGenerationLocksAtLimit = Runnable {
+        Log.w(TAG, "Generation locks held for ${GENERATION_LOCK_MAX_MS / 60_000} min: released")
+        holdGenerationLocks(false)
+    }
     private var destroyed = false
     /** A back press waiting for the page's answer (see [onBackPressed]). */
     private var backPending = false
@@ -335,6 +346,9 @@ class MainActivity : Activity() {
         resumeTimers()
         pageReportsBusy = false
         pageBusy = false
+        // The old page's generation is gone with it; its locks must not
+        // outlive it (the new page reports its own state when it loads).
+        holdGenerationLocks(false)
         root.removeView(old)
         try {
             old.stopLoading()
@@ -502,6 +516,9 @@ class MainActivity : Activity() {
      */
     private fun onPageBusy(busy: Boolean) {
         pageReportsBusy = true
+        // Before the early return: pageBusy is per process, and a new
+        // activity must still take (or drop) its own locks.
+        holdGenerationLocks(busy)
         if (pageBusy == busy) return
         pageBusy = busy
         if (busy) {
@@ -511,6 +528,59 @@ class MainActivity : Activity() {
             schedulePause()
         }
     }
+
+    /**
+     * While a response is being generated the app is often sent to the
+     * background, and with the screen off the CPU sleeps and Wi-Fi powers
+     * down: the reply's connection dies without a word and the page waits on
+     * it forever. A partial wake lock and a Wi-Fi lock keep both up for the
+     * generation, at most [GENERATION_LOCK_MAX_MS]. Both locks are not
+     * reference counted, so a repeated acquire or release is harmless; they
+     * are always released when the page is no longer busy, at the limit, and
+     * in [onDestroy].
+     */
+    private fun holdGenerationLocks(hold: Boolean) {
+        ui.removeCallbacks(releaseGenerationLocksAtLimit)
+        if (hold && !destroyed) {
+            try {
+                val lock = generationWakeLock
+                    ?: (getSystemService(POWER_SERVICE) as PowerManager)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, GENERATION_LOCK_TAG)
+                        .apply { setReferenceCounted(false) }
+                        .also { generationWakeLock = it }
+                lock.acquire(GENERATION_LOCK_MAX_MS)
+            } catch (error: Exception) {
+                Log.w(TAG, "Wake lock not taken: ${error.message}")
+            }
+            try {
+                val lock = generationWifiLock
+                    ?: (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager)
+                        .createWifiLock(wifiLockMode(), GENERATION_LOCK_TAG)
+                        .apply { setReferenceCounted(false) }
+                        .also { generationWifiLock = it }
+                if (!lock.isHeld) lock.acquire()
+            } catch (error: Exception) {
+                Log.w(TAG, "Wi-Fi lock not taken: ${error.message}")
+            }
+            // The wake lock times out by itself; the Wi-Fi lock has no timeout.
+            ui.postDelayed(releaseGenerationLocksAtLimit, GENERATION_LOCK_MAX_MS)
+            return
+        }
+        try {
+            generationWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (error: Exception) {
+            Log.w(TAG, "Wake lock release failed: ${error.message}")
+        }
+        try {
+            generationWifiLock?.let { if (it.isHeld) it.release() }
+        } catch (error: Exception) {
+            Log.w(TAG, "Wi-Fi lock release failed: ${error.message}")
+        }
+    }
+
+    /** HIGH_PERF keeps Wi-Fi up with the screen off; it is a no-op from Android 14, where nothing replaces it for the background. */
+    @Suppress("DEPRECATION")
+    private fun wifiLockMode(): Int = WifiManager.WIFI_MODE_FULL_HIGH_PERF
 
     private fun schedulePause() {
         ui.removeCallbacks(pauseWhenIdle)
@@ -576,6 +646,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        holdGenerationLocks(false)
         destroyed = true
         // Nothing of this activity may run later (a delayed pause once froze
         // the next activity's page), and its page must not live on detached.
@@ -606,6 +677,9 @@ class MainActivity : Activity() {
                     loadedToken = ServerService.shellToken
                     installShellToken(port, loadedToken)
                     lastLoadAt = SystemClock.uptimeMillis()
+                    // A (re)load replaces the page and any generation it ran;
+                    // the new page reports its own busy state once loaded.
+                    holdGenerationLocks(false)
                     webView.loadUrl("http://127.0.0.1:$port/")
                 }
                 webView.visibility = View.VISIBLE

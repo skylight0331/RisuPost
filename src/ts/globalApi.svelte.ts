@@ -39,6 +39,13 @@ import { updateLorebooks, deselectCharacter } from "./characters";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./storage/rebaseMerge";
 import { bootIdBaseline, bootRootBaseline, idChangesSince, rootChangesSince } from "./storage/bootSaveCheck";
 import { generationStates, chatGenKey, notifyDatabaseRebased, abortGeneration } from "./process/generationState";
+import { currentYieldingHold, inLane, type LaneHold } from "./process/generationPin";
+
+// The send whose model request this is, when it let the send lock go for the
+// request (generationPin.yieldLane). Plugin body interceptors run in that
+// send's turn: one may read "the current chat", and only the first runs
+// before the request's first await.
+const interceptorHolds = new WeakMap<object, LaneHold>()
 
 /** A save the server will keep refusing in this state (or one that keeps
  *  conflicting after repeated rebases). Not transient: retrying re-downloads
@@ -63,6 +70,7 @@ import { createManifestItemsLoader, getCachedFullAssetManifest } from './storage
 import { resolveNamesLocally } from './storage/assetNameLocalResolver';
 import { createAssetNameResolver, createBatchedResolve, type AssetNameHit } from './storage/assetNameResolver'
 import { addLog } from './log'
+import { safeHost, watchResponse } from './process/request/streamWatchdog'
 
 export const forageStorage = new AutoStorage()
 
@@ -2221,6 +2229,7 @@ interface GlobalFetchResult {
  * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
  */
 export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promise<GlobalFetchResult> {
+    const interceptorHold = currentYieldingHold()
     try {
         const db = getDatabase();
 
@@ -2233,7 +2242,7 @@ export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promi
         if(arg.interceptor){
             for (const interceptor of bodyIntercepterStore) {
                 try {
-                    arg.body = await interceptor.callback(arg.body, arg.interceptor) || arg.body
+                    arg.body = await inLane(interceptorHold, () => interceptor.callback(arg.body, arg.interceptor)) || arg.body
                 }
                 catch (e) {
                     console.error(e)
@@ -3029,6 +3038,8 @@ export interface FetchNativeArgs {
 }
 
 export async function fetchNative(url: string, arg: FetchNativeArgs): Promise<Response> {
+    const interceptorHold = currentYieldingHold()
+    if (interceptorHold) interceptorHolds.set(arg, interceptorHold)
     // Logging is OPT-IN: only call sites that tag a category are recorded.
     // Logging everything that passes through here was actively harmful —
     // ComfyUI polls /history once a second, /view returns a PNG that would be
@@ -3092,7 +3103,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
         if(useInterceptor) {
             for (const interceptor of bodyIntercepterStore) {
                 try {
-                    body = await interceptor.callback(body, arg.interceptor) || body
+                    body = await inLane(interceptorHolds.get(arg), () => interceptor.callback(body, arg.interceptor)) || body
                 }
                 catch (e) {
                     console.error(e)
@@ -3123,16 +3134,30 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
     if (useLocalNetworkRoute) {
         throughProxy = true
     }
+    // The request timeout above only covers the wait for the headers. A
+    // streamed reply (SSE / ndjson) is then read with no limit at all, so a
+    // connection that died mid-reply (phone backgrounded, radio switched)
+    // left the generation loading forever. The watchdog cuts such a body —
+    // after the same gap the app's server allows the upstream, or shortly
+    // after returning to the app when the reply had stopped while hidden
+    // (streamWatchdog.ts). POST only: long-lived GET event streams (an MCP
+    // server connection) are legitimately silent for hours.
+    const watchIdleMs = (arg.requestTimeoutMs && arg.requestTimeoutMs > 0)
+        ? arg.requestTimeoutMs
+        : (db.localNetworkTimeoutSec ?? 600) * 1000
+    const watched = (res: Response): Response => arg.method === 'POST'
+        ? watchResponse(res, { idleMs: watchIdleMs, label: safeHost(url) })
+        : res
 
     try {
         if (window.userScriptFetch && !throughProxy) {
             hooks?.onRoute?.('direct')
-            return await window.userScriptFetch(url, {
+            return watched(await window.userScriptFetch(url, {
                 body: realBody as any,
                 headers: headers,
                 method: arg.method,
                 signal: requestSignal
-            })
+            }))
         }
 
         // Local network streaming: try WebSocket proxy job, fallback to /proxy2
@@ -3149,8 +3174,11 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
                     requestTimeoutMs: arg.requestTimeoutMs,
                 })
                 hooks?.onRoute?.('proxy')
-                return res
+                return watched(res)
             } catch (wsErr) {
+                // Stopped: no second request through /proxy2 (it would only
+                // reject again with the signal's reason).
+                if (requestSignal?.aborted) throw wsErr
                 console.warn('[ProxyJobWS] fallback to /proxy2 due to error:', wsErr)
             }
         }
@@ -3158,10 +3186,10 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
         // Local network non-streaming or WS fallback: go through /proxy2 directly
         if (useLocalNetworkRoute) {
             hooks?.onRoute?.('proxy')
-            return await fetchViaProxy2(url, headers, realBody, {
+            return watched(await fetchViaProxy2(url, headers, realBody, {
                 ...arg,
                 signal: requestSignal
-            })
+            }))
         }
 
         // Try direct fetch first (upstream behavior), fall back to proxy on CORS/network error
@@ -3173,16 +3201,16 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
                 signal: requestSignal,
             })
             hooks?.onRoute?.('direct')
-            return res
+            return watched(res)
         } catch (e) {
             if (requestSignal?.aborted) throw e
             // The route is only known once the direct attempt has failed, which
             // is why it is reported here rather than guessed up front.
             hooks?.onRoute?.('proxy')
-            return await fetchViaProxy2(url, headers, realBody, {
+            return watched(await fetchViaProxy2(url, headers, realBody, {
                 ...arg,
                 signal: requestSignal
-            })
+            }))
         }
     } finally {
         timeoutSignal.cleanup()

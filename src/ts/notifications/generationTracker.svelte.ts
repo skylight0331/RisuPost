@@ -497,13 +497,21 @@ export async function startTracker(): Promise<void> {
             } catch { /* ignore */ }
         }))
 
-        // Prompt building stage of the live send: 2 = long-term memory.
-        unsubscribers.push(generationState.chatProcessStage.subscribe((stage) => {
+        // Prompt building stage of each live send: 2 = long-term memory.
+        // Per chat (0.8.5: several sends can build prompts at once).
+        const lastStages = new Map<string, number>()
+        unsubscribers.push(generationState.generationStages.subscribe((stages) => {
             try {
                 for (const l of live.values()) {
-                    if (l.rec.phase !== 'preparing') continue
+                    if (l.rec.phase !== 'preparing' || !l.rec.chatKey) continue
+                    const stage = stages.get(l.rec.chatKey) ?? 0
+                    if (lastStages.get(l.rec.id) === stage) continue
+                    lastStages.set(l.rec.id, stage)
                     l.rec.stageNote = stage === 2 ? 'memory' : undefined
                     l.lastProgressAt = Date.now()
+                }
+                for (const id of [...lastStages.keys()]) {
+                    if (!live.has(id)) lastStages.delete(id)
                 }
             } catch { /* ignore */ }
         }))
@@ -541,17 +549,54 @@ export async function startTracker(): Promise<void> {
 
         // A blocking error dialog during a live reply is that reply's failure
         // (errors thrown while streaming end up there).
+        // 0.8.5: with several replies running, it belongs to the send whose
+        // code raised it (the one holding the send lock); with none holding
+        // it, to the only reply running. Otherwise the screen names the reply
+        // itself (noteGenerationError) and no card is guessed.
         unsubscribers.push(stores.alertStore.subscribe((alert) => {
             try {
                 if (alert?.type !== 'error' || !alert.msg) return
-                for (const l of live.values()) {
-                    if (!isFinished(l.rec.phase)) l.alertError = summarizeError(alert.msg)
+                const open = [...live.values()].filter((l) => !isFinished(l.rec.phase))
+                // Shown by the screen for a reply it names (alertGenerationError).
+                if (alertOwnerKey !== null) {
+                    for (const l of open) if (l.rec.chatKey === alertOwnerKey) l.alertError = summarizeError(alert.msg)
+                    return
                 }
+                const scope = generationState.currentGenerationScope()
+                const owners = scope !== null
+                    ? open.filter((l) => l.rec.chatKey === scope)
+                    : (open.length === 1 ? open : [])
+                for (const l of owners) l.alertError = summarizeError(alert.msg)
             } catch { /* ignore */ }
         }))
     } catch (error) {
         started = false
         console.warn('[notifications] generation tracker failed to start', error)
+    }
+}
+
+// Set while alertGenerationError shows its dialog (the store notifies
+// subscribers synchronously): the error belongs to that chat's reply only.
+let alertOwnerKey: string | null = null
+
+/**
+ * Shows `error` (alertError) as the failure of this chat's reply: the
+ * screen's catch runs outside its send's turn, when another chat's send may
+ * hold the send lock, so the dialog must not be put on that one's card.
+ */
+export function alertGenerationError(chatKey: string, error: unknown, show: (error: unknown) => void): void {
+    try {
+        const msg = summarizeError(error)
+        for (const l of live.values()) {
+            if (!isFinished(l.rec.phase) && l.rec.chatKey === chatKey) l.alertError = msg
+        }
+    } catch { /* ignore */ }
+    const outer = alertOwnerKey
+    alertOwnerKey = chatKey
+    try {
+        show(error)
+    } finally {
+        alertOwnerKey = outer
     }
 }
 
