@@ -3493,6 +3493,14 @@ export const languageEnglish = {
         iosOpenRelease: "Open the release page",
         iosHowTo: "The iOS app cannot update itself. Download the new .ipa from the release page and install it over this one with the same sideloading tool (AltStore, SideStore, Sideloadly). Back up first: a different tool or Apple ID can install it as a separate app with empty data.",
     },
+    // 0.8.6: shown instead of the app when the data folder is in 0.9.0+'s storage format.
+    newStorageFormat: {
+        title: "This data needs a newer RisuPost",
+        body: "This data was moved to a new storage format by a newer version of RisuPost (0.9.0 or later). This version cannot open it. Update the app to the latest version. Your data has not been deleted.",
+        checkUpdate: "Check for updates",
+        checking: "Checking…",
+        noUpdater: "This app cannot update itself here. Install the latest RisuPost from its release page.",
+    },
     appShell: {
         title: "App",
         desc: "Settings of the RisuPost app on this device.",

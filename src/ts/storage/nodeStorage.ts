@@ -10,6 +10,7 @@ import { alertInput, waitAlert, notifyError } from "../alert"
 import { decodeRisuSave, encodeRisuSaveLegacy } from "./risuSave"
 import { normalizeChat } from "./database.svelte"
 import type { PatchServerTimings } from "./saveMetrics"
+import { newStorageFormatErrorFrom } from "./newStorageFormat"
 
 const AUTH_FETCH_TRANSIENT_MAX_RETRIES = 3
 const AUTH_FETCH_TRANSIENT_BASE_DELAY_MS = 500
@@ -631,6 +632,9 @@ export class NodeStorage{
 
         const da = await this.authFetch('/api/read', { method: "GET", headers })
         if(da.status < 200 || da.status >= 300){
+            // 0.8.6: a folder in 0.9.0+'s storage format (newStorageFormat.ts).
+            const newFormat = await newStorageFormatErrorFrom(da)
+            if (newFormat) throw newFormat
             throw await this.storageRequestError('getItem', da)
         }
 

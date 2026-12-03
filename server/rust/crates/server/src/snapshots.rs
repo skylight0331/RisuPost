@@ -102,7 +102,9 @@ pub fn create_backup_and_rotate(kv: &Kv, last: &mut Option<i64>, interval_ms: u6
             }
         }
     }
-    if kv.size(DB_BLOB_KEY)?.is_none() {
+    // 0.8.6: on a folder in 0.9.0+'s format a database.bin can only be one a
+    // 0.8.5 screen wrote over the real data: never rotate the old snapshots out for it.
+    if kv.size(DB_BLOB_KEY)?.is_none() || crate::storage_format::is_locked(kv) {
         *last = Some(now);
         return Ok(());
     }

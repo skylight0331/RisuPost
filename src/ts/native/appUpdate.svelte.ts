@@ -12,6 +12,7 @@ import { get } from 'svelte/store'
 import { forageStorage } from '../globalApi.svelte'
 import { language } from 'src/lang'
 import { isAnyGenerating } from '../process/generationState'
+import { newStorageFormatBlocking } from '../stores.svelte'
 import { appShellKind } from './shell'
 import {
     AUTO_CHECK_FIRST_MS, AUTO_CHECK_INTERVAL_MS, AUTO_CHECK_ON_RETURN_MS,
@@ -202,7 +203,11 @@ export async function startAppUpdate(): Promise<void> {
     // Every change made on this screen must have reached the server before
     // the app may close (the shell then has the server write it to disk).
     let saved = false
-    try {
+    // 0.8.6: on the new-storage-format notice the database never loaded and
+    // no save loop runs: there is nothing to save (flushSaves would wait for a
+    // loop that never starts and refuse the update).
+    if (get(newStorageFormatBlocking)) saved = true
+    else try {
         const { flushSaves } = await import('../globalApi.svelte')
         saved = await Promise.race([flushSaves(), new Promise<boolean>(r => setTimeout(() => r(false), 30_000))])
     } catch { saved = false }

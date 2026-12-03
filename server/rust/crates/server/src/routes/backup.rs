@@ -1204,6 +1204,9 @@ pub fn account_apply_fn(state: &AppState) -> ApplyFn {
 
 async fn account_apply(s: &AppState, entries: Vec<(String, PathBuf)>, db: PathBuf, total: u64, progress: Arc<dyn Fn(u64) + Send + Sync>) -> Result<Value, AccErr> {
     let io = |e: std::io::Error| AccErr { message: e.to_string(), code: "", status: 500 };
+    if s.db.locked() {
+        return Err(AccErr { message: crate::storage_format::MESSAGE.into(), code: crate::storage_format::ERROR_CODE, status: 409 });
+    }
     let (ok, _) = disk_ok(s, total * backup::DISK_HEADROOM);
     if !ok {
         return Err(AccErr { message: "Not enough free disk space to apply the import".into(), code: "ACCOUNT_DISK_FULL", status: 507 });

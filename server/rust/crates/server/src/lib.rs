@@ -48,6 +48,7 @@ pub mod snapshots;
 pub mod state;
 pub mod statics;
 pub mod statics_zip; // dist straight out of a zip (APK asset)
+pub mod storage_format; // 0.8.6: refuse a folder 0.9.0+ moved to its row format
 pub mod sync;
 pub mod value;
 

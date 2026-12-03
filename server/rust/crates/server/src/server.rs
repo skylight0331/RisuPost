@@ -135,6 +135,21 @@ async fn error_log_layer(axum::extract::State(state): axum::extract::State<AppSt
     resp
 }
 
+/// 0.8.6: on a folder in 0.9.0+'s storage format, the routes that read or
+/// change the database (or would act on an empty one) answer
+/// `409 NEW_STORAGE_FORMAT` (`storage_format::refuses`). Sync is guarded in
+/// its own module (it also serves the LAN listener).
+async fn storage_format_layer(axum::extract::State(state): axum::extract::State<AppState>, req: Request, next: axum::middleware::Next) -> axum::response::Response {
+    if let Some(lock) = &state.db.format_lock {
+        let key = crate::state::header_str(req.headers(), "file-path")
+            .map(|v| String::from_utf8_lossy(&crate::kv::decode_hex_lenient(&v.trim().to_ascii_lowercase())).into_owned());
+        if crate::storage_format::refuses(req.method(), req.uri().path(), key.as_deref()) {
+            return crate::storage_format::refusal(lock);
+        }
+    }
+    next.run(req).await
+}
+
 /// Requests whose handler has not produced its response head yet. Shutdown
 /// waits only for these (bounded): idle keep-alive connections are closed by
 /// hyper at once, and a streaming body (SSE, download) already has its head,
@@ -206,6 +221,7 @@ fn build_app_counted(state: AppState, in_flight: Arc<InFlight>) -> Router {
         .fallback(express::not_found)
         .method_not_allowed_fallback(express::not_found)
         .layer(from_fn(crate::body::early_limit_layer))
+        .layer(from_fn_with_state(state.clone(), storage_format_layer))
         .layer(from_fn_with_state(state.clone(), statics::static_layer))
         .layer(from_fn_with_state(state.clone(), error_log_layer))
         .with_state(state);

@@ -156,6 +156,9 @@ pub struct DbCtx {
     pub persist_notify: tokio::sync::Notify,
     /// A database.bin write (`write_pending`) is running (Node `dbFlushInFlight`).
     persist_running: std::sync::atomic::AtomicBool,
+    /// 0.8.6: the folder holds 0.9.0+'s row format (`storage_format`): the
+    /// database is neither read nor written. Fixed at start.
+    pub format_lock: Option<crate::storage_format::Lock>,
 }
 
 fn md5_hex(b: &[u8]) -> String {
@@ -315,7 +318,15 @@ pub type DbResult<T> = Result<T, DbError>;
 
 impl DbCtx {
     pub fn new(kv: Arc<Kv>, manifest_cache: Option<usize>, backup_interval_ms: u64, retry_ms: u64) -> rusqlite::Result<DbCtx> {
+        let format_lock = crate::storage_format::inspect(&kv)?.lock();
+        if let Some(l) = &format_lock {
+            log::warn!(
+                "[Load] This data folder was moved to a newer storage format (doc/meta format={:?} state={:?}) by RisuPost 0.9.0 or later. The database is not opened, synced or written; nothing is deleted.",
+                l.format, l.state
+            );
+        }
         Ok(DbCtx {
+            format_lock,
             manifests: AssetManifestStore::new(kv.clone(), manifest_cache)?,
             kv,
             backup_interval_ms,
@@ -324,6 +335,19 @@ impl DbCtx {
             persist_notify: tokio::sync::Notify::new(),
             persist_running: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// True when the folder is in 0.9.0+'s format (see `format_lock`).
+    pub fn locked(&self) -> bool {
+        self.format_lock.is_some()
+    }
+
+    /// Err (message [`crate::storage_format::MESSAGE`]) on a locked folder.
+    pub fn refuse_if_locked(&self) -> DbResult<()> {
+        if self.locked() {
+            return Err(crate::storage_format::MESSAGE.into());
+        }
+        Ok(())
     }
 
     // ── persist scheduling ──
@@ -360,6 +384,9 @@ impl DbCtx {
     }
 
     pub fn create_backup(&self, st: &mut DbState, force: bool) {
+        if self.locked() {
+            return;
+        }
         if let Err(e) = snapshots::create_backup_and_rotate(&self.kv, &mut st.last_backup, self.backup_interval_ms, force) {
             log::warn!("[Backup] Backup rotation failed: {e}");
         }
@@ -368,7 +395,8 @@ impl DbCtx {
     /// flushPendingDb: write a pending debounced persist now.
     pub fn flush_pending(&self, st: &mut DbState) -> DbResult<()> {
         let due = self.persist_due.lock().unwrap().take();
-        if due.is_none() {
+        // Locked: nothing loads, so nothing can be pending; never write.
+        if due.is_none() || self.locked() {
             return Ok(());
         }
         self.write_pending(st, "flush")
@@ -376,6 +404,9 @@ impl DbCtx {
 
     /// writePendingDb / the persist timer body.
     pub fn write_pending(&self, st: &mut DbState, source: &str) -> DbResult<()> {
+        if self.locked() {
+            return Ok(());
+        }
         struct Running<'a>(&'a std::sync::atomic::AtomicBool);
         impl Drop for Running<'_> {
             fn drop(&mut self) {
@@ -419,6 +450,7 @@ impl DbCtx {
 
     /// persistDbCacheWithChats.
     pub fn persist_cache_with_chats(&self, st: &mut DbState) -> DbResult<()> {
+        self.refuse_if_locked()?;
         let Some(view) = st.cache.clone() else { return Ok(()) };
         let t0 = Instant::now();
         self.ensure_chat_store(st)?;
@@ -475,6 +507,8 @@ impl DbCtx {
 
     /// loadDbCacheIfMissing. Returns false when there is no blob on disk.
     pub fn load_cache_if_missing(&self, st: &mut DbState, create_backup: bool) -> DbResult<bool> {
+        // Before anything else: "no blob" here would read as a new, empty database.
+        self.refuse_if_locked()?;
         if st.cache.is_some() {
             return Ok(true);
         }
@@ -697,6 +731,7 @@ impl DbCtx {
 
     /// ensureChatStore.
     pub fn ensure_chat_store(&self, st: &mut DbState) -> DbResult<()> {
+        self.refuse_if_locked()?;
         if st.chat_store.is_some() {
             return Ok(());
         }
@@ -732,6 +767,7 @@ impl DbCtx {
 
     /// migrateRemoteBlocksIfNeeded. Returns true when it rewrote the blob.
     pub fn migrate_remote_blocks(&self, st: &mut DbState) -> DbResult<bool> {
+        self.refuse_if_locked()?;
         if self.kv.get(REMOTE_MIGRATION_MARKER)?.map(|v| !v.is_empty()).unwrap_or(false) {
             return Ok(false);
         }
@@ -763,6 +799,7 @@ impl DbCtx {
 
     /// decodeDatabaseWithPersistentChatIds.
     pub fn decode_with_persistent_ids(&self, st: &mut DbState, mut raw: Bytes, create_backup: bool) -> DbResult<Value> {
+        self.refuse_if_locked()?;
         if self.migrate_remote_blocks(st)? {
             if let Some(f) = self.kv.get(DB_BLOB_KEY)? {
                 raw = Bytes::from(f);

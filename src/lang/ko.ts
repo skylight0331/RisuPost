@@ -3746,6 +3746,13 @@ export const languageKorean = {
     iosOpenRelease: "릴리스 페이지 열기",
     iosHowTo: "iOS 앱은 스스로 업데이트할 수 없습니다. 릴리스 페이지에서 새 .ipa를 받아, 지금 쓰는 사이드로드 도구(AltStore, SideStore, Sideloadly)로 이 앱 위에 다시 설치하세요. 먼저 백업하세요: 다른 도구나 다른 Apple ID로 설치하면 데이터가 빈 별도 앱으로 설치될 수 있습니다.",
   },
+  newStorageFormat: {
+    title: "더 새 버전의 RisuPost가 필요합니다",
+    body: "이 데이터는 더 새 버전(0.9.0 이상)의 RisuPost가 새 저장 형식으로 옮긴 것입니다. 이 버전에서는 열 수 없습니다. 앱을 최신 버전으로 업데이트하세요. 데이터는 지워지지 않았습니다.",
+    checkUpdate: "업데이트 확인",
+    checking: "확인하는 중…",
+    noUpdater: "여기서는 앱이 스스로 업데이트할 수 없습니다. 릴리스 페이지에서 최신 RisuPost를 받아 설치하세요.",
+  },
   appShell: {
     title: "앱",
     desc: "이 기기의 RisuPost 앱 설정입니다.",

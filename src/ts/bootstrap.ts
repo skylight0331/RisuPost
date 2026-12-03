@@ -5,7 +5,8 @@ import { get } from "svelte/store";
 import { setDatabase, defaultSdDataFunc, getDatabase, changeToThemePreset } from "./storage/database.svelte";
 import { chatDraftKey, sweepOrphanDrafts } from "./storage/chatDraft";
 import { checkRisuUpdate } from "./update";
-import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking } from "./stores.svelte";
+import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking, newStorageFormatBlocking } from "./stores.svelte";
+import { isNewStorageFormatError } from "./storage/newStorageFormat";
 import { recordDbTransferSize } from "./transferSize";
 import { loadPlugins } from "./plugins/plugins.svelte";
 import { alertError, alertMd, waitAlert, alertConfirm, alertInput, notifyInfo } from "./alert";
@@ -83,7 +84,18 @@ export async function loadData() {
                 bootMeasure('storage-init', 'import-status', 'storage-init')
 
                 LoadingStatusState.text = "Loading Local Save File..."
-                let gotStorage: Uint8Array = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
+                let gotStorage: Uint8Array
+                try {
+                    gotStorage = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
+                } catch (error) {
+                    // 0.8.6: data in 0.9.0+'s storage format. Stop here: no
+                    // fresh database, no save loop, no plugins; only the notice.
+                    if (isNewStorageFormatError(error)) {
+                        newStorageFormatBlocking.set(true)
+                        return
+                    }
+                    throw error
+                }
                 bootMark('db-fetched')
                 bootMeasure('db-fetch', 'storage-init', 'db-fetched')
                 try { performance.mark(BOOT_MARK_PREFIX + 'db-bytes', { detail: { bytes: gotStorage?.byteLength ?? 0 } }) } catch { /* timing only */ }

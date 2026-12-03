@@ -252,8 +252,15 @@ impl Sync {
     /// whenever none of its screens is in the middle of something (reading
     /// the whole database there would hold up the chat's saves), and shortly
     /// after a screen moved on (`even_if_busy`).
+    /// 0.8.6: the data folder is in 0.9.0+'s format (`storage_format`):
+    /// this device neither starts passes nor answers other devices' passes,
+    /// so an empty database here can never read as deletions there.
+    fn locked(&self) -> bool {
+        self.state.db.locked()
+    }
+
     fn notice(&self, even_if_busy: bool) {
-        if self.vol.lock().unwrap().noticing || self.running.lock().unwrap().is_some() {
+        if self.locked() || self.vol.lock().unwrap().noticing || self.running.lock().unwrap().is_some() {
             return;
         }
         let me = self.me();
@@ -520,6 +527,7 @@ impl ServerHost<'_> {
     /// The undo point is the data from before sync changed it. A failure to
     /// keep it fails the apply (nothing is written without one), as in Node.
     fn keep_undo_point(&mut self) -> Result<(), String> {
+        self.ctx.refuse_if_locked().map_err(|e| e.message)?;
         let undo = self.sync.meta("undo");
         if let Some(u) = undo.as_ref().filter(|u| u.truthy()) {
             if u.get("version").as_str() == Some(self.sync.data_version().as_str()) && self.sync.undo_exists() {
@@ -679,6 +687,8 @@ fn hash_in_parallel(entities: &super::entities::Entities, which: &[usize]) -> Ve
 
 impl LocalStore for ServerHost<'_> {
     fn read_raw_db(&mut self) -> Result<Option<Value>, String> {
+        // Locked: "no database.bin" must not read as an empty database.
+        self.ctx.refuse_if_locked().map_err(|e| e.message)?;
         let t = Instant::now();
         let pending = self.ctx.persist_pending();
         self.ctx.flush_pending(self.st).map_err(|e| e.message)?;
@@ -714,6 +724,7 @@ impl LocalStore for ServerHost<'_> {
     }
 
     fn replace_raw_db(&mut self, db: Value, plugins: PluginWrites) -> Result<(), String> {
+        self.ctx.refuse_if_locked().map_err(|e| e.message)?;
         let t = Instant::now();
         let lap = |what: &str| log::debug!("[Sync] replace: {what} {} ms", t.elapsed().as_millis());
         let encoded = crate::risusave::encode_legacy(&db);
@@ -1586,7 +1597,7 @@ impl Sync {
         let fut: BoxFuture<'static, Value> = async move {
             let mut reports = Obj::new();
             let paused = me.blocking(|s| s.paused_since()).await.is_some();
-            if !paused {
+            if !paused && !me.locked() {
                 let peers = me.blocking(|s| s.get_peers()).await;
                 if let Some(o) = peers.as_obj() {
                     for (pid, peer) in o.iter() {
@@ -1912,6 +1923,15 @@ fn authorize_device(s: &Sync, h: &axum::http::HeaderMap) -> Result<Value, Resp> 
     }
 }
 
+/// 0.8.6: every data route (ours and the other device's) on a folder in
+/// 0.9.0+'s format answers `409 NEW_STORAGE_FORMAT`.
+fn locked_refusal(s: &Sync) -> Result<(), Resp> {
+    match &s.state.db.format_lock {
+        Some(l) => Err(crate::storage_format::refusal(l)),
+        None => Ok(()),
+    }
+}
+
 fn paused_refusal(s: &Sync) -> Result<(), Resp> {
     if s.paused_since().is_some() {
         return Err(json_resp(409, jsobj! {"error" => "This device is resting.", "code" => "SYNC_PAUSED"}));
@@ -1924,6 +1944,7 @@ async fn peer_gate(s: &Arc<Sync>, h: &axum::http::HeaderMap, refuse_paused: bool
     let h = h.clone();
     s.blocking(move |s| {
         let d = authorize_device(s, &h)?;
+        locked_refusal(s)?;
         if refuse_paused {
             paused_refusal(s)?;
         }
@@ -1957,6 +1978,9 @@ async fn hello(Extension(r): Extension<SyncRef>) -> Resp {
 async fn pair(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     if let Err(e) = s.state.check_auth(req.headers()) {
+        return e;
+    }
+    if let Err(e) = locked_refusal(&s) {
         return e;
     }
     let (_, body) = match read_json(req).await {
@@ -2390,6 +2414,9 @@ fn clean_url(v: &Value) -> String {
 async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
     let (_, body) = match read_json(req).await {
         Ok(v) => v,
         Err(e) => return e,
@@ -2510,6 +2537,9 @@ async fn history(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
 async fn run_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
     if s.blocking(|s| s.paused_since()).await.is_some() {
         return json_resp(409, jsobj! {"error" => "This device is resting.", "code" => "SYNC_PAUSED"});
     }
@@ -2528,6 +2558,9 @@ async fn run_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
 async fn answer(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
     let (_, body) = match read_json(req).await {
         Ok(v) => v,
         Err(e) => return e,
@@ -2767,6 +2800,9 @@ async fn lan_post(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
 async fn undo(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
     let s2 = s.clone();
     let restored: Result<bool, String> = s
         .state
