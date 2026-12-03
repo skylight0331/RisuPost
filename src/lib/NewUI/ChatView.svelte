@@ -95,7 +95,7 @@
             </header>
             <div class="nu-embed-scroll">
                 <div class="nu-charedit" style="max-width:760px;margin:0 auto;padding:var(--nu-s-4)">
-                    <RenderBoundary where="character-editor" autoRetry={2} resetKey={shownKey}><CharConfig /></RenderBoundary>
+                    <RenderBoundary where="character-editor" autoRetry={2} resetKey={shownKey}><CharConfig devToolTab /></RenderBoundary>
                 </div>
             </div>
         {:else}

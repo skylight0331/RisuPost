@@ -40,6 +40,17 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import SliderInput from "../UI/GUI/SliderInput.svelte";
     import { openAssetEditor } from "src/ts/assetEditor/open";
     import { Layers as LayersIcon } from '@lucide/svelte'
+    import { WrenchIcon } from '@lucide/svelte'
+    import DevTool from "./DevTool.svelte";
+
+    interface Props {
+        /** New UI only: a wrench tab after Share that shows the developer
+         *  tools (DevTool.svelte), whatever the Dev Tools setting says. Classic
+         *  and mobile leave it off; they have their own wrench in the sidebar. */
+        devToolTab?: boolean
+    }
+    let { devToolTab = false }: Props = $props()
+    const DEV_TOOL_SUBMENU = 7
 
     let iconRemoveMode = $state(false)
     let pkgIncludeCharacter = $state(true)
@@ -56,6 +67,11 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     // inside it) get a popup-editor button. The scope key lets a field refuse
     // to write back an edit after the editor switched to another character.
     providePopupEditorButtons({ scopeKey: () => currentCharacter?.chaId })
+    // The sub-tab store is shared by every editor: after leaving New UI on the
+    // dev tool tab, an editor without that tab falls back to the first one.
+    $effect(() => {
+        if ($CharConfigSubMenu === DEV_TOOL_SUBMENU && !devToolTab) $CharConfigSubMenu = 0
+    })
     let iconButtonSize = window.innerWidth > 360 ? 24 as const : 20 as const
     let tokens = $state({
         desc: 0,
@@ -416,6 +432,13 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         {#if DBState.db.characters[$selectedCharID].type === 'character'}
             <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 6}}>
                 <Share2Icon size={iconButtonSize} />
+            </button>
+        {/if}
+        {#if devToolTab}
+            <button class={$CharConfigSubMenu === DEV_TOOL_SUBMENU ? 'text-textcolor' : 'text-textcolor2'} data-charconfig-devtool-tab
+                title={language.advSectionDevTools} aria-label={language.advSectionDevTools} aria-pressed={$CharConfigSubMenu === DEV_TOOL_SUBMENU}
+                onclick={() => {$CharConfigSubMenu = DEV_TOOL_SUBMENU}}>
+                <WrenchIcon size={iconButtonSize} />
             </button>
         {/if}
     </div>
@@ -1410,6 +1433,9 @@ import ShButton from "../UI/GUI/ShButton.svelte";
             {language.applyModule}
         </Button>
 
+{:else if $CharConfigSubMenu === DEV_TOOL_SUBMENU && devToolTab}
+    <h2 class="mb-2 text-2xl font-bold mt-2">{language.advSectionDevTools}</h2>
+    <DevTool />
 {/if}
 {/if}
 

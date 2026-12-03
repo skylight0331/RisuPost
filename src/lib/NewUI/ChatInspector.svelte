@@ -147,7 +147,7 @@
         </div>
         <div class="nu-inspector-body">
             <div class="nu-charedit nu-charedit-panel">
-                <CharConfig />
+                <CharConfig devToolTab />
             </div>
         </div>
     {:else if nuState.inspectorTab === 'modules'}
