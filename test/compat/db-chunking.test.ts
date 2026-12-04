@@ -10,7 +10,7 @@
  * is the only suite that exercises the chunked path through db.cjs + server.cjs
  * end-to-end — exactly the wiring the unit tests can't reach.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { zipSync } from 'fflate'
@@ -27,10 +27,14 @@ function dbBlobFromExport(exported: Buffer): Buffer {
 }
 
 // Chunk anything larger than 4 KB so a normal seed DB chunks.
-const CHUNK_ENV = { POCKETRISU_CHUNK_THRESHOLD: '4096' }
+// Pinned to the old storage format: these tests measure the kv chunks of
+// database/database.bin, which exist only there. The row format (the 0.9.0
+// default) keeps no database.bin in kv; its chunks live in doc_chunks and are
+// covered by the server's own tests.
+const CHUNK_ENV = { POCKETRISU_CHUNK_THRESHOLD: '4096', RISUPOST_DOC_FORMAT: 'legacy' }
 
 const servers: ServerHandle[] = []
-afterAll(async () => { await Promise.allSettled(servers.map((s) => s.cleanup())) })
+afterEach(async () => { await Promise.allSettled(servers.splice(0).map((s) => s.cleanup())) })
 
 async function boot(extraEnv: Record<string, string> = {}): Promise<{ client: RisuClient; srv: ServerHandle }> {
   const srv = await spawnServer({ env: { ...CHUNK_ENV, ...extraEnv } })

@@ -1,0 +1,85 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "56eb1f1c6f286067",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": []
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "5265751b",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/characters/0/desc",
+            "value": "changed elsewhere too"
+          }
+        ]
+      },
+      "reply": 409
+    },
+    {
+      "method": "GET",
+      "path": "/api/read",
+      "headers": {
+        "file-path": "database/database.bin"
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "56eb1f1c6f286067",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": []
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "5265751b",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/characters/0/desc",
+            "value": "changed elsewhere too"
+          }
+        ]
+      },
+      "reply": 200
+    }
+  ],
+  "alerts": []
+}

@@ -1,0 +1,103 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "56eb1f1c6f286067",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": []
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/write",
+      "headers": {
+        "file-path": "database/database.bin",
+        "x-if-match": "e6",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "bytes": 21817,
+        "sha": "9c4185322e0dc511",
+        "dbSha": "e46442e49305c494",
+        "db": {
+          "rootKeys": 298,
+          "username": "Carol",
+          "characters": [
+            {
+              "chaId": "char-a",
+              "name": "Alice 2",
+              "chats": [
+                {
+                  "id": "chat-a1",
+                  "name": "A1",
+                  "stub": true,
+                  "messages": null
+                },
+                {
+                  "id": "chat-a2",
+                  "name": "A2",
+                  "stub": true,
+                  "messages": null
+                }
+              ]
+            },
+            {
+              "chaId": "char-b",
+              "name": "Bob",
+              "chats": [
+                {
+                  "id": "chat-b1",
+                  "name": "B1",
+                  "stub": true,
+                  "messages": null
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "56eb1f1c6f286067",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": []
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "5a1531e7",
+        "patch": []
+      },
+      "reply": 200
+    }
+  ],
+  "alerts": []
+}

@@ -1,5 +1,6 @@
-import { forageStorage } from "../globalApi.svelte"
-import { type Chat, type ChatStub, type ChatOrStub, isChatStub } from "./database.svelte"
+import { forageStorage } from "./forageStorage"
+import type { Chat, ChatStub, ChatOrStub } from "./database.svelte"
+import { isChatStub } from "./chatStub"
 import { tick } from "svelte"
 import { writable } from "svelte/store"
 import { createChatDeltaSync, indexedDbChatCopies } from "./chatDeltaSync"

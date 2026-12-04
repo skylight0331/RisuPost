@@ -1,0 +1,1266 @@
+{
+ "scenario": "63-maintenance",
+ "scenarioSha256": "2cce5d5138ceeec65b90a5a88d07424525723edccfb138da48df3c64f8222ae0",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. preview on an empty install",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "error": "No database blob"
+    }
+   }
+  },
+  {
+   "step": "4. write library",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"153-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "c-arch": "10f3122e",
+      "c-arch2": "b9105615",
+      "c-live": "886383f0",
+      "c-trash": "b15f158"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "19a0f9a2",
+      "customBackground": "7822f438",
+      "modules": "75f88431"
+     },
+     "serverHash": "b5c2cbb9",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. assets",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1b-<sha1>\""
+    },
+    "body": {
+     "count": 10,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. plugin storage keeps an asset",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "7. draft of a live character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "8. draft of the trashed character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "10. deactivate c-arch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 225,
+      "chaId": "c-arch",
+      "chatCount": 1,
+      "chatIds": [
+       "ch3"
+      ],
+      "image": "assets/arch.png",
+      "lastInteraction": 0,
+      "name": "Arch",
+      "tags": []
+     }
+    }
+   }
+  },
+  {
+   "step": "11. deactivate c-arch2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 171,
+      "chaId": "c-arch2",
+      "chatCount": 1,
+      "chatIds": [
+       "ch4"
+      ],
+      "image": "assets/arch2.png",
+      "lastInteraction": 0,
+      "name": "Arch2",
+      "tags": []
+     }
+    }
+   }
+  },
+  {
+   "step": "12. client saves: stubs (c-arch2 in the trash)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "14. trash the c-arch2 stub (client patch)",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "15. POST /api/patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "16. orphans preview (upgrades the v1 index row of c-arch)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d8-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 10,
+      "count": 1,
+      "recentBytes": 10,
+      "recentCount": 1
+     },
+     "graceDays": 7,
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 19,
+      "count": 1,
+      "recentBytes": 1,
+      "recentCount": 1
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "17. the v1 row now carries v2 refs",
+   "record": {
+    "rows": [
+     {
+      "refsAll": "[\"in-arch-card\",\"in-arch-chat\"]",
+      "ver": 2,
+      "assets": "[\"arch.png\"]",
+      "chatRefs": "{\"in-arch-chat\":1}"
+     }
+    ]
+   }
+  },
+  {
+   "step": "18. trash preview",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"169-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 171,
+      "count": 1
+     },
+     "assets": {
+      "bytes": 10,
+      "count": 2,
+      "recentCount": 0
+     },
+     "characters": 2,
+     "chats": 2,
+     "drafts": {
+      "count": 1
+     },
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 3,
+      "count": 2,
+      "recentCount": 0
+     },
+     "ok": true,
+     "remotes": {
+      "bytes": 0,
+      "count": 0
+     },
+     "sharedAssetsKept": 0,
+     "skipped": [
+      {
+       "chaId": "c-live",
+       "reason": "not-trashed"
+      },
+      {
+       "chaId": "nope",
+       "reason": "not-found"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "19. trash preview bad body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"117-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 0,
+      "count": 0,
+      "recentCount": 0
+     },
+     "characters": 0,
+     "chats": 0,
+     "drafts": {
+      "count": 0
+     },
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 0,
+      "count": 0,
+      "recentCount": 0
+     },
+     "ok": true,
+     "remotes": {
+      "bytes": 0,
+      "count": 0
+     },
+     "sharedAssetsKept": 0,
+     "skipped": []
+    }
+   }
+  },
+  {
+   "step": "20. stats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "archiveOrphan": {
+      "available": true,
+      "count": 0,
+      "totalSize": 0
+     },
+     "backupDisk": "<ignored>",
+     "backups": {
+      "file": {
+       "count": 0,
+       "newest": null,
+       "oldest": null,
+       "totalSize": 0
+      },
+      "kv": "<ignored>"
+     },
+     "chunks": "<ignored>",
+     "disk": "<ignored>",
+     "estimatedBackupSize": "<ignored>",
+     "etag": "<ignored>",
+     "files": "<ignored>",
+     "inlayFsBytes": 33,
+     "kvRows": "<ignored>",
+     "kvTotalBytes": "<ignored>",
+     "orphan": {
+      "available": true,
+      "count": 2,
+      "totalSize": 20
+     },
+     "prefixes": {
+      "archive-meta/": {
+       "count": 2,
+       "totalSize": 548
+      },
+      "archive/": {
+       "count": 2,
+       "totalSize": 396
+      },
+      "assets/": {
+       "count": 10,
+       "totalSize": 50
+      },
+      "coldstorage/": {
+       "count": 0,
+       "totalSize": 0
+      },
+      "database/database.bin": {
+       "count": 1,
+       "totalSize": "<ignored>"
+      },
+      "database/dbbackup-": {
+       "count": 1,
+       "totalSize": "<ignored>"
+      },
+      "inlay/": {
+       "count": 0,
+       "totalSize": 0
+      },
+      "inlay_info/": {
+       "count": 0,
+       "totalSize": 0
+      },
+      "inlay_meta/": {
+       "count": 0,
+       "totalSize": 0
+      },
+      "inlay_thumb/": {
+       "count": 0,
+       "totalSize": 0
+      },
+      "remotes/": {
+       "count": 0,
+       "totalSize": 0
+      }
+     },
+     "sqlite": "<ignored>",
+     "trashed": {
+      "available": true,
+      "count": 2
+     }
+    }
+   }
+  },
+  {
+   "step": "21. stats characters",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "characters": [
+      {
+       "cardBytes": 131,
+       "chaId": "c-live",
+       "chatBytes": 97,
+       "image": "assets/live.png",
+       "imgBytes": 7,
+       "name": "Live",
+       "totalBytes": 235,
+       "trashed": false
+      },
+      {
+       "archiveMissing": false,
+       "archived": true,
+       "cardBytes": 93,
+       "chaId": "c-arch",
+       "chatBytes": 101,
+       "image": "assets/arch.png",
+       "imgBytes": 4,
+       "name": "Arch",
+       "totalBytes": 198,
+       "trashed": false
+      },
+      {
+       "cardBytes": 75,
+       "chaId": "c-trash",
+       "chatBytes": 95,
+       "image": "assets/trash.png",
+       "imgBytes": 5,
+       "name": "Trash",
+       "totalBytes": 175,
+       "trashed": true
+      },
+      {
+       "archiveMissing": false,
+       "archived": true,
+       "cardBytes": 90,
+       "chaId": "c-arch2",
+       "chatBytes": 39,
+       "image": "assets/arch2.png",
+       "imgBytes": 5,
+       "name": "Arch2",
+       "totalBytes": 134,
+       "trashed": true
+      }
+     ],
+     "chatBytesNote": "JSON.stringify estimate; on-disk msgpack ~0.6×",
+     "etag": "<ignored>",
+     "orphan": {
+      "available": true,
+      "count": 2,
+      "totalSize": 20
+     }
+    }
+   }
+  },
+  {
+   "step": "22. stats modules",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "etag": "<ignored>",
+     "modules": [
+      {
+       "assetBytes": 0,
+       "bodyBytes": 55,
+       "id": "mod-1",
+       "name": "Mod",
+       "totalBytes": 55
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "23. trash purge unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "24. trash purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"139-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 171,
+      "count": 1
+     },
+     "assets": {
+      "bytes": 10,
+      "count": 2,
+      "recentCount": 0
+     },
+     "chaIds": [
+      "c-trash",
+      "c-arch2"
+     ],
+     "characters": 2,
+     "chats": 2,
+     "drafts": {
+      "count": 1
+     },
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 3,
+      "count": 2,
+      "recentCount": 0
+     },
+     "ok": true,
+     "remotes": {
+      "bytes": 0,
+      "count": 0
+     },
+     "sharedAssetsKept": 0,
+     "skipped": []
+    }
+   }
+  },
+  {
+   "step": "25. progress of the purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "done": 2,
+     "error": null,
+     "id": "tp1",
+     "kind": "trash-purge",
+     "percent": 100,
+     "phase": "done",
+     "startedAt": "<ignored>",
+     "state": "done",
+     "total": 2,
+     "updatedAt": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "26. inlay files after trash purge",
+   "record": {
+    "exists": [
+     false,
+     false,
+     true,
+     true,
+     true,
+     true
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "27. assets after trash purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b2-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/arch.png",
+      "assets/bg.png",
+      "assets/emo.png",
+      "assets/live.png",
+      "assets/modicon.png",
+      "assets/orphan1.png",
+      "assets/orphan2.png",
+      "assets/plug.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "28. drafts after trash purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2e-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "drafts/c-live/1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "29. archive rows after trash purge",
+   "record": {
+    "rows": [
+     {
+      "k": "archive-meta/c-arch/"
+     },
+     {
+      "k": "archive/c-arch/"
+     }
+    ]
+   }
+  },
+  {
+   "step": "30. POST /api/patch",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "31. client drops the purged ones",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "32. orphans preview after",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d8-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 10,
+      "count": 1,
+      "recentBytes": 10,
+      "recentCount": 1
+     },
+     "graceDays": 7,
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 21,
+      "count": 2,
+      "recentBytes": 1,
+      "recentCount": 1
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "33. orphans purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"89-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 10,
+      "count": 1
+     },
+     "inlays": {
+      "blocked": 0,
+      "blockedNames": [],
+      "bytes": 21,
+      "count": 2
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "34. inlays after orphan purge",
+   "record": {
+    "exists": [
+     false,
+     false,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "35. assets after orphan purge",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9d-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/arch.png",
+      "assets/bg.png",
+      "assets/emo.png",
+      "assets/live.png",
+      "assets/modicon.png",
+      "assets/orphan2.png",
+      "assets/plug.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "37. blocked preview",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"dc-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 0,
+      "count": 0,
+      "recentBytes": 10,
+      "recentCount": 1
+     },
+     "graceDays": 7,
+     "inlays": {
+      "blocked": 1,
+      "blockedNames": [
+       "Arch"
+      ],
+      "bytes": 0,
+      "count": 0,
+      "recentBytes": 0,
+      "recentCount": 0
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "38. blocked purge deletes no inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8d-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 0,
+      "count": 0
+     },
+     "inlays": {
+      "blocked": 1,
+      "blockedNames": [
+       "Arch"
+      ],
+      "bytes": 0,
+      "count": 0
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "39. in-orphan3 still there",
+   "record": {
+    "exists": [
+     true,
+     true
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "40. blocked trash preview",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"146-<sha1>\""
+    },
+    "body": {
+     "archive": {
+      "bytes": 0,
+      "count": 0
+     },
+     "assets": {
+      "bytes": 0,
+      "count": 0,
+      "recentCount": 0
+     },
+     "characters": 0,
+     "chats": 0,
+     "drafts": {
+      "count": 0
+     },
+     "inlays": {
+      "blocked": 1,
+      "blockedNames": [
+       "Arch"
+      ],
+      "bytes": 0,
+      "count": 0,
+      "recentCount": 0
+     },
+     "ok": true,
+     "remotes": {
+      "bytes": 0,
+      "count": 0
+     },
+     "sharedAssetsKept": 0,
+     "skipped": [
+      {
+       "chaId": "c-arch",
+       "reason": "not-trashed"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "41. purge-orphans",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2e-<sha1>\""
+    },
+    "body": {
+     "bytes": 10,
+     "deleted": 1,
+     "ok": true,
+     "scanned": 7
+    }
+   }
+  },
+  {
+   "step": "42. auto-sweep (assets)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "assetsDeleted": 0,
+     "bytes": 0,
+     "deleted": 0,
+     "ok": true,
+     "remotesDeleted": 0,
+     "scanned": 6
+    }
+   }
+  },
+  {
+   "step": "43. auto-sweep (remotes only)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "assetsDeleted": 0,
+     "bytes": 0,
+     "deleted": 0,
+     "ok": true,
+     "remotesDeleted": 0,
+     "scanned": 0
+    }
+   }
+  },
+  {
+   "step": "44. wal-checkpoint",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "elapsedMs": "<ignored>",
+     "ok": true,
+     "postWalSize": "<ignored>",
+     "preWalSize": "<ignored>",
+     "reclaimed": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "45. optimize",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chunksReclaimed": 0,
+     "elapsedMs": "<ignored>",
+     "ok": true,
+     "postDbSize": "<ignored>",
+     "preDbSize": "<ignored>",
+     "reclaimed": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "46. self-test status (never run)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"61-<sha1>\""
+    },
+    "body": {
+     "last": null,
+     "nextDueAt": 86400000,
+     "running": false,
+     "settings": {
+      "enabled": true,
+      "intervalHours": 24
+     }
+    }
+   }
+  },
+  {
+   "step": "47. self-test settings",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5f-<sha1>\""
+    },
+    "body": {
+     "last": null,
+     "nextDueAt": null,
+     "running": false,
+     "settings": {
+      "enabled": false,
+      "intervalHours": 720
+     }
+    }
+   }
+  },
+  {
+   "step": "48. self-test settings clamp",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5d-<sha1>\""
+    },
+    "body": {
+     "last": null,
+     "nextDueAt": null,
+     "running": false,
+     "settings": {
+      "enabled": false,
+      "intervalHours": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "49. self-test fails on the broken archive row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "last": {
+      "bytes": 0,
+      "characters": 0,
+      "dbBytes": 0,
+      "dbDecoded": false,
+      "durationMs": "<ignored>",
+      "entries": 0,
+      "error": "<ignored>",
+      "expectedBytes": 0,
+      "finishedAt": "<ignored>",
+      "missingAssets": 0,
+      "missingSample": [],
+      "ok": false,
+      "startedAt": "<ignored>",
+      "trigger": "manual",
+      "unreadableEntries": 0,
+      "unreadableSample": []
+     },
+     "nextDueAt": null,
+     "result": {
+      "bytes": 0,
+      "characters": 0,
+      "dbBytes": 0,
+      "dbDecoded": false,
+      "durationMs": "<ignored>",
+      "entries": 0,
+      "error": "<ignored>",
+      "expectedBytes": 0,
+      "finishedAt": "<ignored>",
+      "missingAssets": 0,
+      "missingSample": [],
+      "ok": false,
+      "startedAt": "<ignored>",
+      "trigger": "manual",
+      "unreadableEntries": 0,
+      "unreadableSample": []
+     },
+     "running": false,
+     "settings": {
+      "enabled": false,
+      "intervalHours": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "51. POST /api/patch",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "52. POST /api/patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "53. self-test ok",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "last": {
+      "bytes": 747,
+      "characters": 1,
+      "dbBytes": 405,
+      "dbDecoded": true,
+      "durationMs": "<ignored>",
+      "entries": 14,
+      "error": null,
+      "expectedBytes": 747,
+      "finishedAt": "<ignored>",
+      "missingAssets": 0,
+      "missingSample": [],
+      "ok": true,
+      "startedAt": "<ignored>",
+      "trigger": "manual",
+      "unreadableEntries": 0,
+      "unreadableSample": []
+     },
+     "nextDueAt": "<ignored>",
+     "result": {
+      "bytes": 747,
+      "characters": 1,
+      "dbBytes": 405,
+      "dbDecoded": true,
+      "durationMs": "<ignored>",
+      "entries": 14,
+      "error": null,
+      "expectedBytes": 747,
+      "finishedAt": "<ignored>",
+      "missingAssets": 0,
+      "missingSample": [],
+      "ok": true,
+      "startedAt": "<ignored>",
+      "trigger": "manual",
+      "unreadableEntries": 0,
+      "unreadableSample": []
+     },
+     "running": false,
+     "settings": {
+      "enabled": false,
+      "intervalHours": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "54. self-test status",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "last": {
+      "bytes": 747,
+      "characters": 1,
+      "dbBytes": 405,
+      "dbDecoded": true,
+      "durationMs": "<ignored>",
+      "entries": 14,
+      "error": null,
+      "expectedBytes": 747,
+      "finishedAt": "<ignored>",
+      "missingAssets": 0,
+      "missingSample": [],
+      "ok": true,
+      "startedAt": "<ignored>",
+      "trigger": "manual",
+      "unreadableEntries": 0,
+      "unreadableSample": []
+     },
+     "nextDueAt": "<ignored>",
+     "running": false,
+     "settings": {
+      "enabled": false,
+      "intervalHours": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "55. maintenance unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  }
+ ]
+}

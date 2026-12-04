@@ -5,7 +5,7 @@
 // makes for a missing database.bin).
 //
 //   node server/rust/conformance/guard-e2e.mjs --bin <risupost-server.exe> [--tmp <dir>]
-//        [--discovery-port 16191] [--expect guard|none]
+//        [--discovery-port 16191] [--expect guard|none] [--ports 6890-6899]
 //
 // Scenarios (each starts from a fresh pair: home + phone, phone filled from home):
 //   idle         home's folder migrated, home restarted; no screen. home runs a pass, then phone.
@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url'
 const require = createRequire(import.meta.url)
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../..')
-const { decodeRisuSave, encodeRisuSaveLegacy } = require(path.join(repo, 'server/node/utils.cjs'))
+const { decodeRisuSave, encodeRisuSaveLegacy } = require(path.join(repo, 'test/compat/helpers/risusave.cjs'))
 
 const arg = (name, fallback) => {
     const i = process.argv.indexOf(name)
@@ -52,7 +52,23 @@ const hex = (t) => Buffer.from(t, 'utf-8').toString('hex')
 const sha256 = (t) => createHash('sha256').update(t).digest('hex')
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
-function freePort() {
+// --ports 6890-6899: servers take ports from this range in turn (default: OS-chosen).
+const portRange = /^(\d+)-(\d+)$/.exec(arg('--ports', '') || '')
+let nextPort = 0
+const canBind = (port) => new Promise((resolve) => {
+    const probe = createServer()
+    probe.once('error', () => resolve(false))
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)))
+})
+async function freePort() {
+    if (portRange) {
+        const lo = Number(portRange[1]), n = Number(portRange[2]) - lo + 1
+        for (let i = 0; i < n; i++) {
+            const port = lo + ((nextPort + i) % n)
+            if (await canBind(port)) { nextPort = (port - lo + 1) % n; return port }
+        }
+        throw new Error('no free port in --ports')
+    }
     return new Promise((resolve, reject) => {
         const probe = createServer()
         probe.once('error', reject)

@@ -11,7 +11,7 @@
  * Flow: build a v4-flavored backup → import → export → decode → deep compare.
  */
 import { Packr } from 'msgpackr'
-import { afterAll, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test } from 'vitest'
 import { createClient } from './helpers/client.js'
 import { encodeBackup } from './helpers/encode.js'
 import { normalizeBackup } from './helpers/normalize.js'
@@ -219,8 +219,8 @@ function buildBackupWithV4(v4: V4Fixture): Buffer {
 }
 
 const servers: ServerHandle[] = []
-afterAll(async () => {
-    await Promise.allSettled(servers.map((s) => s.cleanup()))
+afterEach(async () => {
+    await Promise.allSettled(servers.splice(0).map((s) => s.cleanup()))
 })
 
 describe('ModelPreset v4 .bin round-trip', () => {

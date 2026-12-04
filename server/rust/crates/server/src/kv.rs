@@ -886,6 +886,12 @@ pub mod raw {
             Ok(())
         }
     }
+    /// Like [`set`], but values above the threshold are CDC-chunked whatever
+    /// the key (R11 revert: row snapshots written back as legacy snapshot
+    /// values, the way `copy_value` of a chunked database.bin leaves them).
+    pub fn set_chunked(c: &Connection, key: &str, value: &[u8], threshold: usize) -> KvResult<()> {
+        put_value_tx(c, key, value, threshold)
+    }
     pub fn insert_ignore(c: &Connection, key: &str, value: &[u8]) -> KvResult<usize> {
         c.prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
             .execute(params![key, value, now_ms()])

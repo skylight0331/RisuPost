@@ -12,7 +12,7 @@ import { encodeBackup } from './helpers/encode.js'
 import { decodeBackup } from './helpers/decode.js'
 import { decodeRisuDat } from './helpers/normalize.js'
 
-const utils = require('../../server/node/utils.cjs') as typeof import('../../server/node/utils.cjs')
+const utils = require('./helpers/risusave.cjs') as typeof import('./helpers/risusave.cjs')
 
 const MAGIC_RAW = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
 const packr = new Packr({ useRecords: false })

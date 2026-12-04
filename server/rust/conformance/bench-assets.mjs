@@ -3,7 +3,7 @@
 // data only — never point this at a real data folder).
 //
 //   node server/rust/conformance/bench-assets.mjs --rust-bin <exe> [--tmp <dir>]
-//        [--port-base 6215] [--target both|node|rust] [--assets 20000] [--asset-kb 16]
+//        [--port-base 6215] [--target both|ref|rust] [--ref-bin <exe>] [--assets 20000] [--asset-kb 16]
 //        [--big-mb 256] [--thumbs 40] [--chars 200 --chats 10 --msgs 100] [--only assets,thumbs,search]
 //
 // Each phase starts a fresh server on a fresh folder, loads data, restarts
@@ -25,14 +25,17 @@ const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d }
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench-assets')))
 const PORT_BASE = Number(opt('port-base', '6215'))
-const TARGET = opt('target', 'both')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
+// "ref": a second build (--ref-bin) next to --rust-bin; until 0.9.0 the Node server.
+const TARGET = opt('target', REF_BIN ? 'both' : 'rust')
+if (TARGET !== 'rust' && !REF_BIN) throw new Error('--target both|ref needs --ref-bin')
 const ONLY = opt('only', 'assets,thumbs,search').split(',')
 const N_ASSETS = Number(opt('assets', '20000')), ASSET_KB = Number(opt('asset-kb', '16')), BIG_MB = Number(opt('big-mb', '256'))
 const N_THUMBS = Number(opt('thumbs', '40'))
 const CHARS = Number(opt('chars', '200')), CHATS = Number(opt('chats', '10')), MSGS = Number(opt('msgs', '100'))
 const exe = process.platform === 'win32' ? '.exe' : ''
 const RUST_BIN = path.resolve(opt('rust-bin', path.join(HERE, '../target/release/risupost-server' + exe)))
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
 const { Packr } = requireRepo('msgpackr')
 const packr = new Packr({ useRecords: false })
 const MAGIC = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
@@ -66,7 +69,7 @@ async function start(kind, port, data) {
     const env = { ...process.env, PORT: String(port), POCKETRISU_HOST: '127.0.0.1', POCKETRISU_APP_ROOT: REPO, RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true',
         RISUPOST_DEFAULT_DATA_DIR: data, RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: '86400000' }
     const p = kind === 'rust' ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
+        : spawn(REF_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
     for (;;) { try { await req(port, 'GET', '/api/test_auth'); break } catch { await sleep(20) } }
     return p
 }
@@ -209,7 +212,7 @@ async function phaseSearch(kind, port, data, dbBytes) {
 
 async function main() {
     fs.mkdirSync(TMP, { recursive: true })
-    const kinds = TARGET === 'both' ? ['node', 'rust'] : [TARGET]
+    const kinds = TARGET === 'both' ? ['ref', 'rust'] : [TARGET]
     const result = { conditions: { assets: N_ASSETS, asset_kb: ASSET_KB, big_mb: BIG_MB, thumbs: N_THUMBS, messages: CHARS * CHATS * MSGS, os: `${os.platform()} ${os.release()}`, cpus: os.cpus().length, node: process.version } }
     let images = null, dbBytes = null
     if (ONLY.includes('thumbs')) {

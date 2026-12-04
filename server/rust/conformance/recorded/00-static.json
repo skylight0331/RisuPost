@@ -1,0 +1,619 @@
+{
+ "scenario": "00-static",
+ "scenarioSha256": "1547b89c36dd59408ca2ae2f628940343b8ff2074cbd875ee419266dd60fbea7",
+ "steps": [
+  {
+   "step": "1. index injection",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"ed7-<sha1>\""
+    },
+    "body": "<!doctype html>\n<html lang=\"en\">\n  <head><script>globalThis.__NODE__ = true; globalThis.__PATCH_SYNC__ = true</script>\n    \n    <meta charset=\"UTF-8\" >\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" >\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" >\n    <title>RisuPost</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-BfFkJP6n.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/OptionInput-DQZsr_v0.css\">\n    <style>body { background: #282a36; } .a > .b { color: red; }</style>\n    <script>if (1 < 2 && 3 > 2) { window.__boot = \"<head>\" }</script>\n  </head>\n  <body>\n    <div id=\"app\"></div>\n    <noscript>JavaScript is needed.<br></noscript>\n    <p hidden>line 0: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 1: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 2: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 3: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 4: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 5: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 6: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 7: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 8: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 9: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 10: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 11: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 12: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 13: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 14: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 15: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 16: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 17: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 18: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 19: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 20: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 21: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 22: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 23: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 24: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 25: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 26: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 27: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 28: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 29: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 30: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 31: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 32: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 33: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 34: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 35: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 36: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 37: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 38: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 39: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n  </body>\n</html>\n"
+   }
+  },
+  {
+   "step": "2. index injection (br)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"ed7-<sha1>\""
+    },
+    "body": "<!doctype html>\n<html lang=\"en\">\n  <head><script>globalThis.__NODE__ = true; globalThis.__PATCH_SYNC__ = true</script>\n    \n    <meta charset=\"UTF-8\" >\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" >\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" >\n    <title>RisuPost</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-BfFkJP6n.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/OptionInput-DQZsr_v0.css\">\n    <style>body { background: #282a36; } .a > .b { color: red; }</style>\n    <script>if (1 < 2 && 3 > 2) { window.__boot = \"<head>\" }</script>\n  </head>\n  <body>\n    <div id=\"app\"></div>\n    <noscript>JavaScript is needed.<br></noscript>\n    <p hidden>line 0: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 1: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 2: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 3: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 4: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 5: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 6: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 7: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 8: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 9: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 10: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 11: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 12: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 13: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 14: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 15: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 16: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 17: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 18: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 19: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 20: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 21: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 22: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 23: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 24: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 25: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 26: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 27: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 28: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 29: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 30: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 31: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 32: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 33: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 34: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 35: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 36: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 37: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 38: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <p hidden>line 39: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n  </body>\n</html>\n"
+   }
+  },
+  {
+   "step": "3. raw index.html",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=UTF-8",
+     "cache-control": "public, max-age=0",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"117a-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <!-- a comment the injection drops -->\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <title>RisuPost</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-BfFkJP6n.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/OptionInput-DQZsr_v0.css\">\n    <style>body { background: #282a36; } .a > .b { color: red; }</style>\n    <script>if (1 < 2 && 3 > 2) { window.__boot = \"<head>\" }</script>\n  </head>\n  <body>\n    <div id=\"app\"></div>\n    <noscript>JavaScript is needed.<br/></noscript>\n    <!-- filler 0 --><p hidden>line 0: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 1 --><p hidden>line 1: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 2 --><p hidden>line 2: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 3 --><p hidden>line 3: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 4 --><p hidden>line 4: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 5 --><p hidden>line 5: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 6 --><p hidden>line 6: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 7 --><p hidden>line 7: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 8 --><p hidden>line 8: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 9 --><p hidden>line 9: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 10 --><p hidden>line 10: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 11 --><p hidden>line 11: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 12 --><p hidden>line 12: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 13 --><p hidden>line 13: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 14 --><p hidden>line 14: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 15 --><p hidden>line 15: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 16 --><p hidden>line 16: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 17 --><p hidden>line 17: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 18 --><p hidden>line 18: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 19 --><p hidden>line 19: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 20 --><p hidden>line 20: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 21 --><p hidden>line 21: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 22 --><p hidden>line 22: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 23 --><p hidden>line 23: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 24 --><p hidden>line 24: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 25 --><p hidden>line 25: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 26 --><p hidden>line 26: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 27 --><p hidden>line 27: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 28 --><p hidden>line 28: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 29 --><p hidden>line 29: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 30 --><p hidden>line 30: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 31 --><p hidden>line 31: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 32 --><p hidden>line 32: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 33 --><p hidden>line 33: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 34 --><p hidden>line 34: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 35 --><p hidden>line 35: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 36 --><p hidden>line 36: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 37 --><p hidden>line 37: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 38 --><p hidden>line 38: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n    <!-- filler 39 --><p hidden>line 39: lorem ipsum lorem ipsum lorem ipsum lorem ipsum </p>\n  </body>\n</html>\n"
+   }
+  },
+  {
+   "step": "4. png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"1008-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 4104,
+     "sha256": "e14b35f5b9521911fed31f82769fd60f61ec3ada9416a5722cfad77184545905"
+    }
+   }
+  },
+  {
+   "step": "5. png HEAD",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"1008-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "6. png range",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"1008-19b76daa800\"",
+     "content-range": "bytes 0-99/4104",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 100,
+     "sha256": "9fe88d2556c8600ebbd4f26a02ff33a084d96b25d34b0e5d81e32d13b2e7887d"
+    }
+   }
+  },
+  {
+   "step": "7. png suffix range",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"1008-19b76daa800\"",
+     "content-range": "bytes 4094-4103/4104",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 10,
+     "sha256": "f3c2495e8df8d0f3e9ee6e738c9a1dc322bf78e46917fcc73d3a2e45ecc50788"
+    }
+   }
+  },
+  {
+   "step": "8. png bad range",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "image/png; charset=utf-8",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"1008-19b76daa800\"",
+     "content-range": "bytes */4104",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 33,
+     "sha256": "d1f3d3e2ac8aeb2a6705b9e7db3b40d52a49fb610d53906bcc0f86a8fb55260b"
+    }
+   }
+  },
+  {
+   "step": "9. asset js",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 261720,
+     "sha256": "fbc9e82e9bbad568c930b3c2f01ef5c255383bc4c274c978b859b4b942caaee7"
+    }
+   }
+  },
+  {
+   "step": "10. asset js br",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 261720,
+     "sha256": "fbc9e82e9bbad568c930b3c2f01ef5c255383bc4c274c978b859b4b942caaee7"
+    }
+   }
+  },
+  {
+   "step": "11. asset js gzip",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "gzip",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 261720,
+     "sha256": "fbc9e82e9bbad568c930b3c2f01ef5c255383bc4c274c978b859b4b942caaee7"
+    }
+   }
+  },
+  {
+   "step": "12. asset js 304",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "13. small css (below threshold)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/css; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"24-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": ".option-input{display:flex;gap:4px}\n"
+   }
+  },
+  {
+   "step": "14. wasm",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/wasm",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10008-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 65544,
+     "sha256": "d5af760b96442068702188c0c6c9e103ccdc907502b93dfa6ed43bb20a0be001"
+    }
+   }
+  },
+  {
+   "step": "15. svg",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/svg+xml",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"91-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 145,
+     "sha256": "c4442b5af1f3e5fa1cea62cc0ebc42c5c308972bb6043b82038f3172f1f392c9"
+    }
+   }
+  },
+  {
+   "step": "16. directory redirect",
+   "record": {
+    "status": 301,
+    "headers": {
+     "content-type": "text/html; charset=UTF-8",
+     "vary": "Accept-Encoding",
+     "location": "/icon/",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to /icon/</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "17. directory redirect keeps query",
+   "record": {
+    "status": 301,
+    "headers": {
+     "content-type": "text/html; charset=UTF-8",
+     "vary": "Accept-Encoding",
+     "location": "/icon/?x=1",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to /icon/?x=1</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "18. directory with slash",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /icon/</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "19. assets dir",
+   "record": {
+    "status": 301,
+    "headers": {
+     "content-type": "text/html; charset=UTF-8",
+     "vary": "Accept-Encoding",
+     "location": "/assets/",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to /assets/</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "20. assets dir slash",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /assets/</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "21. missing file",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /no-such-file.js</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "22. dotfile",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /.env</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "23. traversal",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /assets/..%2f..%2fpackage.json</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "24. unknown api",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /api/no-such-route</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "25. wrong method",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /api/read</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "26. POST to static file",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /favicon.png</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "27. percent-encoded path",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/svg+xml",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"91-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 145,
+     "sha256": "c4442b5af1f3e5fa1cea62cc0ebc42c5c308972bb6043b82038f3172f1f392c9"
+    }
+   }
+  },
+  {
+   "step": "28. no extension (LICENSE)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "public, max-age=0",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"30-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 48,
+     "sha256": "c14161032d96c15677f347763d98cfcea89c05cd9efa06f254df800dfc1f730e"
+    }
+   }
+  },
+  {
+   "step": "29. js range (deflated in a zip)",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "content-range": "bytes 1000-5999/261720",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 5000,
+     "sha256": "873a1e8bb0dc10cf7d8c8bd6213da20339099d0a69c9a5f9f0238d2b2b75eb08"
+    }
+   }
+  },
+  {
+   "step": "30. js open range",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "content-range": "bytes 260943-261719/261720",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 777,
+     "sha256": "7fe68a1171a2c3affd8bee052c11bf1dd91001582348d9d51b9bb82355ee88bd"
+    }
+   }
+  },
+  {
+   "step": "31. js HEAD gzip",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "32. js gzip;q=0 with br",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 261720,
+     "sha256": "fbc9e82e9bbad568c930b3c2f01ef5c255383bc4c274c978b859b4b942caaee7"
+    }
+   }
+  },
+  {
+   "step": "33. js deflate only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/javascript; charset=UTF-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "deflate",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3fe58-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 261720,
+     "sha256": "fbc9e82e9bbad568c930b3c2f01ef5c255383bc4c274c978b859b4b942caaee7"
+    }
+   }
+  },
+  {
+   "step": "34. big json gzip (passthrough from a zip)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=UTF-8",
+     "cache-control": "public, max-age=0",
+     "content-encoding": "gzip",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"a1be7e-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "digest": "2592c2153dce49a66ba5fc8388bc9f275ebed9e9bdfb031bc917b1dbc18ec763",
+     "chars": 6371958
+    }
+   }
+  },
+  {
+   "step": "35. big json br",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=UTF-8",
+     "cache-control": "public, max-age=0",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"a1be7e-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "digest": "2592c2153dce49a66ba5fc8388bc9f275ebed9e9bdfb031bc917b1dbc18ec763",
+     "chars": 6371958
+    }
+   }
+  },
+  {
+   "step": "36. big json identity range",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "application/json; charset=UTF-8",
+     "cache-control": "public, max-age=0",
+     "etag": "W/\"a1be7e-19b76daa800\"",
+     "content-range": "bytes 10000000-10000999/10600062",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "invalidJson": "k 399121 x\",\r\n      \"▁tok 399122 x\",\r\n      \"▁tok 399123\",\r\n      \"▁tok 399124 x\",\r\n      \"▁tok 399125 x\",\r\n      \"▁tok 399126\",\r\n      \"▁tok 399127 x\",\r\n      \"▁tok 399128 x\",\r\n      \"▁tok 399129\",\r\n      \"▁tok 399130 x\",\r\n      \"▁tok 399131 x\",\r\n      \"▁tok 399132\",\r\n      \"▁tok 399133 x\",\r\n      "
+    }
+   }
+  },
+  {
+   "step": "37. wasm range (stored in a zip)",
+   "record": {
+    "status": 206,
+    "headers": {
+     "content-type": "application/wasm",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "W/\"10008-19b76daa800\"",
+     "content-range": "bytes 100-299/65544",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 200,
+     "sha256": "3420d8d6308a2b9174a631cf5f7cd9364d281aac012ff42e4498ae0985b9888b"
+    }
+   }
+  },
+  {
+   "step": "38. asset 304 by date",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "W/\"24-19b76daa800\"",
+     "accept-ranges": "bytes",
+     "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  }
+ ]
+}

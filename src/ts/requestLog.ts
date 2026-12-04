@@ -15,7 +15,7 @@
 // the adapter's authoritative token usage (known only after the stream ends)
 // lands on the same row, then all of them are POSTed in one batch.
 
-import { getDatabase, getCurrentCharacter, getCurrentChat } from './storage/database.svelte'
+import { getDatabase, getCurrentCharacter, getCurrentChat } from './storage/databaseAccess.svelte'
 import { getClientId } from './log'
 import { generationRefOf } from './process/generationState'
 

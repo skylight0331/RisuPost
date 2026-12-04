@@ -9,7 +9,7 @@ import {
 import { globalFetch } from "../globalApi.svelte"
 import { notifyError } from "../alert"
 import { requestChatData } from "../process/request/request"
-import { type OpenAIChat } from "../process/index.svelte"
+import type { OpenAIChat } from "../process/index.svelte"
 import { isShownChatGenerating } from "../process/generationPin"
 import { applyMarkdownToNode, risuChatParser, type simpleCharacterArgument } from "../parser/parser.svelte"
 import { selectedCharID } from "../stores.svelte"

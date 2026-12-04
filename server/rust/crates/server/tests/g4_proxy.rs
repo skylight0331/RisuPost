@@ -1,31 +1,28 @@
 //! 묶음 G integration tests for what the differential runner cannot see:
 //! live tails (bytes reach the client while the upstream is still
 //! streaming), WebSocket push, upstream cancellation when the client leaves,
-//! the hub proxy (its origin is fixed to sv.risuai.xyz, so it is exercised
-//! here with a local base URL) and the Google token exchange (fixed endpoint,
-//! exercised against a local one). Every upstream is a local axum server.
+//! and the Google token exchange (fixed endpoint, exercised against a local
+//! one). Every upstream is a local axum server.
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::Router;
 use bytes::Bytes;
 use futures_util::StreamExt;
-use risupost_server::proxy::{self, ProxyCtx};
+use risupost_server::proxy;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct MockState {
     hang_dropped: AtomicBool,
-    outside_hits: AtomicUsize,
     last_form: Mutex<Option<String>>,
-    outside_url: Mutex<String>,
 }
 
 type M = Arc<MockState>;
@@ -85,34 +82,12 @@ async fn start_mock() -> (String, M) {
         .route("/slow", get(mock_slow).post(mock_slow))
         .route("/hang", any(mock_hang))
         .route("/echo", any(mock_echo))
-        .route("/hub/echo", any(mock_echo))
-        .route("/hub/redirect-in", get(|| async { (StatusCode::FOUND, [("location", "/hub/landed")]) }))
-        .route("/hub/redirect-out", get(|State(m): State<M>| async move { (StatusCode::FOUND, [("location", m.outside_url.lock().unwrap().clone())]) }))
-        .route("/hub/landed", get(|| async { "landed" }))
         .route("/token", post(mock_token))
         .with_state(m.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     (base, m)
-}
-
-/// A second "outside" origin for the hub redirect test.
-async fn start_outside(m: M) -> String {
-    let app = Router::new().route(
-        "/secret",
-        get(move || {
-            let m = m.clone();
-            async move {
-                m.outside_hits.fetch_add(1, Ordering::SeqCst);
-                "internal-secret"
-            }
-        }),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    base
 }
 
 struct Server {
@@ -299,53 +274,6 @@ async fn proxy_stream_ws_pushes_live() {
     assert_eq!(types.last().map(String::as_str), Some("done"));
     assert_eq!(String::from_utf8(data).unwrap(), expected_slow(4));
     assert!(first_chunk_at.unwrap() + Duration::from_millis(200) < total, "chunks must arrive live");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hub_proxy_against_local_base() {
-    let (mock, m) = start_mock().await;
-    let outside = start_outside(m.clone()).await;
-    *m.outside_url.lock().unwrap() = format!("{outside}/secret");
-    let hub_base = format!("{mock}/hub");
-    let ctx = Arc::new(ProxyCtx { logs: None, authcode_path: std::env::temp_dir().join("none") });
-    let hb = hub_base.clone();
-    let app = Router::new().route(
-        "/hub-proxy/{*rest}",
-        any(move |req: Request| {
-            let ctx = ctx.clone();
-            let hb = hb.clone();
-            async move { proxy::hub_proxy(&hb, ctx, req).await }
-        }),
-    );
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    let c = client();
-    let v: Value = c
-        .get(format!("{base}/hub-proxy/echo?x=1"))
-        .header("cookie", "risu-session=s")
-        .header("risu-auth", "t")
-        .header("x-risu-node-path", urlencode(&format!("{outside}/secret")))
-        .header("x-risuai-info", "kept")
-        .send()
-        .await
-        .unwrap()
-        .json_value()
-        .await
-        .unwrap();
-    assert_eq!(v["path"], "/hub/echo?x=1");
-    let h = &v["headers"];
-    assert!(h.get("cookie").is_none() && h.get("risu-auth").is_none() && h.get("x-risu-node-path").is_none());
-    assert_eq!(h["x-risuai-info"], "kept");
-    assert_eq!(h["origin"], url::Url::parse(&hub_base).unwrap().origin().ascii_serialization());
-    let landed = c.get(format!("{base}/hub-proxy/redirect-in")).send().await.unwrap();
-    assert_eq!(landed.status(), 200);
-    assert_eq!(landed.text().await.unwrap(), "landed");
-    let out = c.get(format!("{base}/hub-proxy/redirect-out")).send().await.unwrap();
-    assert_eq!(out.status(), 502);
-    assert!(out.headers().get("location").is_none());
-    assert_eq!(out.json_value().await.unwrap(), json!({"error": "Hub redirected to a different origin"}));
-    assert_eq!(m.outside_hits.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

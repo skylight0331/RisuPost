@@ -10,6 +10,7 @@
 //! readers read the file in 64 KiB steps and wait on the job's `watch`
 //! channel instead of polling.
 
+use crate::lock::LockExt;
 use crate::express::{self, Resp};
 use crate::jscoerce::{self, finite_number, js_round, slice_utf16, truthy};
 use axum::body::Body;
@@ -379,15 +380,14 @@ impl ModelJobs {
 
     fn mark_running_failed(&self, reason: &str) -> rusqlite::Result<()> {
         self.db
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .execute("UPDATE model_jobs SET status = 'failed', error = ?, ended_at = ? WHERE status = 'running'", params![reason, crate::auth::now_ms()])?;
         Ok(())
     }
 
     /// cleanupTerminalJobs (boot + every 10 min).
     pub fn cleanup_terminal(&self) -> rusqlite::Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_or_recover();
         let now = crate::auth::now_ms();
         let mut ids: Vec<String> = db
             .prepare("SELECT id FROM model_jobs WHERE status IN ('done', 'failed', 'aborted') AND (claimed = 1 OR kind = 'aux') AND ended_at < ?")?
@@ -413,11 +413,11 @@ impl ModelJobs {
     }
 
     fn get_row(&self, id: &str) -> rusqlite::Result<Option<Row>> {
-        self.db.lock().unwrap().query_row("SELECT * FROM model_jobs WHERE id = ?", [id], read_row).optional()
+        self.db.lock_or_recover().query_row("SELECT * FROM model_jobs WHERE id = ?", [id], read_row).optional()
     }
 
     fn active_job(&self, id: &str) -> Option<Arc<ActiveJob>> {
-        self.active.lock().unwrap().get(id).cloned()
+        self.active.lock_or_recover().get(id).cloned()
     }
 
     pub fn get_job(&self, id: &str) -> rusqlite::Result<Option<Value>> {
@@ -430,8 +430,8 @@ impl ModelJobs {
         } else {
             "SELECT * FROM model_jobs WHERE status IN ('done', 'failed') AND claimed = 0 AND kind = 'main' ORDER BY created_at ASC"
         };
-        let rows: Vec<Row> = self.db.lock().unwrap().prepare(sql)?.query_map([], read_row)?.collect::<Result<_, _>>()?;
-        let act = self.active.lock().unwrap();
+        let rows: Vec<Row> = self.db.lock_or_recover().prepare(sql)?.query_map([], read_row)?.collect::<Result<_, _>>()?;
+        let act = self.active.lock_or_recover();
         Ok(Value::Array(rows.iter().map(|r| row_json(r, act.get(&r.id))).collect()))
     }
 
@@ -468,7 +468,7 @@ impl ModelJobs {
         let tok = |k: &str| finite_number(b.get(k)).map(|n| js_round(n).max(0.0) as i64);
         let id = uuid::Uuid::new_v4().to_string();
         {
-            let db = self.db.lock().unwrap();
+            let db = self.db.lock_or_recover();
             if kind == "main" {
                 let running: Option<(String, Option<String>)> = db
                     .query_row(
@@ -506,7 +506,7 @@ impl ModelJobs {
             let (abort, _) = watch::channel(false);
             let (events, _) = watch::channel(0u64);
             let job = Arc::new(ActiveJob { abort, bytes: AtomicU64::new(0), events });
-            self.active.lock().unwrap().insert(id.clone(), job.clone());
+            self.active.lock_or_recover().insert(id.clone(), job.clone());
             // Touch the journal so a reader attaching right after the POST finds it.
             let _ = std::fs::File::create(self.journal_path(&id));
             let args = RunArgs {
@@ -579,7 +579,7 @@ impl ModelJobs {
                 let id = id.clone();
                 let _ = self
                     .db_blocking(move |m| {
-                        m.db.lock().unwrap().execute("UPDATE model_jobs SET upstream_status = ?, content_type = ? WHERE id = ?", params![status, ct, id])
+                        m.db.lock_or_recover().execute("UPDATE model_jobs SET upstream_status = ?, content_type = ? WHERE id = ?", params![status, ct, id])
                     })
                     .await;
             }
@@ -642,13 +642,13 @@ impl ModelJobs {
         let id2 = id.clone();
         let _ = self
             .db_blocking(move |m| {
-                m.db.lock().unwrap().execute(
+                m.db.lock_or_recover().execute(
                     "UPDATE model_jobs SET status = ?, error = ?, ended_at = ?, bytes = ? WHERE id = ?",
                     params![status, message, crate::auth::now_ms(), bytes, id2],
                 )
             })
             .await;
-        self.active.lock().unwrap().remove(&id);
+        self.active.lock_or_recover().remove(&id);
         job.bump();
     }
 
@@ -657,7 +657,7 @@ impl ModelJobs {
         if row.status == "running" {
             return Ok((409, json!({"error": "Job is still running"})));
         }
-        self.db.lock().unwrap().execute("UPDATE model_jobs SET claimed = 1 WHERE id = ?", [id])?;
+        self.db.lock_or_recover().execute("UPDATE model_jobs SET claimed = 1 WHERE id = ?", [id])?;
         Ok((200, json!({"success": true})))
     }
 
@@ -669,7 +669,7 @@ impl ModelJobs {
             let _ = a.abort.send(true);
             return Ok((200, json!({"success": true, "aborted": true})));
         }
-        self.db.lock().unwrap().execute("DELETE FROM model_jobs WHERE id = ?", [id])?;
+        self.db.lock_or_recover().execute("DELETE FROM model_jobs WHERE id = ?", [id])?;
         let _ = std::fs::remove_file(self.journal_path(id));
         Ok((200, json!({"success": true, "deleted": true})))
     }
@@ -680,7 +680,7 @@ impl ModelJobs {
             _ => return Ok((400, json!({"error": "chatId is required"}))),
         };
         let gid = b.get("generationId").and_then(Value::as_str).map(str::to_string);
-        self.db.lock().unwrap().execute(
+        self.db.lock_or_recover().execute(
             "INSERT INTO pending_sends (chat_id, generation_id, created_at) VALUES (?, ?, ?)
              ON CONFLICT(chat_id) DO UPDATE SET generation_id = excluded.generation_id, created_at = excluded.created_at",
             params![chat_id, gid, crate::auth::now_ms()],
@@ -689,11 +689,11 @@ impl ModelJobs {
     }
 
     pub fn clear_pending(&self, chat_id: &str) -> rusqlite::Result<usize> {
-        self.db.lock().unwrap().execute("DELETE FROM pending_sends WHERE chat_id = ?", [chat_id])
+        self.db.lock_or_recover().execute("DELETE FROM pending_sends WHERE chat_id = ?", [chat_id])
     }
 
     pub fn list_pending(&self) -> rusqlite::Result<Value> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_or_recover();
         let mut st = db.prepare("SELECT chat_id, generation_id, created_at FROM pending_sends ORDER BY created_at ASC")?;
         let rows: Vec<Value> = st
             .query_map([], |r| {

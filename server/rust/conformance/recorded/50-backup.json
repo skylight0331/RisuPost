@@ -1,0 +1,1798 @@
+{
+ "scenario": "50-backup",
+ "scenarioSha256": "a4cc33441b5f5931dbb21e8d2f03d86f002611236315e14db256c6a8610a0370",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "4. export with no database",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [],
+     "trailing": 0,
+     "lastIsDb": null
+    }
+   }
+  },
+  {
+   "step": "5. estimate with no database",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "database.bin missing"
+    }
+   }
+  },
+  {
+   "step": "6. write db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"153-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "c1": "3ad5ca03",
+      "c2": "3c15a374"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "5bf96124",
+      "customBackground": "7822f438",
+      "modules": "5038596c",
+      "personas": "d7d2e1f1",
+      "pluginCustomStorage": "11"
+     },
+     "serverHash": "944a0d9c",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "7. POST /api/write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "8. POST /api/write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "9. POST /api/write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "10. POST /api/write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "11. legacy plain cold item",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "12. boot reminder off",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"11-<sha1>\""
+    },
+    "body": {
+     "enabled": false
+    }
+   }
+  },
+  {
+   "step": "13. boot reminder on",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "enabled": true
+    }
+   }
+  },
+  {
+   "step": "14. boot reminder read",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "enabled": true
+    }
+   }
+  },
+  {
+   "step": "15. backup path",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "default": "<ignored>",
+     "isDefault": true,
+     "path": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "16. backup path refused (app files)",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6d-<sha1>\""
+    },
+    "body": {
+     "error": "Backup path cannot be inside PocketRisu app files. Choose a separate folder such as data/backups."
+    }
+   }
+  },
+  {
+   "step": "17. backup path empty",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "error": "Path required"
+    }
+   }
+  },
+  {
+   "step": "18. export full",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "coldstorage/12345678-1234-1234-1234-123456789abc.json",
+       43,
+       "44010fa870a7a546512164bf09084afd13851aa102f7f59736167e111f9ed223"
+      ],
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "P"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "additionalAssets": [
+           [
+            "x",
+            "assets/extra.png",
+            "png"
+           ]
+          ],
+          "chaId": "c1",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "h1",
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hi",
+              "role": "user"
+             }
+            ],
+            "name": "Chat"
+           }
+          ],
+          "emotionImages": [
+           [
+            "joy",
+            "assets/joy.png"
+           ]
+          ],
+          "image": "assets/one.png",
+          "name": "One"
+         },
+         {
+          "chaId": "c2",
+          "chats": [
+           {
+            "id": "h2",
+            "message": [],
+            "name": "Chat"
+           }
+          ],
+          "name": "Two"
+         }
+        ],
+        "customBackground": "assets/bg.png",
+        "modules": [
+         {
+          "assets": [
+           [
+            "m",
+            "assets/mod.webp"
+           ]
+          ],
+          "id": "mod",
+          "name": "M"
+         }
+        ],
+        "personas": [
+         {
+          "icon": "assets/me.png",
+          "id": "per",
+          "name": "Me"
+         }
+        ],
+        "pluginCustomStorage": {
+         "obj": {
+          "n": 1
+         },
+         "pk": "v"
+        }
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ],
+      [
+       "mod.webp",
+       12,
+       "44e65465e5e82733c8e5499cdd2fb106b8b703ea3f28da3b7da7f3a661267d6e"
+      ],
+      [
+       "one.png",
+       12,
+       "606620383062beb1f62e53d1466a3e838e19de27cae890df4d8a542de833baba"
+      ],
+      [
+       "unused.png",
+       3,
+       "2848698aa4b3431e3db06c343ca2cb0455f8aaf16c85cdd828c92ddf7dc134f8"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "19. export by cookie, upstream",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>-upstream.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "coldstorage/12345678-1234-1234-1234-123456789abc.json",
+       43,
+       "44010fa870a7a546512164bf09084afd13851aa102f7f59736167e111f9ed223"
+      ],
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "P"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "additionalAssets": [
+           [
+            "x",
+            "assets/extra.png",
+            "png"
+           ]
+          ],
+          "chaId": "c1",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "h1",
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hi",
+              "role": "user"
+             }
+            ],
+            "name": "Chat"
+           }
+          ],
+          "emotionImages": [
+           [
+            "joy",
+            "assets/joy.png"
+           ]
+          ],
+          "image": "assets/one.png",
+          "name": "One"
+         },
+         {
+          "chaId": "c2",
+          "chats": [
+           {
+            "id": "h2",
+            "message": [],
+            "name": "Chat"
+           }
+          ],
+          "name": "Two"
+         }
+        ],
+        "customBackground": "assets/bg.png",
+        "modules": [
+         {
+          "assets": [
+           [
+            "m",
+            "assets/mod.webp"
+           ]
+          ],
+          "id": "mod",
+          "name": "M"
+         }
+        ],
+        "personas": [
+         {
+          "icon": "assets/me.png",
+          "id": "per",
+          "name": "Me"
+         }
+        ],
+        "pluginCustomStorage": {
+         "obj": {
+          "n": 1
+         },
+         "pk": "v"
+        }
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ],
+      [
+       "mod.webp",
+       12,
+       "44e65465e5e82733c8e5499cdd2fb106b8b703ea3f28da3b7da7f3a661267d6e"
+      ],
+      [
+       "one.png",
+       12,
+       "606620383062beb1f62e53d1466a3e838e19de27cae890df4d8a542de833baba"
+      ],
+      [
+       "unused.png",
+       3,
+       "2848698aa4b3431e3db06c343ca2cb0455f8aaf16c85cdd828c92ddf7dc134f8"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "20. export settings",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-settings-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "undecodable": "Data read, but end of buffer not reached 0"
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ],
+      [
+       "mod.webp",
+       12,
+       "44e65465e5e82733c8e5499cdd2fb106b8b703ea3f28da3b7da7f3a661267d6e"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "21. export settings without module assets",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-settings-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "undecodable": "Data read, but end of buffer not reached 0"
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "22. settings estimate",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"68-<sha1>\""
+    },
+    "body": {
+     "baseAssets": {
+      "bytes": 3,
+      "count": 1
+     },
+     "dbBytes": 213,
+     "moduleAssets": {
+      "bytes": 12,
+      "count": 1,
+      "moduleCount": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "23. export without auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "24. prepare",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "25. import wrong content-type",
+   "record": {
+    "status": 415,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "error": "Unsupported backup content-type"
+    }
+   }
+  },
+  {
+   "step": "26. import without database",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson",
+     "cache-control": "no-cache, no-transform"
+    },
+    "body": [
+     {
+      "message": "Backup does not contain database.risudat",
+      "type": "error"
+     }
+    ]
+   }
+  },
+  {
+   "step": "27. import truncated (json reply)",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "28. import encrypted marker",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson",
+     "cache-control": "no-cache, no-transform"
+    },
+    "body": [
+     {
+      "code": "BACKUP_ENCRYPTED",
+      "message": "This backup was exported from the RisuAI web version (risuai.xyz), so its database is encrypted and can only be opened on risuai.xyz. Turn on \"Save Data in Account\" in RisuAI, then use \"Import from RisuAI account\" in Data Migration. Your existing database was not replaced.",
+      "type": "error"
+     }
+    ]
+   }
+  },
+  {
+   "step": "29. assets intact after failed imports",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"63-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/me.png",
+      "assets/mod.webp",
+      "assets/one.png",
+      "assets/unused.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "30. import the OTHER server's export",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson",
+     "cache-control": "no-cache, no-transform"
+    },
+    "body": [
+     {
+      "assetsRestored": 5,
+      "coldStorageFailed": 0,
+      "ok": true,
+      "pluginStorageColdFailed": 0,
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "31. db after cross import",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"318-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 1,
+        "id": "c4c3d5713802fbd173e3df4ed84985f0c2a20de48df2fb3229ef459f7242ca8c",
+        "ownerId": "c1",
+        "ownerKind": "character",
+        "sha256": "0b08cf6b0fb52db21805d656e57537731dcb09831fc2d3f1572c32c963e8a7cd",
+        "version": 1
+       },
+       "chaId": "c1",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h1",
+         "name": "Chat"
+        }
+       ],
+       "emotionImages": [
+        [
+         "joy",
+         "assets/joy.png"
+        ]
+       ],
+       "image": "assets/one.png",
+       "name": "One"
+      },
+      {
+       "chaId": "c2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h2",
+         "name": "Chat"
+        }
+       ],
+       "name": "Two"
+      }
+     ],
+     "customBackground": "assets/bg.png",
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "6caaa1df422113b99d74e44e9ad473ed0638e2f18a8a2a1f50883ce57d8c3c4c",
+        "ownerId": "mod",
+        "ownerKind": "module",
+        "sha256": "4bd0dacc98a77411d14474044d12e9a55ab00301d37387d07ef787871daec7ec",
+        "version": 1
+       },
+       "id": "mod",
+       "name": "M"
+      }
+     ],
+     "personas": [
+      {
+       "icon": "assets/me.png",
+       "id": "per",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {}
+    }
+   }
+  },
+  {
+   "step": "32. assets after cross import",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"63-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/me.png",
+      "assets/mod.webp",
+      "assets/one.png",
+      "assets/unused.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "33. cold after cross import",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4f-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "coldstorage/12345678-1234-1234-1234-123456789abc"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "34. plugin storage after cross import",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "key": "obj",
+       "size": 7
+      },
+      {
+       "key": "pk",
+       "size": 3
+      }
+     ],
+     "migrated": true
+    }
+   }
+  },
+  {
+   "step": "35. chat after cross import",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"46-<sha1>\""
+    },
+    "body": {
+     "id": "h1",
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hi",
+       "role": "user"
+      }
+     ],
+     "name": "Chat"
+    }
+   }
+  },
+  {
+   "step": "36. re-export equals",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "coldstorage/12345678-1234-1234-1234-123456789abc.json",
+       43,
+       "44010fa870a7a546512164bf09084afd13851aa102f7f59736167e111f9ed223"
+      ],
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "P"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "additionalAssets": [
+           [
+            "x",
+            "assets/extra.png",
+            "png"
+           ]
+          ],
+          "chaId": "c1",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "h1",
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hi",
+              "role": "user"
+             }
+            ],
+            "name": "Chat"
+           }
+          ],
+          "emotionImages": [
+           [
+            "joy",
+            "assets/joy.png"
+           ]
+          ],
+          "image": "assets/one.png",
+          "name": "One"
+         },
+         {
+          "chaId": "c2",
+          "chats": [
+           {
+            "id": "h2",
+            "message": [],
+            "name": "Chat"
+           }
+          ],
+          "name": "Two"
+         }
+        ],
+        "customBackground": "assets/bg.png",
+        "modules": [
+         {
+          "assets": [
+           [
+            "m",
+            "assets/mod.webp"
+           ]
+          ],
+          "id": "mod",
+          "name": "M"
+         }
+        ],
+        "personas": [
+         {
+          "icon": "assets/me.png",
+          "id": "per",
+          "name": "Me"
+         }
+        ],
+        "pluginCustomStorage": {
+         "obj": {
+          "n": 1
+         },
+         "pk": "v"
+        }
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ],
+      [
+       "mod.webp",
+       12,
+       "44e65465e5e82733c8e5499cdd2fb106b8b703ea3f28da3b7da7f3a661267d6e"
+      ],
+      [
+       "one.png",
+       12,
+       "606620383062beb1f62e53d1466a3e838e19de27cae890df4d8a542de833baba"
+      ],
+      [
+       "unused.png",
+       3,
+       "2848698aa4b3431e3db06c343ca2cb0455f8aaf16c85cdd828c92ddf7dc134f8"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "37. server save",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson"
+    },
+    "body": [
+     {
+      "dir": "<ignored>",
+      "filename": "<ignored>",
+      "ok": true,
+      "size": 712,
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "38. server list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "backups": [
+      {
+       "size": 712
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "39. server download",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "coldstorage/12345678-1234-1234-1234-123456789abc.json",
+       43,
+       "44010fa870a7a546512164bf09084afd13851aa102f7f59736167e111f9ed223"
+      ],
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "P"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "additionalAssets": [
+           [
+            "x",
+            "assets/extra.png",
+            "png"
+           ]
+          ],
+          "chaId": "c1",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "h1",
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hi",
+              "role": "user"
+             }
+            ],
+            "name": "Chat"
+           }
+          ],
+          "emotionImages": [
+           [
+            "joy",
+            "assets/joy.png"
+           ]
+          ],
+          "image": "assets/one.png",
+          "name": "One"
+         },
+         {
+          "chaId": "c2",
+          "chats": [
+           {
+            "id": "h2",
+            "message": [],
+            "name": "Chat"
+           }
+          ],
+          "name": "Two"
+         }
+        ],
+        "customBackground": "assets/bg.png",
+        "modules": [
+         {
+          "assets": [
+           [
+            "m",
+            "assets/mod.webp"
+           ]
+          ],
+          "id": "mod",
+          "name": "M"
+         }
+        ],
+        "personas": [
+         {
+          "icon": "assets/me.png",
+          "id": "per",
+          "name": "Me"
+         }
+        ],
+        "pluginCustomStorage": {
+         "obj": {
+          "n": 1
+         },
+         "pk": "v"
+        }
+       }
+      ],
+      [
+       "me.png",
+       3,
+       "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+      ],
+      [
+       "mod.webp",
+       12,
+       "44e65465e5e82733c8e5499cdd2fb106b8b703ea3f28da3b7da7f3a661267d6e"
+      ],
+      [
+       "one.png",
+       12,
+       "606620383062beb1f62e53d1466a3e838e19de27cae890df4d8a542de833baba"
+      ],
+      [
+       "unused.png",
+       3,
+       "2848698aa4b3431e3db06c343ca2cb0455f8aaf16c85cdd828c92ddf7dc134f8"
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "40. server download bad name",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"23-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid backup filename"
+    }
+   }
+  },
+  {
+   "step": "41. server restore",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson"
+    },
+    "body": [
+     {
+      "assetsRestored": 5,
+      "coldStorageFailed": 0,
+      "ok": true,
+      "pluginStorageColdFailed": 0,
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "42. server restore missing",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Backup file not found"
+    }
+   }
+  },
+  {
+   "step": "43. server delete",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "44. server delete again",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Backup file not found"
+    }
+   }
+  },
+  {
+   "step": "45. snapshot limits",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "bounds": {
+      "maxBytes": 53687091200,
+      "maxCount": 100,
+      "minBytes": 10485760,
+      "minCount": 1
+     },
+     "currentBytes": "<ignored>",
+     "currentCount": "<ignored>",
+     "defaults": {
+      "bytes": 524288000,
+      "count": 20
+     },
+     "logicalBytes": "<ignored>",
+     "maxBytes": 524288000,
+     "maxCount": 20
+    }
+   }
+  },
+  {
+   "step": "46. snapshot limits bad",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"29-<sha1>\""
+    },
+    "body": {
+     "error": "maxCount out of range (1-100)"
+    }
+   }
+  },
+  {
+   "step": "47. snapshot list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "48. patch something before restore",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18d-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "c1": "3ad5ca03",
+      "c2": "3c15a374"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "5bf96124",
+      "customBackground": "7822f438",
+      "modules": "5038596c",
+      "personas": "d7d2e1f1",
+      "pluginCustomStorage": "11"
+     },
+     "serverHash": "944a0d9c"
+    }
+   }
+  },
+  {
+   "step": "49. rename",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 1,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "50. snapshot restore",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "51. db after snapshot restore",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"318-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 1,
+        "id": "c4c3d5713802fbd173e3df4ed84985f0c2a20de48df2fb3229ef459f7242ca8c",
+        "ownerId": "c1",
+        "ownerKind": "character",
+        "sha256": "0b08cf6b0fb52db21805d656e57537731dcb09831fc2d3f1572c32c963e8a7cd",
+        "version": 1
+       },
+       "chaId": "c1",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h1",
+         "name": "Chat"
+        }
+       ],
+       "emotionImages": [
+        [
+         "joy",
+         "assets/joy.png"
+        ]
+       ],
+       "image": "assets/one.png",
+       "name": "One"
+      },
+      {
+       "chaId": "c2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h2",
+         "name": "Chat"
+        }
+       ],
+       "name": "Two"
+      }
+     ],
+     "customBackground": "assets/bg.png",
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "6caaa1df422113b99d74e44e9ad473ed0638e2f18a8a2a1f50883ce57d8c3c4c",
+        "ownerId": "mod",
+        "ownerKind": "module",
+        "sha256": "4bd0dacc98a77411d14474044d12e9a55ab00301d37387d07ef787871daec7ec",
+        "version": 1
+       },
+       "id": "mod",
+       "name": "M"
+      }
+     ],
+     "personas": [
+      {
+       "icon": "assets/me.png",
+       "id": "per",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {}
+    }
+   }
+  },
+  {
+   "step": "52. snapshot list after restore",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "53. remove snapshot key via /api/remove",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "54. removed snapshot is gone",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "55. remove snapshot key again",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "56. snapshot restore bad key",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid snapshot key"
+    }
+   }
+  },
+  {
+   "step": "57. snapshot restore missing",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Snapshot not found"
+    }
+   }
+  },
+  {
+   "step": "58. snapshot delete bad",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid snapshot key"
+    }
+   }
+  },
+  {
+   "step": "59. snapshot delete",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "60. snapshot limits put",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "currentBytes": "<ignored>",
+     "currentCount": "<ignored>",
+     "logicalBytes": "<ignored>",
+     "maxBytes": 10485760,
+     "maxCount": 1,
+     "removed": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "61. migrate cleanup scan before migration",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"30-<sha1>\""
+    },
+    "body": {
+     "error": "Migration has not been completed yet"
+    }
+   }
+  },
+  {
+   "step": "62. migrate scan save dir",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2d-<sha1>\""
+    },
+    "body": {
+     "count": 0,
+     "hasDatabase": false,
+     "totalSize": 0
+    }
+   }
+  },
+  {
+   "step": "63. migrate scan bad dir",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"23-<sha1>\""
+    },
+    "body": {
+     "error": "Cannot access directory"
+    }
+   }
+  },
+  {
+   "step": "64. migrate zip upload",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"30-<sha1>\""
+    },
+    "body": {
+     "error": "No compatible hex files found in zip"
+    }
+   }
+  },
+  {
+   "step": "65. db after zip migration",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"318-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 1,
+        "id": "c4c3d5713802fbd173e3df4ed84985f0c2a20de48df2fb3229ef459f7242ca8c",
+        "ownerId": "c1",
+        "ownerKind": "character",
+        "sha256": "0b08cf6b0fb52db21805d656e57537731dcb09831fc2d3f1572c32c963e8a7cd",
+        "version": 1
+       },
+       "chaId": "c1",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h1",
+         "name": "Chat"
+        }
+       ],
+       "emotionImages": [
+        [
+         "joy",
+         "assets/joy.png"
+        ]
+       ],
+       "image": "assets/one.png",
+       "name": "One"
+      },
+      {
+       "chaId": "c2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h2",
+         "name": "Chat"
+        }
+       ],
+       "name": "Two"
+      }
+     ],
+     "customBackground": "assets/bg.png",
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "6caaa1df422113b99d74e44e9ad473ed0638e2f18a8a2a1f50883ce57d8c3c4c",
+        "ownerId": "mod",
+        "ownerKind": "module",
+        "sha256": "4bd0dacc98a77411d14474044d12e9a55ab00301d37387d07ef787871daec7ec",
+        "version": 1
+       },
+       "id": "mod",
+       "name": "M"
+      }
+     ],
+     "personas": [
+      {
+       "icon": "assets/me.png",
+       "id": "per",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {}
+    }
+   }
+  },
+  {
+   "step": "66. assets after zip migration",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"63-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/me.png",
+      "assets/mod.webp",
+      "assets/one.png",
+      "assets/unused.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "67. migrate cleanup scan after migration",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"30-<sha1>\""
+    },
+    "body": {
+     "error": "Migration has not been completed yet"
+    }
+   }
+  },
+  {
+   "step": "68. zip without database",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"30-<sha1>\""
+    },
+    "body": {
+     "error": "No compatible hex files found in zip"
+    }
+   }
+  },
+  {
+   "step": "69. zip sent as octet-stream (Node's raw parser eats it)",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"29-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid or corrupted zip file"
+    }
+   }
+  },
+  {
+   "step": "70. not a zip",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"29-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid or corrupted zip file"
+    }
+   }
+  }
+ ]
+}

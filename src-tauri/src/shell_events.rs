@@ -2,14 +2,10 @@
 // themselves (they are on the server's origin and have no IPC): OS
 // notifications, the folder dialog, and files opened with the app.
 //
-// In-process Rust server (default): the server calls `Hooks` directly
+// The in-process Rust server calls `Hooks` directly
 // (risupost_server::app_shell::ShellHooks) and opened files go to its bridge.
-//
-// Node sidecar (`node-sidecar` feature): this module
-// long-polls GET /api/app/shell-events with the shell token instead:
-//   { id, type: "notify", title, body }
-//   { id, type: "pick-folder", title?, start? } -> POST /api/app/shell-events/reply
-// and hands opened files to POST /api/app/open-files.
+// (The 0.3 Node sidecar long-polled /api/app/shell-events instead; that
+// build was removed in 0.9.0.)
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,10 +89,8 @@ pub fn pick_folder(app: &AppHandle, title: &str, start: &Path) -> Option<PathBuf
 }
 
 /// The in-process server's side of notify / pick-folder.
-#[cfg(not(feature = "node-sidecar"))]
 pub struct Hooks(pub AppHandle);
 
-#[cfg(not(feature = "node-sidecar"))]
 impl risupost_server::app_shell::ShellHooks for Hooks {
     fn notify(&self, title: &str, body: &str) {
         notify(&self.0, title, body);
@@ -160,93 +154,3 @@ fn flush_files(channel: &Channel) {
     }
 }
 
-/// Node sidecar: the HTTP channel to server/node/app-shell.cjs.
-#[cfg(feature = "node-sidecar")]
-pub mod http {
-    use std::sync::atomic::Ordering;
-    use std::thread;
-    use std::time::Duration;
-
-    use serde_json::{json, Value};
-    use tauri::{AppHandle, Manager};
-
-    use super::Channel;
-
-    pub const SHELL_HEADER: &str = "x-risupost-shell";
-
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(60))
-            .build()
-    }
-
-    /// Starts polling once the server listens at `origin`.
-    pub fn start(app: &AppHandle, origin: String) {
-        let token = app.state::<Channel>().token.clone();
-        let files_origin = origin.clone();
-        super::connect(
-            app,
-            Box::new(move |paths| {
-                agent()
-                    .post(&format!("{files_origin}/api/app/open-files"))
-                    .set(SHELL_HEADER, &token)
-                    .send_json(json!({ "paths": paths }))
-                    .is_ok()
-            }),
-        );
-        let app = app.clone();
-        thread::spawn(move || poll(app, origin));
-    }
-
-    fn poll(app: AppHandle, origin: String) {
-        let agent = agent();
-        let url = format!("{origin}/api/app/shell-events");
-        let mut failures = 0u32;
-        loop {
-            let channel = app.state::<Channel>();
-            if channel.stopping.load(Ordering::SeqCst) {
-                return;
-            }
-            match agent.get(&url).set(SHELL_HEADER, &channel.token).call() {
-                Ok(response) => {
-                    failures = 0;
-                    let body: Value = response.into_json().unwrap_or(Value::Null);
-                    if let Some(events) = body.get("events").and_then(Value::as_array) {
-                        for event in events {
-                            handle(&app, &origin, event);
-                        }
-                    }
-                }
-                // A server without the app shell module.
-                Err(ureq::Error::Status(404, _)) => return,
-                Err(_) => {
-                    failures = failures.saturating_add(1);
-                    thread::sleep(Duration::from_secs(if failures > 5 { 10 } else { 2 }));
-                }
-            }
-        }
-    }
-
-    fn handle(app: &AppHandle, origin: &str, event: &Value) {
-        let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        match event.get("type").and_then(Value::as_str) {
-            Some("notify") => super::notify(app, &text("title"), &text("body")),
-            Some("pick-folder") => {
-                let app = app.clone();
-                let origin = origin.to_string();
-                let (id, title, start) = (text("id"), text("title"), text("start"));
-                thread::spawn(move || {
-                    let picked = super::pick_folder(&app, &title, std::path::Path::new(&start))
-                        .map(|path| path.to_string_lossy().into_owned());
-                    let token = app.state::<Channel>().token.clone();
-                    let _ = agent()
-                        .post(&format!("{origin}/api/app/shell-events/reply"))
-                        .set(SHELL_HEADER, &token)
-                        .send_json(json!({ "id": id, "path": picked }));
-                });
-            }
-            _ => {}
-        }
-    }
-}

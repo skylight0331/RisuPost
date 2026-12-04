@@ -27,6 +27,7 @@
 //! (emptied at start-up) and go when the request ends (import), after the
 //! download (export), or after 30 minutes.
 
+use crate::lock::LockExt;
 use crate::card_container::{self as cc, AssetSink, ImportError, Limits, PngMode, RisumParse, Source};
 use crate::express::{self, Resp};
 use crate::state::{header_str, parse_session_cookie, ActiveOpts, AppState};
@@ -132,7 +133,7 @@ fn sweep(dir: &FsPath) {
             }
         }
     }
-    let mut m = sessions().lock().unwrap();
+    let mut m = sessions().lock_or_recover();
     m.retain(|id, e| {
         let keep = e.created.elapsed() <= TMP_TTL;
         if !keep {
@@ -154,8 +155,7 @@ fn gate(s: &AppState) -> Arc<Gate> {
     static G: OnceLock<Mutex<HashMap<PathBuf, Arc<Gate>>>> = OnceLock::new();
     let n = env_u64(s, "RISUPOST_CONTAINER_CONCURRENCY", 2).clamp(1, 16) as usize;
     G.get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .entry(s.cfg.data_dir.clone())
         .or_insert_with(|| Arc::new(Gate { sem: Arc::new(tokio::sync::Semaphore::new(n)), active: AtomicUsize::new(0), peak: AtomicUsize::new(0) }))
         .clone()
@@ -625,11 +625,11 @@ struct SessionEntry {
 }
 
 fn get_session(id: &str) -> Option<Shared> {
-    sessions().lock().unwrap().get(id).map(|e| e.s.clone())
+    sessions().lock_or_recover().get(id).map(|e| e.s.clone())
 }
 
 fn drop_session(id: &str) -> Option<Shared> {
-    sessions().lock().unwrap().remove(id).map(|e| e.s)
+    sessions().lock_or_recover().remove(id).map(|e| e.s)
 }
 
 async fn export_start(State(s): State<AppState>, req: Request) -> Resp {
@@ -666,7 +666,7 @@ async fn export_start(State(s): State<AppState>, req: Request) -> Resp {
     };
     let now = Instant::now();
     let sess = Arc::new(tokio::sync::Mutex::new(Session { path, name, writer: Some(writer), size: None, received: 0, created: now }));
-    sessions().lock().unwrap().insert(id.clone(), SessionEntry { s: sess, created: now });
+    sessions().lock_or_recover().insert(id.clone(), SessionEntry { s: sess, created: now });
     express::ok_json(json!({"ok": true, "id": id}))
 }
 

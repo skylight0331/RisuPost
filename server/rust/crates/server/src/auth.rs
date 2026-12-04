@@ -2,6 +2,7 @@
 //! token and the login rate limiter — server.cjs 1495-1513, 2060-2115,
 //! 2255-2292, 3400-3483, 3968-4105, 4362-4371.
 
+use crate::lock::{LockExt, RwLockExt};
 use base64::engine::general_purpose::{URL_SAFE_NO_PAD, STANDARD};
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -97,18 +98,18 @@ impl Auth {
     }
 
     pub fn has_password(&self) -> bool {
-        !self.password.read().unwrap().is_empty()
+        !self.password.read_or_recover().is_empty()
     }
 
     /// `req.body.password.trim() === password.trim()` (the client sends sha256 hex).
     pub fn password_matches(&self, given: &str) -> bool {
-        let p = self.password.read().unwrap();
+        let p = self.password.read_or_recover();
         !given.is_empty() && given.trim() == p.trim()
     }
 
     /// /api/set_password: only when unset. Returns false if already set.
     pub fn set_password_if_unset(&self, value: &str) -> std::io::Result<bool> {
-        let mut p = self.password.write().unwrap();
+        let mut p = self.password.write_or_recover();
         if !p.is_empty() {
             return Ok(false);
         }
@@ -169,14 +170,14 @@ impl Auth {
 
     pub fn session_valid(&self, token: Option<&str>) -> bool {
         let Some(t) = token else { return false };
-        self.sessions.lock().unwrap().get(t).copied().unwrap_or(0) > now_ms()
+        self.sessions.lock_or_recover().get(t).copied().unwrap_or(0) > now_ms()
     }
 
     /// New 7-day session cookie token; prunes expired ones and saves `__sessions`.
     pub fn new_session(&self) -> String {
         let token = random_hex(32);
         let now = now_ms();
-        let mut s = self.sessions.lock().unwrap();
+        let mut s = self.sessions.lock_or_recover();
         s.insert(token.clone(), now + 7 * 24 * 60 * 60 * 1000);
         s.retain(|_, exp| *exp >= now);
         let list: Vec<serde_json::Value> = s.iter().map(|(k, v)| serde_json::json!([k, v])).collect();
@@ -257,7 +258,7 @@ impl RateLimiter {
     pub fn hit(&self, ip: IpAddr) -> RateInfo {
         let key = rate_key(ip);
         let now = now_ms();
-        let mut c = self.clients.lock().unwrap();
+        let mut c = self.clients.lock_or_recover();
         c.retain(|_, (_, reset)| *reset > now);
         let e = c.entry(key).or_insert((0, now + self.window_ms));
         e.0 += 1;

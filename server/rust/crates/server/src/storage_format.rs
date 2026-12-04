@@ -21,6 +21,13 @@
 //!
 //! The answer is fixed when the server starts ([`crate::db::DbCtx::new`]):
 //! 0.8.x never writes or removes `doc/meta` itself.
+//!
+//! 0.9.0 (R11 S1): the same reading of the marker picks the storage layer
+//! ([`choose`] → [`crate::doc_store::open`]): no marker or an interrupted
+//! migration → the legacy document; `active` with a row format this build
+//! implements → the row store; anything else → locked exactly as in 0.8.6.
+//! S2: [`ROW_FORMATS`] = `[2]`, so an `active` format-2 folder opens with the
+//! row store (`doc_store::open_with` still locks one whose rows are missing).
 
 use crate::express::{self, Resp};
 use crate::kv::{Kv, KvResult, DB_BLOB_KEY};
@@ -69,10 +76,47 @@ pub fn inspect(kv: &Kv) -> KvResult<Folder> {
     Ok(Folder::NewFormat(Lock { format, state }))
 }
 
+/// Row formats (`doc/meta.format`) this build opens with a row store
+/// (`doc_rows::RowsDoc`, R11 S2). A newer format still locks, as in 0.8.6.
+pub const ROW_FORMATS: &[u32] = &[2];
+
+/// Which storage layer opens the folder.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Choice {
+    /// `database/database.bin` (no marker, or 0.9 stopped mid-migration).
+    Legacy,
+    /// The row format `format`, marker `state: "active"`.
+    Rows { format: u32 },
+    /// Nothing in this build can open it: refuse (0.8.6 behaviour).
+    Locked(Lock),
+}
+
+/// [`inspect`] + the formats this build implements.
+pub fn choose(kv: &Kv) -> KvResult<Choice> {
+    Ok(choose_from(inspect(kv)?, ROW_FORMATS))
+}
+
+pub fn choose_from(folder: Folder, row_formats: &[u32]) -> Choice {
+    match folder {
+        Folder::Legacy | Folder::Migrating => Choice::Legacy,
+        Folder::NewFormat(lock) => {
+            let format = lock.format.filter(|f| f.fract() == 0.0 && *f >= 2.0 && *f <= u32::MAX as f64).map(|f| f as u32);
+            match format {
+                Some(format) if lock.state.as_deref() == Some("active") && row_formats.contains(&format) => Choice::Rows { format },
+                _ => Choice::Locked(lock),
+            }
+        }
+    }
+}
+
 /// For code that only has the kv (snapshot rotation): true when locked.
 /// A failed read counts as locked — that code then does nothing.
 pub fn is_locked(kv: &Kv) -> bool {
-    !matches!(inspect(kv), Ok(Folder::Legacy | Folder::Migrating))
+    match choose(kv) {
+        Ok(Choice::Legacy) => false,
+        Ok(Choice::Rows { .. }) => !matches!(crate::doc_rows::rows_usable(&kv.lock()), Ok(true)),
+        _ => true,
+    }
 }
 
 /// The refusal every guarded route answers with.
@@ -165,6 +209,29 @@ mod tests {
             kv.set(DOC_META_KEY, v).unwrap();
             assert!(is_locked(&kv), "{}", String::from_utf8_lossy(v));
         }
+    }
+
+    #[test]
+    fn choice_follows_the_marker_and_the_formats_this_build_has() {
+        let kv = kv();
+        assert_eq!(choose(&kv).unwrap(), Choice::Legacy);
+        kv.set(DOC_META_KEY, br#"{"format":2,"state":"active"}"#).unwrap();
+        assert_eq!(choose(&kv).unwrap(), Choice::Rows { format: 2 }, "S2: this build has the row store");
+        assert!(matches!(choose_from(inspect(&kv).unwrap(), &[]), Choice::Locked(_)), "without one (0.8.6): locked");
+        kv.set(DB_BLOB_KEY, b"x").unwrap();
+        kv.set(DOC_META_KEY, br#"{"format":2,"state":"migrating"}"#).unwrap();
+        assert_eq!(choose(&kv).unwrap(), Choice::Legacy);
+        // With a row store for format 2 (S2): active opens it, the rest is unchanged.
+        let active = |m: &[u8]| {
+            kv.set(DOC_META_KEY, m).unwrap();
+            choose_from(inspect(&kv).unwrap(), &[2])
+        };
+        assert_eq!(active(br#"{"format":2,"state":"active"}"#), Choice::Rows { format: 2 });
+        assert!(matches!(active(br#"{"format":3,"state":"active"}"#), Choice::Locked(_)), "a newer format locks");
+        assert!(matches!(active(br#"{"format":2.5,"state":"active"}"#), Choice::Locked(_)));
+        assert!(matches!(active(br#"{"format":2,"state":"reverting"}"#), Choice::Locked(_)));
+        assert!(matches!(active(b"not json"), Choice::Locked(_)));
+        assert_eq!(active(br#"{"format":2,"state":"migrating"}"#), Choice::Legacy, "database.bin is still there");
     }
 
     #[test]

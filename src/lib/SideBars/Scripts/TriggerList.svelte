@@ -87,7 +87,7 @@
 {#if value?.[0]?.effect?.[0]?.type === 'triggerlua'}
     <TextAreaInput margin="both" autocomplete="off" bind:value={value[0].effect[0].code} popupLanguage="lua"></TextAreaInput>
     <Button onclick={() => {
-        // Opened on the hub itself: it redirects off-origin, which /hub-proxy refuses.
+        // Opened on the hub itself: it redirects off-origin.
         openURL('https://sv.risuai.xyz/redirect/docs/lua')
     }}>{language.helpBlock}</Button>
 {:else if value?.[0]?.effect?.[0]?.type === 'v2Header'}

@@ -3,6 +3,7 @@
 //! page, and the `compression` middleware filter (br q4 > gzip > deflate,
 //! 1 KiB threshold, `Vary: Accept-Encoding`).
 
+use crate::lock::LockExt;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{header, HeaderMap, HeaderValue, Method, Response, StatusCode};
@@ -256,7 +257,7 @@ pub async fn express_layer(req: Request, next: Next) -> Resp {
 const THRESHOLD: usize = 1024;
 
 fn should_compress(url: &str, headers: &HeaderMap) -> bool {
-    if url.starts_with("/proxy") || url.starts_with("/hub-proxy") || url.starts_with("/api/backup/export") || url.starts_with("/api/backup/server/download/") {
+    if url.starts_with("/proxy") || url.starts_with("/api/backup/export") || url.starts_with("/api/backup/server/download/") {
         return false;
     }
     let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
@@ -437,7 +438,7 @@ const STREAM_FROM: usize = 1024 * 1024;
 struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
 impl Write for Sink {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(b);
+        self.0.lock_or_recover().extend_from_slice(b);
         Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -446,7 +447,7 @@ impl Write for Sink {
 }
 impl Sink {
     fn take(&self) -> Bytes {
-        Bytes::from(std::mem::take(&mut *self.0.lock().unwrap()))
+        Bytes::from(std::mem::take(&mut *self.0.lock_or_recover()))
     }
 }
 

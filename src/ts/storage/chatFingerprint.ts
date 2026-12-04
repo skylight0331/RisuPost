@@ -1,5 +1,7 @@
 // Message fingerprints for chat delta sync. MUST stay byte-for-byte in step
-// with server/node/chatFingerprint.cjs (a unit test compares the two).
+// with the server's (server/rust/crates/server/src/jshash). Both are checked
+// against outputs frozen from the former Node server's chatFingerprint.cjs
+// (jshash/fixtures.json there, chatFingerprint.test.ts here).
 //
 // A fingerprint is a 64-bit hash of a canonical rendering of one message:
 // object keys sorted, undefined/null object values dropped (msgpack and the

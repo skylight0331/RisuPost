@@ -3,6 +3,7 @@
 //! applies it through the backup import engine. The account server address
 //! is `POCKETRISU_RISU_ACCOUNT_URL` (default https://sv.risuai.xyz).
 
+use crate::lock::LockExt;
 use crate::jsjson;
 use crate::risusave::{self, DecodeOptions};
 use crate::value::Value;
@@ -338,7 +339,7 @@ impl AccountImport {
     }
 
     pub fn set_apply(&self, f: ApplyFn) {
-        *self.apply.lock().unwrap() = Some(f);
+        *self.apply.lock_or_recover() = Some(f);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -697,10 +698,10 @@ impl AccountImport {
             let resolved: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
             let damaged: Mutex<Vec<String>> = Mutex::new(Vec::new());
             let resolver = |name: &str, ty: i32| -> Option<Bytes> {
-                if failure.lock().unwrap().is_some() {
+                if failure.lock_or_recover().is_some() {
                     return None;
                 }
-                if !safe_name(name) || !(ty == 2 || ty == 7) || !resolved.lock().unwrap().insert(name.to_string()) {
+                if !safe_name(name) || !(ty == 2 || ty == 7) || !resolved.lock_or_recover().insert(name.to_string()) {
                     unresolved.fetch_add(1, Ordering::SeqCst);
                     return None;
                 }
@@ -720,7 +721,7 @@ impl AccountImport {
                         }
                         match resp.status {
                             403 => {
-                                *failure.lock().unwrap() = Some(login_expired());
+                                *failure.lock_or_recover() = Some(login_expired());
                                 None
                             }
                             204 => {
@@ -729,28 +730,28 @@ impl AccountImport {
                             }
                             200 => Some(resp.body),
                             s => {
-                                *failure.lock().unwrap() = Some(unexpected(&format!("remote {name}"), s));
+                                *failure.lock_or_recover() = Some(unexpected(&format!("remote {name}"), s));
                                 None
                             }
                         }
                     }
                     Err(e) => {
-                        *failure.lock().unwrap() = Some(e);
+                        *failure.lock_or_recover() = Some(e);
                         None
                     }
                 }
             };
             let on_err = |name: &str, ty: i32| {
-                if failure.lock().unwrap().is_none() {
-                    damaged.lock().unwrap().push(if name.is_empty() { format!("#{ty}") } else { name.to_string() });
+                if failure.lock_or_recover().is_none() {
+                    damaged.lock_or_recover().push(if name.is_empty() { format!("#{ty}") } else { name.to_string() });
                 }
             };
-            let db = risusave::decode(&body, &DecodeOptions { normalize: false, resolve_remote: Some(&resolver), on_block_error: Some(&on_err) });
-            if let Some(f) = failure.lock().unwrap().take() {
+            let db = risusave::decode(&body, &DecodeOptions { normalize: false, exact: false, resolve_remote: Some(&resolver), on_block_error: Some(&on_err) });
+            if let Some(f) = failure.lock_or_recover().take() {
                 return Err(f);
             }
             let db = db.ok().filter(|d| d.is_obj() && d.get("characters").is_arr()).ok_or_else(|| acc("The RisuAI account database could not be read.", "ACCOUNT_DB_UNREADABLE", 422))?;
-            Ok((db, unresolved.load(Ordering::SeqCst), damaged.into_inner().unwrap()))
+            Ok((db, unresolved.load(Ordering::SeqCst), crate::lock::into_inner_or_recover(damaged)))
         })
         .await
         .map_err(|e| acc(e.to_string(), "ACCOUNT_IO", 500))?;
@@ -783,7 +784,7 @@ impl AccountImport {
             None => {
                 let none = |_: &str, _: i32| -> Option<Bytes> { None };
                 let quiet = |_: &str, _: i32| {};
-                let d = risusave::decode(&body, &DecodeOptions { normalize: false, resolve_remote: Some(&none), on_block_error: Some(&quiet) }).unwrap_or_default();
+                let d = risusave::decode(&body, &DecodeOptions { normalize: false, exact: false, resolve_remote: Some(&none), on_block_error: Some(&quiet) }).unwrap_or_default();
                 let a = d.get("account").get("id");
                 if a.is_nullish() {
                     String::new()
@@ -874,7 +875,7 @@ impl AccountImport {
                     }
                     Ok(()) => {
                         s.state = "downloaded";
-                        s.job.as_ref().map(|j| j.missing.is_empty()).unwrap_or(false) && me.apply.lock().unwrap().is_some()
+                        s.job.as_ref().map(|j| j.missing.is_empty()).unwrap_or(false) && me.apply.lock_or_recover().is_some()
                     }
                 }
             };
@@ -925,7 +926,7 @@ impl AccountImport {
                 let check = |r: &Resp| {
                     let v = parse_cold_item(&r.body);
                     let ok = is_valid_cold_item(&v, is_plugin);
-                    *parsed.lock().unwrap() = v;
+                    *parsed.lock_or_recover() = v;
                     ok
                 };
                 let resp = self.with_retry(&format!("cold {id}"), Some(&id), None, abort, Some(&check)).await?;
@@ -940,7 +941,7 @@ impl AccountImport {
                     200 => {
                         self.ensure_disk(resp.body.len() as u64)?;
                         Self::write_atomic(&path, &resp.body).map_err(|e| acc(e.to_string(), "ACCOUNT_IO", 500))?;
-                        item = parsed.into_inner().unwrap();
+                        item = crate::lock::into_inner_or_recover(parsed);
                         let n = resp.body.len() as u64;
                         self.with_job(generation, |j| {
                             if let Some(s) = j.steps.as_mut() {
@@ -1050,7 +1051,7 @@ impl AccountImport {
     // ── apply / cancel ──
 
     pub fn start_apply(self: &Arc<Self>) -> Result<Value, AccErr> {
-        let apply = self.apply.lock().unwrap().clone();
+        let apply = self.apply.lock_or_recover().clone();
         let (entries, generation) = {
             let mut s = self.lock();
             if s.job.is_none() || s.state != "downloaded" {

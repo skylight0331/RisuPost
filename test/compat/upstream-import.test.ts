@@ -7,7 +7,7 @@
  * Requires: test/fixtures/upstream/upstream-backup.bin
  * (not tracked in git — see .gitignore)
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
@@ -20,8 +20,8 @@ const FIXTURE_PATH = path.resolve(
 const HAS_FIXTURE = existsSync(FIXTURE_PATH)
 
 const servers: ServerHandle[] = []
-afterAll(async () => {
-  await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+  await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 describe.skipIf(!HAS_FIXTURE)('upstream backup import', () => {

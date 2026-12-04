@@ -3,6 +3,7 @@
 //! WebSocket (`/proxy-stream-jobs/<id>/ws?risu-auth=`). Events are buffered
 //! (512 events / 2 MiB, oldest dropped) while no client is attached.
 
+use crate::lock::LockExt;
 use crate::express::{self, Resp};
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -133,7 +134,7 @@ fn now() -> i64 {
 impl ProxyStreamJobs {
     fn push_event(&self, id: &str, ev: Value) {
         let text = ev.to_string();
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock_or_recover();
         let Some(job) = jobs.get_mut(id) else { return };
         job.updated_at = now();
         if job.clients.is_empty() {
@@ -161,7 +162,7 @@ impl ProxyStreamJobs {
     }
 
     fn mark_done_id(&self, id: &str) {
-        if let Some(j) = self.jobs.lock().unwrap().get_mut(id) {
+        if let Some(j) = self.jobs.lock_or_recover().get_mut(id) {
             Self::mark_done(j);
         }
     }
@@ -177,7 +178,7 @@ impl ProxyStreamJobs {
     /// The 60 s GC pass.
     pub fn gc(&self) {
         let t = now();
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock_or_recover();
         let ids: Vec<String> = jobs.keys().cloned().collect();
         for id in ids {
             let Some(job) = jobs.get_mut(&id) else { continue };
@@ -213,7 +214,7 @@ impl ProxyStreamJobs {
         if body_b64.encode_utf16().count() > MAX_BODY_BASE64_BYTES {
             return express::json(413, &json!({"error": "Request body too large"}));
         }
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock_or_recover();
         if jobs.len() >= MAX_ACTIVE_JOBS {
             return express::json(429, &json!({"error": "Too many active stream jobs. Retry shortly."}));
         }
@@ -341,7 +342,7 @@ impl ProxyStreamJobs {
 
     /// DELETE /proxy-stream-jobs/:jobId.
     pub fn delete(&self, id: &str) -> Resp {
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock_or_recover();
         if let Some(job) = jobs.get_mut(id) {
             let _ = job.abort.send(true);
             Self::mark_done(job);
@@ -351,7 +352,7 @@ impl ProxyStreamJobs {
     }
 
     pub fn exists(&self, id: &str) -> bool {
-        self.jobs.lock().unwrap().contains_key(id)
+        self.jobs.lock_or_recover().contains_key(id)
     }
 
     /// The `upgrade` handler of setupProxyStreamWebSocket.
@@ -371,7 +372,7 @@ impl ProxyStreamJobs {
         let (tx, mut rx) = mpsc::unbounded_channel::<Option<String>>();
         let cid = self.next_client.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let heartbeat = {
-            let mut jobs = self.jobs.lock().unwrap();
+            let mut jobs = self.jobs.lock_or_recover();
             let Some(job) = jobs.get_mut(&id) else { return };
             let _ = tx.send(Some(json!({"type": "job_accepted", "jobId": id}).to_string()));
             for ev in job.pending.drain(..) {
@@ -401,7 +402,7 @@ impl ProxyStreamJobs {
                 },
             }
         }
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock_or_recover();
         if let Some(job) = jobs.get_mut(&id) {
             job.clients.retain(|(c, _)| *c != cid);
             if job.done && job.clients.is_empty() {

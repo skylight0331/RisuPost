@@ -1,0 +1,1108 @@
+{
+ "scenario": "32-db-legacy",
+ "scenarioSha256": "4e53349b528ab969f1945846b60d893d05bd9854db55982be72d31a96d257951",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. write remote payload",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "4. write old cold chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. write old cold character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. write block database (REMOTE + cold stub)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "characterHashes": {
+      "cha-a": "d91ed6e8",
+      "cha-c": "<ignored>"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "<ignored>",
+      "modules": "13",
+      "personas": "13",
+      "pluginCustomStorage": "11"
+     },
+     "serverHash": "<ignored>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "7. read after write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-a",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h1",
+         "name": "live"
+        },
+        {
+         "_stub": true,
+         "id": "h2",
+         "name": "cold chat"
+        }
+       ],
+       "image": "",
+       "name": "Inline A",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-c",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "<ignored>",
+         "name": ""
+        }
+       ],
+       "coldStoragedChats": [],
+       "coldstorage": "7a1c3a2e-bbbb-4c4c-8a8a-00000000000b",
+       "firstMsgIndex": 0,
+       "image": "",
+       "name": "Cold C",
+       "type": "character"
+      }
+     ],
+     "modules": [],
+     "personas": [],
+     "pluginCustomStorage": {}
+    }
+   }
+  },
+  {
+   "step": "9. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "10. read after boot migration",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"161-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-a",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "h1",
+         "name": "live"
+        },
+        {
+         "_stub": true,
+         "id": "h2",
+         "name": "cold chat"
+        }
+       ],
+       "image": "",
+       "name": "Inline A",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-c",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "hc",
+         "name": "c"
+        }
+       ],
+       "desc": "restored",
+       "firstMsgIndex": 0,
+       "image": "",
+       "name": "Cold C",
+       "type": "character"
+      }
+     ],
+     "modules": [],
+     "personas": [],
+     "pluginCustomStorage": {}
+    }
+   }
+  },
+  {
+   "step": "11. remotes kept",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"36-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "remotes/cha-r.local.bin"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "12. cold rows",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"82-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "coldstorage/7a1c3a2e-aaaa-4c4c-8a8a-00000000000a",
+      "coldstorage/7a1c3a2e-bbbb-4c4c-8a8a-00000000000b"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "13. cold chat read",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "id": "h2",
+     "lastDate": "<ignored>",
+     "message": [
+      {
+       "data": "cold one",
+       "role": "char"
+      },
+      {
+       "data": "cold two",
+       "role": "user"
+      }
+     ],
+     "name": "cold chat"
+    }
+   }
+  },
+  {
+   "step": "14. remote character chat",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "undecodable": "Data read, but end of buffer not reached 123",
+     "length": 26
+    }
+   }
+  },
+  {
+   "step": "15. cold character chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"49-<sha1>\""
+    },
+    "body": {
+     "id": "hc",
+     "message": [
+      {
+       "data": "cold character msg",
+       "role": "char"
+      }
+     ],
+     "name": "c"
+    }
+   }
+  },
+  {
+   "step": "16. write db with module assets",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10e-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "k1": "554ab2bb",
+      "k2": "f9e9b2e3",
+      "k3": "fce9b79c"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "13",
+      "botPresetsId": "383",
+      "characters": "6da7f421",
+      "modules": "f91d27e7"
+     },
+     "serverHash": "e89d3f37",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "17. read view",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"28a-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1891ca101153586433681889d2f2168f61d3d70eaf3d8e72a0f57c1a55c3682d",
+        "ownerId": "k1",
+        "ownerKind": "character",
+        "sha256": "4abeccbfa894fbe29cc07066aa4fd3100c1024717cba3cd6eed3cf1b6c47eedc",
+        "version": 1
+       },
+       "chaId": "k1",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c1",
+         "name": "c"
+        }
+       ],
+       "name": "K1"
+      },
+      {
+       "chaId": "k2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c2",
+         "name": "c"
+        }
+       ],
+       "name": "K2"
+      },
+      {
+       "chaId": "k3",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c3",
+         "name": "c"
+        }
+       ],
+       "name": "K3"
+      }
+     ],
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 2,
+        "id": "456a7a74a9a72cf288179dc64efe5df9d2943ba7a36cfa46be96c0cf11eb6af2",
+        "ownerId": "mod1",
+        "ownerKind": "module",
+        "sha256": "62706cac0fecde1c917a87432340946cf1951bc85ec477b4239b4e61385ade8c",
+        "version": 1
+       },
+       "id": "mod1",
+       "name": "M"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "18. manifest stats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "cacheEntries": 2,
+     "cacheRawBytes": 104,
+     "items": 4,
+     "liveManifests": 2,
+     "manifests": 2,
+     "migration": [
+      {
+       "error": null,
+       "item_count": 2,
+       "manifest_id": "1891ca101153586433681889d2f2168f61d3d70eaf3d8e72a0f57c1a55c3682d",
+       "owner_id": "k1",
+       "owner_kind": "character",
+       "source_hash": "4abeccbfa894fbe29cc07066aa4fd3100c1024717cba3cd6eed3cf1b6c47eedc",
+       "status": "verified",
+       "updated_at": "<ignored>"
+      },
+      {
+       "error": null,
+       "item_count": 2,
+       "manifest_id": "456a7a74a9a72cf288179dc64efe5df9d2943ba7a36cfa46be96c0cf11eb6af2",
+       "owner_id": "mod1",
+       "owner_kind": "module",
+       "source_hash": "62706cac0fecde1c917a87432340946cf1951bc85ec477b4239b4e61385ade8c",
+       "status": "verified",
+       "updated_at": "<ignored>"
+      }
+     ],
+     "rawBytes": 104,
+     "runtime": {
+      "descriptors": [
+       {
+        "count": 2,
+        "id": "456a7a74a9a72cf288179dc64efe5df9d2943ba7a36cfa46be96c0cf11eb6af2",
+        "ownerId": "mod1",
+        "ownerKind": "module",
+        "sha256": "62706cac0fecde1c917a87432340946cf1951bc85ec477b4239b4e61385ade8c",
+        "version": 1
+       },
+       {
+        "count": 2,
+        "id": "1891ca101153586433681889d2f2168f61d3d70eaf3d8e72a0f57c1a55c3682d",
+        "ownerId": "k1",
+        "ownerKind": "character",
+        "sha256": "4abeccbfa894fbe29cc07066aa4fd3100c1024717cba3cd6eed3cf1b6c47eedc",
+        "version": 1
+       }
+      ],
+      "items": 4,
+      "manifests": 2
+     },
+     "storedBytes": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "19. owner module",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d1-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "id": "456a7a74a9a72cf288179dc64efe5df9d2943ba7a36cfa46be96c0cf11eb6af2",
+     "ownerId": "mod1",
+     "ownerKind": "module",
+     "sha256": "62706cac0fecde1c917a87432340946cf1951bc85ec477b4239b4e61385ade8c",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "20. owner character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d2-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "id": "1891ca101153586433681889d2f2168f61d3d70eaf3d8e72a0f57c1a55c3682d",
+     "ownerId": "k1",
+     "ownerKind": "character",
+     "sha256": "4abeccbfa894fbe29cc07066aa4fd3100c1024717cba3cd6eed3cf1b6c47eedc",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "21. owner unknown",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "error": "Asset manifest owner not found"
+    }
+   }
+  },
+  {
+   "step": "22. owner bad kind",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "error": "Unsupported asset manifest owner kind: weird"
+    }
+   }
+  },
+  {
+   "step": "23. patch append",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d1-<sha1>\""
+    },
+    "body": {
+     "count": 3,
+     "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+     "ownerId": "mod1",
+     "ownerKind": "module",
+     "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "24. patch stale id conflicts",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"108-<sha1>\""
+    },
+    "body": {
+     "current": {
+      "count": 3,
+      "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+      "ownerId": "mod1",
+      "ownerKind": "module",
+      "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+      "version": 1
+     },
+     "error": "Asset manifest revision conflict"
+    }
+   }
+  },
+  {
+   "step": "25. patch bad index",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"36-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid asset manifest operation index: 99"
+    }
+   }
+  },
+  {
+   "step": "26. patch bad type",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39-<sha1>\""
+    },
+    "body": {
+     "error": "Unsupported asset manifest operation: explode"
+    }
+   }
+  },
+  {
+   "step": "27. patch empty ops",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"41-<sha1>\""
+    },
+    "body": {
+     "error": "Asset manifest operations must contain 1-1000 entries"
+    }
+   }
+  },
+  {
+   "step": "28. patch unknown owner",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"37-<sha1>\""
+    },
+    "body": {
+     "error": "Asset manifest owner not found: module/nope"
+    }
+   }
+  },
+  {
+   "step": "29. patch character replace",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d2-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "id": "1289894c7f7e51a882670958a5b5bb4baaacee081513bb2d3d7a324ae1750eec",
+     "ownerId": "k1",
+     "ownerKind": "character",
+     "sha256": "9d7eb518372c538e644865051fba127a32f41c2305e69245bb041baa16fdc4a9",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "30. view after manifest patches",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"28a-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1289894c7f7e51a882670958a5b5bb4baaacee081513bb2d3d7a324ae1750eec",
+        "ownerId": "k1",
+        "ownerKind": "character",
+        "sha256": "9d7eb518372c538e644865051fba127a32f41c2305e69245bb041baa16fdc4a9",
+        "version": 1
+       },
+       "chaId": "k1",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c1",
+         "name": "c"
+        }
+       ],
+       "name": "K1"
+      },
+      {
+       "chaId": "k2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c2",
+         "name": "c"
+        }
+       ],
+       "name": "K2"
+      },
+      {
+       "chaId": "k3",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c3",
+         "name": "c"
+        }
+       ],
+       "name": "K3"
+      }
+     ],
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 3,
+        "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+        "ownerId": "mod1",
+        "ownerKind": "module",
+        "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+        "version": 1
+       },
+       "id": "mod1",
+       "name": "M"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "31. module page",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"76-<sha1>\""
+    },
+    "body": {
+     "items": [
+      [
+       "first",
+       "assets/m1.webp"
+      ],
+      [
+       "m2",
+       "assets/m2.webp"
+      ],
+      [
+       "m3",
+       "assets/m3.webp"
+      ]
+     ],
+     "limit": 10,
+     "offset": 0,
+     "total": 3
+    }
+   }
+  },
+  {
+   "step": "33. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "34. manifest survives restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d1-<sha1>\""
+    },
+    "body": {
+     "count": 3,
+     "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+     "ownerId": "mod1",
+     "ownerKind": "module",
+     "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "35. archive-batch bad body",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_BAD_BATCH",
+     "error": "chaIds must be 1-100 distinct character ids"
+    }
+   }
+  },
+  {
+   "step": "36. archive-batch duplicates",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_BAD_BATCH",
+     "error": "chaIds must be 1-100 distinct character ids"
+    }
+   }
+  },
+  {
+   "step": "37. archive-batch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "results": [
+      {
+       "chaId": "k2",
+       "ok": true,
+       "stub": {
+        "archivedAt": "<ignored>",
+        "bytes": 108,
+        "chaId": "k2",
+        "chatCount": 1,
+        "chatIds": [
+         "c2"
+        ],
+        "image": "",
+        "lastInteraction": 0,
+        "name": "K2",
+        "tags": []
+       }
+      },
+      {
+       "chaId": "k3",
+       "ok": true,
+       "stub": {
+        "archivedAt": "<ignored>",
+        "bytes": 108,
+        "chaId": "k3",
+        "chatCount": 1,
+        "chatIds": [
+         "c3"
+        ],
+        "image": "",
+        "lastInteraction": 0,
+        "name": "K3",
+        "tags": []
+       }
+      },
+      {
+       "chaId": "missing",
+       "code": "ARCHIVE_CHARACTER_NOT_FOUND",
+       "error": "Character not found",
+       "ok": false
+      },
+      {
+       "chaId": "../bad",
+       "code": "ARCHIVE_BAD_ID",
+       "error": "Invalid character id",
+       "ok": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "38. view after archive-batch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1289894c7f7e51a882670958a5b5bb4baaacee081513bb2d3d7a324ae1750eec",
+        "ownerId": "k1",
+        "ownerKind": "character",
+        "sha256": "9d7eb518372c538e644865051fba127a32f41c2305e69245bb041baa16fdc4a9",
+        "version": 1
+       },
+       "chaId": "k1",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c1",
+         "name": "c"
+        }
+       ],
+       "name": "K1"
+      },
+      {
+       "chaId": "k2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c2",
+         "name": "c"
+        }
+       ],
+       "name": "K2"
+      },
+      {
+       "chaId": "k3",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c3",
+         "name": "c"
+        }
+       ],
+       "name": "K3"
+      }
+     ],
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 3,
+        "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+        "ownerId": "mod1",
+        "ownerKind": "module",
+        "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+        "version": 1
+       },
+       "id": "mod1",
+       "name": "M"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "39. archive rows",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "<ignored>",
+      "<ignored>"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "40. activate one back",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_ALREADY_ACTIVE",
+     "error": "Character is already active"
+    }
+   }
+  },
+  {
+   "step": "41. view after activate",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1289894c7f7e51a882670958a5b5bb4baaacee081513bb2d3d7a324ae1750eec",
+        "ownerId": "k1",
+        "ownerKind": "character",
+        "sha256": "9d7eb518372c538e644865051fba127a32f41c2305e69245bb041baa16fdc4a9",
+        "version": 1
+       },
+       "chaId": "k1",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c1",
+         "name": "c"
+        }
+       ],
+       "name": "K1"
+      },
+      {
+       "chaId": "k2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c2",
+         "name": "c"
+        }
+       ],
+       "name": "K2"
+      },
+      {
+       "chaId": "k3",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "c3",
+         "name": "c"
+        }
+       ],
+       "name": "K3"
+      }
+     ],
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 3,
+        "id": "f503814cabd8d44fec2ae17007bcb9d1811b77588b551577271b39ae00f02131",
+        "ownerId": "mod1",
+        "ownerKind": "module",
+        "sha256": "1015bb73878638dd1fd8348989c3709498d7fe282dffbdc45bfd25085e2d776d",
+        "version": 1
+       },
+       "id": "mod1",
+       "name": "M"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,92 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "56eb1f1c6f286067",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": []
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "85a9c349",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/characters/0/name",
+            "value": "Alice 2"
+          }
+        ]
+      },
+      "reply": 409
+    },
+    {
+      "method": "POST",
+      "path": "/api/write",
+      "headers": {
+        "file-path": "database/database.bin",
+        "x-if-match": "e4",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "bytes": 21796,
+        "sha": "9093d3026c0428f9",
+        "dbSha": "75a8ec763d26e250",
+        "db": {
+          "rootKeys": 298,
+          "username": "Carol",
+          "characters": [
+            {
+              "chaId": "char-a",
+              "name": "Alice 2",
+              "chats": [
+                {
+                  "id": "chat-a1",
+                  "name": "A1",
+                  "stub": true,
+                  "messages": null
+                },
+                {
+                  "id": "chat-a2",
+                  "name": "A2",
+                  "stub": true,
+                  "messages": null
+                }
+              ]
+            },
+            {
+              "chaId": "char-b",
+              "name": "Bob",
+              "chats": [
+                {
+                  "id": "chat-b1",
+                  "name": "B1",
+                  "stub": true,
+                  "messages": null
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "reply": 200
+    }
+  ],
+  "alerts": []
+}

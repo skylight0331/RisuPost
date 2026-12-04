@@ -8,7 +8,7 @@
 import { language } from "src/lang"
 import { alertInput, waitAlert, notifyError } from "../alert"
 import { decodeRisuSave, encodeRisuSaveLegacy } from "./risuSave"
-import { normalizeChat } from "./database.svelte"
+import { normalizeChat } from "./databaseDefaults"
 import type { PatchServerTimings } from "./saveMetrics"
 import { newStorageFormatErrorFrom } from "./newStorageFormat"
 

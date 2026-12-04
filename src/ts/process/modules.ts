@@ -1,7 +1,7 @@
 import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait, notifySuccess } from "../alert"
-import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
-import { AppendableBuffer, downloadFile, forageStorage, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "../globalApi.svelte"
+import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte";
+import { AppendableBuffer, downloadFile, loadAssetManifestItems, LocalWriter, readImage, saveAsset } from "../globalApi.svelte";
 import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
 import { runBatchImport } from "../batchImport"
 import { v4 } from "uuid"
@@ -10,6 +10,7 @@ import { compressImage } from '../media'
 import type { AssetManifestDescriptor } from '../storage/nodeStorage'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
 import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
+import { setModuleUpdateHandler } from "../storeHooks"
 import {get} from "svelte/store"
 import { withShownScope } from "./generationPin"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
@@ -773,6 +774,8 @@ export function moduleUpdate(){
         lastModuleIds = ids
     }
 }
+// stores.svelte.ts runs it (storeHooks.ts) when the modules in use may have changed.
+setModuleUpdateHandler(moduleUpdate)
 
 export function refreshModules(){
     lastModules = ''

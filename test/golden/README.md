@@ -58,6 +58,18 @@ GOLDEN_APPROOT=<폴더> GOLDEN_SERVER_BIN=<risupost-server.exe> PLAYWRIGHT_DIR=<
 
 G7에서 일부러 안 한 것(이미 있음): Node 서버 백업 왕복(`test/compat/backup-roundtrip` 등), 같은 빌드 Node↔Rust 교차(`server/rust/conformance` 50-backup), 동기화(conformance 50-sync, `sync-e2e.mjs`, `test/compat/chat-delta-sync`).
 
+## 단위 수준 골든(0.9.0 R0)
+0.9.0 리팩터링(R2·R3·R4) 대상 함수를 덮으려고 **브라우저·서버 없이** vitest(happy-dom)에서 실제 모듈을 부르는 골든을 더했습니다. 파일은 대상 모듈 옆 `src/**/*.golden.test.ts`라 `pnpm test`·`pnpm vitest run --dir src`에 함께 돌고, 스냅샷만 여기 `snapshots/G1x/`에 둡니다(`toMatchFileSnapshot`). 다시 뜨기는 그 파일만 `pnpm vitest run --dir src <파일> -u`(바뀐 이유를 기록). 외부 요청·실제 AI 호출 없음.
+
+| 묶음 | 파일 | 시험 | 고정한 것 |
+|---|---|---|---|
+| G10 트리거 v2 | `src/ts/process/triggers.golden.test.ts` | 9 | `runTrigger`의 효과 116종(v1 15 + v2 101) 전부: 입력(트리거 정의·채팅·캐릭터) → 반환값·DB(채팅 변수·메시지·로어북·설명·페르소나)·밖으로 나간 호출·store. 조건(var/value/chatindex/exists), 모드(display/request 허용 목록, manual), 중첩 실행·재귀 10회 제한, 모듈 트리거, 일찍 끝나는 경로(`undefined` 반환). 마지막 시험이 `triggers.ts`의 `case` 목록과 대조해 빠진 효과가 없는지 확인. 요청·알림·명령·그림·유사도·Lua·토크나이저는 기록하는 가짜(그 효과는 "무엇을 부르고 답을 어떻게 쓰는지"까지만) |
+| G11 동시 전송 | `src/ts/process/sendChatConcurrent.golden.test.ts` | 4 | (스냅샷 없음) 실제 `sendChat`→`sendChatPinned`로 두 채팅이 동시에 보낼 때 답·출력 트리거 변수가 각자 채팅에만 들어가는지(먼저 보낸 쪽이 늦게 답할 때, 화면을 옮길 때, 보내기 잠금을 기다릴 때). 요청 계층(`requestChatData`)만 가짜이고 실제 전송처럼 `yieldLane` 안에서 기다림 |
+| G13 메모리 | `src/ts/process/memory/hypav3.golden.test.ts` | 7 | `hypaMemoryV3`(기본 구현): 요약 요청 본문, 요약 묶음, 돌려주는 채팅·토큰 수·`memory`, 최근/무작위 선택, `{{slot}}` 프롬프트, 이어서 요약, 오류 결과. 유사도(임베딩)·실험 구현·WebLLM은 밖 |
+| G14 setDatabase | `src/ts/storage/setDatabase.golden.test.ts` | 5 | `setDatabase`가 만든 DB 전체: `{}`, 최소 DB, 옛 필드가 섞인 DB, G7의 얼린 0.7.4 백업 DB. 두 번 돌려도 같은지(멱등). uuid는 순번, 시계는 고정 |
+| G15 CBS | `src/ts/cbs.golden.test.ts` | 10 | 등록된 CBS 함수 176개 전부(이름·별칭 기준, `_coverage.json`)를 실제 파서로: 기본 / `runVar` 두 번 파싱, 시간대 UTC·로캘 en-US·시계·`Math.random` 고정 |
+| G16 저장 요청 | `src/ts/storage/saveLoop.requests.test.ts` | 9 | 실제 저장 루프(`saveDb`)가 가짜 서버(`NodeStorage`에 가짜 fetch)로 보내는 **요청의 종류·순서·본문**: 시작, 루트 수정(패치), 열린 채팅 수정(채팅 본문 + 패치), `trackChatForSave`로 다른 채팅, 해시 불일치 → 전체 쓰기, 남의 etag → 다시 읽고 합친 뒤 저장, `forceFullWrite`, 채팅 올리기 500 → 재시도, `flushSavesFull`. 패치 동기화 켬, uuid 순번. (0.9.0 R1에서 추가) |
+
 ## 정규화 규칙(숨긴 것이 아니라 이유가 있는 것만)
 - uuid → `<uuid:N>`(처음 나온 순서. 같은 id가 두 곳에 있으면 같은 번호).
 - 에셋 경로(`assets/…`) → 내용 sha-256 앞 16자 + 크기. **손실 WebP**(내보내기의 `imageCompression` 기본값이 canvas `toDataURL('image/webp', 0.75)`로 PNG를 다시 인코딩)는 브라우저 인코더 판에 따라 바이트가 바뀔 수 있어 `webp-lossy WxH`로만 적음.

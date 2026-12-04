@@ -3,12 +3,11 @@ import { safeSubscriber } from './safeSubscriber'
 import { untrack } from "svelte";
 import { MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryPreset, resolveMemoryPresetId, setChatMemoryPreset } from './process/memory/memoryPresets'
 import type { character, Database } from "./storage/database.svelte";
-import { type simpleCharacterArgument } from "./parser/parser.svelte";
+import type { simpleCharacterArgument } from "./parser/parser.svelte";
 import type { alertData } from "./alert";
-import { moduleUpdate } from "./process/modules";
 import { deepTouch } from "./gui/deepTouch.svelte";
-import { resetScriptCache } from "./process/scripts";
-import type { hubType } from "./characterCards";
+// process/modules.ts and process/scripts.ts register these (0.9.0 R5; see storeHooks.ts).
+import { runModuleUpdate, runScriptCacheReset } from "./storeHooks";
 import type { PluginSafetyErrors } from "./plugins/pluginSafety";
 import { isWideShell, sidebarStateAfterResize } from "./gui/shellBreakpoint";
 
@@ -114,9 +113,6 @@ export const ModelPresetListTabIndex = writable(0)
 export const ReloadGUIPointer = writable(0)
 export const ReloadChatPointer = writable({} as Record<number, number>)
 export const ScrollToMessageStore = $state({ value: -1 })
-export const OpenRealmStore = writable(false)
-export const RealmInitialOpenChar = writable<null | hubType>(null)
-export const PlaygroundStore = writable(0)
 export const HideIconStore = writable(false)
 export const CustomCSSStore = writable('')
 export const SafeModeStore = writable(false)
@@ -305,7 +301,7 @@ export const hotReloading = $state<string[]>([])
 
 ReloadGUIPointer.subscribe(safeSubscriber('reload-gui-pointer', () => {
     ReloadChatPointer.set({})
-    resetScriptCache()
+    runScriptCacheReset()
 }))
 
 $effect.root(() => {
@@ -339,6 +335,6 @@ $effect.root(() => {
         DBState?.db?.characters?.[selIdState.selId]?.hideChatIcon
         DBState?.db?.characters?.[selIdState.selId]?.backgroundHTML
         DBState?.db?.moduleIntergration
-        moduleUpdate()
+        runModuleUpdate()
     })
 })

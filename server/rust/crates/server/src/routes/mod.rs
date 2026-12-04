@@ -37,6 +37,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/api/assets/bulk-write", post(storage::bulk_write))
         // ── DB 문서·패치·대화 ──
         .route("/api/db/flush", post(db::db_flush))
+        .route("/api/db/storage-format", get(db::storage_format_get))
+        .route("/api/db/storage-format/revert", post(db::storage_format_revert))
+        .route("/api/db/storage-format/setting", post(db::storage_format_setting))
+        .route("/api/db/storage-format/drop-legacy-copy", post(db::storage_format_drop_legacy_copy))
         .route("/api/patch", post(db::patch))
         .route("/api/chat-content/{cha}/{idx}", get(db::chat_content_get).post(db::chat_content_post))
         .route("/api/plugin-storage/index", get(db::plugin_storage_index))

@@ -10,7 +10,7 @@
     { "name": "done job", "method": "POST", "path": "/api/model-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "swap-1", "targetUrl": "{{MOCK}}/sse?n=3&delay=5", "model": "m", "inputTokens": 9 }, "capture": { "J": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
     { "name": "job finished", "path": "/api/model-jobs/{{J}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "status": "done" } }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt"], "ignore_headers": ["etag"] } },
     { "name": "running job", "method": "POST", "path": "/api/model-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "swap-2", "targetUrl": "{{MOCK}}/stall" }, "capture": { "R": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
-    { "name": "running has headers", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "upstreamStatus": 200 } }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt"], "ignore_headers": ["etag"] } },
+    { "name": "running has headers", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "upstreamStatus": 200, "bytes": 6 } }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt"], "ignore_headers": ["etag"] } },
     { "name": "pending send", "method": "POST", "path": "/api/pending-sends", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "p1", "generationId": "g" } },
     { "action": "swap" },
     { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },

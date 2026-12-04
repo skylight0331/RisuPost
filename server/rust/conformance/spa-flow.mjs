@@ -4,7 +4,7 @@
 // reload → the message is still there. Outbound model/proxy calls are
 // blocked in the browser (CDP Fetch), so no AI request ever leaves.
 //
-//   node server/rust/conformance/spa-flow.mjs --server rust|node [--tmp <dir>]
+//   node server/rust/conformance/spa-flow.mjs [--server rust] [--tmp <dir>]
 //        [--port 6211] [--cdp-port 6219] [--shots <dir>] [--keep-data <dir>]
 //        [--data <existing data folder>]   (reuse a folder, e.g. one Node wrote)
 
@@ -20,6 +20,7 @@ const REPO = path.resolve(HERE, '../../..')
 const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d }
 const KIND = opt('server', 'rust')
+if (KIND !== 'rust') throw new Error('--server rust only (the Node server was removed in 0.9.0)')
 const PORT = Number(opt('port', KIND === 'rust' ? '6211' : '6210'))
 const CDP = Number(opt('cdp-port', '6219'))
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-spa-flow')))
@@ -43,9 +44,7 @@ async function main() {
         RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true', RISUPOST_DEFAULT_DATA_DIR: data,
         RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: String(864e5),
     }
-    const srv = KIND === 'rust'
-        ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const srv = spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
     let srvLog = ''
     srv.stdout.on('data', (c) => { srvLog += c }); srv.stderr.on('data', (c) => { srvLog += c })
     for (let i = 0; i < 300; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/test_auth`); break } catch { await sleep(50) } }
@@ -70,7 +69,7 @@ async function main() {
         if (d.method === 'Fetch.requestPaused') {
             const u = d.params.request.url
             const local = u.startsWith(`http://127.0.0.1:${PORT}/`)
-            const outbound = !local || /\/(proxy2?|hub-proxy|proxy-stream-jobs)(\/|\?|$)/.test(u) || (/\/api\/model-jobs$/.test(new URL(u).pathname) && d.params.request.method === 'POST')
+            const outbound = !local || /\/(proxy2?|proxy-stream-jobs)(\/|\?|$)/.test(u) || (/\/api\/model-jobs$/.test(new URL(u).pathname) && d.params.request.method === 'POST')
             if (outbound) { blocked.push(`${d.params.request.method} ${u.slice(0, 120)}`); send('Fetch.failRequest', { requestId: d.params.requestId, errorReason: 'BlockedByClient' }) }
             else send('Fetch.continueRequest', { requestId: d.params.requestId })
         }
@@ -178,9 +177,7 @@ async function main() {
     await step('restart', async () => {
         srvRef.stdin.end()
         await Promise.race([new Promise((r) => srvRef.once('exit', r)), sleep(20000)])
-        srvRef = KIND === 'rust'
-            ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
-            : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
+        srvRef = spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
         for (let i = 0; i < 300; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/test_auth`); break } catch { await sleep(50) } }
         await send('Page.reload', {})
         await sleep(8000)

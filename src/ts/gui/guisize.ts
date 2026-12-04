@@ -1,5 +1,5 @@
 import { writable } from "svelte/store";
-import { getDatabase } from "../storage/database.svelte";
+import { getDatabase } from "../storage/databaseAccess.svelte";
 
 export let textAreaSize = writable(0)
 export let sideBarSize = writable(0)

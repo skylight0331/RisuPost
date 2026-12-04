@@ -1,0 +1,220 @@
+{
+ "scenario": "11-auth-ratelimit",
+ "scenarioSha256": "bafaadab61fb63b455e47c5fddf16b9fd0fd057cd0b5923a73434ab799277d9c",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. 1",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "3. 2",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "8",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "4. 3",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "7",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "5. 4",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "6",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "6. 5",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "5",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "7. 6",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "4",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "8. 7",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "3",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "9. 8",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "2",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "10. 9",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "1",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Password incorrect"
+    }
+   }
+  },
+  {
+   "step": "11. 10",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "0",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "12. 11 blocked",
+   "record": {
+    "status": 429,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "0",
+     "ratelimit-reset": "<secs>",
+     "retry-after": "<secs>"
+    },
+    "body": {
+     "error": "Too many attempts. Please wait and try again later."
+    }
+   }
+  }
+ ]
+}

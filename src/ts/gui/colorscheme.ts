@@ -1,6 +1,6 @@
 import { get, writable } from "svelte/store";
-import { getDatabase, setDatabase } from "../storage/database.svelte";
-import { downloadFile } from "../globalApi.svelte";
+import { getDatabase } from "../storage/databaseAccess.svelte";
+import { downloadFile } from "../storage/fileIO";
 import { BufferToText, selectSingleFile } from "../util";
 import { notifyError } from "../alert";
 import { isLite } from "../lite";

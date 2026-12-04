@@ -4,15 +4,15 @@
  * Tests the one-time migration path: upstream backup with cold storage
  * characters → NodeOnly import → characters restored inline.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
 import { createClient } from './helpers/client.js'
 import { createSeedBackup } from './helpers/seed.js'
 import { normalizeBackup } from './helpers/normalize.js'
 
 const servers: ServerHandle[] = []
-afterAll(async () => {
-  await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+  await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 describe('character cold storage migration', () => {

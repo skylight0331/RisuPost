@@ -1,0 +1,179 @@
+{
+ "scenario": "44-google-token",
+ "scenarioSha256": "defb990cf98076497877856a924ea3a4dce4c3ce46f9a17adbb226e9b2ac3b88",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. no body",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "error": "serviceAccountJson required"
+    }
+   }
+  },
+  {
+   "step": "5. empty json string",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "error": "serviceAccountJson required"
+    }
+   }
+  },
+  {
+   "step": "6. non-string",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "error": "serviceAccountJson required"
+    }
+   }
+  },
+  {
+   "step": "7. invalid JSON",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"28-<sha1>\""
+    },
+    "body": {
+     "error": "invalid service account JSON"
+    }
+   }
+  },
+  {
+   "step": "8. null JSON",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3e-<sha1>\""
+    },
+    "body": {
+     "error": "service account missing client_email / private_key"
+    }
+   }
+  },
+  {
+   "step": "9. missing key",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3e-<sha1>\""
+    },
+    "body": {
+     "error": "service account missing client_email / private_key"
+    }
+   }
+  },
+  {
+   "step": "10. numeric email",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3e-<sha1>\""
+    },
+    "body": {
+     "error": "service account missing client_email / private_key"
+    }
+   }
+  },
+  {
+   "step": "11. foreign token_uri refused before signing",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "unsupported token_uri"
+    }
+   }
+  },
+  {
+   "step": "12. unusable private key -> 400 (no request sent)",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "error": "failed to sign with the provided private key"
+    }
+   }
+  }
+ ]
+}

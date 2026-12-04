@@ -1,21 +1,14 @@
 fn main() {
-    // Two builds (Cargo.toml [features], src/server_host.rs): the default runs
-    // the Rust server inside the app; `node-sidecar` runs the 0.3 layout, the
-    // bundled node.exe. scripts/prepare-bundle.mjs lays out the bundle for the
-    // one RISUPOST_BUNDLE_NODE names, so both must agree, or the app would ship
-    // without the server it starts.
+    // The app runs the Rust server inside its process (Cargo.toml [features],
+    // src/server_host.rs). The 0.3 Node layout (RISUPOST_BUNDLE_NODE=1, the
+    // node-sidecar feature) was removed in 0.9.0; refuse a build that still
+    // asks for it rather than ship an app without its server.
     println!("cargo:rerun-if-env-changed=RISUPOST_BUNDLE_NODE");
-    let node_env = std::env::var("RISUPOST_BUNDLE_NODE").as_deref() == Ok("1");
-    let node_feature = std::env::var_os("CARGO_FEATURE_NODE_SIDECAR").is_some();
-    let rust_feature = std::env::var_os("CARGO_FEATURE_RUST_SERVER").is_some();
-    if node_env && !node_feature {
-        panic!("RISUPOST_BUNDLE_NODE=1 is set: build with `--features node-sidecar -- --no-default-features`");
+    if std::env::var("RISUPOST_BUNDLE_NODE").as_deref() == Ok("1") {
+        panic!("RISUPOST_BUNDLE_NODE=1: the Node server layout was removed in 0.9.0; unset it");
     }
-    if node_feature && !node_env {
-        panic!("The node-sidecar feature needs RISUPOST_BUNDLE_NODE=1 (and prepare-bundle.mjs run with it)");
-    }
-    if !node_feature && !rust_feature {
-        panic!("Enable one server: the default `rust-server` feature, or `node-sidecar`");
+    if std::env::var_os("CARGO_FEATURE_RUST_SERVER").is_none() {
+        panic!("Build with the default `rust-server` feature: the app has no other server");
     }
     update_source();
     tauri_build::build()

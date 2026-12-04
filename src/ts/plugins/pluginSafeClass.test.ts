@@ -31,6 +31,9 @@ vi.mock('../globalApi.svelte', () => ({
     },
 }))
 vi.mock('../parser/parser.svelte', () => ({ hasher: async () => '' }))
+// persistentKv.ts imports these from their own modules (0.9.0 R5): same fakes.
+vi.mock('../storage/forageStorage', async () => ({ forageStorage: (await import('../globalApi.svelte')).forageStorage }))
+vi.mock('../hasher', () => ({ hasher: async () => '' }))
 const meta = { recordOwner: vi.fn(async () => {}), removeOwner: vi.fn(async () => {}), clearOwners: vi.fn(async () => {}) }
 vi.mock('./pluginStorageMeta', () => meta)
 

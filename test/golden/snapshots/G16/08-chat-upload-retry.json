@@ -1,0 +1,56 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "9bd63c2bd62f2de2",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": [
+          "char:reply"
+        ]
+      },
+      "reply": 500
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "x-chat-base-count": "3",
+        "x-chat-base-fp": "e348b20a31fbccfb",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "9bd63c2bd62f2de2",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": [
+          "char:reply"
+        ]
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "5a1531e7",
+        "patch": []
+      },
+      "reply": 200
+    }
+  ],
+  "alerts": []
+}

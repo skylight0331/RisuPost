@@ -156,6 +156,31 @@ impl Obj {
         }
         self.push_new(key, value);
     }
+    /// Append keeping duplicates in arrival order (an equal index key goes
+    /// after the one already there): R11's exact decode of stored bytes.
+    pub fn push_stable(&mut self, key: JsStr, value: Value) {
+        if let Some(n) = array_index_key(&key) {
+            // Fast path (bytes this crate encoded): index keys arrive ascending.
+            let fits_last = match self.entries.last() {
+                None => true,
+                Some((k, _)) => array_index_key(k).is_some_and(|m| m <= n),
+            };
+            if fits_last {
+                self.entries.push((key, value));
+                return;
+            }
+            let mut at = 0;
+            while at < self.entries.len() {
+                match array_index_key(&self.entries[at].0) {
+                    Some(m) if m <= n => at += 1,
+                    _ => break,
+                }
+            }
+            self.entries.insert(at, (key, value));
+        } else {
+            self.entries.push((key, value));
+        }
+    }
     /// Append a key known not to exist yet (decoders), honoring index order.
     pub fn push_new(&mut self, key: JsStr, value: Value) {
         if let Some(n) = array_index_key(&key) {
@@ -206,6 +231,19 @@ impl Obj {
     }
     pub fn retain(&mut self, mut f: impl FnMut(&JsStr, &Value) -> bool) {
         self.entries.retain(|(k, v)| f(k, v))
+    }
+    /// Entries exactly as given: no deduplication, no index-key ordering
+    /// (R11 row store: rebuilds an object it took apart, entry for entry).
+    pub fn from_entries_raw(entries: Vec<(JsStr, Value)>) -> Obj {
+        Obj { entries }
+    }
+    /// Some key appears more than once (only big decoded maps can hold that).
+    pub fn has_duplicate_keys(&self) -> bool {
+        if self.entries.len() < 2 {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::with_capacity(self.entries.len());
+        self.entries.iter().any(|(k, _)| !seen.insert(k.as_str()))
     }
 }
 

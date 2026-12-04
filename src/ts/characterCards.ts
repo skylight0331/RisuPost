@@ -1,31 +1,25 @@
-import { writable, type Writable } from "svelte/store"
-import { alertCardExport, alertConfirm, alertError, alertInput, alertNormal, alertStore, alertTOS, alertWait, notifySuccess, notifyError } from "./alert"
+import { alertCardExport, alertConfirm, alertError, alertInput, alertStore, alertWait, notifySuccess, notifyError } from "./alert"
 import { defaultSdDataFunc, type character, setDatabase, type customscript, type loreSettings, type loreBook, type triggerscript, importPreset, getDatabase, setDatabaseLite, appVer, newChatModelDefaults } from "./storage/database.svelte"
 import { checkNullish, decryptBuffer, isKnownUri, selectFileByDom, sleep } from "./util"
 import { language } from "src/lang"
 import { v4 as uuidv4, v4 } from 'uuid';
-import { characterFormatUpdate } from "./characters"
 import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "./globalApi.svelte"
 import { compressImage, getImageType } from "./media"
-import { DBState, selectedCharID } from "./stores.svelte"
+import { DBState } from "./stores.svelte"
 import { openSettings, SettingsRoute } from "./routing"
-import { hasher } from "./parser/parser.svelte"
+import { hasher } from "./hasher"
 import { type CharacterCardV3, type LorebookEntry } from '@risuai/ccardlib'
 import { reencodeImage } from "./process/files/inlays"
 import { PngChunk } from "./pngChunk"
 import type { OnnxModelFiles } from "./process/transformers"
-import { CharXImporter, CharXSkippableChecker, CharXWriter, ServerCharXWriter } from "./process/processzip"
+import { CharXImporter, CharXWriter, ServerCharXWriter } from "./process/processzip"
 import { exportModuleLegacy, readModule, readModuleFromServerPart, readModuleLegacy, type RisuModule } from "./process/modules"
 import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, ServerPngWriter } from "./process/containerServer"
-import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
 import { runBatchImport } from "./batchImport"
 import { cardVersionString, importKindByName, lowerCaseExtension } from "./cardImportRules"
 
 
-const EXTERNAL_HUB_URL = 'https://sv.risuai.xyz';
-const NIGHTLY_HUB_URL = 'https://nightly.sv.risuai.xyz'
-export const hubURL = '/hub-proxy';
 
 export async function importCharacter() {
     try {
@@ -67,7 +61,6 @@ let lowLevelAccessDeclined = false
 export async function importCharacterProcess<T extends boolean = false>(f:{
     name: string;
     data: Uint8Array|File|ReadableStream<Uint8Array>
-    lightningRealmImport?:boolean
     returnCharacter?:T //note That this option only works with v3 charx
 }):Promise<T extends true ? character | number | null : number | null>{
     // Extensions in any case (Bot.CHARX, Card.PNG).
@@ -171,7 +164,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 
     // 0.8.0: the server reads the chunks and stores the assets (null = this page does it).
     // File input follows the stream rules of PngChunk.readGenerator, Uint8Array the buffer rules.
-    const pngFromServer = (f.data instanceof ReadableStream || (db.account?.useSync && f.lightningRealmImport))
+    const pngFromServer = f.data instanceof ReadableStream
         ? null
         : await serverImport('png', f.data, f.data instanceof Uint8Array ? 'buffer' : 'stream')
     if(pngFromServer && pngFromServer.kind === 'png'){
@@ -212,9 +205,6 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     const readGenerator = PngChunk.readGenerator(f.data, {
         returnTrimed: true
     })
-    let queueFetch:Promise<Response>[] = []
-    let queueFetchKey:string[] = []
-    let queueFetchData:Buffer[] = []
     for await (const chunk of readGenerator){
         if(!chunk){
             continue
@@ -252,52 +242,11 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 
             readedPngChunks++
 
-            if(db.account?.useSync && f.lightningRealmImport){
-                const id = await hasher(assetData)
-                const xid = 'assets/' + id + '.png'
-                queueFetchKey.push(assetIndex)
-                queueFetchData.push(assetData)
-                queueFetch.push(fetch('https://sv.risuai.xyz/rs/' + xid))
-                assets[assetIndex] =  'xid:' + xid
-                if(queueFetch.length > 10){
-                    const res = await Promise.all(queueFetch)
-                    for(let i=0;i<res.length;i++){
-                        if(res[i].status !== 200){
-                            const assetId = await saveAsset(queueFetchData[i])
-                            assets[queueFetchKey[i]] = assetId
-                        }
-                        else{
-                            assets[queueFetchKey[i]] = assets[queueFetchKey[i]].replace('xid:', '')
-                        }
-                    }
-                    queueFetch = []
-                    queueFetchKey = []
-                    queueFetchData = []
-                }
-                continue
-            }
-
-
             const assetId = await saveAsset(assetData)
             assets[assetIndex] = assetId
         }
     }
 
-    if(queueFetch.length > 0){
-        const res = await Promise.all(queueFetch)
-        for(let i=0;i<res.length;i++){
-            if(res[i].status !== 200){
-                const assetId = await saveAsset(queueFetchData[i])
-                assets[queueFetchKey[i]] = assetId
-            }
-            else{
-                assets[queueFetchKey[i]] = assets[queueFetchKey[i]].replace('xid:', '')
-            }
-        }
-        queueFetch = []
-        queueFetchKey = []
-        queueFetchData = []
-    }
     } // page-side PNG reading
 
     if(!readedChara && !readedCCv3){
@@ -388,46 +337,6 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     
 }
 
-async function fetchRealmInfo(realmPath: string): Promise<hubType> {
-    const res = await fetch(`${hubURL}/hub/info/${realmPath}`)
-    if(res.status !== 200){
-        throw new Error(await res.text())
-    }
-
-    return await res.json()
-}
-
-function canAccessRealmCreator(creator?: string): boolean {
-    if(isRealmCreatorBlocked(DBState.db.blockedRealmCreators ?? [], creator)){
-        alertNormal(language.realmCreatorBlocked)
-        return false
-    }
-
-    return true
-}
-
-export const getRealmInfo = async (realmPath:string) => {
-    const url = new URL(location.href);
-    url.searchParams.delete('realm');
-    window.history.pushState(null, '', url.toString());
-
-    if(!(await alertTOS())){
-        return
-    }
-
-    try {
-        const realmInfo = await fetchRealmInfo(realmPath)
-        if(!canAccessRealmCreator(realmInfo.creator)){
-            return
-        }
-        showRealmInfoStore.set(realmInfo)
-    } catch (error) {
-        notifyError(error)
-    }
-}
-
-export const showRealmInfoStore:Writable<null|hubType> = writable(null)
-
 // Returns false when the file type is not importable or the import failed.
 export async function importFileByName(name:string, data:Uint8Array):Promise<boolean> {
     // Extensions in any case (Card.PNG, X.CHARX); the name itself is passed on unchanged.
@@ -476,15 +385,6 @@ export async function importFileByName(name:string, data:Uint8Array):Promise<boo
 }
 
 export async function characterURLImport() {
-    const realmPath = (new URLSearchParams(location.search)).get('realm')
-    try {
-        if(realmPath){
-           getRealmInfo(realmPath)
-        }
-    } catch (error) {
-        
-    }
-
     const charPath = (new URLSearchParams(location.search)).get('charahub')
     try {
         if(charPath){
@@ -752,7 +652,7 @@ async function readCardExportImage(image?: string) {
 }
 
 
-async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'hub'|'normal' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
+async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'normal' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
     if(!card ||(card.spec !== 'chara_card_v2' && card.spec !== 'chara_card_v3' )){
         return false
     }
@@ -802,7 +702,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
                     emotions.push([risuext.emotions[i][0],imgp])
                     continue
                 }
-                const imgp = await saveAsset(mode === 'hub' ? (await getHubResources(risuext.emotions[i][1])) : Buffer.from(risuext.emotions[i][1], 'base64'))
+                const imgp = await saveAsset(Buffer.from(risuext.emotions[i][1], 'base64'))
                 emotions.push([risuext.emotions[i][0],imgp])
             }
         }
@@ -829,7 +729,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
                     extAssets.push([risuext.additionalAssets[i][0],imgp,fileName])
                     continue
                 }
-                const imgp = await saveAsset(mode === 'hub' ? (await getHubResources(risuext.additionalAssets[i][1])) :Buffer.from(risuext.additionalAssets[i][1], 'base64'), '', fileName)
+                const imgp = await saveAsset(Buffer.from(risuext.additionalAssets[i][1], 'base64'), '', fileName)
                 extAssets.push([risuext.additionalAssets[i][0],imgp,fileName])
             }
         }
@@ -852,7 +752,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
                     risuext.vits[key] = imgp
                     continue
                 }
-                const imgp = await saveAsset(mode === 'hub' ? (await getHubResources(risuext.vits[key])) : Buffer.from(risuext.vits[key], 'base64'))
+                const imgp = await saveAsset(Buffer.from(risuext.vits[key], 'base64'))
                 risuext.vits[key] = imgp
             }
 
@@ -1836,151 +1736,6 @@ export type hubType = {
     original?:string
     type:string
     hidden?:boolean
-}
-
-export let hubAdditionalHTML = ''
-
-export async function getRisuHub(arg:{
-    search:string,
-    page:number,
-    nsfw:boolean
-    sort:string
-}):Promise<hubType[]> {
-    try {
-        arg.search += ' __shared'
-        const stringArg = `search==${arg.search}&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==other`
-
-        const da = await fetch(hubURL + '/realm/' + encodeURIComponent(stringArg) + "?cache=30", {
-            headers: {
-                "x-risuai-info": appVer + ';node'
-            }
-        })
-        if(da.status !== 200){
-            return []
-        }
-        const jso = await da.json()
-        const cards:hubType[] = Array.isArray(jso) ? jso : jso.cards
-        if(!Array.isArray(jso)){
-            hubAdditionalHTML = jso.additionalHTML || hubAdditionalHTML
-        }
-        return filterBlockedRealmCards(cards, DBState.db.blockedRealmCreators ?? [])
-    } catch (error) {
-        return[]
-    }
-}
-
-export async function downloadRisuHub(id:string, arg:{
-    forceRedirect?: boolean
-    creator?: string
-} = {}) {
-    try {
-        // RisuAI's terms come first: the creator lookup below already calls
-        // the RisuAI server.
-        if(!arg.forceRedirect){
-            if(!(await alertTOS())){
-                return
-            }
-        }
-
-        let creator = arg.creator
-        if(!creator){
-            try {
-                const realmInfo = await fetchRealmInfo(id)
-                creator = realmInfo.creator
-            } catch (error) {
-                alertError(error)
-                return
-            }
-        }
-        if(!canAccessRealmCreator(creator)){
-            return
-        }
-
-        if(!arg.forceRedirect){
-            alertStore.set({
-                type: "wait",
-                msg: "Downloading..."
-            })
-        }
-        const res = await fetch("https://realm.risuai.net/api/v1/download/dynamic/" + id + '?cors=true', {
-            headers: {
-                "x-risu-api-version": "4"
-            }
-        })
-        if(res.status !== 200){
-            notifyError(await res.text())
-            return
-        }
-
-        if(res.headers.get('content-type') === 'image/png' || res.headers.get('content-type') === 'application/zip' || res.headers.get('content-type') === 'application/charx'){
-            let db = getDatabase()
-            if(res.headers.get('content-type') === 'application/zip' || res.headers.get('content-type') === 'application/charx'){
-                await importCharacterProcess({
-                    name: 'realm.charx',
-                    data: new Uint8Array(await res.arrayBuffer()),
-                    lightningRealmImport: db.lightningRealmImport,
-                })
-            }
-            else{
-                await importCharacterProcess({
-                    name: 'realm.png',
-                    data: res.body,
-                    lightningRealmImport: db.lightningRealmImport,
-                })
-            }
-            checkCharOrder()
-            db = getDatabase()
-            if(db.characters[db.characters.length-1] && (db.goCharacterOnImport || arg.forceRedirect)){
-                const index = db.characters.length-1
-                characterFormatUpdate(index);
-                selectedCharID.set(index);
-                try {
-                    const char = db.characters[index]
-                    if (char?.chaId) {
-                        localStorage.setItem('risu-last-active-character', char.chaId)
-                    }
-                } catch {}
-            }   
-            return
-        }
-    
-        const result = await res.json()
-        const data:CharacterCardV3 = result.card
-        const img:string = result.img
-
-        data.data.extensions.risuRealmImportId = id
-    
-        await importCharacterCardSpec(data, await getHubResources(img), 'hub')
-        checkCharOrder()
-        let db = getDatabase()
-        if(db.characters[db.characters.length-1] && (db.goCharacterOnImport || arg.forceRedirect)){
-            const index = db.characters.length-1
-            characterFormatUpdate(index);
-            selectedCharID.set(index);
-            try {
-                const char = db.characters[index]
-                if (char?.chaId) {
-                    localStorage.setItem('risu-last-active-character', char.chaId)
-                }
-            } catch {}
-            alertStore.set({
-                type: 'none',
-                msg: ''
-            })
-        }
-    } catch (error) {
-        console.error(error)
-        console.log(error.stack)
-        alertError("Error while importing")
-    }
-}
-
-export async function getHubResources(id:string) {
-    const res = await fetch(`${hubURL}/resource/${id}`)
-    if(res.status !== 200){
-        throw (await res.text())
-    }
-    return Buffer.from(await (res).arrayBuffer())
 }
 
 export function isCharacterHasAssets(char:character | null | undefined){

@@ -227,7 +227,6 @@ export const helpZhHant = {
         "settingsCloseButtonSize": "調整設定視窗右上角關閉（X）按鈕大小。預設為 24",
         "showTypingEffect": "啟用後，AI 生成回應期間會顯示「正在輸入」指示器",
         "dynamicOutputPrompt": "啟用後，請求中會包含 Schema 資訊",
-        "realmDirectOpen": "啟用後，在 RisuRealm 預覽中按一下角色會直接開啟角色描述",
         "openRouterProviderOrder":
             "設定供應商使用順序。會優先使用清單中的第一個供應商；若不可用則依序改用下一個。詳見 https://openrouter.ai/docs/guides/routing/provider-selection#ordering-specific-providers",
         "openRouterProviderOnly":
@@ -388,8 +387,6 @@ export const helpZhHant = {
             "使用新版實驗性 Google 翻譯流程。可能比舊版更快，但部分情況下可能發生問題",
         "unrecommendedClaudeCachingRetrival":
             "嘗試對重複請求重用 Claude 快取回應。由於快取失效判斷較複雜，可能回傳非預期結果，因此不建議使用",
-        "lightningRealmImport":
-            "帳號同步啟用時，從 RisuRealm 匯入角色會使用較快的匯入流程。此為實驗性功能",
         "unrecommendedTriggerV1":
             "允許新增與編輯 Trigger V1。Trigger V1 已棄用；新內容請使用 V2／V3。只有為了相容舊版 V1 內容時才應保留",
         "themePresets":
@@ -415,8 +412,6 @@ export const helpZhHant = {
             "將瀏覽器切換為全螢幕模式。在行動裝置上可隱藏網址列等瀏覽器 UI，讓對話區域更大",
         "showMemoryLimit":
             "在對話區域以線條標示目前的最大上下文範圍。線條以上的訊息可能不會送給模型，可用來判斷模型目前仍能「記住」哪些內容",
-        "hideRealm":
-            "首頁的「最近上傳」區塊預設收合。收合時會略過 RisuRealm 資料請求，加快首次載入；之後仍可隨時在首頁展開",
         "showRequestStatus":
             "模型預設集請求執行期間顯示浮動狀態提示，包含即時階段（連線／思考／回應／停滯）、思考與回應 Token 數，以及每秒 Token。狀態只儲存在記憶體中；關閉後完全不顯示",
         "customBackground": "用作對話背景的自訂圖片",

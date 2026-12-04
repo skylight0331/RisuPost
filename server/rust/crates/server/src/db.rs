@@ -21,10 +21,14 @@
 //! - after replacing database.bin on disk yourself (import/restore):
 //!   `ctx.invalidate(st)`.
 
+use crate::lock::LockExt;
 use crate::archive;
 use crate::asset_manifest::{Activate, AssetManifestStore};
 use crate::jshash::{calculate_hash, hex, RootHashes};
-use crate::kv::{Kv, DB_BLOB_KEY};
+use crate::doc_store::{DocChanges, DocKind, DocOptions, DocStore, DocSwitch, PreparedDoc, RowId};
+use crate::kv::Kv;
+#[cfg(test)]
+use crate::kv::DB_BLOB_KEY;
 use crate::plugin_storage;
 use crate::risusave::{self, DecodeOptions};
 use crate::snapshots;
@@ -70,14 +74,58 @@ pub struct DbState {
     deferred_blob: Option<(Vec<u8>, Bytes)>,
     /// A background decode of `deferred_blob` was started (one at a time).
     warm_started: bool,
+    /// Row store: the document as the last persist wrote it, to tell which
+    /// rows the next one must write (None: write them all).
+    rows_base: Option<RowsBase>,
     /// Where that background decode leaves its result: `ensure_chat_store`
     /// waits for it instead of decoding the same blob a second time.
     warm_slot: Option<Arc<WarmSlot>>,
 }
 
+/// What the last row-store persist wrote (R11 S2): the client view and the
+/// chat bodies it was built from. Values are copy-on-write, so an unchanged
+/// character or chat is the same allocation (`Value::ptr_eq`) next time.
+struct RowsBase {
+    /// `DocStore::generation` after that persist: any other write since → all rows.
+    gen: u64,
+    view: Value,
+    /// chaId → chatId → the chat body as written.
+    chats: HashMap<String, HashMap<String, Value>>,
+}
+
+/// Chat bodies of a full document by (chaId, chatId) as `init_chat_store` keys them.
+fn chats_by_id(full: &Value) -> HashMap<String, HashMap<String, Value>> {
+    let mut out: HashMap<String, HashMap<String, Value>> = HashMap::new();
+    for c in full.get("characters").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+        if !c.get("chaId").truthy() {
+            continue;
+        }
+        let cha = crate::jsjson::to_js_string(c.get("chaId"));
+        for ch in chats_of(c) {
+            // init_chat_store leaves a stub without a body out of the store.
+            let bodiless = matches!(ch.get("_stub"), Value::Bool(true)) && !ch.get("message").is_arr();
+            if ch.truthy() && ch.get("id").truthy() && !bodiless {
+                out.entry(cha.clone()).or_default().insert(crate::jsjson::to_js_string(ch.get("id")), ch.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Same value for change tracking: the same allocation for objects/arrays.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Obj(_), Value::Obj(_)) | (Value::Arr(_), Value::Arr(_)) => a.ptr_eq(b),
+        (Value::Obj(_) | Value::Arr(_), _) | (_, Value::Obj(_) | Value::Arr(_)) => false,
+        _ => a.deep_eq(b) && std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
 /// Result of a background decode of `deferred_blob` (fingerprint `fp`).
 pub struct WarmSlot {
     fp: Vec<u8>,
+    /// Row store: decode by rebuilding from the rows (the bytes are empty).
+    rows: Option<Arc<dyn DocStore>>,
     /// None: still decoding. Some(None): failed (or the task was dropped).
     /// Some(Some(db)): decoded; taken by whoever installs it.
     result: Mutex<Option<Option<Value>>>,
@@ -123,7 +171,18 @@ impl WarmFiller {
     pub fn decode_in_background(self, raw: Bytes) -> tokio::sync::oneshot::Receiver<bool> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("warm-chat-decode".into()).spawn(move || {
-            let ok = match risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() }) {
+            // Row store: no bytes were kept; the document is rebuilt from its rows.
+            let decoded = match &self.0.rows {
+                Some(doc) if raw.is_empty() => match doc.load_full_value(true) {
+                    Ok(Some(mut db)) => {
+                        risusave::ensure_bot_preset_ids(&mut db);
+                        Ok(db)
+                    }
+                    _ => Err(risusave::DecodeError("rows".into())),
+                },
+                _ => risusave::decode(&raw, &DecodeOptions { normalize: true, ..Default::default() }),
+            };
+            let ok = match decoded {
                 Ok(db) => {
                     self.fill(db);
                     true
@@ -159,6 +218,17 @@ pub struct DbCtx {
     /// 0.8.6: the folder holds 0.9.0+'s row format (`storage_format`): the
     /// database is neither read nor written. Fixed at start.
     pub format_lock: Option<crate::storage_format::Lock>,
+    /// R11 S1: where the database document lives on disk (`doc_store`),
+    /// chosen at start from the same marker as `format_lock`. A
+    /// [`DocSwitch`]: the revert to the legacy format swaps it while running.
+    pub doc: Arc<dyn DocStore>,
+    pub doc_switch: Arc<DocSwitch>,
+    /// What the start did about the storage format (S3: migration outcome).
+    pub doc_note: Option<crate::doc_rows::StartNote>,
+    pub doc_options: DocOptions,
+    /// The outcome of the last "back to the old format" of this run, for a
+    /// page whose request was cut off before the answer came.
+    pub last_revert: Mutex<Option<serde_json::Value>>,
 }
 
 fn md5_hex(b: &[u8]) -> String {
@@ -318,7 +388,14 @@ pub type DbResult<T> = Result<T, DbError>;
 
 impl DbCtx {
     pub fn new(kv: Arc<Kv>, manifest_cache: Option<usize>, backup_interval_ms: u64, retry_ms: u64) -> rusqlite::Result<DbCtx> {
-        let format_lock = crate::storage_format::inspect(&kv)?.lock();
+        Self::with_options(kv, manifest_cache, backup_interval_ms, retry_ms, DocOptions::default())
+    }
+
+    /// [`Self::new`] with the storage-format options (R11 S3: the flag, verify, test failpoints).
+    pub fn with_options(kv: Arc<Kv>, manifest_cache: Option<usize>, backup_interval_ms: u64, retry_ms: u64, doc_options: DocOptions) -> rusqlite::Result<DbCtx> {
+        let opened = crate::doc_store::open_with(kv.clone(), &doc_options)?;
+        let format_lock = opened.lock;
+        let doc_switch = Arc::new(DocSwitch::new(kv.clone(), opened.store));
         if let Some(l) = &format_lock {
             log::warn!(
                 "[Load] This data folder was moved to a newer storage format (doc/meta format={:?} state={:?}) by RisuPost 0.9.0 or later. The database is not opened, synced or written; nothing is deleted.",
@@ -327,6 +404,11 @@ impl DbCtx {
         }
         Ok(DbCtx {
             format_lock,
+            doc: doc_switch.clone(),
+            doc_switch,
+            doc_note: opened.note,
+            doc_options,
+            last_revert: Mutex::new(None),
             manifests: AssetManifestStore::new(kv.clone(), manifest_cache)?,
             kv,
             backup_interval_ms,
@@ -353,14 +435,14 @@ impl DbCtx {
     // ── persist scheduling ──
 
     pub fn schedule_persist(&self, delay: Duration) {
-        *self.persist_due.lock().unwrap() = Some(Instant::now() + delay);
+        *self.persist_due.lock_or_recover() = Some(Instant::now() + delay);
         self.persist_notify.notify_one();
     }
     pub fn cancel_persist(&self) {
-        *self.persist_due.lock().unwrap() = None;
+        *self.persist_due.lock_or_recover() = None;
     }
     pub fn persist_pending(&self) -> bool {
-        self.persist_due.lock().unwrap().is_some()
+        self.persist_due.lock_or_recover().is_some()
     }
     /// True while a database.bin write is running (the pending flag is
     /// already cleared then): dataVersion readers should not trust it.
@@ -387,14 +469,14 @@ impl DbCtx {
         if self.locked() {
             return;
         }
-        if let Err(e) = snapshots::create_backup_and_rotate(&self.kv, &mut st.last_backup, self.backup_interval_ms, force) {
+        if let Err(e) = snapshots::create_backup_and_rotate(&*self.doc, &mut st.last_backup, self.backup_interval_ms, force) {
             log::warn!("[Backup] Backup rotation failed: {e}");
         }
     }
 
     /// flushPendingDb: write a pending debounced persist now.
     pub fn flush_pending(&self, st: &mut DbState) -> DbResult<()> {
-        let due = self.persist_due.lock().unwrap().take();
+        let due = self.persist_due.lock_or_recover().take();
         // Locked: nothing loads, so nothing can be pending; never write.
         if due.is_none() || self.locked() {
             return Ok(());
@@ -440,11 +522,11 @@ impl DbCtx {
     }
 
     fn cold_merge_persist(&self, st: &mut DbState) -> DbResult<()> {
-        let Some(raw) = self.kv.get(DB_BLOB_KEY)? else { return Ok(()) };
+        let Some(raw) = self.doc.read_encoded()? else { return Ok(()) };
         let db = risusave::decode(&Bytes::from(raw), &DecodeOptions { normalize: true, ..Default::default() })?;
         let view = self.strip_for_client(&db, true)?;
         let full = self.hydrate_for_disk(st, &view)?;
-        self.kv.set(DB_BLOB_KEY, &risusave::encode_legacy(&full))?;
+        self.doc.write(&self.doc.prepare(&full))?;
         Ok(())
     }
 
@@ -465,9 +547,13 @@ impl DbCtx {
             )
             .into());
         }
+        let mut archive_merged = false;
         if !archive::find_unmerged(&self.kv, &full).is_empty() {
             match self.restore_archived_chats_for_disk(st, &full, "persist") {
-                Ok(f) => full = f,
+                Ok(f) => {
+                    full = f;
+                    archive_merged = true;
+                }
                 Err(e) => {
                     st.cache = None;
                     return Err(format!("persist aborted: a deactivated character's archive row is unreadable — {e}").into());
@@ -475,17 +561,110 @@ impl DbCtx {
             }
         }
         log::debug!("[Persist] hydrate: {} ms", t0.elapsed().as_millis());
-        let data = risusave::encode_legacy(&full);
-        log::debug!("[Persist] encode {} bytes: {} ms", data.len(), t0.elapsed().as_millis());
-        if let Err(e) = self.kv.set(DB_BLOB_KEY, &data) {
-            return Err(DbError { message: e.to_string(), attempted_size: Some(data.len()) });
+        // The legacy store rewrites the whole document whatever `changes`
+        // says; the row store writes the rows that changed (S2).
+        let rows = self.doc.kind() != DocKind::Legacy;
+        let changes = if rows && !archive_merged { self.rows_changes(st, &view) } else { DocChanges::everything() };
+        let written_chats = rows.then(|| chats_by_id(&full));
+        if let Err(e) = self.doc.persist(&full, &changes) {
+            st.rows_base = None;
+            return Err(DbError { message: e.error.to_string(), attempted_size: Some(e.attempted_size) });
         }
         log::debug!("[Persist] kv.set: {} ms", t0.elapsed().as_millis());
-        drop(data);
         self.init_chat_store(st, &mut full);
+        st.rows_base = written_chats.map(|chats| RowsBase { gen: self.doc.generation(), view: view.clone(), chats });
         st.last_persist_ms = Some(t0.elapsed().as_millis() as u64);
         log::debug!("[Persist] total: {} ms", t0.elapsed().as_millis());
         Ok(())
+    }
+
+    /// Which rows changed since the last persist (row store): characters and
+    /// big root keys whose view value is not the same allocation, chats whose
+    /// body is not (their character too: its stubs follow the bodies). Any
+    /// doubt — no base, another write since, duplicate ids — is "everything".
+    fn rows_changes(&self, st: &DbState, view: &Value) -> DocChanges {
+        let Some(base) = &st.rows_base else { return DocChanges::everything() };
+        let Some(store) = &st.chat_store else { return DocChanges::everything() };
+        if base.gen != self.doc.generation() || !view.is_obj() || !base.view.is_obj() {
+            return DocChanges::everything();
+        }
+        let mut rows: HashSet<RowId> = HashSet::new();
+        rows.insert(RowId::Root);
+        for k in crate::doc_rows::SPLIT_KEYS {
+            if !same_value(view.get(k), base.view.get(k)) {
+                rows.insert(RowId::RootKey(k.to_string()));
+            }
+        }
+        let ids = |v: &Value| -> Option<HashMap<String, Value>> {
+            let mut m = HashMap::new();
+            for c in v.get("characters").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+                let Some(id) = c.get("chaId").as_str().filter(|s| !s.is_empty()) else { continue };
+                if m.insert(id.to_string(), c.clone()).is_some() {
+                    return None;
+                }
+            }
+            Some(m)
+        };
+        let (Some(now), Some(before)) = (ids(view), ids(&base.view)) else { return DocChanges::everything() };
+        // A chat row is built from TWO sources: `merge_chat_stub(stub in the
+        // view, body in the chat store)` — name / lastDate / folderId /
+        // modules come from the stub. So a chat row changes when its body
+        // changes (below) OR its stub in the view does (an /api/patch of a
+        // chat's name or folder touches only the stub). For every character
+        // whose view value is not the same allocation, compare its chat
+        // elements one by one with the last persist's (same allocation =
+        // unchanged); a new, changed or ambiguous (duplicate id) element
+        // marks that chat row. Unchanged rows cost nothing to re-mark: the
+        // store is content-addressed.
+        let stubs = |c: &Value| -> HashMap<String, Option<Value>> {
+            let mut m: HashMap<String, Option<Value>> = HashMap::new();
+            for ch in chats_of(c) {
+                if !ch.get("id").truthy() {
+                    continue;
+                }
+                let id = crate::jsjson::to_js_string(ch.get("id"));
+                match m.get_mut(&id) {
+                    Some(slot) => *slot = None, // duplicate id: always rewrite
+                    None => {
+                        m.insert(id, Some(ch.clone()));
+                    }
+                }
+            }
+            m
+        };
+        for (id, c) in &now {
+            let b = before.get(id);
+            if b.map(|b| b.ptr_eq(c)).unwrap_or(false) {
+                continue;
+            }
+            rows.insert(RowId::Character(id.clone()));
+            let old = b.map(|b| stubs(b)).unwrap_or_default();
+            for (chat, cur) in stubs(c) {
+                let same = match (cur, old.get(&chat)) {
+                    (Some(cur), Some(Some(prev))) => same_value(&cur, prev),
+                    _ => false,
+                };
+                if !same {
+                    rows.insert(RowId::Chat(id.clone(), chat));
+                }
+            }
+        }
+        for (cha, m) in store {
+            let b = base.chats.get(cha);
+            for (chat, v) in m {
+                if !b.and_then(|b| b.get(chat)).map(|x| x.ptr_eq(v)).unwrap_or(false) {
+                    rows.insert(RowId::Chat(cha.clone(), chat.clone()));
+                    rows.insert(RowId::Character(cha.clone()));
+                }
+            }
+        }
+        for (cha, m) in &base.chats {
+            let cur = store.get(cha);
+            if m.keys().any(|chat| !cur.map(|c| c.contains_key(chat)).unwrap_or(false)) {
+                rows.insert(RowId::Character(cha.clone()));
+            }
+        }
+        DocChanges { everything: false, rows }
     }
 
     /// restoreArchivedChatsForDisk: chat bodies of deactivated characters
@@ -501,6 +680,80 @@ impl DbCtx {
             log::warn!("[Archive] {source}: {} chat(s) of reactivated characters have no body on the server or in their archive rows; kept as-is.", fresh.len());
         }
         Ok(db)
+    }
+
+    // ── storage format (R11 S3) ──
+
+    /// `/api/db/storage-format`: which format the folder is in and how it got there.
+    pub fn storage_status(&self) -> serde_json::Value {
+        let kind = match self.doc.kind() {
+            DocKind::Legacy => serde_json::json!("legacy"),
+            DocKind::Rows(_) => serde_json::json!("rows"),
+        };
+        let attempts = self.kv.get(crate::doc_rows::ATTEMPTS_KEY).ok().flatten().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        let note = self.doc_note.as_ref();
+        serde_json::json!({
+            "format": kind,
+            "locked": self.locked(),
+            "wanted": if self.doc_options.want_rows { "rows" } else { "legacy" },
+            "startNote": note.map(|n| n.text.as_str()),
+            "startNoteCode": note.map(|n| n.code),
+            "startNoteData": note.map(|n| n.data.clone()).unwrap_or(serde_json::Value::Null),
+            "lastMigrationFailure": attempts,
+            "legacyKept": self.kv.size(crate::doc_rows::LEGACY_KEPT_KEY).ok().flatten(),
+            "rows": self.doc.status(),
+            "setting": crate::doc_rows::setting(&self.kv),
+            "formatFromEnv": self.doc_options.format_from_env,
+            "lastRevert": self.last_revert.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        })
+    }
+
+    /// "Back to the old format": writes database.bin from the rows (and the
+    /// row snapshots back as legacy snapshots), removes the rows and the
+    /// marker, and switches this server to the legacy store. Holding the
+    /// storage queue.
+    /// Returns the snapshots left out because they could not be rebuilt.
+    /// The outcome is also kept for [`Self::storage_status`] (`lastRevert`):
+    /// it runs to the end even when the request that asked for it is cut off.
+    pub fn revert_to_legacy(&self, st: &mut DbState) -> DbResult<Vec<String>> {
+        self.refuse_if_locked()?;
+        if self.doc.kind() == DocKind::Legacy {
+            return Err("The database is already in the old format.".into());
+        }
+        let started = crate::auth::now_ms();
+        let r = self.revert_inner(st);
+        let outcome = match &r {
+            Ok(skipped) => serde_json::json!({"ok": true, "startedAt": started, "finishedAt": crate::auth::now_ms(), "skippedSnapshots": skipped, "error": null}),
+            Err(e) => serde_json::json!({"ok": false, "startedAt": started, "finishedAt": crate::auth::now_ms(), "skippedSnapshots": [], "error": e.message}),
+        };
+        *self.last_revert.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+        r
+    }
+
+    /// Removes `database/legacy-0.8.bin` (the copy kept at the migration)
+    /// and the chunks only it held, in the row format only. Returns the
+    /// bytes it took (None: nothing removed) and why not, if not.
+    pub fn drop_legacy_copy(&self) -> DbResult<(Option<i64>, Option<&'static str>)> {
+        use crate::doc_rows::LEGACY_KEPT_KEY;
+        if self.locked() {
+            return Ok((None, Some("locked")));
+        }
+        if self.doc.kind() == DocKind::Legacy {
+            return Ok((None, Some("notRowFormat")));
+        }
+        let Some(size) = self.kv.size(LEGACY_KEPT_KEY)? else { return Ok((None, Some("noCopy"))) };
+        self.kv.tx(|c| crate::kv::raw::del(c, LEGACY_KEPT_KEY))?;
+        let chunks = self.kv.gc_chunks().unwrap_or(0);
+        log::info!("[DocRows] Removed the old-format copy kept at the migration ({LEGACY_KEPT_KEY}, {size} bytes; {chunks} chunk(s) freed).");
+        Ok((Some(size), None))
+    }
+
+    fn revert_inner(&self, st: &mut DbState) -> DbResult<Vec<String>> {
+        self.flush_pending(st)?;
+        let skipped = crate::doc_rows::revert(&self.kv, &self.doc_options.failpoint)?;
+        self.doc_switch.set(Arc::new(crate::doc_store::LegacyDoc::new(self.kv.clone())));
+        self.invalidate(st);
+        Ok(skipped)
     }
 
     // ── load ──
@@ -520,13 +773,16 @@ impl DbCtx {
             && st.pending_activations.is_empty()
             && st.unlisted_posts.is_empty()
             && self.kv.get(REMOTE_MIGRATION_MARKER)?.map(|v| !v.is_empty()).unwrap_or(false);
-        let fp = if view_only { self.kv.content_fingerprint(DB_BLOB_KEY)? } else { None };
-        let Some(raw) = self.kv.get(DB_BLOB_KEY)? else { return Ok(false) };
+        if self.doc.kind() != DocKind::Legacy {
+            return self.load_rows(st, view_only, create_backup);
+        }
+        let fp = if view_only { self.doc.fingerprint()? } else { None };
+        let Some(raw) = self.doc.read_encoded()? else { return Ok(false) };
         let raw = Bytes::from(raw);
         lap("kv.get");
         if let Some(fp) = fp {
             // The bytes belong to this fingerprint only if nothing wrote in between.
-            if self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() == Some(fp.as_slice()) {
+            if self.doc.fingerprint()?.as_deref() == Some(fp.as_slice()) {
                 if let Some(view) = self.view_only(st, &raw)? {
                     lap("view-only decode + strip");
                     st.deferred_blob = Some((fp, raw));
@@ -542,6 +798,55 @@ impl DbCtx {
         lap("full load");
         self.set_cache(st, view, None);
         Ok(true)
+    }
+
+    /// [`Self::load_cache_if_missing`] on the row store: the view straight
+    /// from the character rows (chat rows not read) when a view-only load is
+    /// possible — the chat bodies then load in the background, as after a
+    /// legacy view-only load — else the whole document from its rows.
+    fn load_rows(&self, st: &mut DbState, view_only: bool, create_backup: bool) -> DbResult<bool> {
+        let t = Instant::now();
+        let Some(fp) = self.doc.fingerprint()? else { return Ok(false) };
+        if view_only {
+            if let Some(mut p) = self.doc.load_view_value()? {
+                risusave::ensure_bot_preset_ids(&mut p);
+                if self.view_only_safe(&mut p) {
+                    st.last_cold_failed = 0;
+                    st.last_plugin_cold_failed = 0;
+                    let view = self.strip_for_client(&p, true)?.normalized();
+                    log::debug!("[Load] rows: view-only load: {} ms", t.elapsed().as_millis());
+                    // No bytes to keep: the background decode rebuilds from the rows.
+                    st.deferred_blob = Some((fp, Bytes::new()));
+                    st.warm_started = false;
+                    st.warm_slot = None;
+                    self.set_cache(st, view, None);
+                    return Ok(true);
+                }
+            }
+        }
+        let Some(db) = self.decode_stored(st, create_backup)? else { return Ok(false) };
+        let db = self.init_chat_store_from_disk(st, db);
+        let view = self.strip_for_client(&db, true)?.normalized();
+        log::debug!("[Load] rows: full load: {} ms", t.elapsed().as_millis());
+        self.set_cache(st, view, None);
+        Ok(true)
+    }
+
+    /// The stored document decoded for use, with the load's fixes
+    /// (`decode_with_persistent_ids`): legacy from its bytes, the row store
+    /// straight from its rows. None = no document.
+    pub fn decode_stored(&self, st: &mut DbState, create_backup: bool) -> DbResult<Option<Value>> {
+        self.refuse_if_locked()?;
+        if self.doc.kind() == DocKind::Legacy {
+            let Some(raw) = self.doc.read_encoded()? else { return Ok(None) };
+            return self.decode_with_persistent_ids(st, Bytes::from(raw), create_backup).map(Some);
+        }
+        self.migrate_remote_blocks(st)?;
+        let t = Instant::now();
+        let Some(mut db) = self.doc.load_full_value(true)? else { return Ok(None) };
+        risusave::ensure_bot_preset_ids(&mut db);
+        log::debug!("[Load] rows: document rebuilt: {} ms", t.elapsed().as_millis());
+        self.finish_decoded(st, db, create_backup).map(Some)
     }
 
     /// The whole load: decode, fixes, chat store from disk; returns the client view.
@@ -622,7 +927,8 @@ impl DbCtx {
         }
         let (fp, raw) = self.deferred_for_warm(st)?;
         st.warm_started = true;
-        let slot = Arc::new(WarmSlot { fp, result: Mutex::new(None), done: std::sync::Condvar::new() });
+        let rows = (self.doc.kind() != DocKind::Legacy).then(|| self.doc.clone());
+        let slot = Arc::new(WarmSlot { fp, rows, result: Mutex::new(None), done: std::sync::Condvar::new() });
         st.warm_slot = Some(slot.clone());
         Some((raw, WarmFiller(slot)))
     }
@@ -643,7 +949,7 @@ impl DbCtx {
     /// bytes of fingerprint `fp`) when the stored blob still has that
     /// fingerprint; otherwise nothing is installed (the caller reads it again).
     fn install_decoded(&self, st: &mut DbState, fp: &[u8], decoded: Value) -> DbResult<()> {
-        if self.migrate_remote_blocks(st)? || self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() != Some(fp) {
+        if self.migrate_remote_blocks(st)? || self.doc.fingerprint()?.as_deref() != Some(fp) {
             return Ok(());
         }
         let db = self.finish_decoded(st, decoded, true)?;
@@ -667,6 +973,7 @@ impl DbCtx {
         st.chat_store = None;
         st.deferred_blob = None;
         st.warm_slot = None;
+        st.rows_base = None;
         st.pending_activations.clear();
         st.unlisted_posts.clear();
         st.etag = None;
@@ -749,10 +1056,20 @@ impl DbCtx {
                 }
             }
         }
+        if self.doc.kind() != DocKind::Legacy {
+            st.deferred_blob = None;
+            match self.decode_stored(st, true)? {
+                Some(db) => {
+                    self.init_chat_store_from_disk(st, db);
+                }
+                None => st.chat_store = Some(HashMap::new()),
+            }
+            return Ok(());
+        }
         // A view-only load kept the blob it read: no second read while it is current.
         let raw = match st.deferred_blob.take() {
-            Some((fp, raw)) if self.kv.content_fingerprint(DB_BLOB_KEY)?.as_deref() == Some(fp.as_slice()) => raw,
-            _ => match self.kv.get(DB_BLOB_KEY)? {
+            Some((fp, raw)) if self.doc.fingerprint()?.as_deref() == Some(fp.as_slice()) => raw,
+            _ => match self.doc.read_encoded()? {
                 Some(raw) => Bytes::from(raw),
                 None => {
                     st.chat_store = Some(HashMap::new());
@@ -771,7 +1088,12 @@ impl DbCtx {
         if self.kv.get(REMOTE_MIGRATION_MARKER)?.map(|v| !v.is_empty()).unwrap_or(false) {
             return Ok(false);
         }
-        let raw = self.kv.get(DB_BLOB_KEY)?;
+        if self.doc.kind() != DocKind::Legacy {
+            // Rows never hold REMOTE blocks: writing a document resolves them.
+            self.kv.set(REMOTE_MIGRATION_MARKER, b"done")?;
+            return Ok(false);
+        }
+        let raw = self.doc.read_encoded()?;
         let has_remote = raw.as_deref().map(has_remote_blocks).unwrap_or(false);
         if !has_remote {
             self.kv.set(REMOTE_MIGRATION_MARKER, b"done")?;
@@ -780,7 +1102,7 @@ impl DbCtx {
         let raw = Bytes::from(raw.unwrap());
         log::info!("[Migration] REMOTE blocks detected in database.bin; converting to inline format");
         let backup_key = format!("migration-backup/pre-remote-fix-{}.bin", crate::auth::now_ms());
-        self.kv.copy_value(DB_BLOB_KEY, &backup_key)?;
+        self.doc.snapshot_to(&backup_key)?;
         let kv = self.kv.clone();
         let resolver = move |name: &str, _ty: i32| kv.get(&format!("remotes/{name}.local.bin")).ok().flatten().map(Bytes::from);
         let db = risusave::decode(&raw, &DecodeOptions { normalize: false, resolve_remote: Some(&resolver), ..Default::default() })?;
@@ -789,8 +1111,9 @@ impl DbCtx {
         enc[10] = 8;
         enc.extend_from_slice(&risusave::gzip(&risusave::pack(&db)));
         let threshold = self.kv.threshold();
+        let enc = PreparedDoc::from_encoded(enc);
         self.kv.tx(|c| {
-            crate::kv::raw::set(c, DB_BLOB_KEY, &enc, threshold)?;
+            self.doc.write_in(c, &enc)?;
             crate::kv::raw::set(c, REMOTE_MIGRATION_MARKER, b"done", threshold)
         })?;
         self.invalidate(st);
@@ -801,7 +1124,7 @@ impl DbCtx {
     pub fn decode_with_persistent_ids(&self, st: &mut DbState, mut raw: Bytes, create_backup: bool) -> DbResult<Value> {
         self.refuse_if_locked()?;
         if self.migrate_remote_blocks(st)? {
-            if let Some(f) = self.kv.get(DB_BLOB_KEY)? {
+            if let Some(f) = self.doc.read_encoded()? {
                 raw = Bytes::from(f);
             }
         }
@@ -849,11 +1172,11 @@ impl DbCtx {
         }
         let mut plugin_split = false;
         {
-            let kv = self.kv.clone();
+            let doc = self.doc.clone();
             let interval = self.backup_interval_ms;
             let mut last = st.last_backup;
             match plugin_storage::migrate_from_db(&self.kv, &db, true, || {
-                let _ = snapshots::create_backup_and_rotate(&kv, &mut last, interval, true);
+                let _ = snapshots::create_backup_and_rotate(&*doc, &mut last, interval, true);
             }) {
                 Ok(m) if m.migrated => {
                     db.set("pluginCustomStorage", Value::new_obj());
@@ -901,8 +1224,8 @@ impl DbCtx {
             }
         }
         if needs {
-            let enc = risusave::encode_legacy(&db);
-            if let Err(e) = self.kv.set(DB_BLOB_KEY, &enc) {
+            let enc = self.doc.prepare(&db);
+            if let Err(e) = self.doc.write(&enc) {
                 if !plugin_split {
                     return Err(DbError { message: e.to_string(), attempted_size: Some(enc.len()) });
                 }

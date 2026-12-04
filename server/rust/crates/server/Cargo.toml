@@ -57,6 +57,11 @@ if-addrs = "0.13"
 default = ["images"]
 # Thumbnails and /api/inlays/compress (without it those paths answer 500/skip).
 images = ["dep:image", "dep:webp"]
+# R11 test hook RISUPOST_DOC_FAILPOINT (the process aborts mid-migration /
+# revert) in an optimized build, for the conformance and 0.8.6 check
+# scripts. Debug builds always have it; release builds without this
+# feature ignore the variable.
+doc-failpoints = []
 
 [dev-dependencies]
 # 묶음 G 통합 시험(tests/g4_*.rs): WebSocket client (same version axum ws uses)

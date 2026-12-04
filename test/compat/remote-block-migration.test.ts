@@ -14,7 +14,7 @@
  *
  * These tests cover both pieces.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { Packr } from 'msgpackr'
 import * as fflate from 'fflate'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
@@ -131,7 +131,7 @@ function buildCharacter(chaId: string, name: string, firstMessage: string) {
 
 // ─── Unit tests against the decoder/scanner directly ────────────────────────
 // utils.cjs is CommonJS — load via require() under the node-env compat suite.
-const utils = require('../../server/node/utils.cjs') as typeof import('../../server/node/utils.cjs')
+const utils = require('./helpers/risusave.cjs') as typeof import('./helpers/risusave.cjs')
 
 describe('hasRemoteBlocks scanner', () => {
     test('detects a REMOTE block in a RisuSave buffer', () => {
@@ -210,8 +210,8 @@ describe('decodeRisuSave with resolveRemote', () => {
 
 // ─── Integration test: save-folder upload → boot migration ──────────────────
 const servers: ServerHandle[] = []
-afterAll(async () => {
-    await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+    await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 describe('boot-time remote-block migration', () => {

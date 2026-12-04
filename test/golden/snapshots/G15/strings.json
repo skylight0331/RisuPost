@@ -1,0 +1,142 @@
+[
+  {
+    "in": "{{startswith::Hello World::Hello}}",
+    "out": "1"
+  },
+  {
+    "in": "{{endswith::Hello World::World}}",
+    "out": "1"
+  },
+  {
+    "in": "{{contains::Hello World::lo Wo}}",
+    "out": "1"
+  },
+  {
+    "in": "{{replace::Hello World::o::0}}",
+    "out": "Hell0 W0rld"
+  },
+  {
+    "in": "{{split::a,b,c::,}}",
+    "out": "[\"a\",\"b\",\"c\"]"
+  },
+  {
+    "in": "{{join::[\"a\",\"b\"]::-}}",
+    "out": "a-b"
+  },
+  {
+    "in": "{{spread::[\"a\",\"b\"]}}",
+    "out": "a::b"
+  },
+  {
+    "in": "{{trim::  hi  }}",
+    "out": "hi"
+  },
+  {
+    "in": "{{length::Hello}}",
+    "out": "5"
+  },
+  {
+    "in": "{{lower::Hello WORLD}}",
+    "out": "hello world"
+  },
+  {
+    "in": "{{capitalize::hello world}}",
+    "out": "Hello world"
+  },
+  {
+    "in": "{{reverse::abc}}",
+    "out": "cba"
+  },
+  {
+    "in": "{{unicodeencode::A}}",
+    "out": "65"
+  },
+  {
+    "in": "{{unicodeencode::AB::1}}",
+    "out": "66"
+  },
+  {
+    "in": "{{unicodedecode::65}}",
+    "out": "A"
+  },
+  {
+    "in": "{{u::41}}",
+    "out": "A"
+  },
+  {
+    "in": "{{ue::41}}",
+    "out": "A"
+  },
+  {
+    "in": "{{hash::hello}}",
+    "out": "0121468"
+  },
+  {
+    "in": "{{xor::hello}}",
+    "out": "l5qTk5A="
+  },
+  {
+    "in": "{{xordecrypt::{{xor::hello}}}}",
+    "out": "hello"
+  },
+  {
+    "in": "{{crypt::hello}}",
+    "out": "聨聥聬聬聯"
+  },
+  {
+    "in": "{{crypt::{{crypt::hello}}}}",
+    "out": "hello"
+  },
+  {
+    "in": "{{crypt::hello::1000}}",
+    "out": "ѐэєєї"
+  },
+  {
+    "in": "{{hidden_key::secret}}",
+    "out": ""
+  },
+  {
+    "in": "{{hiddenkey::secret}}",
+    "out": ""
+  },
+  {
+    "in": "{{upper::Hello world}}",
+    "out": "HELLO WORLD"
+  },
+  {
+    "in": "{{__::x}}",
+    "out": "{{__::x}}"
+  },
+  {
+    "in": "{{br}}",
+    "out": "\n"
+  },
+  {
+    "in": "{{cbr}}",
+    "out": "\\n"
+  },
+  {
+    "in": "{{cbr::3}}",
+    "out": "cbr::3cbr::3cbr::3"
+  },
+  {
+    "in": "{{blank}}",
+    "out": ""
+  },
+  {
+    "in": "{{displayescapedcolon}}",
+    "out": ""
+  },
+  {
+    "in": "abc {{bkspc}} d",
+    "out": " d"
+  },
+  {
+    "in": "hello world. what {{erase}} x",
+    "out": "hello world. x"
+  },
+  {
+    "in": "{{position::pos1}}",
+    "out": "{{position::pos1}}"
+  }
+]

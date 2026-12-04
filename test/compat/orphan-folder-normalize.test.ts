@@ -6,7 +6,7 @@
  * data but invisible in sidebar". The server should detect and clear orphan
  * folderIds during decodeDatabaseWithPersistentChatIds and persist the fix.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { Packr, Unpackr } from 'msgpackr'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
 import { createClient } from './helpers/client.js'
@@ -79,8 +79,8 @@ function buildBackupWithOrphanFolderId(): Buffer {
 }
 
 const servers: ServerHandle[] = []
-afterAll(async () => {
-    await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+    await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 describe('orphan folderId boot-time normalize', () => {

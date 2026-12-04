@@ -1,5 +1,5 @@
 // Desktop shell: runs the RisuPost server bound to loopback (in this process,
-// or the Node sidecar build, see server_host.rs), with its data in the app
+// see server_host.rs), with its data in the app
 // data directory (or a folder the user chose, see data_location.rs), and shows
 // its UI in a window. Pages never use IPC; native requests go through the
 // server (shell_events.rs).

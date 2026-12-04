@@ -1,0 +1,242 @@
+{
+ "scenario": "21-storage-swap",
+ "scenarioSha256": "a93685b972b151e3ba984255f005495be49c9f3bd1b01cb56e6c8b80ec1a9b8b",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "4. write plain",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. write chunked archive value",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. write text",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "8. old token valid on other server (secret file moved with data)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\""
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "9. old cookie valid",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\""
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "10. read plain written by other",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5-<sha1>\""
+    },
+    "body": {
+     "length": 5,
+     "sha256": "74f81fe167d99b4cb41d6d0ccda82278caee9f3e2f25d5e5a3936ff3dcec60d0"
+    }
+   }
+  },
+  {
+   "step": "11. read chunked written by other",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"80-<sha1>\""
+    },
+    "body": {
+     "length": 128,
+     "sha256": "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5"
+    }
+   }
+  },
+  {
+   "step": "12. read text written by other",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9-<sha1>\""
+    },
+    "body": {
+     "length": 9,
+     "sha256": "258ad4b095a1841bac56196a2dbbe06d27614ed06f970cee72fc6db619f100e8"
+    }
+   }
+  },
+  {
+   "step": "13. overwrite chunked",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "14. remove plain",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "16. read chunked after second swap",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a5e0-<sha1>\""
+    },
+    "body": {
+     "length": 108000,
+     "sha256": "7ee53ad15ee8fc87ae5fcfe6996c0b7614691d3d4ee6ed3bd2b1340e00e22410"
+    }
+   }
+  },
+  {
+   "step": "17. removed stays removed",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "18. list archive",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2d-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "archive/cha1/1"
+     ],
+     "success": true
+    }
+   }
+  }
+ ]
+}

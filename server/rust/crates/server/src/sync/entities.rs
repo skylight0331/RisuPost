@@ -2,7 +2,8 @@
 //! database into independently syncable entities, put it back together, and
 //! the content hash both devices compare (SHA-1 over a canonical feed,
 //! base64url). **The hash must match Node bit for bit** — see
-//! `entities_tests.rs` (fixtures from `conformance/gen-sync-fixtures.cjs`).
+//! `entities_tests.rs` (fixtures from `conformance/gen-sync-fixtures.cjs`, a
+//! frozen reference since the Node server was removed in 0.9.0).
 //!
 //! Entity ids: `root:<key>`, `list:<key>`, `item:<key>:<itemKey>`,
 //! `list:characters`, `char:<chaId>`, `chats:<chaId>`, `chat:<chaId>:<chatId>`,

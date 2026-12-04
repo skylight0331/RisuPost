@@ -629,18 +629,26 @@ export function activeCharIndex(): number {
 }
 
 /**
- * Chat index within `char` that "the current chat" means: the generating
- * chat when `char` is the pinned character, otherwise its open chat.
+ * 0.9.0 R3: the chat a send writes to, read from that send's own pin (by id,
+ * as activeCharIndex()/activeChatIndexOf() do) instead of from "whichever
+ * send holds the lock". Gives the same indices those give while `hold`'s send
+ * holds the lock with no synchronous scope open; null otherwise (the caller
+ * then keeps the old "current" reading, send/writers.ts sendStartTarget).
  */
-export function activeChatIndexOf(char: { chaId?: string, chatPage?: number, chats?: ({ id?: string } | null | undefined)[] } | null | undefined): number {
-    if (!char) return -1
-    if (syncScopes.length > 0) {
-        const scope = syncScopes[syncScopes.length - 1]
-        if (scope.chatIndex !== undefined && DBState.db?.characters?.[scope.charIndex] === char) return scope.chatIndex
-        return char.chatPage ?? 0
-    }
-    const pin = activePin()
-    if (!pin || !pin.chaId || char.chaId !== pin.chaId) return char.chatPage ?? 0
+export function pinnedTargetOf(hold: LaneHold): { charIndex: number, chatIndex: number } | null {
+    if (syncScopes.length > 0) return null
+    const lane = hold.lane
+    if (holder !== lane || lane.dead || lane.pins.length === 0) return null
+    const pin = lane.pins[lane.pins.length - 1]
+    const charIndex = locatePinnedChar(pin)
+    const char = DBState.db?.characters?.[charIndex]
+    if (!char) return { charIndex, chatIndex: -1 }
+    return { charIndex, chatIndex: pinnedChatIndexOf(pin, char) }
+}
+
+// activeChatIndexOf's pinned case, for `pin`.
+function pinnedChatIndexOf(pin: Pin, char: { chaId?: string, chatPage?: number, chats?: ({ id?: string } | null | undefined)[] }): number {
+    if (!pin.chaId || char.chaId !== pin.chaId) return char.chatPage ?? 0
     const chats = char.chats ?? []
     if (!pin.chatId) return pin.chatIndex
     if (chats[pin.chatIndex]?.id === pin.chatId) return pin.chatIndex
@@ -653,6 +661,22 @@ export function activeChatIndexOf(char: { chaId?: string, chatPage?: number, cha
     // nothing rather than at the chat the character has open, so a running
     // send's variables and triggers never land in another chat.
     return -1
+}
+
+/**
+ * Chat index within `char` that "the current chat" means: the generating
+ * chat when `char` is the pinned character, otherwise its open chat.
+ */
+export function activeChatIndexOf(char: { chaId?: string, chatPage?: number, chats?: ({ id?: string } | null | undefined)[] } | null | undefined): number {
+    if (!char) return -1
+    if (syncScopes.length > 0) {
+        const scope = syncScopes[syncScopes.length - 1]
+        if (scope.chatIndex !== undefined && DBState.db?.characters?.[scope.charIndex] === char) return scope.chatIndex
+        return char.chatPage ?? 0
+    }
+    const pin = activePin()
+    if (!pin) return char.chatPage ?? 0
+    return pinnedChatIndexOf(pin, char)
 }
 
 /** The character "the current character" means (see activeCharIndex). */

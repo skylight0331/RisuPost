@@ -2,6 +2,7 @@
 //! `/assets` (1 y immutable), plus the `GET /` index injection.
 //! Runs before the API router, like the Node middleware order.
 
+use crate::lock::LockExt;
 use crate::express::{self, Resp};
 use crate::state::AppState;
 use axum::body::Body;
@@ -394,7 +395,7 @@ pub async fn index(State(state): State<AppState>) -> Resp {
     let s = &state.statics;
     if let Some(z) = &s.zip {
         // The zip does not change while the server runs: inject once.
-        if let Some((_, _, html)) = s.index_cache.lock().unwrap().clone() {
+        if let Some((_, _, html)) = s.index_cache.lock_or_recover().clone() {
             return express::html(200, html.as_str());
         }
         let Some(e) = z.get("index.html") else {
@@ -404,14 +405,14 @@ pub async fn index(State(state): State<AppState>) -> Resp {
             return express::json(500, &serde_json::json!({"error": "index.html unreadable"}));
         };
         let html = Arc::new(inject_head(&raw));
-        *s.index_cache.lock().unwrap() = Some((e.mtime_ms, e.size, html.clone()));
+        *s.index_cache.lock_or_recover() = Some((e.mtime_ms, e.size, html.clone()));
         return express::html(200, html.as_str());
     }
     let Ok(meta) = tokio::fs::metadata(&s.index_path).await else {
         return express::json(500, &serde_json::json!({"error": "ENOENT: index.html missing"}));
     };
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
-    if let Some((m, sz, html)) = s.index_cache.lock().unwrap().clone() {
+    if let Some((m, sz, html)) = s.index_cache.lock_or_recover().clone() {
         if m == mtime && sz == meta.len() {
             return express::html(200, html.as_str());
         }
@@ -420,7 +421,7 @@ pub async fn index(State(state): State<AppState>) -> Resp {
         return express::json(500, &serde_json::json!({"error": "index.html unreadable"}));
     };
     let html = Arc::new(inject_head(&raw));
-    *s.index_cache.lock().unwrap() = Some((mtime, meta.len(), html.clone()));
+    *s.index_cache.lock_or_recover() = Some((mtime, meta.len(), html.clone()));
     express::html(200, html.as_str())
 }
 

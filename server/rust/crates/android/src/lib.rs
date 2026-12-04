@@ -28,27 +28,15 @@
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
-use risupost_server::{Config, ServerHandle};
+use risupost_server::shell_slot::{self, panic_text, ServerSlot};
+use risupost_server::Config;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// A shutdown running on its own thread; `done` flips when flush + checkpoint finished.
-type Stopping = Arc<(Mutex<bool>, Condvar)>;
-
-struct Slot {
-    running: Option<ServerHandle>,
-    stopping: Option<Stopping>,
-}
-
-static SLOT: Mutex<Slot> = Mutex::new(Slot { running: None, stopping: None });
-
-/// How long `start` waits for an earlier shutdown that `stop` gave up on.
-const PREVIOUS_STOP_WAIT: Duration = Duration::from_secs(30);
-/// Upper bound for the background shutdown itself.
-const SHUTDOWN_LIMIT: Duration = Duration::from_secs(600);
+/// The server this process runs (start/stop/wait for an earlier stop: `shell_slot`).
+static SLOT: ServerSlot<()> = ServerSlot::new(());
 
 #[cfg(target_os = "android")]
 mod alog {
@@ -95,23 +83,12 @@ fn init_logging() {
         #[cfg(not(target_os = "android"))]
         risupost_server::logging::init();
         // stderr goes nowhere on Android; put panics (caught or not) in logcat.
-        let default = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            log::error!("[Server] panic: {info}");
-            default(info);
-        }));
+        shell_slot::log_panics();
     });
 }
 
 fn jstr(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(|s| s.into()).unwrap_or_default()
-}
-
-fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
-    p.downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| p.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".into())
 }
 
 /// Same variables ServerService.kt passed to the Node process (0.3.1).
@@ -148,85 +125,24 @@ pub fn android_config(
     Config::from_map(env, PathBuf::from(data_dir))
 }
 
-/// Wait for a shutdown that an earlier `stop` timed out on. True when none is left.
-fn wait_previous(slot: &mut Slot, limit: Duration) -> bool {
-    let Some(s) = slot.stopping.clone() else { return true };
-    let (lock, cv) = &*s;
-    let done = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, _) = cv.wait_timeout_while(done, limit, |d| !*d).unwrap_or_else(|e| e.into_inner());
-    if *done {
-        slot.stopping = None;
-        true
-    } else {
-        false
-    }
-}
-
 /// Start the server, or return the running one's port.
 pub fn start_server(cfg: Config) -> Result<u16, String> {
-    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(h) = slot.running.as_ref() {
-        return Ok(h.port);
-    }
-    if !wait_previous(&mut slot, PREVIOUS_STOP_WAIT) {
-        return Err("the previous server is still shutting down".into());
-    }
-    if cfg.data_dir.as_os_str().is_empty() {
-        return Err("no data directory".into());
-    }
-    let h = risupost_server::start(cfg).map_err(|e| e.to_string())?;
-    let port = h.port;
-    log::info!("[Server] native server listening on 127.0.0.1:{port}");
-    slot.running = Some(h);
-    Ok(port)
+    SLOT.start_with(|| {
+        if cfg.data_dir.as_os_str().is_empty() {
+            return Err("no data directory".into());
+        }
+        let h = risupost_server::start(cfg).map_err(|e| e.to_string())?;
+        let port = h.port;
+        log::info!("[Server] native server listening on 127.0.0.1:{port}");
+        Ok((h, ()))
+    })
 }
 
 /// Shut down (flush + WAL checkpoint). True when it finished within `timeout`.
+/// When it times out the shutdown keeps going in the background and the next
+/// `start_server` waits for it.
 pub fn stop_server(timeout: Duration) -> bool {
-    let stopping = {
-        let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        match slot.running.take() {
-            Some(h) => {
-                let s: Stopping = Arc::new((Mutex::new(false), Condvar::new()));
-                slot.stopping = Some(s.clone());
-                let signal = s.clone();
-                let spawned = std::thread::Builder::new().name("risupost-stop".into()).spawn(move || {
-                    let ok = h.shutdown(SHUTDOWN_LIMIT);
-                    if !ok {
-                        log::error!("[Server] shutdown did not finish within {SHUTDOWN_LIMIT:?}");
-                    }
-                    let (lock, cv) = &*signal;
-                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                    cv.notify_all();
-                });
-                if let Err(e) = spawned {
-                    log::error!("[Server] could not start the shutdown thread: {e}");
-                    return false;
-                }
-                s
-            }
-            // Nothing running; maybe an earlier stop is still finishing.
-            None => match slot.stopping.clone() {
-                Some(s) => s,
-                None => return true,
-            },
-        }
-    };
-    let (lock, cv) = &*stopping;
-    let done = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, _) = cv.wait_timeout_while(done, timeout, |d| !*d).unwrap_or_else(|e| e.into_inner());
-    let finished = *done;
-    drop(done);
-    if finished {
-        let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.stopping.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stopping)) {
-            slot.stopping = None;
-        }
-        log::info!("[Server] native server stopped");
-    } else {
-        log::warn!("[Server] shutdown still running after {timeout:?}; it continues in the background");
-    }
-    finished
+    SLOT.stop(timeout)
 }
 
 #[no_mangle]

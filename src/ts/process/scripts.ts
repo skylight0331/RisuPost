@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { CharEmotion } from "../stores.svelte";
+import { setScriptCacheResetHandler } from "../storeHooks";
 import { activeCharIndex, activeChatIndexOf, type LaneHold, LaneReleasedError, withSendScope, withShownScope } from "./generationPin";
 import { runAwaitedPluginHook } from "./generationState";
 import { type character, type customscript, getDatabase, getShownCharacter, getShownChat } from "../storage/database.svelte";
@@ -12,7 +13,7 @@ import { hydrateAssetListsForCbs } from "../parser/assetListHydration";
 import { getModuleAssets, getModuleRegexScripts, getModules } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
 import { runLuaEditTrigger } from "./scriptings";
-import { pluginV2 } from "../plugins/plugins.svelte";
+import { pluginV2 } from "../plugins/pluginRegistry";
 import { runTrigger } from "./triggers";
 
 const dreg = /{{data}}/g
@@ -98,6 +99,8 @@ function getScriptCache(hash:string){
 export function resetScriptCache(){
     processScriptCache = new Map()
 }
+// stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
+setScriptCacheResetHandler(resetScriptCache)
 
 export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}, owner?:LaneHold){
     let db = getDatabase()
@@ -134,6 +137,9 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 const perf = performance.now()
                 const d = await runTrigger(currentChar, 'display', {
                     chat: getShownChat(),
+                    // 0.9.0 R3: the send's hold when a send runs this
+                    // (none for the screen drawing a message).
+                    owner,
                     displayMode: true,
                     displayData: data
                 })

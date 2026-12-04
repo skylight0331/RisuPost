@@ -31,6 +31,8 @@ vi.mock('./modules', () => ({ getModuleAssets: () => [], getModuleRegexScripts: 
 vi.mock('./memory/hypamemory', () => ({ HypaProcesser: vi.fn() }))
 vi.mock('./scriptings', () => ({ runLuaEditTrigger: vi.fn(async (_c: unknown, _m: unknown, d: unknown) => d) }))
 vi.mock('../plugins/plugins.svelte', () => ({ pluginV2 }))
+// scripts.ts reads pluginV2 from pluginRegistry (0.9.0 R5).
+vi.mock('../plugins/pluginRegistry', async (importOriginal) => ({ ...(await importOriginal<typeof import('../plugins/pluginRegistry')>()), pluginV2 }))
 vi.mock('./triggers', () => ({ runTrigger: vi.fn() }))
 
 const pin = await import('./generationPin')

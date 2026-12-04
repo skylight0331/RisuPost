@@ -53,7 +53,7 @@
   });
 
   function getDisplayTemplate() {
-    return DBState.db.promptTemplate.map((item, i) => ({
+    return (DBState.db.promptTemplate ?? []).map((item, i) => ({
       item,
       originalIndex: i,
       displayIndex: i
@@ -82,7 +82,7 @@
       return
     }
 
-    const templates = [...DBState.db.promptTemplate]
+    const templates = [...(DBState.db.promptTemplate ?? [])]
     const [movedItem] = templates.splice(draggedIndex, 1)
 
     const adjustedDropIndex = draggedIndex < dragOverIndex ? dragOverIndex - 1 : dragOverIndex
@@ -115,10 +115,10 @@
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey && e.altKey && e.key === 'o') {
-      if (openedItemIndices.size === DBState.db.promptTemplate.length) {
+      if (openedItemIndices.size === (DBState.db.promptTemplate?.length ?? 0)) {
         openedItemIndices = new Set<number>()
       } else {
-        openedItemIndices = new Set(DBState.db.promptTemplate.map((_, i) => i))
+        openedItemIndices = new Set((DBState.db.promptTemplate ?? []).map((_, i) => i))
       }
     }
   }
@@ -166,7 +166,7 @@
 
 {#if subMenu === 0}
     <div class="contain w-full max-w-full mt-4 flex flex-col p-3 rounded-md">
-        {#if DBState.db.promptTemplate.length === 0}
+        {#if (DBState.db.promptTemplate?.length ?? 0) === 0}
                 <div class="text-textcolor2">No Format</div>
         {/if}
         {#key sorted}

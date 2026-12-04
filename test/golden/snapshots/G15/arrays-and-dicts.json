@@ -1,0 +1,102 @@
+[
+  {
+    "in": "{{arraylength::[\"a\",\"b\"]}}",
+    "out": "2"
+  },
+  {
+    "in": "{{arraylength::not array}}",
+    "out": "1"
+  },
+  {
+    "in": "{{arrayelement::[\"a\",\"b\",\"c\"]::1}}",
+    "out": "b"
+  },
+  {
+    "in": "{{arrayelement::[\"a\"]::5}}",
+    "out": "null"
+  },
+  {
+    "in": "{{dictelement::{\"k\":\"v\"}::k}}",
+    "out": "v"
+  },
+  {
+    "in": "{{objectassert::{\"a\":1}::b::2}}",
+    "out": "{\"a\":1,\"b\":\"2\"}"
+  },
+  {
+    "in": "{{objectassert::{\"a\":1}::a::2}}",
+    "out": "{\"a\":1}"
+  },
+  {
+    "in": "{{element::{\"a\": {\"b\": [\"x\",\"y\"]} }::a::b::1}}",
+    "out": "null"
+  },
+  {
+    "in": "{{element::{\"a\":{\"b\":[\"x\",\"y\"]}}::a::b::1}}",
+    "out": "{\"a\":{\"b\":[\"x\",\"y\"]::a::b::1}}"
+  },
+  {
+    "in": "{{arrayshift::[\"a\",\"b\"]}}",
+    "out": "[\"b\"]"
+  },
+  {
+    "in": "{{arraypop::[\"a\",\"b\"]}}",
+    "out": "[\"a\"]"
+  },
+  {
+    "in": "{{arraypush::[\"a\"]::b}}",
+    "out": "[\"a\",\"b\"]"
+  },
+  {
+    "in": "{{arraysplice::[\"a\",\"b\",\"c\"]::1::1::X}}",
+    "out": "[\"a\",\"X\",\"c\"]"
+  },
+  {
+    "in": "{{arrayassert::[\"a\"]::3::z}}",
+    "out": "[\"a\",null,null,\"z\"]"
+  },
+  {
+    "in": "{{makearray::a::b::c}}",
+    "out": "[\"a\",\"b\",\"c\"]"
+  },
+  {
+    "in": "{{makedict::name=John::age=25}}",
+    "out": "{\"name\":\"John\",\"age\":\"25\"}"
+  },
+  {
+    "in": "{{range::[5]}}",
+    "out": "[\"0\",\"1\",\"2\",\"3\",\"4\"]"
+  },
+  {
+    "in": "{{range::[2,8,2]}}",
+    "out": "[\"2\",\"4\",\"6\"]"
+  },
+  {
+    "in": "{{filter::[\"a\",\"\",\"b\",\"a\"]::nonempty}}",
+    "out": "[\"a\",\"b\",\"a\"]"
+  },
+  {
+    "in": "{{filter::[\"a\",\"\",\"b\",\"a\"]::unique}}",
+    "out": "[\"a\",\"\",\"b\"]"
+  },
+  {
+    "in": "{{filter::[\"a\",\"\",\"b\",\"a\"]::all}}",
+    "out": "[\"a\",\"b\"]"
+  },
+  {
+    "in": "{{getvar::list}}",
+    "out": "[\"a\",\"b\",\"c\"]"
+  },
+  {
+    "in": "{{arraylength::{{getvar::list}}}}",
+    "out": "3"
+  },
+  {
+    "in": "{{dictelement::{{getvar::dict}}::k}}",
+    "out": "v"
+  },
+  {
+    "in": "{{#each [1,2,3] as n}}<{{slot::n}}>{{/each}}",
+    "out": "<1><2><3>"
+  }
+]

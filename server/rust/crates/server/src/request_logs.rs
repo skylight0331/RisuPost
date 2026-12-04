@@ -3,6 +3,7 @@
 //! truncation, byte-budget rotation (every 20 inserts and at boot),
 //! incremental vacuum and `day` in the server's local time zone.
 
+use crate::lock::LockExt;
 use crate::jscoerce::{self, js_round, js_string, sql_num, Query};
 use crate::logs_db::mask_sensitive;
 use rusqlite::types::Value as SqlV;
@@ -480,7 +481,7 @@ impl RequestLogs {
     }
 
     fn remask_urls(&self) -> rusqlite::Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock_or_recover();
         let leaky: Vec<(i64, String)> = {
             let mut st = conn.prepare("SELECT id, url FROM requests WHERE url LIKE '%key=%' OR url LIKE '%token=%'")?;
             let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
@@ -500,8 +501,8 @@ impl RequestLogs {
     }
 
     pub fn rotate_now(&self) -> rusqlite::Result<()> {
-        *self.inserted_since_rotate.lock().unwrap() = 0;
-        let conn = self.conn.lock().unwrap();
+        *self.inserted_since_rotate.lock_or_recover() = 0;
+        let conn = self.conn.lock_or_recover();
         conn.execute(
             "DELETE FROM requests WHERE id IN (
                 SELECT id FROM (
@@ -544,7 +545,7 @@ impl RequestLogs {
             return Ok(0);
         }
         {
-            let mut conn = self.conn.lock().unwrap();
+            let mut conn = self.conn.lock_or_recover();
             let tx = conn.transaction()?;
             {
                 let mut ins = tx.prepare_cached(
@@ -623,7 +624,7 @@ impl RequestLogs {
             tx.commit()?;
         }
         let rotate = {
-            let mut n = self.inserted_since_rotate.lock().unwrap();
+            let mut n = self.inserted_since_rotate.lock_or_recover();
             *n += rows.len() as u32;
             *n >= self.rotate_every
         };
@@ -646,7 +647,7 @@ impl RequestLogs {
         };
         p.push(sql_num(lim.trunc()));
         let cols = if with_bodies { "*" } else { LIST_COLUMNS };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         let mut st = conn.prepare(&format!("SELECT {cols} FROM requests {} ORDER BY id DESC LIMIT ?", where_sql(&c)))?;
         let content: Vec<Value> = st.query_map(params_from_iter(p.iter()), row_to_entry)?.collect::<Result<_, _>>()?;
         let total: i64 = conn.query_row(&format!("SELECT COUNT(*) as n FROM requests {}", where_sql(&cc)), params_from_iter(cp.iter()), |r| r.get(0))?;
@@ -654,7 +655,7 @@ impl RequestLogs {
     }
 
     pub fn get(&self, id: f64) -> rusqlite::Result<Option<Value>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         let mut st = conn.prepare("SELECT * FROM requests WHERE id = ?")?;
         let mut rows = st.query([sql_num(id)])?;
         match rows.next()? {
@@ -664,9 +665,9 @@ impl RequestLogs {
     }
 
     pub fn clear(&self, usage_too: bool) -> rusqlite::Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         conn.execute("DELETE FROM requests", [])?;
-        *self.inserted_since_rotate.lock().unwrap() = 0;
+        *self.inserted_since_rotate.lock_or_recover() = 0;
         let _ = conn.execute_batch("PRAGMA incremental_vacuum");
         if usage_too {
             conn.execute("DELETE FROM usage", [])?;
@@ -679,7 +680,7 @@ impl RequestLogs {
     pub fn usage(&self, f: &UsageFilter) -> rusqlite::Result<Value> {
         let (c, p) = f.parts();
         let wh = where_sql(&c);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         let ps = || params_from_iter(p.iter());
         let total = conn.query_row(&format!("SELECT {SUMS} FROM usage {wh}"), ps(), |r| zero_fill(r, 0))?;
         let group = |sql: String, keys: &[&str]| -> rusqlite::Result<Vec<Value>> {
@@ -727,7 +728,7 @@ impl RequestLogs {
     }
 
     pub fn stats(&self) -> rusqlite::Result<Value> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         let (n, bytes): (i64, i64) =
             conn.query_row("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM requests", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let u: i64 = conn.query_row("SELECT COUNT(*) AS n FROM usage", [], |r| r.get(0))?;

@@ -68,7 +68,7 @@
     { "name": "pending: unauth", "path": "/api/pending-sends", "expect": { "status": 400 } },
 
     { "name": "job left running", "method": "POST", "path": "/api/model-jobs", "headers": { "risu-auth": "{{T}}" }, "json": { "chatId": "chat-7", "targetUrl": "{{MOCK}}/stall" }, "capture": { "R": "json.jobId" }, "compare": { "ignore": ["json.jobId"] } },
-    { "name": "running before restart", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "upstreamStatus": 200 } }, "compare": { "ignore": ["json.id", "json.createdAt"], "ignore_headers": ["etag"] } },
+    { "name": "running before restart", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "until": true, "expect": { "json": { "upstreamStatus": 200, "bytes": 6 } }, "compare": { "ignore": ["json.id", "json.createdAt"], "ignore_headers": ["etag"] } },
     { "action": "restart" },
     { "name": "restart -> failed 'server restart'", "path": "/api/model-jobs/{{R}}", "headers": { "risu-auth": "{{T}}" }, "compare": { "ignore": ["json.id", "json.createdAt", "json.endedAt", "json.bytes"], "ignore_headers": ["etag"] } },
     { "name": "unclaimed after restart", "path": "/api/model-jobs?unclaimed=1", "headers": { "risu-auth": "{{T}}" }, "compare": { "pick": { "jobs": ["chatId", "status", "error", "upstreamStatus"] }, "ignore_headers": ["etag"] } }

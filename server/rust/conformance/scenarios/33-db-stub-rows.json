@@ -1,0 +1,57 @@
+{
+  "group": "DB 문서·패치·대화",
+  "description": "R11 review: /api/patch that changes only chat stubs (name, folderId, lastDate) must reach every full-document reader — backup export, chat bodies, reads after restart — in both storage formats (legacy vs rows, partial writes after a first persist)",
+  "vars": { "DB": "64617461626173652f64617461626173652e62696e" },
+  "steps": [
+    { "method": "POST", "path": "/api/set_password", "json": { "password": "{{PASSWORD}}" } },
+    { "method": "POST", "path": "/api/login", "json": { "password": "{{PASSWORD}}" }, "capture": { "T": "json.token" } },
+    { "method": "POST", "path": "/api/session", "headers": { "risu-auth": "{{T}}" }, "capture": { "C": "cookie.risu-session" } },
+    { "name": "full write", "method": "POST", "path": "/api/write", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "risusave": {
+        "characters": [
+          { "chaId": "cha-1", "name": "Alice", "chatPage": 0, "chatFolders": [ { "id": "f1", "name": "Folder 1", "folded": false } ],
+            "chats": [
+              { "id": "chat-1", "name": "Chat 1", "note": "", "localLore": [], "lastDate": 1700000000001, "folderId": null,
+                "message": [ { "role": "user", "data": "hello", "chatId": "m1", "time": 1700000000000 } ] },
+              { "id": "chat-2", "name": "Chat 2", "note": "", "localLore": [], "lastDate": 1700000000002,
+                "message": [ { "role": "char", "data": "hi", "chatId": "m2", "time": 1700000000002 } ] }
+            ] },
+          { "chaId": "cha-2", "name": "Bob", "chatFolders": [], "chats": [ { "id": "chat-3", "name": "Main", "message": [ { "role": "user", "data": "x", "chatId": "m3" } ] } ] }
+        ],
+        "botPresets": [ { "id": "p1", "name": "Default" } ], "botPresetsId": 0, "temperature": 0.7
+      } },
+    { "name": "flush after write", "method": "POST", "path": "/api/db/flush", "headers": { "cookie": "risu-session={{C}}" } },
+    { "name": "hash (409 gives serverHash)", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "0", "patch": [] }, "capture": { "H1": "json.serverHash" } },
+    { "name": "patch chat stubs only", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "{{H1}}", "patch": [
+        { "op": "replace", "path": "/characters/0/chats/0/name", "value": "Renamed by patch" },
+        { "op": "add", "path": "/characters/0/chats/1/folderId", "value": "f1" },
+        { "op": "replace", "path": "/characters/1/chats/0/name", "value": "Main renamed" } ] } },
+    { "name": "flush after stub patch", "method": "POST", "path": "/api/db/flush", "headers": { "cookie": "risu-session={{C}}" } },
+    { "name": "read db after stub patch", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "export after stub patch", "path": "/api/backup/export", "headers": { "risu-auth": "{{T}}" }, "compare": { "body": "backup" } },
+    { "action": "restart" },
+    { "name": "read db after restart", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "chat body after restart", "path": "/api/chat-content/cha-1/0", "headers": { "risu-auth": "{{T}}", "x-chat-id": "chat-1" }, "compare": { "body": "risusave" } },
+    { "name": "export after restart", "path": "/api/backup/export", "headers": { "risu-auth": "{{T}}" }, "compare": { "body": "backup" } },
+    { "name": "hash after restart", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "0", "patch": [] }, "capture": { "H2": "json.serverHash" } },
+    { "name": "first patch after restart (full persist)", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "{{H2}}", "patch": [ { "op": "replace", "path": "/temperature", "value": 0.8 } ] } },
+    { "name": "flush 2", "method": "POST", "path": "/api/db/flush", "headers": { "cookie": "risu-session={{C}}" } },
+    { "name": "hash 3", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "0", "patch": [] }, "capture": { "H3": "json.serverHash" } },
+    { "name": "second stub patch (partial persist)", "method": "POST", "path": "/api/patch", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" },
+      "json": { "expectedHash": "{{H3}}", "patch": [
+        { "op": "replace", "path": "/characters/0/chats/0/folderId", "value": "f1" },
+        { "op": "replace", "path": "/characters/0/chats/1/name", "value": "Second rename" },
+        { "op": "replace", "path": "/characters/0/chats/1/lastDate", "value": 1700000009999 } ] } },
+    { "name": "flush 3", "method": "POST", "path": "/api/db/flush", "headers": { "cookie": "risu-session={{C}}" } },
+    { "name": "export after second stub patch", "path": "/api/backup/export", "headers": { "risu-auth": "{{T}}" }, "compare": { "body": "backup" } },
+    { "action": "restart" },
+    { "name": "read db after second restart", "path": "/api/read", "headers": { "risu-auth": "{{T}}", "file-path": "{{DB}}" }, "compare": { "body": "risusave" } },
+    { "name": "chat body 2 after second restart", "path": "/api/chat-content/cha-1/1", "headers": { "risu-auth": "{{T}}", "x-chat-id": "chat-2" }, "compare": { "body": "risusave" } },
+    { "name": "export after second restart", "path": "/api/backup/export", "headers": { "risu-auth": "{{T}}" }, "compare": { "body": "backup" } }
+  ]
+}

@@ -10,7 +10,7 @@ import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
 import { createClient, type RisuClient } from './helpers/client.js'
 import { createSeedBackup } from './helpers/seed.js'
 
-const utils = require('../../server/node/utils.cjs') as typeof import('../../server/node/utils.cjs')
+const utils = require('./helpers/risusave.cjs') as typeof import('./helpers/risusave.cjs')
 
 const DB_KEY_HEX = Buffer.from('database/database.bin').toString('hex')
 

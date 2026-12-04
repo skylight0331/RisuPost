@@ -1,0 +1,270 @@
+// globalFetch: JSON requests to other hosts (plain fetch, userscript fetch or
+// the server's /proxy2), with the request log. Moved out of globalApi.svelte.ts
+// (0.9.0 R1), which re-exports it.
+import { getDatabase } from "../storage/databaseAccess.svelte";
+import { DBState, bodyIntercepterStore } from "../stores.svelte";
+import { currentYieldingHold, inLane } from "../process/generationPin";
+import { isLocalNetworkUrl } from "./localNetwork";
+import {
+    recordRequestLog, fetchRequestLogs,
+    extractLegacyUsage,
+    type RequestLogCategory, type RequestLogSource,
+} from "../requestLog";
+import { forageStorage } from "../storage/forageStorage";
+import { buildTimeoutSignal } from "./timeoutSignal";
+
+const knownHostes = ["localhost", "127.0.0.1", "0.0.0.0"];
+
+/**
+ * Interface representing the arguments for the global fetch function.
+ * 
+ * @interface GlobalFetchArgs
+ * @property {boolean} [plainFetchForce] - Whether to force plain fetch.
+ * @property {any} [body] - The body of the request.
+ * @property {{ [key: string]: string }} [headers] - The headers of the request.
+ * @property {boolean} [rawResponse] - Whether to return the raw response.
+ * @property {'POST' | 'GET'} [method] - The HTTP method to use.
+ * @property {AbortSignal} [abortSignal] - The abort signal to cancel the request.
+ * @property {boolean} [useRisuToken] - Whether to use the Risu token.
+ * @property {string} [chatId] - The chat ID associated with the request.
+ */
+interface GlobalFetchArgs {
+    plainFetchForce?: boolean;
+    plainFetchDeforce?: boolean;
+    body?: any;
+    headers?: { [key: string]: string };
+    rawResponse?: boolean;
+    method?: 'POST' | 'GET';
+    abortSignal?: AbortSignal;
+    useRisuToken?: boolean;
+    chatId?: string;
+    interceptor?: string;
+    requestTimeoutMs?: number;
+    networkRoute?: 'auto' | 'local_network';
+    /** Request-log classification. Defaults to the neutral 'other'/'other';
+     *  LLM call sites pass 'llm' plus the issuing part of the app so the log's
+     *  default filter and the usage statistics can tell them apart. */
+    logCategory?: RequestLogCategory;
+    logSource?: RequestLogSource;
+    logModel?: string;
+    logPlugin?: string;
+}
+
+/**
+ * Interface representing the result of the global fetch function.
+ * 
+ * @interface GlobalFetchResult
+ * @property {boolean} ok - Whether the request was successful.
+ * @property {any} data - The data returned from the request.
+ * @property {{ [key: string]: string }} headers - The headers returned from the request.
+ */
+interface GlobalFetchResult {
+    ok: boolean;
+    data: any;
+    headers: { [key: string]: string };
+    status: number;
+}
+
+/**
+ * Performs a global fetch request.
+ * 
+ * @param {string} url - The URL to fetch.
+ * @param {GlobalFetchArgs} [arg={}] - The arguments for the fetch request.
+ * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
+ */
+export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promise<GlobalFetchResult> {
+    const interceptorHold = currentYieldingHold()
+    try {
+        const db = getDatabase();
+
+        if (arg.abortSignal?.aborted) { return { ok: false, data: 'aborted', headers: {}, status: 400 }; }
+
+        const urlHost = new URL(url).hostname
+        const useLocalNetworkRoute = arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
+        const forcePlainFetch = ((knownHostes.includes(urlHost)) || db.usePlainFetch || arg.plainFetchForce) && !arg.plainFetchDeforce && !useLocalNetworkRoute
+
+        if(arg.interceptor){
+            for (const interceptor of bodyIntercepterStore) {
+                try {
+                    arg.body = await inLane(interceptorHold, () => interceptor.callback(arg.body, arg.interceptor)) || arg.body
+                }
+                catch (e) {
+                    console.error(e)
+                }
+            }
+        }
+
+        const timeoutSignal = buildTimeoutSignal(arg.abortSignal, arg.requestTimeoutMs)
+        const requestArg = timeoutSignal.signal === arg.abortSignal
+            ? arg
+            : { ...arg, abortSignal: timeoutSignal.signal }
+
+        try {
+            if (useLocalNetworkRoute) {
+                return await fetchWithProxy(url, requestArg);
+            }
+
+            if (forcePlainFetch) {
+                return await fetchWithPlainFetch(url, requestArg);
+            }
+            //userScriptFetch is provided by userscript
+            if (window.userScriptFetch && !arg.plainFetchDeforce) {
+                return await fetchWithUSFetch(url, requestArg);
+            }
+            return await fetchWithProxy(url, requestArg);
+        } finally {
+            timeoutSignal.cleanup()
+        }
+
+    } catch (error) {
+        console.error(error);
+        return { ok: false, data: `${error}`, headers: {}, status: 400 };
+    }
+}
+
+/**
+ * Records a completed globalFetch request in the server request log.
+ *
+ * @param {any} response - The response data.
+ * @param {boolean} success - Indicates if the fetch was successful.
+ * @param {string} url - The URL of the fetch request.
+ * @param {GlobalFetchArgs} arg - The arguments for the fetch request.
+ * @param {number} started - Epoch ms when the request was issued, for duration.
+ */
+function addFetchLogInGlobalFetch(response: any, success: boolean, url: string, arg: GlobalFetchArgs, status: number | undefined, started: number) {
+    // Opt-in, same rule as fetchNative: untagged call sites (TTS polling,
+    // asset downloads, plugin traffic) are not worth a persisted row.
+    if (!arg.logCategory) return
+    const stringify = (value: unknown) => {
+        try {
+            if (typeof value === 'string') return value
+            // Raw responses (images, audio) are byte arrays: JSON.stringify
+            // writes one key per byte, turning 1MB into tens of MB of text.
+            if (value instanceof ArrayBuffer) return `[ArrayBuffer: ${value.byteLength} bytes]`
+            if (ArrayBuffer.isView(value)) return `[${value.constructor.name}: ${value.byteLength} bytes]`
+            return JSON.stringify(value, null, 2)
+        } catch {
+            return `${value}`
+        }
+    }
+    recordRequestLog({
+        timestamp: started,
+        category: arg.logCategory ?? 'other',
+        source: arg.logSource ?? 'other',
+        chatId: arg.chatId,
+        model: arg.logModel,
+        provider: arg.logPlugin,
+        url,
+        method: arg.method ?? 'POST',
+        status,
+        success,
+        streaming: false,
+        durationMs: Date.now() - started,
+        ...(arg.logCategory === 'llm' ? extractLegacyUsage(response) : undefined),
+        requestHeaders: stringify(arg.headers ?? {}),
+        requestBody: stringify(arg.body),
+        responseBody: stringify(response),
+    })
+}
+
+/**
+ * Performs a fetch request using plain fetch.
+ * 
+ * @param {string} url - The URL to fetch.
+ * @param {GlobalFetchArgs} arg - The arguments for the fetch request.
+ * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
+ */
+async function fetchWithPlainFetch(url: string, arg: GlobalFetchArgs): Promise<GlobalFetchResult> {
+    try {
+        const started = Date.now();
+        const headers = { 'Content-Type': 'application/json', ...arg.headers };
+        const response = await fetch(new URL(url), { body: JSON.stringify(arg.body), headers, method: arg.method ?? "POST", signal: arg.abortSignal });
+        const data = arg.rawResponse ? new Uint8Array(await response.arrayBuffer()) : await response.json();
+        const ok = response.ok && response.status >= 200 && response.status < 300;
+        addFetchLogInGlobalFetch(data, ok, url, arg, response.status, started);
+        return { ok, data, headers: Object.fromEntries(response.headers), status: response.status };
+    } catch (error) {
+        return { ok: false, data: `${error}`, headers: {}, status: 400 };
+    }
+}
+
+/**
+ * Performs a fetch request using userscript provided fetch.
+ * 
+ * @param {string} url - The URL to fetch.
+ * @param {GlobalFetchArgs} arg - The arguments for the fetch request.
+ * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
+ */
+async function fetchWithUSFetch(url: string, arg: GlobalFetchArgs): Promise<GlobalFetchResult> {
+    try {
+        const started = Date.now();
+        const headers = { 'Content-Type': 'application/json', ...arg.headers };
+        const response = await userScriptFetch(url, { body: JSON.stringify(arg.body), headers, method: arg.method ?? "POST", signal: arg.abortSignal });
+        const data = arg.rawResponse ? new Uint8Array(await response.arrayBuffer()) : await response.json();
+        const ok = response.ok && response.status >= 200 && response.status < 300;
+        addFetchLogInGlobalFetch(data, ok, url, arg, response.status, started);
+        return { ok, data, headers: Object.fromEntries(response.headers), status: response.status };
+    } catch (error) {
+        return { ok: false, data: `${error}`, headers: {}, status: 400 };
+    }
+}
+
+/**
+ * Performs a fetch request using a proxy.
+ * 
+ * @param {string} url - The URL to fetch.
+ * @param {GlobalFetchArgs} arg - The arguments for the fetch request.
+ * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
+ */
+async function fetchWithProxy(url: string, arg: GlobalFetchArgs): Promise<GlobalFetchResult> {
+    try {
+        const started = Date.now();
+        const furl = `/proxy2`;
+        arg.headers["Content-Type"] ??= arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json";
+        const headers = {
+            "risu-header": encodeURIComponent(JSON.stringify(arg.headers)),
+            "risu-url": encodeURIComponent(url),
+            "Content-Type": arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json",
+            ...(arg.useRisuToken && { "x-risu-tk": "use" }),
+            ...(DBState?.db?.requestLocation && { "risu-location": DBState.db.requestLocation }),
+        };
+
+        // Add risu-auth header for Node.js server
+        headers["risu-auth"] = await forageStorage.createAuth();
+
+        const body = arg.body instanceof URLSearchParams ? arg.body.toString() : JSON.stringify(arg.body);
+
+        // no-store: all targets share the /proxy2 URL (see fetchViaProxy2).
+        const response = await fetch(furl, { body, headers, method: arg.method ?? "POST", signal: arg.abortSignal, cache: 'no-store' });
+        const isSuccess = response.ok && response.status >= 200 && response.status < 300;
+
+        if (arg.rawResponse) {
+            const data = new Uint8Array(await response.arrayBuffer());
+            addFetchLogInGlobalFetch("Uint8Array Response", isSuccess, url, arg, response.status, started);
+            return { ok: isSuccess, data, headers: Object.fromEntries(response.headers), status: response.status };
+        }
+
+        const text = await response.text();
+        try {
+            const data = JSON.parse(text);
+            addFetchLogInGlobalFetch(data, isSuccess, url, arg, response.status, started);
+            return { ok: isSuccess, data, headers: Object.fromEntries(response.headers), status: response.status };
+        } catch (error) {
+            const errorMsg = text.startsWith('<!DOCTYPE') ? "Responded HTML. Is your URL, API key, and password correct?" : text;
+            addFetchLogInGlobalFetch(text, false, url, arg, response.status, started);
+            return { ok: false, data: errorMsg, headers: Object.fromEntries(response.headers), status: response.status };
+        }
+    } catch (error) {
+        return { ok: false, data: `${error}`, headers: {}, status: 400 };
+    }
+}
+
+
+/**
+ * Retrieves the most recent request logs. Kept for the plugin API (v3
+ * getFetchLogs), which has always been Promise-returning, so moving the
+ * storage server-side is invisible to plugins.
+ */
+export async function getFetchLogs(limit = 20) {
+    return await fetchRequestLogs({ limit, bodies: true })
+}

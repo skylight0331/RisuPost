@@ -65,9 +65,10 @@ export interface PromptItemCache {
 
 }
 
-export async function tokenizePreset(prompts:PromptItem[], consti:boolean = false){
+export async function tokenizePreset(prompts:PromptItem[] | null | undefined, consti:boolean = false){
     let total = 0
-    for(const prompt of prompts){
+    // No prompt template (the legacy prompt order): nothing to count.
+    for(const prompt of prompts ?? []){
         switch(prompt.type){
             case 'plain':
             case 'jailbreak':{

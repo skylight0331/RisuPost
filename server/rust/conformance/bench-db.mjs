@@ -1,9 +1,14 @@
 #!/usr/bin/env node
-// Large-database benchmark, Node vs Rust (same synthetic data, same steps).
+// Large-database benchmark (same synthetic data, same steps): the Rust server,
+// and with --ref-bin a second build next to it (until 0.9.0: the Node server).
 // Synthetic data only — never point this at a real data folder.
 //
 //   node server/rust/conformance/bench-db.mjs [--chars 200] [--chats 10] [--msgs 100]
-//        [--tmp <dir>] [--port-base 6212] [--target both|node|rust] [--runs 3]
+//        [--tmp <dir>] [--port-base 6212] [--target both|ref|rust] [--ref-bin <exe>] [--runs 3]
+//        [--rust-bin <exe>] [--rust-env K=V]...
+//
+// --rust-env: environment for the Rust server (R11: RISUPOST_DOC_FORMAT=rows).
+// writeBytes*: the server process's WriteTransferCount over that step (Windows).
 //
 // Steps per server (fresh data folder):
 //   write   POST /api/write of the whole DB (client full write)
@@ -34,10 +39,14 @@ const CHARS = Number(opt('chars', '200')), CHATS = Number(opt('chats', '10')), M
 const RUNS = Number(opt('runs', '3'))
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench')))
 const PORT_BASE = Number(opt('port-base', '6212'))
-const TARGET = opt('target', 'both')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
+const TARGET = opt('target', REF_BIN ? 'both' : 'rust')
+if (TARGET !== 'rust' && !REF_BIN) throw new Error('--target both|ref needs --ref-bin')
 const exe = process.platform === 'win32' ? '.exe' : ''
 const RUST_BIN = path.resolve(opt('rust-bin', path.join(HERE, '../target/release/risupost-server' + exe)))
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+const RUST_ENV = Object.fromEntries(args.flatMap((a, i) => (a === '--rust-env' && args[i + 1]?.includes('=') ? [args[i + 1]] : []))
+    .map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]))
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
 const { Packr } = requireRepo('msgpackr')
 const packr = new Packr({ useRecords: false })
 const MAGIC = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
@@ -90,6 +99,13 @@ function req(port, method, p, headers = {}, body = null) {
     })
 }
 
+function written(pid) {
+    try {
+        return Number(execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').WriteTransferCount"`).toString().trim())
+    } catch { return NaN }
+}
+const mb = (n) => +(n / 1048576).toFixed(2)
+
 function mem(pid) {
     const out = execSync(`powershell -NoProfile -Command "$p=Get-Process -Id ${pid}; '' + $p.WorkingSet64 + ' ' + $p.PrivateMemorySize64 + ' ' + $p.PeakWorkingSet64"`).toString().trim()
     const [ws, priv, peak] = out.split(' ').map((x) => Number(x) / 1048576)
@@ -98,11 +114,11 @@ function mem(pid) {
 
 async function start(kind, port, data) {
     const env = { ...process.env, PORT: String(port), POCKETRISU_HOST: '127.0.0.1', POCKETRISU_APP_ROOT: REPO, RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true',
-        RISUPOST_DEFAULT_DATA_DIR: data, RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: '86400000' }
+        RISUPOST_DEFAULT_DATA_DIR: data, RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: '86400000', ...(kind === 'rust' ? RUST_ENV : {}) }
     const logFd = process.env.BENCH_LOG ? fs.openSync(`${process.env.BENCH_LOG}-${kind}.log`, 'a') : 'ignore'
     if (process.env.BENCH_LOG) env.RISUPOST_LOG = 'debug'
     const p = kind === 'rust' ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', logFd, logFd] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
+        : spawn(REF_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
     for (;;) { try { await req(port, 'GET', '/api/test_auth'); break } catch { await sleep(20) } }
     return p
 }
@@ -132,26 +148,34 @@ async function bench(kind, port, dbBytes) {
     out.memAfterLoad = mem(p.pid)
     // hash via a deliberate mismatch
     const getHash = async () => JSON.parse((await req(port, 'POST', '/api/patch', { 'risu-auth': T, 'file-path': DBHEX, 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ expectedHash: '0', patch: [] })))).body).serverHash
-    const patches = [], persists = []
+    const patches = [], persists = [], persistWrites = []
+    const w0 = written(p.pid)
     for (let i = 0; i < RUNS; i++) {
         const h = await getHash()
         const pr = await req(port, 'POST', '/api/patch', { 'risu-auth': T, 'file-path': DBHEX, 'content-type': 'application/json' },
             Buffer.from(JSON.stringify({ expectedHash: h, patch: [{ op: 'replace', path: `/characters/${i}/name`, value: `renamed ${i}` }] })))
         if (pr.status !== 200) out.patchError = pr.body.toString().slice(0, 200)
         patches.push(Math.round(pr.ms))
+        const wb = written(p.pid)
         const fl = await req(port, 'POST', '/api/db/flush', { cookie })
         persists.push(Math.round(fl.ms))
+        persistWrites.push(mb(written(p.pid) - wb))
     }
     out.patch = patches
     out.persist = persists
+    out.writeBytesPatchPersistMB = mb(written(p.pid) - w0)
+    out.writeBytesPerPersistMB = persistWrites
     const cg = await req(port, 'GET', '/api/chat-content/cha-5/0', { 'risu-auth': T, 'x-chat-id': 'chat-5-0' })
     out.chatGet = Math.round(cg.ms)
+    const w1 = written(p.pid)
     const chat = Buffer.concat([MAGIC, packr.pack({ id: 'chat-5-0', name: 'Chat 1', message: [{ role: 'user', data: 'new', chatId: 'n1' }] })])
     const cp = await req(port, 'POST', '/api/chat-content/cha-5/0', { 'risu-auth': T, 'x-chat-id': 'chat-5-0', 'content-type': 'application/octet-stream' }, chat)
     const cf = await req(port, 'POST', '/api/db/flush', { cookie })
     out.chatPostPlusFlush = Math.round(cp.ms + cf.ms)
+    out.writeBytesChatPostMB = mb(written(p.pid) - w1)
     out.memEnd = mem(p.pid)
     out.dbFile = Math.round(fs.statSync(path.join(data, 'save/risuai.db')).size / 1048576)
+    if (kind === 'rust' && Object.keys(RUST_ENV).length) out.env = RUST_ENV
     await stop(p)
     fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
     return out
@@ -161,7 +185,7 @@ const db = buildDb()
 const dbBytes = Buffer.concat([MAGIC, packr.pack(db)])
 console.log(`synthetic DB: ${CHARS} chars × ${CHATS} chats × ${MSGS} msgs = ${CHARS * CHATS * MSGS} messages, ${(dbBytes.length / 1048576).toFixed(1)} MB msgpack`)
 fs.mkdirSync(TMP, { recursive: true })
-const kinds = TARGET === 'both' ? ['node', 'rust'] : [TARGET]
+const kinds = TARGET === 'both' ? ['ref', 'rust'] : [TARGET]
 for (const [i, k] of kinds.entries()) {
     const r = await bench(k, PORT_BASE + i, dbBytes)
     console.log(JSON.stringify(r))

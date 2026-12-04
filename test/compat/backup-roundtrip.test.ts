@@ -7,7 +7,7 @@
  * exercise the actual backup/import code paths including SQLite, KV layer,
  * and binary encoding.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
@@ -19,8 +19,8 @@ import { decodeBackup } from './helpers/decode.js'
 
 // Track servers so we can clean them all up even if a test fails.
 const servers: ServerHandle[] = []
-afterAll(async () => {
-  await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+  await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 // ─── Smoke ──────────────────────────────────────────────────────────────────

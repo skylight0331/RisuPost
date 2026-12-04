@@ -14,3 +14,7 @@ path = "src/main.rs"
 risupost-server.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 log = "0.4"
+
+[features]
+# See risupost-server's feature of the same name.
+doc-failpoints = ["risupost-server/doc-failpoints"]

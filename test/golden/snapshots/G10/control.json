@@ -1,0 +1,2175 @@
+[
+  {
+    "name": "v2IfAdvanced: every operator (value vs value), then/else",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$if0": "then",
+          "$if1": "else",
+          "$if2": "else",
+          "$if3": "then",
+          "$if4": "then",
+          "$if5": "else",
+          "$if6": "then",
+          "$if7": "else",
+          "$if8": "then",
+          "$if9": "else",
+          "$if10": "then",
+          "$if11": "else",
+          "$if12": "then",
+          "$if13": "then",
+          "$if14": "else",
+          "$if15": "then",
+          "$if16": "then",
+          "$if17": "then",
+          "$if18": "else",
+          "$if19": "then",
+          "$if20": "then",
+          "$if21": "then",
+          "$if22": "else"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$if0": "then",
+                "$if1": "else",
+                "$if2": "else",
+                "$if3": "then",
+                "$if4": "then",
+                "$if5": "else",
+                "$if6": "then",
+                "$if7": "else",
+                "$if8": "then",
+                "$if9": "else",
+                "$if10": "then",
+                "$if11": "else",
+                "$if12": "then",
+                "$if13": "then",
+                "$if14": "else",
+                "$if15": "then",
+                "$if16": "then",
+                "$if17": "then",
+                "$if18": "else",
+                "$if19": "then",
+                "$if20": "then",
+                "$if21": "then",
+                "$if22": "else"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "v2If: source is always a variable name, target value or variable; nested if",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$nested": "yes",
+          "$after": "ran"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$nested": "yes",
+                "$after": "ran"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "v2LoopNTimes runs the body N times; v2Loop + v2BreakLoop; nested loops",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$n": "3",
+          "$inner": "4",
+          "$m": "4",
+          "$nanLoop": "1"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$n": "3",
+                "$inner": "4",
+                "$m": "4",
+                "$nanLoop": "1"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "v2LoopNTimes 150 times (passes the 100-iteration yield)",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$n": "150"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$n": "150"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "v2StopTrigger ends only its trigger; v2Header, v2Comment, v2ConsoleLog",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$first": "1",
+          "$secondTrigger": "1"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$first": "1",
+                "$secondTrigger": "1"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [
+      {
+        "consoleLog": [
+          "5"
+        ]
+      },
+      {
+        "consoleLog": [
+          "literal Alice"
+        ]
+      }
+    ],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "trigger type must match the mode; manualName runs by comment",
+    "mode": "input",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$inp": "1"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$inp": "1"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "manual run by name (arg.manualName) ignores type",
+    "mode": "manual",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$byName": "1"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$byName": "1"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "trig-1"
+    }
+  },
+  {
+    "name": "runtrigger / v2RunTrigger call manual triggers and carry chat, prompts, stop",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "sub prompt\n\n",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$count": "11",
+          "$seenCount": "11"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          },
+          {
+            "role": "char",
+            "data": "from sub"
+          }
+        ]
+      },
+      "tokens": 12,
+      "stopSending": true,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$count": "11",
+                "$seenCount": "11"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [
+      {
+        "tokenize": "sub prompt\n\n"
+      },
+      {
+        "tokenize": "sub prompt\n\n"
+      },
+      {
+        "tokenize": "sub prompt\n\n"
+      }
+    ],
+    "stores": {
+      "ReloadGUIPointer": 3,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "v2RunTrigger recursion is cut at 10 without low-level access",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$depth": "10"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$depth": "10"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 10,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "stop and sendAIprompt (v1 and v2); sendAIprompt needs low-level access",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": true,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 0,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "sendAIprompt with low-level access",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": true,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 0,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "module triggers run after the character triggers",
+    "mode": "output",
+    "error": null,
+    "returned": {
+      "additonalSysPrompt": {
+        "start": "",
+        "historyend": "",
+        "promptend": ""
+      },
+      "chat": {
+        "id": "chat-a1",
+        "name": "Chat 1",
+        "fmIndex": -1,
+        "note": "author note",
+        "scriptstate": {
+          "$gold": "5",
+          "$order": "module",
+          "$seen": "char",
+          "$moduleId": "had"
+        },
+        "message": [
+          {
+            "role": "char",
+            "data": "Welcome to the castle."
+          },
+          {
+            "role": "user",
+            "data": "I walk into the forest"
+          },
+          {
+            "role": "char",
+            "data": "The woods are dark"
+          },
+          {
+            "role": "user",
+            "data": "Look around 42"
+          }
+        ]
+      },
+      "tokens": 0,
+      "stopSending": false,
+      "sendAIprompt": false,
+      "displayData": "<undefined>",
+      "tempVars": "<undefined>"
+    },
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5",
+                "$order": "module",
+                "$seen": "char",
+                "$moduleId": "had"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 1,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  },
+  {
+    "name": "no triggers at all returns null",
+    "mode": "output",
+    "error": null,
+    "returned": null,
+    "db": {
+      "characters": [
+        {
+          "chaId": "A",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-a1",
+              "note": "author note",
+              "scriptstate": {
+                "$gold": "5"
+              },
+              "message": [
+                {
+                  "role": "char",
+                  "data": "Welcome to the castle."
+                },
+                {
+                  "role": "user",
+                  "data": "I walk into the forest"
+                },
+                {
+                  "role": "char",
+                  "data": "The woods are dark"
+                },
+                {
+                  "role": "user",
+                  "data": "Look around 42"
+                }
+              ]
+            },
+            {
+              "id": "chat-a2",
+              "note": "",
+              "scriptstate": {},
+              "message": [
+                {
+                  "role": "char",
+                  "data": "other chat"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "chaId": "B",
+          "desc": "Alice desc",
+          "replaceGlobalNote": "char global note",
+          "globalLore": [
+            {
+              "key": "castle",
+              "comment": "Castle",
+              "content": "A big castle.",
+              "mode": "normal",
+              "insertorder": 100,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            },
+            {
+              "key": "forest,woods",
+              "comment": "Forest",
+              "content": "A dark forest.",
+              "mode": "normal",
+              "insertorder": 50,
+              "alwaysActive": false,
+              "secondkey": "",
+              "selective": false
+            }
+          ],
+          "chats": [
+            {
+              "id": "chat-b1",
+              "note": "",
+              "scriptstate": {},
+              "message": []
+            }
+          ]
+        }
+      ],
+      "personaPrompt": "current persona prompt",
+      "personas": [
+        {
+          "name": "Me",
+          "personaPrompt": "saved persona prompt",
+          "icon": ""
+        }
+      ]
+    },
+    "calls": [],
+    "stores": {
+      "ReloadGUIPointer": 0,
+      "ReloadChatPointer": {},
+      "CurrentTriggerIdStore": "before"
+    }
+  }
+]

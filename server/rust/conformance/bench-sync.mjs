@@ -4,7 +4,7 @@
 // data only — never point this at a real data folder.
 //
 //   node server/rust/conformance/bench-sync.mjs [--chars 200 --chats 10 --msgs 100]
-//        [--tmp <dir>] [--port-base 6213] [--target both|node|rust] [--rust-bin <exe>]
+//        [--tmp <dir>] [--port-base 6213] [--target both|ref|rust] [--rust-bin <exe>] [--ref-bin <exe>]
 //
 // Phases (phone runs every pass, "ask every time" off on both):
 //   first     pairing + first full sync (adopt-remote: phone takes home's data)
@@ -28,10 +28,13 @@ const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d }
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench-sync')))
 const PORT_BASE = Number(opt('port-base', '6213'))
-const TARGET = opt('target', 'both')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
+// "ref": a second build (--ref-bin); until 0.9.0 the Node server.
+const TARGET = opt('target', REF_BIN ? 'both' : 'rust')
+if (TARGET !== 'rust' && !REF_BIN) throw new Error('--target both|ref needs --ref-bin')
 const RUST_BIN = path.resolve(opt('rust-bin', path.join(HERE, '../target/release/risupost-server.exe')))
 const { buildDb } = await import('./bench-db-data.mjs')
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
 const { Packr } = requireRepo('msgpackr')
 const packr = new Packr({ useRecords: false })
 const MAGIC = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
@@ -83,7 +86,7 @@ async function start(kind, port, data, name) {
         POCKETRISU_SYNC_DISCOVERY_PORT: String(16196 + (kind === 'rust' ? 1 : 0)) }
     delete env.NODE_OPTIONS
     const p = kind === 'rust' ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
+        : spawn(REF_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
     for (;;) { try { await req(port, 'GET', '/api/sync/hello'); break } catch { await sleep(30) } }
     return p
 }
@@ -145,5 +148,5 @@ const db = buildDb()
 const dbBytes = Buffer.concat([MAGIC, packr.pack(db)])
 console.log(`synthetic DB: ${db.characters.length} chars, ${db.characters.reduce((n, c) => n + c.chats.length, 0)} chats, ${db.characters.reduce((n, c) => n + c.chats.reduce((m, h) => m + h.message.length, 0), 0)} messages, ${(dbBytes.length / 1048576).toFixed(1)} MB msgpack`)
 fs.mkdirSync(TMP, { recursive: true })
-for (const k of TARGET === 'both' ? ['node', 'rust'] : [TARGET]) console.log(JSON.stringify(await bench(k, dbBytes)))
+for (const k of TARGET === 'both' ? ['ref', 'rust'] : [TARGET]) console.log(JSON.stringify(await bench(k, dbBytes)))
 process.exit(0)

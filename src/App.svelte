@@ -4,7 +4,6 @@
     import { DBState } from './ts/stores.svelte';
     import ChatScreen from './lib/ChatScreens/ChatScreen.svelte';
     import AlertComp from './lib/Others/AlertComp.svelte';
-    import RealmPopUp from './lib/UI/Realm/RealmPopUp.svelte';
     import CharacterManager from './lib/CharacterManager/CharacterManager.svelte';
     import FolderSettingsDialog from './lib/CharacterManager/FolderSettingsDialog.svelte';
     import BookmarkList from './lib/Others/BookmarkList.svelte';
@@ -14,7 +13,6 @@
     import { uiMode } from './lib/NewUI/uiMode.svelte';
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
     import NewStorageFormatScreen from './lib/Others/NewStorageFormatScreen.svelte';
-    import { showRealmInfoStore } from './ts/characterCards';
     import { getDatabase, setDatabase } from './ts/storage/database.svelte';
     import { language } from './lang';
     import FileDropOverlay from './lib/Others/FileDropOverlay.svelte';
@@ -284,9 +282,6 @@
         {/if}
     {/if}
     <AlertComp />
-    {#if $showRealmInfoStore}
-        <RealmPopUp bind:openedData={$showRealmInfoStore} />
-    {/if}
     <FolderSettingsDialog />
     {#if $openPresetList}
         <Botpreset close={() => {$openPresetList = false}} />

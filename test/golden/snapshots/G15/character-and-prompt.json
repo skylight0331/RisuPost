@@ -1,0 +1,102 @@
+[
+  {
+    "in": "{{char}} / {{bot}}",
+    "out": "Alice / Alice"
+  },
+  {
+    "in": "{{user}}",
+    "out": "Bob"
+  },
+  {
+    "in": "{{trigger_id}}",
+    "out": "trigger-7"
+  },
+  {
+    "in": "{{personality}}",
+    "out": "brave"
+  },
+  {
+    "in": "{{description}}",
+    "out": "Alice is a Bob-friendly knight."
+  },
+  {
+    "in": "{{scenario}}",
+    "out": "a castle"
+  },
+  {
+    "in": "{{exampledialogue}}",
+    "out": "<START>\nAlice: hello"
+  },
+  {
+    "in": "{{persona}}",
+    "out": "Bob is a traveller."
+  },
+  {
+    "in": "{{mainprompt}}",
+    "out": "global main prompt"
+  },
+  {
+    "in": "{{lorebook}}",
+    "out": "[\"{\\\"key\\\":\\\"castle\\\",\\\"comment\\\":\\\"Castle\\\",\\\"content\\\":\\\"A big castle.\\\",\\\"mode\\\":\\\"normal\\\",\\\"insertorder\\\":100,\\\"alwaysActive\\\":false,\\\"secondkey\\\":\\\"\\\",\\\"selective\\\":false}\"]"
+  },
+  {
+    "in": "{{jb}}",
+    "out": "global jailbreak"
+  },
+  {
+    "in": "{{globalnote}}",
+    "out": "global note"
+  },
+  {
+    "in": "{{authornote}}",
+    "out": "the author note"
+  },
+  {
+    "in": "{{maxcontext}}",
+    "out": "8000"
+  },
+  {
+    "in": "{{jbtoggled}}",
+    "out": "1"
+  },
+  {
+    "in": "{{model}}",
+    "out": "gpt4o"
+  },
+  {
+    "in": "{{axmodel}}",
+    "out": "gpt4o-mini"
+  },
+  {
+    "in": "{{prefillsupported}}",
+    "out": "0"
+  },
+  {
+    "in": "{{emotionlist}}",
+    "out": "[\"happy\",\"sad\"]"
+  },
+  {
+    "in": "{{metadata::version}}",
+    "out": "0.0.0-golden"
+  },
+  {
+    "in": "{{metadata::language}}",
+    "out": "{{metadata::language}}"
+  },
+  {
+    "in": "{{metadata::risutype}}",
+    "out": "node"
+  },
+  {
+    "in": "{{metadata::modelname}}",
+    "out": "GPT-4o"
+  },
+  {
+    "in": "{{metadata::maxcontext}}",
+    "out": "8000"
+  },
+  {
+    "in": "{{metadata::unknownkey}}",
+    "out": "Error: unknownkey is not a valid metadata key."
+  }
+]

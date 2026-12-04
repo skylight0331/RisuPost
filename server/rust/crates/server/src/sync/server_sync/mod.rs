@@ -1,0 +1,534 @@
+//! Port of `server/node/sync/server-sync.cjs` (PROTOCOL 6): the routes other
+//! devices call, the routes this device's UI calls, the background loop, the
+//! HTTP client for the other device, and the storage host (inside the
+//! storage queue, like Node's `exclusive`).
+//!
+//! Differences from Node that do not change what goes over the wire or into
+//! storage: the decoded database is reused within a pass (keyed by a content
+//! fingerprint of `database.bin`, never by time stamps), entity hashes are
+//! reused for values that are structurally identical to the previous ones,
+//! the question poll only wakes while a question is open, the next file
+//! batch is read while the previous one is written, and the database blob
+//! and plugin rows sync replaces are written in one transaction.
+
+use crate::lock::LockExt;
+use super::blobs::{self, BlobSide, Kind, LocalBlobs, Payload};
+use super::decide;
+
+use super::index::{index_from_value, index_to_value, Index};
+use super::lan::{self, Lan};
+use super::local_data::{self, LocalStore, PluginWrites};
+use super::reconcile::Base;
+use super::session::{self, LocalSide, Outcome, SyncError, SyncOpts, SyncSide};
+use super::store::{self, is_other_devices_rows, ApplyResult, Change, Host, IndexResult, Upsert};
+use crate::db::{DbCtx, DbState};
+use crate::express::{self, Resp};
+use crate::jsobj;
+use crate::kv::Kv;
+use crate::state::{header_str, AppState};
+use crate::value::{Obj, Value};
+use axum::extract::{Path, Request};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Router};
+use futures_util::future::{BoxFuture, FutureExt, Shared};
+use indexmap::IndexMap;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+// 6 (0.6.0): automatic sync while both devices are on the home or sync
+// screen: /version carries { mode, screen }, index entries and applied
+// values carry `m`, apply takes requireReady, /question takes standby.
+pub const PROTOCOL: u32 = 6;
+pub const APP_TAG: &str = "risupost-sync";
+const TOKEN_HEADER: &str = "x-sync-token";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_INTERVAL_MS: u64 = 30_000;
+const DEFAULT_RELOCATE_INTERVAL_MS: f64 = 60_000.0;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_QUESTION_POLL_MS: u64 = 3_000;
+const SCREEN_SEEN_MS: i64 = 25_000;
+/// A screen's report of where it is (/api/sync/presence) holds this long.
+const DEFAULT_PRESENCE_TTL_MS: f64 = 25_000.0;
+/// After a screen moved, changes made before are dated this soon (notice).
+const NOTICE_DELAY: Duration = Duration::from_millis(1500);
+const MAX_PEER_URLS: usize = 8;
+const HISTORY_LIMIT: usize = 200;
+const DISCOVER_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long the decoded database and hash cache outlive their last use.
+const CACHE_TTL: Duration = Duration::from_secs(45);
+pub const SYNC_UNDO_ID: &str = "sync-undo";
+pub const SYNC_UNDO_KEY: &str = "database/dbbackup-sync-undo.bin";
+
+fn now_ms() -> f64 {
+    crate::auth::now_ms() as f64
+}
+
+fn sha256_hex(s: &str) -> String {
+    hex::encode(Sha256::digest(s.as_bytes()))
+}
+
+/// `unique(urls)`: http(s) strings, deduplicated, at most 8.
+fn unique(urls: impl IntoIterator<Item = Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for u in urls {
+        let Some(s) = u.as_str() else { continue };
+        if !(s.starts_with("http://") || s.starts_with("https://")) {
+            continue;
+        }
+        if !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    }
+    out.truncate(MAX_PEER_URLS);
+    out
+}
+
+fn str_vals(v: &[String]) -> Vec<Value> {
+    v.iter().map(|s| Value::from(s.as_str())).collect()
+}
+
+/// urlsOf(peer): every address a paired device is known by, the last one that worked first.
+fn urls_of(peer: &Value) -> Vec<String> {
+    let mut all = vec![peer.get("url").clone()];
+    if let Some(a) = peer.get("urls").as_arr() {
+        all.extend(a.iter().cloned());
+    }
+    unique(all)
+}
+
+fn json_resp(status: u16, v: Value) -> Resp {
+    express::json_value(status, &v)
+}
+
+fn packed(v: &Value) -> Resp {
+    express::bytes(200, "application/octet-stream", crate::risusave::pack(v))
+}
+
+fn err_resp(e: impl std::fmt::Display) -> Resp {
+    express::error(500, e.to_string())
+}
+
+// ── metadata (kv `sync/meta/<key>`, JSON) ──────────────────────────────────
+
+pub fn meta_get(kv: &Kv, key: &str) -> Option<Value> {
+    let raw = kv.get(&format!("sync/meta/{key}")).ok().flatten()?;
+    crate::jsjson::parse(&raw).ok()
+}
+
+pub fn meta_set(kv: &Kv, key: &str, v: &Value) {
+    let _ = kv.set(&format!("sync/meta/{key}"), &crate::jsjson::to_vec(v));
+}
+
+// ── volatile state (Node: module-level Maps) ───────────────────────────────
+
+#[derive(Default)]
+struct Vol {
+    status: HashMap<String, Value>,
+    progress: Option<Value>,
+    settled: HashMap<String, String>,
+    relocated_at: HashMap<String, f64>,
+    questions: IndexMap<String, Value>,
+    decisions: HashMap<String, Value>,
+    inbound_questions: IndexMap<String, Value>,
+    inbound_decisions: HashMap<String, Value>,
+    inbound_paused: HashSet<String>,
+    inbound_seen: HashMap<String, f64>,
+    inbound_files: HashMap<String, f64>,
+    snoozed: HashMap<String, String>,
+    screens: IndexMap<String, i64>,
+    language: Option<String>,
+    /// screen (session id) -> (home|sync|other, when reported)
+    presence: IndexMap<String, (String, f64)>,
+    /// peer id -> versions when files were last exchanged while waiting for the screens
+    files_settled: HashMap<String, String>,
+    /// device id -> {here, there} while it waits for both devices' screens
+    inbound_standby: HashMap<String, Value>,
+    /// peer id -> what it was last told about waiting (None: not waiting)
+    told_standby: HashMap<String, Option<String>>,
+    noticed_version: Option<String>,
+    noticing: bool,
+    notice_timer: u64,
+}
+
+#[derive(Default)]
+struct DecodedCache {
+    fingerprint: Option<Vec<u8>>,
+    db: Option<Value>,
+    hashes: HashMap<String, (Value, String)>,
+    archive: HashMap<String, (i64, i64, Value)>,
+    last_used: Option<Instant>,
+}
+
+pub struct Sync {
+    state: AppState,
+    pub device_id: String,
+    pub device_name: String,
+    client: reqwest::Client,
+    vol: Mutex<Vol>,
+    meta_lock: Mutex<()>,
+    cache: Mutex<DecodedCache>,
+    lan: Arc<Lan>,
+    running: Mutex<Option<Shared<BoxFuture<'static, Value>>>>,
+    question_wake: Arc<tokio::sync::Notify>,
+    weak: Mutex<Weak<Sync>>,
+}
+
+impl Drop for Sync {
+    fn drop(&mut self) {
+        self.lan.disable();
+    }
+}
+
+fn env_num(state: &AppState, key: &str) -> Option<f64> {
+    state.cfg.env.get(key).and_then(|v| v.trim().parse::<f64>().ok())
+}
+
+impl Sync {
+    fn kv(&self) -> &Kv {
+        &self.state.kv
+    }
+
+    fn me(&self) -> Arc<Sync> {
+        self.weak.lock_or_recover().upgrade().expect("sync alive")
+    }
+
+    fn meta(&self, key: &str) -> Option<Value> {
+        meta_get(self.kv(), key)
+    }
+    fn set_meta(&self, key: &str, v: &Value) {
+        meta_set(self.kv(), key, v)
+    }
+
+    /// Run blocking meta / kv work off the async workers.
+    async fn blocking<T: Send + 'static>(&self, f: impl FnOnce(&Sync) -> T + Send + 'static) -> T {
+        let me = self.me();
+        tokio::task::spawn_blocking(move || f(&me)).await.expect("sync task panicked")
+    }
+
+    /// auto (default since 0.6.0; 0.5.0's stored `ask` is not carried over) or ask.
+    fn sync_mode(&self) -> &'static str {
+        if self.meta("settings").map(|s| s.get("mode").as_str() == Some("ask")).unwrap_or(false) {
+            "ask"
+        } else {
+            "auto"
+        }
+    }
+
+    fn ask_every_time(&self) -> bool {
+        self.sync_mode() == "ask"
+    }
+
+    /// ready: at least one screen, every one on home or sync. busy: one is
+    /// elsewhere. none: no screen open.
+    fn screen_state(&self) -> &'static str {
+        let ttl = env_num(&self.state, "POCKETRISU_SYNC_PRESENCE_TTL_MS").filter(|n| *n > 0.0).unwrap_or(DEFAULT_PRESENCE_TTL_MS);
+        let now = now_ms();
+        let mut vol = self.vol.lock_or_recover();
+        vol.presence.retain(|_, (screen, at)| now - *at <= ttl && screen != "hidden");
+        if vol.presence.is_empty() {
+            return "none";
+        }
+        if vol.presence.values().all(|(screen, _)| screen == "home" || screen == "sync") {
+            "ready"
+        } else {
+            "busy"
+        }
+    }
+
+    fn change_margin(&self) -> f64 {
+        env_num(&self.state, "POCKETRISU_SYNC_CHANGE_MARGIN_MS").unwrap_or(decide::CHANGE_MARGIN_MS)
+    }
+
+    /// When the user last really changed this device's synced data (store.rs refresh).
+    fn last_used_at(&self) -> Option<f64> {
+        let mut h = MetaOnly(self);
+        store::last_used_at(&mut h)
+    }
+
+    /// Noticing changes soon after they are made: a change is dated when the
+    /// index next looks (store.rs). Passes look only while the other device
+    /// answers, so this device also looks on its own once data changed,
+    /// whenever none of its screens is in the middle of something (reading
+    /// the whole database there would hold up the chat's saves), and shortly
+    /// after a screen moved on (`even_if_busy`).
+    /// 0.8.6: the data folder is in 0.9.0+'s format (`storage_format`):
+    /// this device neither starts passes nor answers other devices' passes,
+    /// so an empty database here can never read as deletions there.
+    fn locked(&self) -> bool {
+        self.state.db.locked()
+    }
+
+    fn notice(&self, even_if_busy: bool) {
+        if self.locked() || self.vol.lock_or_recover().noticing || self.running.lock_or_recover().is_some() {
+            return;
+        }
+        let me = self.me();
+        tokio::spawn(async move {
+            let (partners, paused) = me.blocking(|s| (s.has_partners(), s.paused_since().is_some())).await;
+            if !partners || paused || (!even_if_busy && me.screen_state() == "busy") {
+                return;
+            }
+            let dv = me.blocking(|s| s.data_version()).await;
+            {
+                let mut vol = me.vol.lock_or_recover();
+                if vol.noticing || vol.noticed_version.as_deref() == Some(dv.as_str()) {
+                    return;
+                }
+                vol.noticing = true;
+            }
+            let r = ServerLocal(me.clone()).run(|h| store::notice(h)).await;
+            let dv2 = me.blocking(|s| s.data_version()).await;
+            let mut vol = me.vol.lock_or_recover();
+            vol.noticing = false;
+            match r {
+                Ok(()) => vol.noticed_version = Some(dv2),
+                Err(e) => log::warn!("[Sync] Could not look for changes: {}", e.message),
+            }
+        });
+    }
+
+    fn notice_soon(&self) {
+        let generation = {
+            let mut vol = self.vol.lock_or_recover();
+            vol.notice_timer += 1;
+            vol.notice_timer
+        };
+        let weak = self.weak.lock_or_recover().clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(NOTICE_DELAY).await;
+            if let Some(s) = weak.upgrade() {
+                if s.vol.lock_or_recover().notice_timer == generation {
+                    s.notice(true);
+                }
+            }
+        });
+    }
+
+    fn has_partners(&self) -> bool {
+        self.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false)
+            || self.meta("tokens").and_then(|t| t.as_obj().map(|o| !o.is_empty())).unwrap_or(false)
+    }
+
+    fn paused_since(&self) -> Option<f64> {
+        self.meta("paused").and_then(|p| p.get("at").as_f64())
+    }
+
+    /// Other devices' "what I had open" rows (risuPostDevices), kept in meta
+    /// `devices` apart from the database: a change to them alone writes no
+    /// database, so no open screen goes stale or reloads; the "continue from
+    /// another device" card reads them from /api/sync/status. The database
+    /// keeps this device's own row only; rows still in it are overridden.
+    fn other_rows(&self) -> Value {
+        self.meta("devices").filter(|v| v.is_obj()).unwrap_or_else(Value::new_obj)
+    }
+
+    fn set_other_rows(&self, rows: Value) {
+        let _g = self.meta_lock.lock_or_recover();
+        if crate::jsjson::stringify(&rows) == crate::jsjson::stringify(&self.other_rows()) {
+            return;
+        }
+        self.set_meta("devices", &rows);
+        let n = self.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.set_meta("devicesEpoch", &Value::Num(n + 1.0));
+    }
+
+    fn with_other_rows(&self, mut db: Value) -> Value {
+        let others = self.other_rows();
+        let Some(o) = others.as_obj().filter(|o| !o.is_empty()) else { return db };
+        let mut rows = db.get("risuPostDevices").as_obj().cloned().unwrap_or_default();
+        for (id, row) in o.iter() {
+            if id.as_str() != self.device_id {
+                rows.insert(id.clone(), row.clone());
+            }
+        }
+        db.set("risuPostDevices", Value::from(rows));
+        db
+    }
+
+    fn own_row_only(&self, mut next: Value) -> Value {
+        let rows = next.get("risuPostDevices").as_obj().cloned().unwrap_or_default();
+        let mut others = Obj::new();
+        let mut own = None;
+        for (id, row) in rows.iter() {
+            if row.is_undefined() {
+                continue;
+            }
+            if id.as_str() == self.device_id {
+                own = Some(row.clone());
+            } else {
+                others.insert(id.clone(), row.clone());
+            }
+        }
+        self.set_other_rows(Value::from(others));
+        match own {
+            Some(row) => {
+                let mut o = Obj::new();
+                o.insert(self.device_id.as_str(), row);
+                next.set("risuPostDevices", Value::from(o));
+            }
+            None => {
+                next.delete("risuPostDevices");
+            }
+        }
+        next
+    }
+
+    fn bump_epoch(&self) {
+        let _g = self.meta_lock.lock_or_recover();
+        let n = self.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.set_meta("epoch", &Value::Num(n + 1.0));
+    }
+
+    fn record_history(&self, entry: Value) {
+        let _g = self.meta_lock.lock_or_recover();
+        let mut h: Vec<Value> = self.meta("history").and_then(|v| v.as_arr().cloned()).unwrap_or_default();
+        h.insert(0, entry);
+        h.truncate(HISTORY_LIMIT);
+        self.set_meta("history", &Value::from(h));
+    }
+
+    fn get_peers(&self) -> Value {
+        self.meta("peers").filter(|p| p.is_obj()).unwrap_or_else(Value::new_obj)
+    }
+
+    fn save_peer(&self, peer: &Value) {
+        let _g = self.meta_lock.lock_or_recover();
+        let mut peers = self.get_peers();
+        let id = peer.get("id").as_str().unwrap_or("").to_string();
+        peers.set(&id, peer.clone());
+        self.set_meta("peers", &peers);
+    }
+
+    /// A device removed meanwhile stays removed.
+    fn update_peer(&self, peer: &Value) {
+        let _g = self.meta_lock.lock_or_recover();
+        let mut peers = self.get_peers();
+        let id = peer.get("id").as_str().unwrap_or("").to_string();
+        if peers.has(&id) {
+            peers.set(&id, peer.clone());
+            self.set_meta("peers", &peers);
+        }
+    }
+
+    /// dataVersion(): database.bin's version plus the plugin rows (written apart from it).
+    fn data_version(&self) -> String {
+        let db_part = self.db_version();
+        let rows = self
+            .plugin_rows()
+            .into_iter()
+            .map(|(k, size, upd)| Value::from(vec![Value::from(k.as_str()), Value::Num(size as f64), upd.map(|u| Value::Num(u as f64)).unwrap_or(Value::Null)]))
+            .collect::<Vec<_>>();
+        let json = crate::jsjson::stringify(&Value::from(rows)).unwrap_or_default();
+        format!("{db_part}|{}", sha256_hex(&json))
+    }
+
+    /// database.bin's own version (Node `deps.dataVersion()`): its write time, or `pending:` while a save is not written yet.
+    fn db_version(&self) -> String {
+        if self.state.db.persist_pending() || self.state.db.persist_in_flight() {
+            format!("pending:{}:{}", now_ms(), rand_f64())
+        } else {
+            self.state.db.doc.updated_at().ok().flatten().unwrap_or(0).to_string()
+        }
+    }
+
+    /// Plugin storage rows: (key, size, updated_at).
+    fn plugin_rows(&self) -> Vec<(String, i64, Option<i64>)> {
+        self.kv()
+            .tx(|c| crate::plugin_storage::list(c))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(k, size)| {
+                let upd = self.kv().updated_at(&crate::plugin_storage::kv_key_for(&k)).ok().flatten();
+                (k, size as i64, upd)
+            })
+            .collect()
+    }
+
+
+    fn recent_margin(&self) -> f64 {
+        // Tests shorten it; two real devices keep the default.
+        env_num(&self.state, "POCKETRISU_SYNC_RECENT_MARGIN_MS").unwrap_or(decide::RECENT_MARGIN_MS)
+    }
+
+    fn undo_exists(&self) -> bool {
+        self.kv().size(SYNC_UNDO_KEY).ok().flatten().is_some()
+    }
+
+    fn undo_state(&self) -> Value {
+        match self.meta("undo") {
+            Some(u) if u.truthy() && self.undo_exists() => jsobj! {"available" => true, "at" => u.get("at").clone()},
+            _ => jsobj! {"available" => false, "at" => Value::Null},
+        }
+    }
+
+    fn copy_label(&self) -> String {
+        let lang = self.vol.lock_or_recover().language.clone();
+        match lang.as_deref() {
+            Some("ko") => "충돌 사본".into(),
+            Some("en") => "conflict copy".into(),
+            Some(_) => "conflict copy".into(),
+            None => "충돌 사본".into(),
+        }
+    }
+
+    fn touch_cache(&self) {
+        self.cache.lock_or_reset().last_used = Some(Instant::now());
+        let weak = self.weak.lock_or_recover().clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(CACHE_TTL + Duration::from_millis(50)).await;
+            if let Some(s) = weak.upgrade() {
+                let mut c = s.cache.lock_or_reset();
+                if c.last_used.map(|t| t.elapsed() >= CACHE_TTL).unwrap_or(true) {
+                    *c = DecodedCache::default();
+                }
+            }
+        });
+    }
+}
+
+fn rand_f64() -> f64 {
+    let mut b = [0u8; 8];
+    let _ = getrandom::fill(&mut b);
+    (u64::from_le_bytes(b) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+macro_rules! sync_or_resp {
+    ($r:expr) => {
+        match $r.get() {
+            Ok(s) => s,
+            Err(e) => return e,
+        }
+    };
+}
+
+macro_rules! check_auth {
+    ($s:expr, $h:expr) => {
+        if let Err(e) = $s.state.check_auth($h) {
+            return e;
+        }
+    };
+}
+
+mod host;
+mod remote;
+mod report;
+mod passes;
+mod peer_routes;
+mod ui_routes;
+mod setup;
+
+use host::*;
+use remote::*;
+use report::*;
+use peer_routes::*;
+use ui_routes::*;
+pub use setup::router;
+
+#[allow(dead_code)]
+fn _assert_send() {
+    fn is_send<T: Send>(_: T) {}
+    let _ = |s: Arc<Sync>| is_send(async move { s.sync_peer(Value::Null, false).await });
+    let _: Option<Index> = None;
+}

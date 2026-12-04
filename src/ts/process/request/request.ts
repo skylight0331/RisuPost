@@ -3,7 +3,7 @@ import { language } from "../../../lang";
 import { globalFetch, fetchNative } from "../../globalApi.svelte";
 import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/modellist";
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
-import { pluginProcess, pluginV2 } from "../../plugins/plugins.svelte";
+import { pluginProcess, pluginV2 } from "../../plugins/pluginRegistry";
 import { raceAbort, runAwaitedPluginHook } from "../generationState";
 import { inLane, yieldLane, type LaneHold } from "../generationPin";
 import { noteGenerationStage } from "../../notifications/generationTracker.svelte";
@@ -208,6 +208,10 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
                     const perf = performance.now()
                     const d = await runTrigger(currentChar, 'request', {
                         chat: getCurrentChat(),
+                        // 0.9.0 R3: the send this request is for (none for
+                        // requests outside a send): nothing more after its
+                        // force release.
+                        owner: arg.laneHold,
                         displayMode: true,
                         displayData: JSON.stringify(arg.formated)
                     })

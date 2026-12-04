@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Streaming proxy / model-job benchmark, Node vs Rust, against the local mock.
+// Streaming proxy / model-job benchmark, the Rust server (and a second build with --ref-bin; until 0.9.0 the Node server), against the local mock.
 //
-//   node server/rust/conformance/bench-proxy.mjs --rust-bin <exe> [--port-base 6215] [--tmp <dir>] [--runs 5]
+//   node server/rust/conformance/bench-proxy.mjs --rust-bin <exe> [--ref-bin <exe>] [--port-base 6215] [--tmp <dir>] [--runs 5]
 //
 // Measures (median of --runs):
 //   ttfb      /proxy2 POST → mock /sse (first event immediately): request start → first body byte
@@ -26,6 +26,7 @@ const RUNS = Number(opt('runs', '5'))
 const CONC = Number(opt('conc', '50'))
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench')))
 const RUST_BIN = opt('rust-bin')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
 const MOCK_PORT = BASE + 2
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -69,7 +70,7 @@ async function startServer(kind, port) {
     const dir = path.join(TMP, `${kind}-${Date.now()}`)
     fs.mkdirSync(dir, { recursive: true })
     const env = { ...process.env, PORT: String(port), POCKETRISU_HOST: '127.0.0.1', POCKETRISU_APP_ROOT: REPO, RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true', RISUPOST_DEFAULT_DATA_DIR: dir, RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: String(86400000) }
-    const [cmd, a] = kind === 'node' ? [process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')]] : [RUST_BIN, []]
+    const [cmd, a] = kind === 'ref' ? [REF_BIN, []] : [RUST_BIN, []]
     const proc = spawn(cmd, a, { cwd: dir, env, stdio: ['pipe', 'ignore', 'ignore'] })
     for (let i = 0; i < 500; i++) {
         try { await json(port, 'GET', '/api/test_auth', {}); break } catch { await sleep(20) }
@@ -140,7 +141,7 @@ async function main() {
         direct.push(r)
     }
     const results = { mock_direct_MBps: median(direct) }
-    for (const [kind, port] of [['node', BASE], ['rust', BASE + 1]]) {
+    for (const [kind, port] of [...(REF_BIN ? [['ref', BASE]] : []), ['rust', BASE + 1]]) {
         const s = await startServer(kind, port)
         try { results[kind] = await bench(s) } finally { await stopServer(s) }
     }

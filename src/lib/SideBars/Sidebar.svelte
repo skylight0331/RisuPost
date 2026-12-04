@@ -7,8 +7,6 @@
     settingsOpen,
     sideBarClosing,
     sideBarStore,
-    OpenRealmStore,
-    PlaygroundStore,
 
     QuickSettings,
 
@@ -27,7 +25,6 @@
     import BarIcon from "./BarIcon.svelte";
     import SidebarIndicator from "./SidebarIndicator.svelte";
     import {
-    ShellIcon,
     Settings,
     ListIcon,
     LayoutGridIcon,
@@ -818,14 +815,11 @@
   class="flex items-center justify-center py-2 flex-col gap-1 w-full mt-4"
   class:text-textcolor2={!(
     $selectedCharID < 0 &&
-    $PlaygroundStore === 0 &&
     !$settingsOpen
   )}
   onclick={() => {
     reseter();
     deselectCharacter()
-    PlaygroundStore.set(0)
-    OpenRealmStore.set(false)
   }}
 >
   <HomeIcon />
@@ -859,21 +853,6 @@
 >
   <User2Icon />
   <span class="text-xs">{language.character}</span>
-</button>
-<button
-  class="flex items-center justify-center py-2 flex-col gap-1 w-full"
-  class:text-textcolor2={!(
-    $selectedCharID < 0 &&
-    $PlaygroundStore !== 0
-  )}
-  onclick={() => {
-    reseter();
-    deselectCharacter()
-    PlaygroundStore.set(1)
-  }}
->
-  <ShellIcon />
-  <span class="text-xs">{language.playground.playground}</span>
 </button>
 </div>
 {:else}
@@ -922,21 +901,7 @@
         onClick={() => {
           reseter();
           deselectCharacter()
-          PlaygroundStore.set(0)
-          OpenRealmStore.set(false)
         }}><HomeIcon /></BarIcon>
-      <div class="mt-2"></div>
-      <BarIcon
-        onClick={() => {
-          reseter()
-          if($selectedCharID === -1 && $PlaygroundStore !== 0){
-            PlaygroundStore.set(0)
-            return
-          }
-          deselectCharacter()
-          PlaygroundStore.set(1)
-        }}
-      ><ShellIcon /></BarIcon>
       {#if additionalHamburgerMenu.length > 0}
         <div class="mt-2 h-px w-10 bg-selected shrink-0"></div>
         {#each additionalHamburgerMenu as menu}
@@ -1277,21 +1242,7 @@
         onClick={() => {
           reseter();
           deselectCharacter()
-          PlaygroundStore.set(0)
-          OpenRealmStore.set(false)
         }}><HomeIcon /></BarIcon>
-      <div class="mt-2"></div>
-      <BarIcon
-        onClick={() => {
-          reseter()
-          if($selectedCharID === -1 && $PlaygroundStore !== 0){
-            PlaygroundStore.set(0)
-            return
-          }
-          deselectCharacter()
-          PlaygroundStore.set(1)
-        }}
-      ><ShellIcon /></BarIcon>
       {#if additionalHamburgerMenu.length > 0}
         <div class="mt-2 h-px w-10 bg-selected shrink-0"></div>
         {#each additionalHamburgerMenu as menu}

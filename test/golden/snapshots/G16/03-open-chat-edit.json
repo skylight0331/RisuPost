@@ -1,0 +1,37 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/chat-content/char-a/0",
+      "headers": {
+        "x-chat-id": "chat-a1",
+        "content-type": "application/octet-stream"
+      },
+      "body": {
+        "sha": "687289756500a223",
+        "id": "chat-a1",
+        "name": "A1",
+        "messages": [
+          "user:hello",
+          "char:hi there",
+          "user:new line"
+        ]
+      },
+      "reply": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/patch",
+      "headers": {
+        "file-path": "database/database.bin",
+        "content-type": "application/json"
+      },
+      "body": {
+        "expectedHash": "85a9c349",
+        "patch": []
+      },
+      "reply": 200
+    }
+  ],
+  "alerts": []
+}

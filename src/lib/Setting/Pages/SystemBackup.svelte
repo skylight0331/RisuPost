@@ -9,6 +9,7 @@
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
     import Help from 'src/lib/Others/Help.svelte'
     import ServerBackupList from 'src/lib/Setting/ServerBackupList.svelte'
+    import StorageFormatSection from 'src/lib/Setting/StorageFormatSection.svelte'
     import ProgressBar, { newProgressId } from 'src/lib/UI/ProgressBar.svelte'
     import {
         ShieldCheckIcon,
@@ -612,6 +613,9 @@
         </div>
     {/if}
 </div>
+
+<!-- Storage format (0.9.0: new format / back to the old one) ──────────────── -->
+<StorageFormatSection />
 
 <!-- Local backup section ────────────────────────────────────────────────── -->
 <div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">

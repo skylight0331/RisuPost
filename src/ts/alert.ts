@@ -1,9 +1,11 @@
 import { get, writable } from "svelte/store"
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { toast } from "svelte-sonner"
-import { sleep } from "./util"
+import { sleep } from "./sleep"
 import { language } from "../lang"
-import { getDatabase, nodeOnlyVer, type MessageGenerationInfo, type character } from "./storage/database.svelte"
+import { getDatabase } from "./storage/databaseAccess.svelte"
+import { nodeOnlyVer } from "./appVersion"
+import type { MessageGenerationInfo, character } from "./storage/database.svelte"
 import { alertStore as alertStoreImported, togglePresetsOpenStore } from "./stores.svelte"
 import { addLog } from "./log"
 import { nativeConsoleError } from "./log-capture"
@@ -21,7 +23,7 @@ export interface AlertAction {
 
 export interface alertData{
     type: 'error'|'normal'|'none'|'ask'|'wait'|'selectChar'
-            |'input'|'wait2'|'markdown'|'select'|'login'
+            |'input'|'wait2'|'markdown'|'select'
             |'tos'|'cardexport'|'requestdata'|'addchar'|'selectModule'
             |'pukmakkurit'|'branches'|'progress'|'pluginconfirm'
             |'confirmMulti',
@@ -52,7 +54,7 @@ export const alertStore = {
 }
 
 // Acceptance of RisuAI's own Terms of Service / Privacy Policy, asked before
-// PocketRisu uses a RisuAI-operated server (Realm, MCP OAuth helper). The
+// PocketRisu uses a RisuAI-operated server (MCP OAuth helper, account import). The
 // stored value is the terms revision: bump it when RisuAI revises its terms so
 // an older acceptance asks again. The legacy 'tos2' key recorded the 2024
 // terms and is intentionally not carried over.
@@ -67,8 +69,7 @@ function readRisuTosAccepted(){
     }
 }
 
-// Lets surfaces that load Realm on their own (home list, Realm screen) wait
-// for acceptance without popping the dialog themselves.
+// Lets a surface wait for acceptance without popping the dialog itself.
 export const risuTosAccepted = writable(readRisuTosAccepted())
 
 // The result only the terms dialog's accept button writes. Alerts share one
@@ -173,16 +174,6 @@ export async function alertAddCharacter() {
     alertStoreImported.set({
         'type': 'addchar',
         'msg': language.addCharacter
-    })
-    await waitAlert()
-
-    return get(alertStoreImported).msg
-}
-
-export async function alertLogin(){
-    alertStoreImported.set({
-        'type': 'login',
-        'msg': 'login'
     })
     await waitAlert()
 

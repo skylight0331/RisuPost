@@ -1,0 +1,668 @@
+{
+ "scenario": "31-db-archive-delta",
+ "scenarioSha256": "0446b95a476d481c6675066c30bcd5f909069fb6693d97e04219123dc2c65360",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"f4-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-a": "46cf44b0",
+      "cha-b": "1567d914"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "a88171b7"
+     },
+     "serverHash": "1941c87",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "4. archive missing character",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"44-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_CHARACTER_NOT_FOUND",
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "5. archive bad id",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_BAD_ID",
+     "error": "Invalid character id"
+    }
+   }
+  },
+  {
+   "step": "6. archive",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 289,
+      "chaId": "cha-a",
+      "chatCount": 1,
+      "chatIds": [
+       "ca-1"
+      ],
+      "image": "assets/arch.png",
+      "lastInteraction": 5,
+      "name": "Arch",
+      "tags": [
+       "x"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "step": "7. client moves it to the stub list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 2,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "8. read view",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-b",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "cb-1",
+         "name": "B1"
+        }
+       ],
+       "name": "Bee"
+      }
+     ],
+     "nodeOnlyArchivedCharacters": [
+      {
+       "archivedAt": "<ignored>",
+       "bytes": 289,
+       "chaId": "cha-a",
+       "chatCount": 1,
+       "chatIds": [
+        "ca-1"
+       ],
+       "image": "assets/arch.png",
+       "lastInteraction": 5,
+       "name": "Arch",
+       "tags": [
+        "x"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "9. archived inline",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"100-<sha1>\""
+    },
+    "body": {
+     "characters": [
+      {
+       "additionalAssets": [
+        [
+         "q",
+         "assets/q.png",
+         "png"
+        ]
+       ],
+       "chaId": "cha-a",
+       "chatFolders": [],
+       "chats": [
+        {
+         "id": "ca-1",
+         "message": [
+          {
+           "chatId": "x1",
+           "data": "see {{inlay::img1}} and {{inlayed::img2}}",
+           "role": "user"
+          }
+         ],
+         "name": "A1"
+        }
+       ],
+       "image": "assets/arch.png",
+       "lastInteraction": 5,
+       "name": "Arch",
+       "tags": [
+        "x",
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "10. delete refused? (not active → allowed later)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 216,
+      "chaId": "cha-b",
+      "chatCount": 1,
+      "chatIds": [
+       "cb-1"
+      ],
+      "image": "",
+      "lastInteraction": 0,
+      "name": "Bee",
+      "tags": []
+     }
+    }
+   }
+  },
+  {
+   "step": "11. activate active character 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"47-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_ALREADY_ACTIVE",
+     "error": "Character is already active"
+    }
+   }
+  },
+  {
+   "step": "12. activate",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a6-<sha1>\""
+    },
+    "body": {
+     "character": {
+      "additionalAssetManifest": {
+       "count": 1,
+       "id": "8148aa74682c51ceb2d2ad6e209c8149de3063c8df3725cf07673d30c773bedf",
+       "ownerId": "cha-a",
+       "ownerKind": "character",
+       "sha256": "d7a5c250d885e5728555c07b120449b70c6b964c8812db6d61bff1e2078915c0",
+       "version": 1
+      },
+      "chaId": "cha-a",
+      "chatFolders": [],
+      "chats": [
+       {
+        "_stub": true,
+        "id": "ca-1",
+        "name": "A1"
+       }
+      ],
+      "image": "assets/arch.png",
+      "lastInteraction": 5,
+      "name": "Arch",
+      "tags": [
+       "x",
+       1
+      ]
+     },
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "13. hash (409)",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "characterHashes": {
+      "cha-b": "1567d914"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "1567db61",
+      "nodeOnlyArchivedCharacters": "<ignored>"
+     },
+     "serverHash": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "14. client returns the character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 2,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "15. chat body of returned character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"6e-<sha1>\""
+    },
+    "body": {
+     "id": "ca-1",
+     "message": [
+      {
+       "chatId": "x1",
+       "data": "see {{inlay::img1}} and {{inlayed::img2}}",
+       "role": "user"
+      }
+     ],
+     "name": "A1"
+    }
+   }
+  },
+  {
+   "step": "16. delete archive of an active character 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3f-<sha1>\""
+    },
+    "body": {
+     "code": "ARCHIVE_ALREADY_ACTIVE",
+     "error": "Character is active"
+    }
+   }
+  },
+  {
+   "step": "17. purge orphans (young rows kept)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "bytes": 0,
+     "deleted": 0,
+     "metas": 0,
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "18. full chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"89-<sha1>\""
+    },
+    "body": {
+     "id": "cb-1",
+     "message": [
+      {
+       "chatId": "b1",
+       "data": "one",
+       "role": "user"
+      },
+      {
+       "chatId": "b2",
+       "data": "two",
+       "role": "char"
+      },
+      {
+       "chatId": "b3",
+       "data": "three",
+       "role": "user"
+      }
+     ],
+     "name": "B1"
+    }
+   }
+  },
+  {
+   "step": "19. delta get (base 2)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"49-<sha1>\"",
+     "x-chat-delta-base": "2"
+    },
+    "body": {
+     "id": "cb-1",
+     "message": [
+      {
+       "chatId": "b3",
+       "data": "three",
+       "role": "user"
+      }
+     ],
+     "name": "B1"
+    }
+   }
+  },
+  {
+   "step": "20. delta get wrong fp (full body)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"89-<sha1>\""
+    },
+    "body": {
+     "id": "cb-1",
+     "message": [
+      {
+       "chatId": "b1",
+       "data": "one",
+       "role": "user"
+      },
+      {
+       "chatId": "b2",
+       "data": "two",
+       "role": "char"
+      },
+      {
+       "chatId": "b3",
+       "data": "three",
+       "role": "user"
+      }
+     ],
+     "name": "B1"
+    }
+   }
+  },
+  {
+   "step": "21. delta post",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "22. delta post mismatch 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4c-<sha1>\""
+    },
+    "body": {
+     "code": "CHAT_DELTA_BASE_MISMATCH",
+     "error": "Chat delta base does not match"
+    }
+   }
+  },
+  {
+   "step": "23. full chat after delta post",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"aa-<sha1>\""
+    },
+    "body": {
+     "id": "cb-1",
+     "message": [
+      {
+       "chatId": "b1",
+       "data": "one",
+       "role": "user"
+      },
+      {
+       "chatId": "b2",
+       "data": "two",
+       "role": "char"
+      },
+      {
+       "chatId": "b3",
+       "data": "three",
+       "role": "user"
+      },
+      {
+       "chatId": "b4",
+       "data": "four",
+       "role": "char"
+      }
+     ],
+     "name": "B1"
+    }
+   }
+  },
+  {
+   "step": "25. returned character persisted",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "P"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-b",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "cb-1",
+         "name": "B1"
+        }
+       ],
+       "name": "Bee"
+      },
+      {
+       "additionalAssetManifest": {
+        "count": 1,
+        "id": "8148aa74682c51ceb2d2ad6e209c8149de3063c8df3725cf07673d30c773bedf",
+        "ownerId": "cha-a",
+        "ownerKind": "character",
+        "sha256": "d7a5c250d885e5728555c07b120449b70c6b964c8812db6d61bff1e2078915c0",
+        "version": 1
+       },
+       "chaId": "cha-a",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "ca-1",
+         "name": "A1"
+        }
+       ],
+       "image": "assets/arch.png",
+       "lastInteraction": 5,
+       "name": "Arch",
+       "tags": [
+        "x",
+        1
+       ]
+      }
+     ],
+     "nodeOnlyArchivedCharacters": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "26. delta-posted chat persisted",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"aa-<sha1>\""
+    },
+    "body": {
+     "id": "cb-1",
+     "message": [
+      {
+       "chatId": "b1",
+       "data": "one",
+       "role": "user"
+      },
+      {
+       "chatId": "b2",
+       "data": "two",
+       "role": "char"
+      },
+      {
+       "chatId": "b3",
+       "data": "three",
+       "role": "user"
+      },
+      {
+       "chatId": "b4",
+       "data": "four",
+       "role": "char"
+      }
+     ],
+     "name": "B1"
+    }
+   }
+  }
+ ]
+}

@@ -3,13 +3,13 @@ import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { language } from "../../lang";
 import { getCharacterByIndex, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { pluginCharIndex, pluginWriteCharIndex } from "../process/generationPin";
-import { alertConfirm, alertError, alertPluginConfirm, notifyInfo } from "../alert";
+import { alertConfirm, alertError, notifyInfo } from "../alert";
 import { generationStates } from "../process/generationState";
 import { selectMultipleFile, sleep } from "../util";
 import { runBatchImport } from "../batchImport";
 import type { OpenAIChat } from "../process/index.svelte";
 import { fetchNative, globalFetch, readImage, requestImmediateSave, saveAsset, toGetter } from "../globalApi.svelte";
-import { DBState, hotReloading, pluginAlertModalStore, selectedCharID } from "../stores.svelte";
+import { DBState, hotReloading, pluginAlertModalStore } from "../stores.svelte";
 import type { ScriptMode } from "../process/scripts";
 import { checkCodeSafety } from "./pluginSafety";
 import { SafeDocument, SafeIdbFactory, SafeLocalStorage } from "./pluginSafeClass";
@@ -19,8 +19,9 @@ import * as pluginStorageStore from "./pluginStorageStore";
 import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pluginCustomStorageProxy } from "./pluginDbProxy";
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
 import { mergePluginCharacterChats, mergePluginCharactersArray, trackPluginCharacterWrite } from './pluginChatAccess.svelte';
+import { customProviderStore, pluginV2, type ChatOutputListener, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type ReplacerFunction } from './pluginRegistry';
 
-export const customProviderStore = writable([] as string[])
+export { customProviderStore } from './pluginRegistry';
 
 const withPluginFetchLog = <T extends { logCategory?: unknown, logSource?: unknown } | undefined>(options: T): T => {
     if (options?.logCategory) return options
@@ -563,42 +564,9 @@ export async function loadPlugins() {
     await loadV3Plugins(pluginV3)
 }
 
-export type PluginV2ProviderArgument = {
-    prompt_chat: OpenAIChat[]
-    frequency_penalty: number
-    min_p: number
-    presence_penalty: number
-    repetition_penalty: number
-    top_k: number
-    top_p: number
-    temperature: number
-    mode: string
-    max_tokens: number
-}
-
-export type PluginV2ProviderOptions = {
-    tokenizer?: string
-    tokenizerFunc?: (content: string) => number[] | Promise<number[]>
-}
-
-export type EditFunction = (content: string) => string | null | undefined | Promise<string | null | undefined>
-type ReplacerFunction = (content: OpenAIChat[], type: string) => OpenAIChat[] | Promise<OpenAIChat[]>
-type ChatOutputListenerArg = { char: any, chat: any, characterIndex: number, chatIndex: number, messageIndex: number }
-type ChatOutputListener = (arg: ChatOutputListenerArg) => void | Promise<void>
-
-export const pluginV2 = {
-    providers: new Map<string, (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string | ReadableStream<string> }>>(),
-    providerOptions: new Map<string, PluginV2ProviderOptions>(),
-    editdisplay: new Set<EditFunction>(),
-    editoutput: new Set<EditFunction>(),
-    editprocess: new Set<EditFunction>(),
-    editinput: new Set<EditFunction>(),
-    replacerbeforeRequest: new Set<ReplacerFunction>(),
-    replacerafterRequest: new Set<(content: string, type: string) => string | Promise<string>>(),
-    chatOutput: new Set<ChatOutputListener>(),
-    unload: new Set<() => void | Promise<void>>(),
-    loaded: false
-}
+// Moved to pluginRegistry.ts (0.9.0 R5); re-exported, same objects.
+export { pluginV2 } from './pluginRegistry';
+export type { PluginV2ProviderArgument, PluginV2ProviderOptions, EditFunction } from './pluginRegistry';
 
 export const allowedDbKeys = [
     'characters',
@@ -1077,19 +1045,8 @@ export async function translatorPlugin(text: string, from: string, to: string) {
     return false
 }
 
-export async function pluginProcess(arg: {
-    prompt_chat: OpenAIChat,
-    temperature: number,
-    max_tokens: number,
-    presence_penalty: number
-    frequency_penalty: number
-    bias: { [key: string]: string }
-} | {}) {
-    return {
-        success: false,
-        content: language.pluginProviderNotFound
-    }
-}
+// Moved to pluginRegistry.ts (0.9.0 R5); re-exported.
+export { pluginProcess } from './pluginRegistry';
 
 export async function handlePluginInstallViaPlugin(plugins: RisuPlugin[]){
 

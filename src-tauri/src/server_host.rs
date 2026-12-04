@@ -1,13 +1,10 @@
-// Runs the server for the window. Two builds, one interface:
+// Runs the server for the window: the Rust server (server/rust/crates/server)
+// inside this process, `risupost_server::start(Config)` on its own thread and
+// runtime; quitting calls `ServerHandle::shutdown` (pending saves flushed, WAL
+// truncated). The server log goes to <data>/logs/server.log.
 //
-//  - default: the Rust server (server/rust/crates/server) inside this process,
-//    `risupost_server::start(Config)` on its own thread and runtime; quitting
-//    calls `ServerHandle::shutdown` (pending saves flushed, WAL truncated).
-//  - `node-sidecar` feature (Cargo.toml; RISUPOST_BUNDLE_NODE=1):
-//    the 0.3 layout, `node.exe server-main.cjs` as a child process; quitting
-//    closes its stdin (sidecar/server-main.cjs flushes and exits).
-//
-// Both write the server log to <data>/logs/server.log.
+// (Up to 0.8 a `node-sidecar` build could run the 0.3 layout, a bundled
+// node.exe; the Node server was removed in 0.9.0.)
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -65,8 +62,8 @@ fn open_log(data_dir: &Path) -> Result<File, String> {
         .map_err(|e| format!("Cannot open {}: {e}", log_path.display()))
 }
 
-/// The folder holding dist.zip or dist/ (and, for the sidecar, server/ and
-/// node_modules/): the first `markers` file found there decides.
+/// The folder holding dist.zip or dist/: the first `markers` file found there
+/// decides.
 fn app_root(app: &AppHandle, markers: &[&str]) -> Option<PathBuf> {
     if let Ok(resources) = app.path().resource_dir() {
         let root = plain(resources).join("app");
@@ -89,7 +86,6 @@ fn app_root(app: &AppHandle, markers: &[&str]) -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(feature = "node-sidecar"))]
 mod imp {
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -126,7 +122,7 @@ mod imp {
             return Err(DAMAGED.into());
         }
 
-        // Everything the Node sidecar got through its environment, as fields.
+        // Everything the 0.3 Node sidecar got through its environment, as fields.
         // The process environment still reaches `env` for the tuning knobs
         // (RISUPOST_LOG, POCKETRISU_*_MS ...), as it did for the sidecar.
         let env: HashMap<String, String> = std::env::vars().collect();
@@ -268,92 +264,3 @@ Connection: close
     }
 }
 
-#[cfg(feature = "node-sidecar")]
-mod imp {
-    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-    use std::path::PathBuf;
-    use std::process::{Child, Command, Stdio};
-    use std::thread;
-    use std::time::{Duration, Instant};
-
-    use tauri::AppHandle;
-
-    use super::{Launch, SHUTDOWN_TIMEOUT};
-
-    const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
-
-    pub struct Running(Child);
-
-    impl Running {
-        pub fn stop(mut self) {
-            drop(self.0.stdin.take());
-            let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-            while Instant::now() < deadline {
-                match self.0.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
-                }
-            }
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    pub fn start(app: &AppHandle, launch: &Launch) -> Result<Running, String> {
-        let app_root = super::app_root(app, &["server/node/server.cjs"]).ok_or("The bundled server files are missing.")?;
-        let (node, entry) = if app_root.join("server-main.cjs").is_file() {
-            (app_root.join("bin").join("node.exe"), app_root.join("server-main.cjs"))
-        } else {
-            // Development checkout: the Node on PATH.
-            (PathBuf::from("node.exe"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecar/server-main.cjs"))
-        };
-        let log = super::open_log(launch.data_dir)?;
-        let log_err = log.try_clone().map_err(|e| e.to_string())?;
-        let mut command = Command::new(&node);
-        command
-            .arg(&entry)
-            // The server keeps save/ and backups/ under its working directory.
-            .current_dir(launch.data_dir)
-            .env("PORT", launch.port.to_string())
-            .env("POCKETRISU_HOST", "127.0.0.1")
-            .env("POCKETRISU_APP_ROOT", &app_root)
-            .env("POCKETRISU_SHELL_TOKEN", launch.shell_token)
-            // Where data-location.json lives (server/node/app-shell.cjs).
-            .env("RISUPOST_DEFAULT_DATA_DIR", launch.default_dir)
-            .env("RISUPOST_SHELL_PLATFORM", "windows")
-            // This app is not a PocketRisu release; its update channel does not apply.
-            .env("RISU_UPDATE_CHECK", "false")
-            .env("RISU_TUNNEL_DISABLED", "true")
-            // Closing this pipe is the shutdown signal (see sidecar/server-main.cjs).
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(log_err));
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn().map_err(|e| format!("Cannot start {}: {e}", node.display()))?;
-
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, launch.port));
-        let started = Instant::now();
-        loop {
-            if TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok() {
-                break;
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => return Err(format!("The server exited during startup ({status}).")),
-                Err(e) => return Err(format!("Cannot watch the server process: {e}")),
-                Ok(None) => {}
-            }
-            if started.elapsed() > STARTUP_TIMEOUT {
-                Running(child).stop();
-                return Err("The server did not start listening in time.".into());
-            }
-            thread::sleep(Duration::from_millis(150));
-        }
-        crate::shell_events::http::start(app, format!("http://127.0.0.1:{}", launch.port));
-        Ok(Running(child))
-    }
-}

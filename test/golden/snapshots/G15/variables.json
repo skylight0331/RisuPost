@@ -1,0 +1,81 @@
+[
+  {
+    "in": "{{getvar::gold}}",
+    "out": "5"
+  },
+  {
+    "in": "{{getvar::hp}}",
+    "out": "10"
+  },
+  {
+    "in": "{{getvar::tmpl}}",
+    "out": "1"
+  },
+  {
+    "in": "{{getvar::missing}}",
+    "out": "null"
+  },
+  {
+    "in": "{{setvar::gold::7}}{{getvar::gold}}",
+    "out": "{{setvar::gold::7}}5",
+    "runVar": "7",
+    "scriptstateAfterRunVar": {
+      "$gold": "7",
+      "$list": "[\"a\",\"b\",\"c\"]",
+      "$dict": "{\"k\":\"v\"}"
+    }
+  },
+  {
+    "in": "{{addvar::gold::3}}{{getvar::gold}}",
+    "out": "{{addvar::gold::3}}5",
+    "runVar": "8",
+    "scriptstateAfterRunVar": {
+      "$gold": "8",
+      "$list": "[\"a\",\"b\",\"c\"]",
+      "$dict": "{\"k\":\"v\"}"
+    }
+  },
+  {
+    "in": "{{setdefaultvar::gold::99}}{{setdefaultvar::fresh::1}}{{getvar::fresh}}",
+    "out": "{{setdefaultvar::gold::99}}{{setdefaultvar::fresh::1}}null",
+    "runVar": "1",
+    "scriptstateAfterRunVar": {
+      "$gold": "5",
+      "$list": "[\"a\",\"b\",\"c\"]",
+      "$dict": "{\"k\":\"v\"}",
+      "$fresh": "1"
+    }
+  },
+  {
+    "in": "{{getglobalvar::gv}}",
+    "out": "global value"
+  },
+  {
+    "in": "{{getglobalvar::none}}",
+    "out": "null"
+  },
+  {
+    "in": "{{tempvar::t}}",
+    "out": ""
+  },
+  {
+    "in": "{{settempvar::t::x}}{{tempvar::t}}",
+    "out": "x"
+  },
+  {
+    "in": "{{return::early}} never",
+    "out": "early"
+  },
+  {
+    "in": "{{declare::name}}",
+    "out": "{{declare::name}}"
+  },
+  {
+    "in": "{{// a comment}}x",
+    "out": "{{// a comment}}x"
+  },
+  {
+    "in": "{{comment::shown?}}",
+    "out": ""
+  }
+]

@@ -25,8 +25,8 @@ async function inspect(file) {
         else if (!entry.name.includes('/')) { kinds.asset++; assetBytes += entry.dataLength; } else kinds.other++;
     }
     if (!database) throw new Error('no database.risudat');
-    // utils.cjs loads logs.cjs, which creates <cwd>/save/logs.db at load time.
-    // Load it from a scratch cwd so nothing appears in the repository root.
+    // RisuSave decoding: the frozen copy of the former server/node/utils.cjs
+    // (removed in 0.9.0). Loaded from a scratch cwd as the original had to be.
     const scratch = process.env.R2P_UTILS_CWD || path.join(__dirname, '..', '..', '.claude', 'import-test', 'work', 'utils-cwd');
     fs.mkdirSync(scratch, { recursive: true });
     const previous = process.cwd();
@@ -34,7 +34,7 @@ async function inspect(file) {
     let decodeRisuSave;
     try {
         // eslint-disable-next-line global-require
-        ({ decodeRisuSave } = require(path.join(__dirname, '..', '..', 'server', 'node', 'utils.cjs')));
+        ({ decodeRisuSave } = require(path.join(__dirname, '..', '..', 'test', 'compat', 'helpers', 'risusave.cjs')));
     } finally {
         process.chdir(previous);
     }

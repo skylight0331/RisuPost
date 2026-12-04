@@ -1,0 +1,1154 @@
+{
+ "scenario": "40-proxy",
+ "scenarioSha256": "6f32ffe3241c0336f81d09cc9a2f48ada636b2ccd669e16d1d9849b033179a16",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. no url",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "error": "URL has no param"
+    }
+   }
+  },
+  {
+   "step": "5. POST json re-serialized + header object rules",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store",
+     "transfer-encoding": "chunked"
+    },
+    "body": {
+     "body": "{\"1\":[100,0,1e+21,1e-7,123456789012345680000],\"2\":\"x\",\"b\":1,\"s\":\"é/\",\"z\":{\"k\":[true,false,null]}}",
+     "bodyLength": 98,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "b": "true",
+      "connection": "keep-alive",
+      "content-length": "98",
+      "content-type": "application/json",
+      "host": "<MOCK_HOST>",
+      "n": "5",
+      "nul": "null",
+      "o": "[object Object]",
+      "pad": "sp",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-dup": "a, b",
+      "x-forwarded-for": "1.2.3.4, 127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "6. POST no body -> '{}' text/plain",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "7. POST octet-stream raw",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "\u0000\u0001\u0002���raw",
+     "bodyLength": 9,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "9",
+      "content-type": "application/x-custom",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "8. POST text/plain",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "héllo text",
+     "bodyLength": 11,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "11",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "9. POST urlencoded -> '{}'",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "application/x-www-form-urlencoded",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "10. POST json array",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "[1,\"x\",{\"9\":2,\"10\":1,\"a\":null}]",
+     "bodyLength": 31,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "31",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "11. PUT /proxy",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{\"a\":1}",
+     "bodyLength": 7,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "7",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "PUT",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "12. PATCH /proxy2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{\"a\":2}",
+     "bodyLength": 7,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "7",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "PATCH",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "13. DELETE /proxy2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "DELETE",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "14. GET /proxy2 risu-url",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "",
+     "bodyLength": 0,
+     "headers": {
+      "accept": "text/x",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "me",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "GET",
+     "path": "/echo?q=1"
+    }
+   }
+  },
+  {
+   "step": "15. GET /proxy?url= (incoming headers forwarded)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "",
+     "bodyLength": 0,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "close",
+      "host": "<MOCK_HOST>",
+      "risu-auth": "<ignored>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-extra": "yes",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "GET",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "16. HEAD /proxy2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "17. x-risu-tk / risu-location copied",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "risu-location": "kr",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1",
+      "x-risu-tk": "use"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "18. X-SERVER-REGISTER without authcode drops authorization",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "authorization2": "kept",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "19. user content-length matching",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "te": "trailers",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "20. bad header name",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"43-<sha1>\""
+    },
+    "body": {
+     "error": "Headers.append: \"bad name\" is an invalid header name."
+    }
+   }
+  },
+  {
+   "step": "21. bad header value",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"40-<sha1>\""
+    },
+    "body": {
+     "error": "Headers.append: \"a\nb\" is an invalid header value."
+    }
+   }
+  },
+  {
+   "step": "22. non-latin1 header value",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"84-<sha1>\""
+    },
+    "body": {
+     "error": "Cannot convert argument to a ByteString because the character at index 0 has a value of 54620 which is greater than 255."
+    }
+   }
+  },
+  {
+   "step": "23. latin1 header value passes",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{}",
+     "bodyLength": 2,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "2",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x": "é",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "24. content-length mismatch",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "25. transfer-encoding refused",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "26. keep-alive refused",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "27. invalid url",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"2e-<sha1>\""
+    },
+    "body": {
+     "error": "Failed to parse URL from not a url"
+    }
+   }
+  },
+  {
+   "step": "28. credentials in url",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"68-<sha1>\""
+    },
+    "body": {
+     "error": "Request cannot be constructed from a URL that includes credentials: http://u:p@127.0.0.1:1/x"
+    }
+   }
+  },
+  {
+   "step": "29. unsupported scheme",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "30. connection refused",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "31. GET connection refused",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "32. risu-header bad JSON (message differs: V8 vs serde)",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "33. risu-header array",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"40-<sha1>\""
+    },
+    "body": {
+     "error": "undefined: undefined.headers[0] (1) is not iterable."
+    }
+   }
+  },
+  {
+   "step": "34. risu-header string",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"8d-<sha1>\""
+    },
+    "body": {
+     "error": "Headers constructor: Argument 1 could not be converted to one of: sequence<sequence<ByteString>>, record<ByteString, ByteString>."
+    }
+   }
+  },
+  {
+   "step": "35. response header strip/keep (json)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store",
+     "etag": "\"upstream-etag\"",
+     "set-cookie": "b=2; Path=/",
+     "x-custom": "kept",
+     "x-multi": "one, two",
+     "transfer-encoding": "chunked"
+    },
+    "body": {
+     "invalidJson": "headers body"
+    }
+   }
+  },
+  {
+   "step": "36. response content-type text/plain gets charset",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store",
+     "etag": "\"upstream-etag\"",
+     "set-cookie": "b=2; Path=/",
+     "x-custom": "kept"
+    },
+    "body": "headers body"
+   }
+  },
+  {
+   "step": "37. upstream 404 passes through",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "nope"
+   }
+  },
+  {
+   "step": "38. upstream 500 json",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "e": 1
+    }
+   }
+  },
+  {
+   "step": "39. upstream 204 -> 500 (pipeline(null))",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store",
+     "etag": "W/\"cc-<sha1>\""
+    },
+    "body": {
+     "error": "The \"body\" argument must be of type function or an instance of Blob, ReadableStream, WritableStream, Stream, Iterable, AsyncIterable, or Promise or { readable, writable } pair. Received null"
+    }
+   }
+  },
+  {
+   "step": "40. GET upstream 304 -> 500",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store",
+     "etag": "W/\"cc-<sha1>\""
+    },
+    "body": {
+     "error": "The \"body\" argument must be of type function or an instance of Blob, ReadableStream, WritableStream, Stream, Iterable, AsyncIterable, or Promise or { readable, writable } pair. Received null"
+    }
+   }
+  },
+  {
+   "step": "41. 302 POST->GET same origin keeps auth",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "",
+     "bodyLength": 0,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "authorization": "a",
+      "connection": "keep-alive",
+      "cookie": "c",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "GET",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "42. 307 keeps method + body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": {
+     "body": "{\"z\":1}",
+     "bodyLength": 7,
+     "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "accept-language": "*",
+      "connection": "keep-alive",
+      "content-length": "7",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "<MOCK_HOST>",
+      "sec-fetch-mode": "cors",
+      "user-agent": "node",
+      "x-forwarded-for": "127.0.0.1"
+     },
+     "method": "POST",
+     "path": "/echo"
+    }
+   }
+  },
+  {
+   "step": "43. 303 cross-origin drops auth + content headers",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "44. gzip decoded",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip hello gzip "
+   }
+  },
+  {
+   "step": "45. deflate decoded",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate hello deflate "
+   }
+  },
+  {
+   "step": "46. br decoded",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br hello br "
+   }
+  },
+  {
+   "step": "47. zstd decoded",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd hello zstd "
+   }
+  },
+  {
+   "step": "48. SSE stream",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "private, no-store",
+     "transfer-encoding": "chunked"
+    },
+    "body": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: {\"i\":2,\"text\":\"chunk-2\"}\n\ndata: {\"i\":3,\"text\":\"chunk-3\"}\n\ndata: {\"i\":4,\"text\":\"chunk-4\"}\n\ndata: {\"i\":5,\"text\":\"chunk-5\"}\n\ndata: {\"i\":6,\"text\":\"chunk-6\"}\n\ndata: {\"i\":7,\"text\":\"chunk-7\"}\n\ndata: [DONE]\n\n"
+   }
+  },
+  {
+   "step": "49. big 2 MiB body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "private, no-store",
+     "transfer-encoding": "chunked"
+    },
+    "body": {
+     "length": 2097152,
+     "sha256": "54c62fedc8e1963e4bb92effd4ed17c9e71f96c34f7b1b6ec219d6e54709bdbd"
+    }
+   }
+  },
+  {
+   "step": "50. upstream cut mid-body -> client sees abort",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "data: part-0\n\ndata: part-1\n\n",
+    "aborted": true
+   }
+  },
+  {
+   "step": "51. total timeout before headers -> 504",
+   "record": {
+    "status": 504,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "error": "Proxy request timed out after 300ms"
+    }
+   }
+  },
+  {
+   "step": "52. total timeout mid-body -> abort",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "private, no-store"
+    },
+    "body": "first;",
+    "aborted": true
+   }
+  },
+  {
+   "step": "54. logs.db rows written by proxy errors",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/stall",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/cut?n=2",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/redirect?code=303&to=http://localhost:6217/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "GET /proxy2 — The \"body\" argument must be of type function or an instance of Blob, ReadableStream, WritableStream, Stream, Iterable, AsyncIterable, or Promise or { readable, writable } pair. Received null",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "express",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/status?code=204",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "GET /proxy2 — fetch failed",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "express",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST http://127.0.0.1:1/x",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST ftp://127.0.0.1/x",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST http://u:p@127.0.0.1:1/x",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST not a url",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "level": "error",
+       "message": "[Proxy] POST <MOCK>/echo",
+       "origin": "server",
+       "platform": "Node · Windows",
+       "source": "server",
+       "userAgent": null
+      }
+     ],
+     "success": true,
+     "total": 19
+    }
+   }
+  }
+ ]
+}

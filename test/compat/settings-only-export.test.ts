@@ -18,7 +18,7 @@
  * So the asset assertions are deliberately exhaustive per-field rather than a
  * count check: a count check passes when the wrong asset survives.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { Packr } from 'msgpackr'
 import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
 import { createClient } from './helpers/client.js'
@@ -27,8 +27,8 @@ import { decodeBackup } from './helpers/decode.js'
 import { normalizeBackup } from './helpers/normalize.js'
 
 const servers: ServerHandle[] = []
-afterAll(async () => {
-  await Promise.allSettled(servers.map(s => s.cleanup()))
+afterEach(async () => {
+  await Promise.allSettled(servers.splice(0).map(s => s.cleanup()))
 })
 
 // Must match the server's magic header for "raw" (uncompressed) format.

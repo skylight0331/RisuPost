@@ -1,8 +1,23 @@
 import { describe, expect, test } from 'vitest'
-import { createRequire } from 'node:module'
 import * as client from './chatFingerprint'
 
-const server = createRequire(import.meta.url)('../../../server/node/chatFingerprint.cjs')
+// What the Node server's chatFingerprint.cjs gave for `samples` (frozen when
+// the Node server was removed in 0.9.0). The Rust server's own copy is checked
+// against the same reference in server/rust/crates/server/src/jshash.
+const server = {
+    canon: [
+        '{"chatId":"a1","data":"비가 내리는 역에서 그녀는 마지막 열차를 기다렸다. 🚉","role":"char","time":1700000000000}',
+        '{"data":"hi","role":"user","swipeId":1,"swipes":["one","two",""]}',
+        '{"data":"nested","generationInfo":{"inputTokens":12,"model":"x","stageTiming":{"stage1":1.5,"stage2":0}},"promptInfo":{"toggles":[{"key":"k","value":true}]}}',
+        '{"blob":"b:0001feff","data":"bin"}',
+        '{"a":null,"b":null,"c":0,"d":1e+21,"data":"odd numbers"}',
+        '{"a":2,"m":{"b":false,"y":[1,null,null,"x"]},"z":1}',
+    ],
+    messageFingerprints: ['9d53992cd4b74b69', '6b9e88cc63bd1f71', '2d233f74ac9749d0', 'd7f3eb7ee407cfd1', '1c1b5410656636d2', 'e1268c045fe29716'],
+    prefixFingerprints: ['743e952682337412', '1907016ebc2b8e7a', '6a11ac2aceafeadd', '1191d205324f9fad', '516d3e7308c3cbba', '96457fb12a683a38'],
+    /** messageFingerprint({ b: Buffer.from([1, 2, 3]) }) */
+    bufferMessage: 'fb5b73d4112be1f7',
+}
 
 const samples: unknown[] = [
     { role: 'char', data: '비가 내리는 역에서 그녀는 마지막 열차를 기다렸다. 🚉', chatId: 'a1', time: 1700000000000 },
@@ -15,19 +30,20 @@ const samples: unknown[] = [
 
 describe('chat fingerprints', () => {
     test('client and server implementations agree', () => {
-        for (const sample of samples) {
-            expect(client.canon(sample)).toBe(server.canon(sample))
-            expect(client.messageFingerprint(sample)).toBe(server.messageFingerprint(sample))
-        }
+        samples.forEach((sample, i) => {
+            expect(client.canon(sample)).toBe(server.canon[i])
+            expect(client.messageFingerprint(sample)).toBe(server.messageFingerprints[i])
+        })
         const fps = client.messageFingerprints(samples)
-        expect(fps).toEqual(server.messageFingerprints(samples))
+        expect(fps).toEqual(server.messageFingerprints)
         for (let k = 1; k <= samples.length; k++) {
-            expect(client.prefixFingerprint(fps, k)).toBe(server.prefixFingerprint(fps, k))
+            expect(client.prefixFingerprint(fps, k)).toBe(server.prefixFingerprints[k - 1])
         }
     })
 
     test('a Node Buffer and a Uint8Array with the same bytes fingerprint the same', () => {
-        expect(server.messageFingerprint({ b: Buffer.from([1, 2, 3]) })).toBe(client.messageFingerprint({ b: new Uint8Array([1, 2, 3]) }))
+        expect(client.messageFingerprint({ b: Buffer.from([1, 2, 3]) })).toBe(server.bufferMessage)
+        expect(client.messageFingerprint({ b: new Uint8Array([1, 2, 3]) })).toBe(server.bufferMessage)
     })
 
     test('key order, undefined and null object fields do not matter; content does', () => {

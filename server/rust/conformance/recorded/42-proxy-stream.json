@@ -1,0 +1,425 @@
+{
+ "scenario": "42-proxy-stream",
+ "scenarioSha256": "120fa9a886cd64ad4ff15bedfc1ca647f205dcf74b260920fbfceaa79aa56dbb",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. public host refused",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"59-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid target URL. Only local/private network http(s) endpoints are allowed."
+    }
+   }
+  },
+  {
+   "step": "5. IPv6 literal refused (hostname keeps brackets)",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"59-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid target URL. Only local/private network http(s) endpoints are allowed."
+    }
+   }
+  },
+  {
+   "step": "6. ftp refused",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"59-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid target URL. Only local/private network http(s) endpoints are allowed."
+    }
+   }
+  },
+  {
+   "step": "7. bad method",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid method"
+    }
+   }
+  },
+  {
+   "step": "8. body too large",
+   "record": {
+    "status": 413,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"22-<sha1>\""
+    },
+    "body": {
+     "error": "Request body too large"
+    }
+   }
+  },
+  {
+   "step": "9. SSE job (heartbeat clamped)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 5,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "11. WS: buffered events replayed",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "upstream_headers",
+      "status": 200,
+      "headers": {
+       "cache-control": "no-cache",
+       "connection": "keep-alive",
+       "content-type": "text/event-stream",
+       "keep-alive": "timeout=5",
+       "transfer-encoding": "chunked"
+      }
+     },
+     {
+      "type": "chunk",
+      "data": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: {\"i\":2,\"text\":\"chunk-2\"}\n\ndata: {\"i\":3,\"text\":\"chunk-3\"}\n\ndata: [DONE]\n\n"
+     },
+     {
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "12. WS unknown job -> 404",
+   "record": {
+    "status": 404,
+    "end": "rejected",
+    "messages": []
+   }
+  },
+  {
+   "step": "13. WS bad auth -> 401",
+   "record": {
+    "status": 401,
+    "end": "rejected",
+    "messages": []
+   }
+  },
+  {
+   "step": "14. plain GET on ws path -> 404",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "content-security-policy": "default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /proxy-stream-jobs/x/ws</pre>\n</body>\n</html>\n"
+   }
+  },
+  {
+   "step": "15. echo job PUT with body + headers",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 15,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "16. WS echo (accept: reqwest default dropped)",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "error",
+      "status": 504,
+      "message": "Error: connect ECONNREFUSED 127.0.0.1:6217"
+     }
+    ]
+   }
+  },
+  {
+   "step": "17. header event filtering",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 15,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "18. WS headers",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "upstream_headers",
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "cdn-cache-control": "max-age=60",
+       "cloudflare-cdn-cache-control": "max-age=60",
+       "content-length": "12",
+       "content-type": "text/plain",
+       "edge-control": "cache-maxage=60",
+       "etag": "\"upstream-etag\"",
+       "expires": "Thu, 01 Jan 2099 00:00:00 GMT",
+       "set-cookie": "a=1; Path=/, b=2; Path=/",
+       "surrogate-control": "max-age=60",
+       "x-accel-expires": "60",
+       "x-custom": "kept",
+       "x-multi": "one, two"
+      }
+     },
+     {
+      "type": "chunk",
+      "data": "headers body"
+     },
+     {
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "19. refused job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 15,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "20. WS refused -> error event",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "error",
+      "status": 504,
+      "message": "Error: connect ECONNREFUSED 127.0.0.1:1"
+     }
+    ]
+   }
+  },
+  {
+   "step": "21. timeout job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 15,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "22. WS timeout -> error event",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "error",
+      "status": 504,
+      "message": "Error: Upstream request timed out after 300ms"
+     }
+    ]
+   }
+  },
+  {
+   "step": "23. stalled job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "heartbeatSec": 15,
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "24. WS stalled: header + first chunk, then server closes on DELETE",
+   "record": {
+    "status": 101,
+    "end": "until",
+    "messages": [
+     {
+      "type": "job_accepted",
+      "jobId": "<id>"
+     },
+     {
+      "type": "upstream_headers",
+      "status": 200,
+      "headers": {
+       "content-type": "text/plain",
+       "transfer-encoding": "chunked"
+      }
+     },
+     {
+      "type": "chunk",
+      "data": "first;"
+     }
+    ]
+   }
+  },
+  {
+   "step": "25. delete unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "26. delete job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "27. delete unknown still success",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "28. WS after delete -> 404",
+   "record": {
+    "status": 404,
+    "end": "rejected",
+    "messages": []
+   }
+  }
+ ]
+}

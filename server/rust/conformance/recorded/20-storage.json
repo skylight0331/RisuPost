@@ -1,0 +1,724 @@
+{
+ "scenario": "20-storage",
+ "scenarioSha256": "1265762f014cc8f3021c59c28335dee5323b5462885f8a7f7eb9db8ee0785cb5",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. missing path",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "File path required"
+    }
+   }
+  },
+  {
+   "step": "4. invalid hex",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "Invaild Path"
+    }
+   }
+  },
+  {
+   "step": "5. __password literal",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "6. read missing key",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "7. write binary",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "8. write upper-case hex",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "9. write text body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "10. write empty binary",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "11. write unicode key",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "12. write latin1-ish key",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "13. write large (compressible)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "14. write no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "15. write without file-path",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "File path required"
+    }
+   }
+  },
+  {
+   "step": "16. read binary",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "length": 24,
+     "sha256": "a930c2bb4e61c0682068f71c4ef427eefbb07098ecea9390e445e7af4b66a384"
+    }
+   }
+  },
+  {
+   "step": "17. read upper-case written key",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3-<sha1>\""
+    },
+    "body": {
+     "length": 3,
+     "sha256": "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+    }
+   }
+  },
+  {
+   "step": "18. read text-stored value",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5-<sha1>\""
+    },
+    "body": {
+     "length": 5,
+     "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    }
+   }
+  },
+  {
+   "step": "19. read empty value",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"0-<sha1>\""
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "20. read unicode key",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1-<sha1>\""
+    },
+    "body": {
+     "length": 1,
+     "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"
+    }
+   }
+  },
+  {
+   "step": "21. read large gzip",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4-<sha1>\""
+    },
+    "body": {
+     "length": 4,
+     "sha256": "e12e115acf4552b2568b55e93cbd39394c4ef81c82447fafc997882a02d23677"
+    }
+   }
+  },
+  {
+   "step": "22. read large br",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4-<sha1>\""
+    },
+    "body": {
+     "length": 4,
+     "sha256": "e12e115acf4552b2568b55e93cbd39394c4ef81c82447fafc997882a02d23677"
+    }
+   }
+  },
+  {
+   "step": "23. list config/",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"72-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "config/U",
+      "config/big",
+      "config/empty",
+      "config/text",
+      "config/é1",
+      "config/한글 키"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "24. list assets/",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/a.png"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "25. list LIKE-path prefix",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"29-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "config/é1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "26. list no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "27. remove asset refused",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3d-<sha1>\""
+    },
+    "body": {
+     "error": "asset removal must go through server-side cleanup"
+    }
+   }
+  },
+  {
+   "step": "28. remove plain",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "29. read removed",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "30. remove missing",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "31. bulk-write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "32. bulk-write not array",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"35-<sha1>\""
+    },
+    "body": {
+     "error": "Body must be a JSON array of {key, value}"
+    }
+   }
+  },
+  {
+   "step": "33. bulk-write db refused",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"46-<sha1>\""
+    },
+    "body": {
+     "error": "database/database.bin cannot be written through bulk-write"
+    }
+   }
+  },
+  {
+   "step": "34. bulk-read json",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"51-<sha1>\""
+    },
+    "body": [
+     {
+      "key": "assets/b.bin",
+      "value": "AAECAw=="
+     },
+     {
+      "key": "assets/c.bin",
+      "value": "/w=="
+     }
+    ]
+   }
+  },
+  {
+   "step": "35. bulk-read binary",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"48-<sha1>\""
+    },
+    "body": {
+     "length": 72,
+     "sha256": "0063e894abdff142bfea01f2811a26e12bb89fcaa5ce978682173f27de166aa5"
+    }
+   }
+  },
+  {
+   "step": "36. bulk-read not array",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2d-<sha1>\""
+    },
+    "body": {
+     "error": "Body must be a JSON array of keys"
+    }
+   }
+  },
+  {
+   "step": "37. list assets after bulk",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"49-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "assets/a.png",
+      "assets/b.bin",
+      "assets/c.bin"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "38. write with json body (500)",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "39. server errors reach logs.db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "level": "error",
+       "message": "POST /api/write — Too few parameter values were provided",
+       "origin": "server",
+       "source": "express"
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "40. gzip-encoded JSON body (body-parser inflate)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"40-<sha1>\""
+    },
+    "body": "2c1d01a10b21020852ffe42918d5f2c5e1fc3d34f30e02f0bd69bd9dccda88aa"
+   }
+  },
+  {
+   "step": "41. deflate-encoded JSON body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"40-<sha1>\""
+    },
+    "body": "a2be7b386b877a2405bd0115796e7424b60f2593d3b90880bc0a28ed357f4ae7"
+   }
+  },
+  {
+   "step": "42. two-member gzip JSON body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/html; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"40-<sha1>\""
+    },
+    "body": "5efe5d247edd1786e7a8372309af36ab10b8b863cf2bfc4a813e3c0bf8a2bce7"
+   }
+  },
+  {
+   "step": "43. gzip-encoded octet-stream write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "44. read gzip-written value",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"7-<sha1>\""
+    },
+    "body": {
+     "length": 7,
+     "sha256": "56bcf0894103ac9c014b6591623a8f01899584ad519ca0f021f7d0e78b042acc"
+    }
+   }
+  },
+  {
+   "step": "45. gzip-encoded text write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "46. read gzip-written text",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"11-<sha1>\""
+    },
+    "body": "plain text 한글"
+   }
+  },
+  {
+   "step": "47. unsupported content encoding",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "error": "unsupported content encoding \"br\""
+    }
+   }
+  },
+  {
+   "step": "48. corrupt gzip body",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "49. content encoding on a type no parser takes is ignored",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"23-<sha1>\""
+    },
+    "body": {
+     "error": "Crypto operation failed"
+    }
+   }
+  }
+ ]
+}

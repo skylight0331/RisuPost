@@ -122,7 +122,7 @@ async function main() {
     const previous = process.cwd();
     process.chdir(scratch);
     // eslint-disable-next-line global-require
-    const { decodeRisuSave } = require(path.join(__dirname, '..', '..', 'server', 'node', 'utils.cjs'));
+    const { decodeRisuSave } = require(path.join(__dirname, '..', '..', 'test', 'compat', 'helpers', 'risusave.cjs'));
     process.chdir(previous);
     const db = await decodeRisuSave(exported.database);
     const chars = db.characters || [];

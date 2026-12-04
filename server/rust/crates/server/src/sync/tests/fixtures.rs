@@ -1,5 +1,6 @@
 //! Bit-for-bit comparison with the Node sync modules (fixtures from
-//! `conformance/gen-sync-fixtures.cjs`).
+//! `conformance/gen-sync-fixtures.cjs`, removed with the Node server in
+//! 0.9.0: the fixtures are now the frozen reference).
 
 use super::super::decide;
 use super::super::entities::{compose, decompose, hash_value};

@@ -54,6 +54,10 @@ async fn start(dir: &Path) -> Server {
         ("POCKETRISU_SHELL_TOKEN", SHELL),
         ("POCKETRISU_SYNC_INTERVAL_MS", "86400000"),
         ("POCKETRISU_SYNC_DISCOVERY_PORT", "16193"),
+        // The guard's contract is about a server that does not move the
+        // folder itself (0.8.6, or 0.9 kept in the old format): the row
+        // format is the default from 0.9.0, so these runs keep it off.
+        ("RISUPOST_DOC_FORMAT", "legacy"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))

@@ -40,7 +40,7 @@ export function median(xs) {
 export const fmt = (x, d = 0) => (x == null ? '—' : Number(x).toFixed(d))
 
 export function packr() {
-    const req = createRequire(path.join(REPO, 'server/node/server.cjs'))
+    const req = createRequire(path.join(REPO, 'package.json'))
     const { Packr } = req('msgpackr')
     return new Packr({ useRecords: false })
 }

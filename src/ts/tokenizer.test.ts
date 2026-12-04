@@ -28,6 +28,11 @@ vi.mock("./model/modellist", () => ({
 vi.mock("./plugins/plugins.svelte", () => ({
     pluginV2: { providerOptions },
 }));
+// tokenizer.ts reads pluginV2 from pluginRegistry (0.9.0 R5).
+vi.mock("./plugins/pluginRegistry", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("./plugins/pluginRegistry")>()),
+    pluginV2: { providerOptions },
+}));
 vi.mock("./process/files/inlays", () => ({ supportsInlayImage: () => false }));
 vi.mock("./parser/parser.svelte", () => ({ risuChatParser: (data: string) => data }));
 vi.mock("./process/models/local", () => ({ tokenizeGGUFModel: async () => [] }));
@@ -40,9 +45,12 @@ vi.mock("./storage/persistentKv", () => ({
 
 // The UMD bundle exports nothing when Node loads it as an ES module; it
 // attaches itself to globalThis.tokenizers instead, and needs a file URL
-// location to find its wasm binding.
+// location to find its wasm binding. The location must be an absolute file
+// URL: the bundle passes it to createRequire(), and on Windows "file:///" has
+// no drive letter, so it throws ERR_INVALID_ARG_VALUE and every test fails.
 vi.mock("@mlc-ai/web-tokenizers", async (importOriginal) => {
-    vi.stubGlobal("location", { href: "file:///" });
+    const { pathToFileURL } = await import("node:url");
+    vi.stubGlobal("location", { href: pathToFileURL(process.cwd()).href + "/" });
     await importOriginal();
     return (globalThis as unknown as { tokenizers: unknown }).tokenizers;
 });

@@ -1,6 +1,7 @@
 //! 백업·스냅샷·복원 묶음 routes: /api/backup/*, /api/db/snapshots*,
 //! /api/migrate/save-folder/* (server.cjs 5530-6360, 6745-7030, 8644-8895).
 
+use crate::lock::LockExt;
 use crate::backup::{self, ExportPlan, FrameParser, ImportResult, Importer};
 use crate::body::{self, JsBody};
 use crate::express::{self, Resp};
@@ -39,7 +40,7 @@ fn download_auth(s: &AppState, h: &HeaderMap) -> Result<(), Resp> {
 
 /// `backupsDir` (server backup folder).
 pub fn backups_dir(s: &AppState) -> PathBuf {
-    s.backups_dir.lock().unwrap().clone()
+    s.backups_dir.lock_or_recover().clone()
 }
 
 /// `BACKUP_FILENAME_REGEX` = `/^risu-backup-\d+\.bin$/`.
@@ -102,7 +103,7 @@ async fn build_plan(s: &AppState, upstream: bool, settings: bool, module_assets:
     s.with_db(move |ctx, st| -> Result<Option<ExportPlan>, String> {
         ctx.flush_pending(st).map_err(|e| e.message)?;
         let (db, keep) = if settings {
-            match backup::settings_plan(&ctx.kv, module_assets)? {
+            match backup::settings_plan(&*ctx.doc, module_assets)? {
                 None => return Ok(None),
                 Some(p) => (Some(p.db_value), Some(p.keep)),
             }
@@ -141,7 +142,7 @@ pub async fn settings_estimate(State(s): State<AppState>, req: Request) -> Resp 
     let r = s
         .with_db(|ctx, st| -> Result<Option<Value>, String> {
             ctx.flush_pending(st).map_err(|e| e.message)?;
-            Ok(backup::settings_plan(&ctx.kv, true)?.map(|p| p.breakdown))
+            Ok(backup::settings_plan(&*ctx.doc, true)?.map(|p| p.breakdown))
         })
         .await;
     match r {
@@ -199,7 +200,7 @@ async fn spawn_importer(s: &AppState) -> (mpsc::Sender<Msg>, tokio::task::JoinHa
             return Err(backup::ImportError { message: e.message, code: None });
         }
         ctx.create_backup(&mut st, true);
-        let mut imp = Importer::begin(ctx.kv.clone(), &save)?;
+        let mut imp = Importer::begin(ctx.kv.clone(), ctx.doc.clone(), &save)?;
         loop {
             match rx.blocking_recv() {
                 Some(Msg::Entry(n, d)) => {
@@ -441,7 +442,7 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
         .with_db(move |ctx, st| -> u64 {
             let _ = ctx.flush_pending(st);
             let kv = &ctx.kv;
-            let mut t = kv.size(DB_BLOB_KEY).ok().flatten().unwrap_or(0) as u64;
+            let mut t = ctx.doc.size().ok().flatten().unwrap_or(0) as u64;
             t += kv.tx(|c| crate::plugin_storage::list(c)).map(|l| l.iter().map(|(_, s)| *s as u64).sum()).unwrap_or(0);
             for p in ["assets/", "inlay_meta/"] {
                 t += kv.list_with_sizes(p).map(|l| l.iter().map(|(_, s)| *s as u64).sum()).unwrap_or(0);
@@ -726,7 +727,7 @@ pub async fn path_put(State(s): State<AppState>, req: Request) -> Resp {
         return express::json(400, &serde_json::json!({"error": format!("Path is not writable: {e}")}));
     }
     let previous = backups_dir(&s);
-    *s.backups_dir.lock().unwrap() = resolved.clone();
+    *s.backups_dir.lock_or_recover() = resolved.clone();
     let text = resolved.to_string_lossy().into_owned();
     let kv = s.kv.clone();
     let t2 = text.clone();
@@ -770,7 +771,8 @@ pub async fn boot_reminder_put(State(s): State<AppState>, req: Request) -> Resp 
 
 // ── snapshots ────────────────────────────────────────────────────────────
 
-fn snapshot_usage(kv: &crate::kv::Kv) -> (usize, i64, i64) {
+fn snapshot_usage(doc: &dyn crate::doc_store::DocStore) -> (usize, i64, i64) {
+    let kv = doc.kv();
     let keys = snapshots::list_keys(kv).unwrap_or_default();
     let sizes = kv.tx(|c| crate::plugin_storage::snapshot_sizes(c)).unwrap_or_default();
     let (mut bytes, mut logical) = (0i64, 0i64);
@@ -780,8 +782,8 @@ fn snapshot_usage(kv: &crate::kv::Kv) -> (usize, i64, i64) {
             let l = kv.tx(|c| crate::plugin_storage::legacy_snapshot_bytes(c, id)).unwrap_or(0);
             (l, l)
         });
-        bytes += kv.snapshot_cost(k, DB_BLOB_KEY).unwrap_or(0) + pb;
-        logical += kv.size(k).ok().flatten().unwrap_or(0) + pl;
+        bytes += doc.snapshot_cost(k).unwrap_or(0) + pb;
+        logical += doc.snapshot_size(k).ok().flatten().unwrap_or(0) + pl;
     }
     (keys.len(), bytes, logical)
 }
@@ -790,10 +792,11 @@ pub async fn snapshot_limits_get(State(s): State<AppState>, req: Request) -> Res
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
+    let doc = s.db.doc.clone();
     let v = s
-        .kv(|kv| {
+        .kv(move |kv| {
             let (mc, mb) = snapshots::limits(kv);
-            let (count, bytes, logical) = snapshot_usage(kv);
+            let (count, bytes, logical) = snapshot_usage(&*doc);
             jsobj! {"maxCount" => mc as f64, "maxBytes" => mb as f64, "currentCount" => count as f64, "currentBytes" => bytes as f64, "logicalBytes" => logical as f64,
                 "bounds" => jsobj!{"minCount" => snapshots::MIN_COUNT as f64, "maxCount" => snapshots::MAX_COUNT as f64, "minBytes" => snapshots::MIN_BYTES as f64, "maxBytes" => snapshots::MAX_BYTES as f64},
                 "defaults" => jsobj!{"count" => snapshots::DEFAULT_COUNT as f64, "bytes" => snapshots::DEFAULT_BYTES as f64}}
@@ -825,12 +828,13 @@ pub async fn snapshot_limits_put(State(s): State<AppState>, req: Request) -> Res
         return express::json(400, &serde_json::json!({"error": "maxBytes out of range"}));
     }
     let (mc, mb) = (rc.floor() as i64, rb.floor() as i64);
+    let doc = s.db.doc.clone();
     let v = s
         .kv(move |kv| -> Result<Value, String> {
             kv.set(snapshots::LIMIT_COUNT_KEY, mc.to_string().as_bytes()).map_err(|e| e.to_string())?;
             kv.set(snapshots::LIMIT_BYTES_KEY, mb.to_string().as_bytes()).map_err(|e| e.to_string())?;
-            let (_, removed) = snapshots::trim(kv, None).map_err(|e| e.to_string())?;
-            let (count, bytes, logical) = snapshot_usage(kv);
+            let (_, removed) = snapshots::trim(&*doc, None).map_err(|e| e.to_string())?;
+            let (count, bytes, logical) = snapshot_usage(&*doc);
             Ok(jsobj! {"maxCount" => mc as f64, "maxBytes" => mb as f64, "currentCount" => count as f64, "currentBytes" => bytes as f64, "logicalBytes" => logical as f64, "removed" => removed as f64})
         })
         .await;
@@ -844,8 +848,9 @@ pub async fn snapshot_list(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
+    let doc = s.db.doc.clone();
     let v = s
-        .kv(|kv| {
+        .kv(move |kv| {
             let sizes = kv.tx(|c| crate::plugin_storage::snapshot_sizes(c)).unwrap_or_default();
             let mut out: Vec<(String, i64, Option<f64>)> = snapshots::list_keys(kv)
                 .unwrap_or_default()
@@ -854,7 +859,7 @@ pub async fn snapshot_list(State(s): State<AppState>, req: Request) -> Resp {
                     let id = snapshots::snapshot_id(&k).unwrap_or("").to_string();
                     let pb = sizes.get(&id).map(|x| x.0).unwrap_or_else(|| kv.tx(|c| crate::plugin_storage::legacy_snapshot_bytes(c, &id)).unwrap_or(0));
                     let ts = id.parse::<f64>().ok().map(|t| t * 100.0);
-                    let size = kv.size(&k).ok().flatten().unwrap_or(0) + pb;
+                    let size = doc.snapshot_size(&k).ok().flatten().unwrap_or(0) + pb;
                     (k, size, ts)
                 })
                 .collect();
@@ -908,9 +913,9 @@ pub async fn snapshot_restore(State(s): State<AppState>, req: Request) -> Resp {
     }
     let r = s
         .with_db(move |ctx, st| -> Result<bool, String> {
-            *snapshots::RESTORING.lock().unwrap() = Some(key.clone());
+            *snapshots::RESTORING.lock_or_recover() = Some(key.clone());
             let f = ctx.flush_pending(st);
-            *snapshots::RESTORING.lock().unwrap() = None;
+            *snapshots::RESTORING.lock_or_recover() = None;
             f.map_err(|e| e.message)?;
             if ctx.kv.size(&key).map_err(|e| e.to_string())?.is_none() {
                 return Ok(false);
@@ -930,18 +935,18 @@ pub async fn snapshot_restore(State(s): State<AppState>, req: Request) -> Resp {
 pub fn restore_snapshot_to_live(ctx: &crate::db::DbCtx, st: &mut crate::db::DbState, key: &str, id: &str) -> Result<(), String> {
     ctx.kv
         .tx(|c| {
-            crate::kv::raw::copy_value(c, key, DB_BLOB_KEY)?;
+            ctx.doc.restore_from_in(c, key)?;
             crate::plugin_storage::restore_from(c, id)
         })
         .map_err(|e| e.to_string())?;
-    let _ = snapshots::trim(&ctx.kv, None);
+    let _ = snapshots::trim(&*ctx.doc, None);
     ctx.invalidate(st);
     let _ = ctx.kv.del(crate::db::REMOTE_MIGRATION_MARKER);
-    if let Ok(Some(raw)) = ctx.kv.get(DB_BLOB_KEY) {
+    if let Ok(Some(raw)) = ctx.doc.read_encoded() {
         match ctx.decode_with_persistent_ids(st, Bytes::from(raw), false) {
             Ok(db) => {
                 ctx.init_chat_store_from_disk(st, db);
-                if let Ok(Some(fin)) = ctx.kv.get(DB_BLOB_KEY) {
+                if let Ok(Some(fin)) = ctx.doc.read_encoded() {
                     use md5::{Digest, Md5};
                     st.etag = Some(hex::encode(Md5::digest(&fin)));
                 }
@@ -982,6 +987,34 @@ fn clear_existing_data(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The transaction of [`import_hex`]: the old data out, the entries in.
+///
+/// The database goes in last: in the row format writing it decodes it at
+/// once, and its REMOTE blocks need their `remotes/*` items (a hex folder
+/// lists `database/database.bin` first in name order). The storage's own
+/// keys (`doc/*`, the format setting, the attempt record, the kept 0.8
+/// document) are refused: written as plain values they would lock the
+/// folder or change its format behind the store's back.
+pub(crate) fn apply_hex_entries(doc: &dyn crate::doc_store::DocStore, c: &rusqlite::Connection, entries: Vec<(String, Vec<u8>)>) -> rusqlite::Result<()> {
+    if let Some((k, _)) = entries.iter().find(|(k, _)| crate::doc_rows::is_internal_key(k)) {
+        return Err(crate::doc_rows::kerr(format!("{k} belongs to the database storage and is not imported")));
+    }
+    clear_existing_data(c)?;
+    let now = crate::auth::now_ms();
+    let mut db = None;
+    for (k, v) in entries {
+        if k == DB_BLOB_KEY {
+            db = Some(v);
+        } else {
+            c.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?.execute(rusqlite::params![k, v, now])?;
+        }
+    }
+    if let Some(v) = db {
+        doc.write_in(c, &crate::doc_store::PreparedDoc::from_encoded(v))?;
+    }
+    Ok(())
+}
+
 /// importHexEntries / importHexFilesFromDir (whole set in one transaction).
 async fn import_hex(s: &AppState, entries: Vec<(String, Vec<u8>)>) -> Result<usize, String> {
     if entries.is_empty() {
@@ -990,27 +1023,16 @@ async fn import_hex(s: &AppState, entries: Vec<(String, Vec<u8>)>) -> Result<usi
     if !entries.iter().any(|(k, _)| k == DB_BLOB_KEY) {
         return Err("Data does not contain database/database.bin".into());
     }
+    if let Some((k, _)) = entries.iter().find(|(k, _)| crate::doc_rows::is_internal_key(k)) {
+        return Err(format!("{k} belongs to the database storage and is not imported"));
+    }
     let marker = s.cfg.save_dir().join(".migrated_to_sqlite");
     s.with_db(move |ctx, st| -> Result<usize, String> {
         ctx.flush_pending(st).map_err(|e| e.message)?;
         ctx.create_backup(st, false);
         ctx.invalidate(st);
-        let th = ctx.kv.threshold();
         let n = entries.len();
-        ctx.kv
-            .tx(|c| {
-                clear_existing_data(c)?;
-                let now = crate::auth::now_ms();
-                for (k, v) in &entries {
-                    if k == DB_BLOB_KEY {
-                        crate::kv::raw::set(c, k, v, th)?;
-                    } else {
-                        c.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?.execute(rusqlite::params![k, v, now])?;
-                    }
-                }
-                Ok(())
-            })
-            .map_err(|e| e.to_string())?;
+        ctx.kv.tx(move |c| apply_hex_entries(&*ctx.doc, c, entries)).map_err(|e| e.to_string())?;
         let _ = std::fs::write(&marker, crate::kv::httpdate_iso(std::time::SystemTime::now()));
         Ok(n)
     })

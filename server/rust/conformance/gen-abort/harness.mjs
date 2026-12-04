@@ -40,7 +40,7 @@ export async function startAll({ viewport = { width: 1440, height: 900 }, touch 
     if (u.startsWith(`http://127.0.0.1:${MOCK}/`)) return route.continue()
     if (!u.startsWith(`http://127.0.0.1:${PORT}/`)) { blocked.push(req.method() + ' ' + u.slice(0, 100)); return route.abort('blockedbyclient') }
     const p = new URL(u).pathname
-    if (/^\/(proxy2?|hub-proxy)(\/|$)/.test(p)) {
+    if (/^\/proxy2?(\/|$)/.test(p)) {
       const h = req.headers()['risu-url']; const target = h ? decodeURIComponent(h) : decodeURIComponent(p.replace(/^\/proxy2?\//, ''))
       if (!allowedTarget(target)) { blocked.push('proxy ' + target.slice(0, 100)); return route.abort('blockedbyclient') }
     }

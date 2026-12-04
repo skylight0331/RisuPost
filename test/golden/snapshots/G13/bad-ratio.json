@@ -1,0 +1,51 @@
+{
+  "name": "bad-ratio",
+  "input": {
+    "messages": 4,
+    "currentTokens": 100,
+    "maxContext": 1000,
+    "settings": {
+      "summarizationModel": "subModel",
+      "similarMemoryRatio": 0.5,
+      "recentMemoryRatio": 0.8,
+      "memoryTokensRatio": 0.2,
+      "extraSummarizationRatio": 0,
+      "maxChatsPerSummary": 4,
+      "queryChatCount": 2,
+      "enableSimilarityCorrection": false,
+      "preserveOrphanedMemory": false,
+      "doNotSummarizeUserMessage": false,
+      "summaryChunkSeparator": "\\n\\n",
+      "useExperimentalImpl": false
+    }
+  },
+  "error": null,
+  "result": {
+    "currentTokens": 100,
+    "chats": [
+      {
+        "role": "user",
+        "content": "U0: word word word word word word word word",
+        "memo": "m0"
+      },
+      {
+        "role": "assistant",
+        "content": "A1: word word word word word word word word",
+        "memo": "m1"
+      },
+      {
+        "role": "user",
+        "content": "U2: word word word word word word word word",
+        "memo": "m2"
+      },
+      {
+        "role": "assistant",
+        "content": "A3: word word word word word word word word",
+        "memo": "m3"
+      }
+    ],
+    "error": "[HypaV3] The sum of Recent Memory Ratio and Similar Memory Ratio is greater than 1."
+  },
+  "hypaV3Data": "<undefined>",
+  "requests": []
+}

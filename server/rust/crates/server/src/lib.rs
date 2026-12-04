@@ -23,12 +23,15 @@ pub mod card_container; // 0.8.0 W4: charx / card PNG / risum unpack + pack
 mod compressible_table;
 pub mod config;
 pub mod db;
+pub mod doc_store; // R11 S1: the database document's storage layer (legacy database.bin; rows from S2)
+pub mod doc_rows; // R11 S2-S4: the row format of the database document (format 2)
 pub mod express;
 pub mod jscoerce;
 pub mod jshash;
 pub mod jsjson;
 pub mod jsonpatch;
 pub mod kv;
+pub mod lock; // 0.9.0 R8: poison-tolerant locking
 pub mod logging;
 pub mod logs_db;
 pub mod maintenance;
@@ -44,6 +47,7 @@ pub mod routes;
 pub mod rpack; // 0.8.0 W4: .risum byte map (src/ts/rpack)
 pub mod server;
 pub mod session_lock;
+pub mod shell_slot; // 0.9.0 R8: start/stop of the one server in a mobile shell (Android, iOS)
 pub mod snapshots;
 pub mod state;
 pub mod statics;

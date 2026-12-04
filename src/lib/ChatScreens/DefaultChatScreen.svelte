@@ -9,7 +9,7 @@
     import ShDropdownMenuTrigger from 'src/lib/UI/GUI/ShDropdownMenuTrigger.svelte';
     import ShDropdownMenuContent from 'src/lib/UI/GUI/ShDropdownMenuContent.svelte';
     import ShDropdownMenuItem from 'src/lib/UI/GUI/ShDropdownMenuItem.svelte';
-    import { selectedCharID, PlaygroundStore, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, chatDeselected, chatPanelStore, alertStore, holdChatEditorOverlay } from "../../ts/stores.svelte";
+    import { selectedCharID, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, chatDeselected, chatPanelStore, alertStore, holdChatEditorOverlay } from "../../ts/stores.svelte";
     import { tick, untrack } from 'svelte';
     import Chat from "./Chat.svelte";
     import { getAdditionalChatLoadPages, getInitialChatLoadPages } from 'src/ts/chatLoadPages';
@@ -30,16 +30,14 @@
     import { alertConfirm, alertError, alertWait, notifySuccess, notifyError, notifyInfo, notifyWarning } from "../../ts/alert";
     import { playNotificationSound } from '../../ts/notificationSound'
 import { isMobile } from 'src/ts/platform'
-    import { processScript } from "src/ts/process/scripts";
     import CreatorQuote from "./CreatorQuote.svelte";
     import { stopTTS } from "src/ts/process/tts";
     import MainMenu from '../UI/MainMenu.svelte';
     import AssetInput from './AssetInput.svelte';
     import { scrollWithinContainer } from './scrollWithin';
     import { aiLawApplies, chatFoldedState, chatFoldedStateMessageIndex, downloadFile } from 'src/ts/globalApi.svelte';
-    import { runTrigger } from 'src/ts/process/triggers';
+    import { runSendInputStep } from 'src/ts/process/sendInput';
     import { v4 } from 'uuid';
-    import { processMultiCommand } from 'src/ts/process/command';
     import { postChatFile } from 'src/ts/process/files/multisend';
     import { getInlayAsset } from 'src/ts/process/files/inlays';
     import { CONTINUE_RESPONSE_EVENT, quickMenu } from 'src/ts/hotkey';
@@ -50,8 +48,6 @@ import { isMobile } from 'src/ts/platform'
     import { insideSkipped, revealMessage } from 'src/ts/gui/offscreenMessages';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
-
-    const loadPlaygroundMenu = () => import('../Playground/PlaygroundMenu.svelte').then(m => m.default);
 
     // Whether an Enter keydown should send (vs insert a newline), based on the
     // per-platform send-key mode. Mobile uses sendKeyMobile, desktop sendKeyPC.
@@ -519,67 +515,9 @@ import { isMobile } from 'src/ts/platform'
             const prepId = preparingIdOf(genKey, prep)
             if(prepId) tagLaneGeneration(target, targetIndex, prepId)
             try {
-                next = await runPinned(target, targetIndex, toggles, async (hold) => {
-                    // After an await: force-released meanwhile, nothing more
-                    // may be written for it.
-                    const owned = async <T,>(pending: T | PromiseLike<T>): Promise<T> => {
-                        const value = await pending
-                        if(hold.lane.dead) throw new LaneReleasedError()
-                        return value
-                    }
-                    if(input.startsWith('/')){
-                        const commandProcessed = await owned(processMultiCommand(input, hold))
-                        if(commandProcessed !== false){
-                            clearComposer()
-                            return 'done' as const
-                        }
-                    }
-
-                    const found = locateSendTarget(DBState.db.characters ?? [], target, targetIndex)
-                    const char = found ? DBState.db.characters[found.charIndex] : null
-                    const chat = found ? char?.chats?.[found.chatIndex] : null
-                    // The chat was deleted (or replaced) meanwhile: nothing to send to.
-                    if(!char || !chat || chat._placeholder) return 'done' as const
-                    let cha = chat.message
-
-                    if(input === ''){
-                        if(cha.length === 0 || cha[cha.length - 1].role !== 'user'){
-                            if(DBState.db.useSayNothing){
-                                cha.push({
-                                    role: 'user',
-                                    data: '*says nothing*',
-                                    name: null
-                                })
-                            }
-                        }
-                    }
-                    else{
-                        if(char.type === 'character'){
-                            let triggerResult = await owned(runTrigger(char,'input', {chat: chat}))
-                            if(triggerResult){
-                                cha = triggerResult.chat.message
-                            }
-
-                            cha.push({
-                                role: 'user',
-                                data: await owned(processScript(char,input,'editinput', {}, hold)),
-                                time: Date.now(),
-                                name: null
-                            })
-                        }
-                        else{
-                            cha.push({
-                                role: 'user',
-                                data: input,
-                                time: Date.now(),
-                                name: null
-                            })
-                        }
-                    }
-                    clearComposer()
-                    chat.message = cha
-                    return 'send' as const
-                }, null, prep.signal)
+                // The input step (command, input trigger, editinput, the
+                // user's message): src/ts/process/sendInput.ts.
+                next = await runPinned(target, targetIndex, toggles, (hold) => runSendInputStep(hold, input, target, targetIndex, clearComposer), null, prep.signal)
             } catch (error) {
                 // Stopped while it waited for its turn, or force-released while
                 // its input step hung: nothing was written, the text stays in
@@ -1260,13 +1198,7 @@ import { isMobile } from 'src/ts/platform'
         </div>
     {/if}
     {#if $selectedCharID < 0}
-        {#if $PlaygroundStore === 0}
-            <MainMenu />
-        {:else}
-            {#await loadPlaygroundMenu() then PlaygroundMenu}
-                <PlaygroundMenu />
-            {/await}
-        {/if}
+        <MainMenu />
     {:else if $chatDeselected}
         <div class="h-full w-full flex items-center justify-center text-textcolor2">
             <span>{language.selectChatToView}</span>

@@ -143,11 +143,11 @@ pub async fn write_db(s: AppState, h: HeaderMap, body: Bytes) -> Resp {
                 ctx.record_failure(st, &err, "/api/write:asset-manifest-loss");
                 return Ok(Err(express::json(500, &serde_json::json!({"error": "Write aborted: asset manifest integrity check failed"}))));
             }
-            let kv = ctx.kv.clone();
+            let doc = ctx.doc.clone();
             let interval = ctx.backup_interval_ms;
             let mut last = st.last_backup;
             let m = crate::plugin_storage::migrate_from_db(&ctx.kv, &full, false, || {
-                let _ = crate::snapshots::create_backup_and_rotate(&kv, &mut last, interval, true);
+                let _ = crate::snapshots::create_backup_and_rotate(&*doc, &mut last, interval, true);
             })?;
             st.last_backup = last;
             if m.migrated {
@@ -155,11 +155,11 @@ pub async fn write_db(s: AppState, h: HeaderMap, body: Bytes) -> Resp {
                 log::info!("[PluginStorage] Split {} key(s) from a full database.bin write into kv", m.keys);
             }
             lap("guards+hydrate+plugins", &t);
-            let merged = risusave::encode_legacy(&full);
+            let merged = ctx.doc.prepare(&full);
             lap("encode", &t);
             ctx.init_chat_store(st, &mut full);
             lap("chat store", &t);
-            ctx.kv.set(DB_BLOB_KEY, &merged)?;
+            ctx.doc.write(&merged)?;
             lap("kv.set", &t);
             let view = ctx.strip_for_client(&full, true)?.normalized();
             lap("strip view", &t);
@@ -218,6 +218,116 @@ pub async fn db_flush(State(s): State<AppState>, req: Request) -> Resp {
     match r {
         Ok(e) => express::json_value(200, &jsobj! {"success" => true, "etag" => etag_value(&e)}),
         Err(e) => err500(e),
+    }
+}
+
+// ── storage format (R11 S3) ─────────────────────────────────────────────
+
+/// GET /api/db/storage-format: the format of the database document on disk
+/// (`legacy` = database.bin, `rows` = 0.9 row format) and the start's notes.
+pub async fn storage_format_get(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let v = s.with_db(|ctx, _st| ctx.storage_status()).await;
+    express::json(200, &v)
+}
+
+/// POST /api/db/storage-format/revert: "back to the old format" — the rows
+/// become `database/database.bin` again (0.8.x can open the folder), the
+/// row snapshots legacy snapshots; the server goes on in the legacy format.
+pub async fn storage_format_revert(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let _g = match s.check_active_session(req.headers(), ActiveOpts::default()) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    let r = s
+        .with_db(|ctx, st| -> Result<serde_json::Value, DbError> {
+            let skipped = ctx.revert_to_legacy(st)?;
+            Ok(serde_json::json!({"ok": true, "skippedSnapshots": skipped, "status": ctx.storage_status()}))
+        })
+        .await;
+    // (The sync decode cache is keyed by the document fingerprint, which
+    // differs between the formats: nothing to forget.)
+    match r {
+        Ok(v) => express::json(200, &v),
+        Err(e) => express::json(500, &serde_json::json!({"error": e.message})),
+    }
+}
+
+/// POST /api/db/storage-format/setting `{format?: "rows"|"legacy",
+/// resetAttempts?: true}`: the only way to change the stored format setting
+/// (`config/doc-format`; the generic file API refuses it) — it applies at
+/// the next start, `RISUPOST_DOC_FORMAT` still wins over it. Every change
+/// of the setting, and `resetAttempts`, forgets the failed / interrupted
+/// migration attempts, so a start tries again (`MAX_TRIES` more times).
+pub async fn storage_format_setting(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let _g = match s.check_active_session(req.headers(), ActiveOpts::default()) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    let (parts, b) = req.into_parts();
+    let body = match body::parse_js(&parts.headers, b).await {
+        Ok(JsBody::Json(v)) => v,
+        Ok(_) => Value::new_obj(),
+        Err(e) => return e,
+    };
+    let format = match (body.get("format").is_nullish(), body.get("format").as_str()) {
+        (true, _) => None,
+        (false, Some(f)) if f == "rows" || f == "legacy" => Some(f.to_string()),
+        _ => return express::json(400, &serde_json::json!({"error": "format must be \"rows\" or \"legacy\""})),
+    };
+    let reset = body.get("resetAttempts").truthy();
+    if format.is_none() && !reset {
+        return express::json(400, &serde_json::json!({"error": "nothing to change (format or resetAttempts)"}));
+    }
+    let r = s
+        .with_db(move |ctx, _st| -> Result<serde_json::Value, DbError> {
+            let threshold = ctx.kv.threshold();
+            ctx.kv.tx(|c| {
+                if let Some(f) = &format {
+                    crate::kv::raw::set(c, crate::doc_rows::SETTING_KEY, f.as_bytes(), threshold)?;
+                }
+                crate::kv::raw::del(c, crate::doc_rows::ATTEMPTS_KEY)
+            })?;
+            Ok(ctx.storage_status())
+        })
+        .await;
+    match r {
+        Ok(v) => express::json(200, &serde_json::json!({"ok": true, "appliesAtNextStart": true, "status": v})),
+        Err(e) => express::json(500, &serde_json::json!({"error": e.message})),
+    }
+}
+
+/// POST /api/db/storage-format/drop-legacy-copy: removes the copy of the
+/// old-format document kept at the migration (`database/legacy-0.8.bin`)
+/// and the chunks only it held. Only in the row format (the rows are the
+/// data; "back to the old format" writes database.bin from them, not from
+/// this copy). Otherwise, or with no copy, nothing is removed and the answer
+/// says why (`reason`: "notRowFormat", "locked", "noCopy").
+pub async fn storage_format_drop_legacy_copy(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let _g = match s.check_active_session(req.headers(), ActiveOpts::default()) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    let r = s
+        .with_db(|ctx, _st| -> Result<serde_json::Value, DbError> {
+            let (removed, reason) = ctx.drop_legacy_copy()?;
+            Ok(serde_json::json!({"ok": true, "dropped": removed.is_some(), "removedBytes": removed.unwrap_or(0), "reason": reason, "status": ctx.storage_status()}))
+        })
+        .await;
+    match r {
+        Ok(v) => express::json(200, &v),
+        Err(e) => express::json(500, &serde_json::json!({"error": e.message})),
     }
 }
 
@@ -512,7 +622,7 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
                     return Ok(send_chat(&h, chat));
                 }
             }
-            let Some(raw) = ctx.kv.get(DB_BLOB_KEY)? else {
+            let Some(raw) = ctx.doc.read_encoded()? else {
                 return Ok(express::json(404, &serde_json::json!({"error": "Database not found"})));
             };
             let db = risusave::decode(&Bytes::from(raw), &DecodeOptions::default())?;

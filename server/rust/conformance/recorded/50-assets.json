@@ -1,0 +1,1872 @@
+{
+ "scenario": "50-assets",
+ "scenarioSha256": "e0231a95068b1c5b18e4b9445f0671b57818500f93308e25b15e35e80fd49a99",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "4. write asset png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. asset without cookie 401",
+   "record": {
+    "status": 401,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "6. asset with JWT only 401",
+   "record": {
+    "status": 401,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "7. asset png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 177099,
+     "sha256": "dd9915c3ba603f9fb7137a7d27d6a94b2617a3759df98fcd45994eff091378e3"
+    }
+   }
+  },
+  {
+   "step": "8. asset 304 exact etag",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "9. asset 304 star (send freshness)",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "10. asset 304 weak etag",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "11. asset 200 no-cache",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 177099,
+     "sha256": "dd9915c3ba603f9fb7137a7d27d6a94b2617a3759df98fcd45994eff091378e3"
+    }
+   }
+  },
+  {
+   "step": "12. asset HEAD",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\"",
+     "content-length": "177099"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "13. asset missing 404",
+   "record": {
+    "status": 404,
+    "headers": {
+     "cache-control": "no-store"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "14. asset non-hex 404",
+   "record": {
+    "status": 404,
+    "headers": {
+     "cache-control": "no-store"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "15. asset odd hex",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 177099,
+     "sha256": "dd9915c3ba603f9fb7137a7d27d6a94b2617a3759df98fcd45994eff091378e3"
+    }
+   }
+  },
+  {
+   "step": "16. asset magic sniff",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "17. asset sniffed png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 64,
+     "sha256": "c5018a1b75e3f045e8654af39a98970ecdbc2b2ebd8dfa2ec0348bc3282d5489"
+    }
+   }
+  },
+  {
+   "step": "18. asset sniffed mp4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "video/mp4",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 32,
+     "sha256": "7ba6ce6c706a0743d5dbf8c0335a0f8ebe43f58c2d364c0dbbbf6e1b3af0b990"
+    }
+   }
+  },
+  {
+   "step": "19. write big mp4 (streamed)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "20. asset big mp4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "video/mp4",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\"",
+     "content-length": "3145728"
+    },
+    "body": {
+     "length": 3145728,
+     "sha256": "35d8f5121a5de2639887004795c5f85051fadf4a31a0f2d582e2a7e018726b98"
+    }
+   }
+  },
+  {
+   "step": "21. asset big mp4 304",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "22. write big octet (compressible)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "23. asset big octet br",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 3145728,
+     "sha256": "35d8f5121a5de2639887004795c5f85051fadf4a31a0f2d582e2a7e018726b98"
+    }
+   }
+  },
+  {
+   "step": "24. write text row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "25. asset text row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream; charset=utf-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 16,
+     "sha256": "cbd62c9adde1dd02cdd54168926df96d6aa43f91fd3e030e9aeaa80ff4398da0"
+    }
+   }
+  },
+  {
+   "step": "26. write text row 2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "27. asset text row no ext read",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream; charset=utf-8",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 21,
+     "sha256": "ee6402785f33f49973156a997a4b97646e67c67dfb8a9f34ab0ddb2107fe04c2"
+    }
+   }
+  },
+  {
+   "step": "28. asset config key",
+   "record": {
+    "status": 401,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "29. inlay png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "30. inlay png alpha",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "31. inlay jpg",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "32. inlay jpeg exif",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "33. inlay gif",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "34. inlay webp",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "35. inlay signature",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "36. inlay bin",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "37. inlay bmp (not decodable)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "38. read inlay payload",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39ac8-<sha1>\""
+    },
+    "body": {
+     "length": 236232,
+     "sha256": "2b40d99b522ee34f1ba1f23581a4aff48f9555209fe9d790daa928f81d47106f"
+    }
+   }
+  },
+  {
+   "step": "39. read inlay payload upper ext",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8b947-<sha1>\""
+    },
+    "body": {
+     "length": 571719,
+     "sha256": "99c2d1d70b39951d4b072d85205e388565b371ad519b95c2f9679a74985d7083"
+    }
+   }
+  },
+  {
+   "step": "40. read inlay payload height 0",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a8a7-<sha1>\""
+    },
+    "body": {
+     "length": 108711,
+     "sha256": "5998019339fec8bf51b83aebd9dc95df1877ae57d121170cbf8c093d97d6b78d"
+    }
+   }
+  },
+  {
+   "step": "41. read inlay signature",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "length": 74,
+     "sha256": "9b418d58cc109619918c49dca29a38349e5bd18e6e2cec30e5255f01e2d84e92"
+    }
+   }
+  },
+  {
+   "step": "42. read inlay bin (empty name → id)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"15b1-<sha1>\""
+    },
+    "body": {
+     "length": 5553,
+     "sha256": "af2d942aeebca27809af83d23a8e4174e57d6bc013784253624f43d890d2c5b2"
+    }
+   }
+  },
+  {
+   "step": "43. read inlay_info",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"44-<sha1>\""
+    },
+    "body": {
+     "length": 68,
+     "sha256": "37d0d333270f2374b180edebec2ec82c80051e2221593318312b8e9485b142c7"
+    }
+   }
+  },
+  {
+   "step": "44. read inlay_info missing",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "45. read inlay missing",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "46. read inlay dotdot",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "47. list inlays",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"85-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/i6",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "48. bulk-read inlay_info json",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"15f-<sha1>\""
+    },
+    "body": [
+     {
+      "key": "inlay_info/i1",
+      "value": "eyJleHQiOiJwbmciLCJuYW1lIjoibi1wbmciLCJ0eXBlIjoiaW1hZ2UiLCJoZWlnaHQiOjQ4MCwid2lkdGgiOjY0MX0="
+     },
+     {
+      "key": "inlay_info/isig",
+      "value": "eyJleHQiOiJ0eHQiLCJuYW1lIjoiaXNpZyIsInR5cGUiOiJzaWduYXR1cmUifQ=="
+     },
+     {
+      "key": "assets/noext",
+      "value": "iVBORw0KGgoAAAANSUhEUgAAAoEAAAHgCAIAAABVcSCNAAAAtGVYSWZJSSoACAAAAAYAEgEDAAEAAAABAAAAGg=="
+     }
+    ]
+   }
+  },
+  {
+   "step": "49. bulk-read inlay_info binary",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"98-<sha1>\""
+    },
+    "body": {
+     "length": 152,
+     "sha256": "7e673c59d44dd846e3f02c800787ed21e35ec6baf7e0e9e5c727ffd05d56cc96"
+    }
+   }
+  },
+  {
+   "step": "50. asset inlay png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 177099,
+     "sha256": "dd9915c3ba603f9fb7137a7d27d6a94b2617a3759df98fcd45994eff091378e3"
+    }
+   }
+  },
+  {
+   "step": "51. asset inlay 304",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "52. asset inlay 304 star",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "53. asset inlay jpeg",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/jpeg",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 71706,
+     "sha256": "8a359e2c8d9af54d94910a4e7c0d8ff61b4d6b13196f6bb8567cfd6e0803238e"
+    }
+   }
+  },
+  {
+   "step": "54. asset inlay bin (octet, br)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "public, max-age=31536000, immutable",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 4096,
+     "sha256": "e8b3f20275f7b9cd35f2ddf0e1be6263c9a2982e5e6e44d7168c140398b7cc64"
+    }
+   }
+  },
+  {
+   "step": "55. asset inlay signature",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "public, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 18,
+     "sha256": "6b9026c2ae78e6f2ac9fc23c16a000bdce22f697a31e74b54926cb6a84777e6e"
+    }
+   }
+  },
+  {
+   "step": "56. asset inlay missing",
+   "record": {
+    "status": 404,
+    "headers": {
+     "cache-control": "no-store"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "57. thumb i1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 240,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "58. thumb i2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 107,
+     "bands": 4
+    }
+   }
+  },
+  {
+   "step": "59. thumb i3",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 107,
+     "height": 320,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "60. thumb i4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 240,
+     "height": 320,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "61. thumb i5",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 200,
+     "height": 100,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "62. thumb i6",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 320,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "63. thumb cached",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 240,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "64. thumb 304",
+   "record": {
+    "status": 304,
+    "headers": {
+     "cache-control": "public, max-age=31536000, immutable"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "65. thumb signature 404",
+   "record": {
+    "status": 404,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "66. thumb bin 404",
+   "record": {
+    "status": 404,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "67. thumb no sidecar 404",
+   "record": {
+    "status": 404,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "68. thumb bmp 404",
+   "record": {
+    "status": 404,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "69. sidecar only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "70. read sidecar only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "length": 42,
+     "sha256": "b24990a48a0af8fb6fdc517cad92336cdd6b0980bbfa07b48d7b8f6e1355f0b7"
+    }
+   }
+  },
+  {
+   "step": "71. read inlay of sidecar only",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "72. thumb without file 404 no-store",
+   "record": {
+    "status": 404,
+    "headers": {
+     "cache-control": "no-store"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "73. remove inlay_info",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "74. read removed sidecar",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "75. write inlay unsafe id",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"22-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid inlay id: a\\b"
+    }
+   }
+  },
+  {
+   "step": "76. write inlay empty id",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid inlay id: "
+    }
+   }
+  },
+  {
+   "step": "77. write inlay_info unsafe id",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid inlay id: .."
+    }
+   }
+  },
+  {
+   "step": "78. remove inlay unsafe id",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid inlay id: a/b"
+    }
+   }
+  },
+  {
+   "step": "79. remove inlay_info unsafe id",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid inlay id: "
+    }
+   }
+  },
+  {
+   "step": "80. write inlay invalid data uri",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid data URI"
+    }
+   }
+  },
+  {
+   "step": "81. write inlay malformed data uri",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Malformed data URI"
+    }
+   }
+  },
+  {
+   "step": "82. write inlay bad json",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "83. write inlay json body 500",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9d-<sha1>\""
+    },
+    "body": {
+     "error": "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received an instance of Object"
+    }
+   }
+  },
+  {
+   "step": "84. legacy kv inlay row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "count": 1,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "85. list inlays with kv row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"95-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/i6",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "86. read legacy kv inlay (raw row)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"83-<sha1>\""
+    },
+    "body": {
+     "length": 131,
+     "sha256": "24b94348fbb70cd8934ad59e5c4ed6b06c02948f0ed8161377ecc55b6cdf97c0"
+    }
+   }
+  },
+  {
+   "step": "87. remove inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "88. asset removed inlay 404",
+   "record": {
+    "status": 404,
+    "headers": {
+     "cache-control": "no-store"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "89. read removed inlay",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "90. list after remove",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8a-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "91. replace inlay with other ext",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "92. list after replace",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8a-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "93. thumb i5",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 240,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "94. compress without cookie 401",
+   "record": {
+    "status": 401,
+    "headers": {},
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "95. compress",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-cache"
+    },
+    "body": [
+     {
+      "compressed": 1,
+      "current": 1,
+      "skipped": 0,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 2,
+      "current": 2,
+      "skipped": 0,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 3,
+      "current": 3,
+      "skipped": 0,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 4,
+      "current": 4,
+      "skipped": 0,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 5,
+      "current": 5,
+      "skipped": 0,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 5,
+      "current": 6,
+      "skipped": 1,
+      "total": 6,
+      "type": "progress"
+     },
+     {
+      "compressed": 5,
+      "skipped": 1,
+      "total": 6,
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "96. list after compress",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8a-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "97. sidecar after compress",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"45-<sha1>\""
+    },
+    "body": {
+     "length": 69,
+     "sha256": "68d179d0aa5b73e57efcbd0fa0738f983b02e63ad34aaacb60d035bb31852c14"
+    }
+   }
+  },
+  {
+   "step": "98. sidecar after compress keeps width",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"37-<sha1>\""
+    },
+    "body": {
+     "length": 55,
+     "sha256": "474b36b3e590347c54ef64400fd3eab22bab804b067bf9bd2b053e00560130a9"
+    }
+   }
+  },
+  {
+   "step": "99. asset compressed inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 641,
+     "height": 480,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "100. asset compressed alpha inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 1000,
+     "height": 333,
+     "bands": 4
+    }
+   }
+  },
+  {
+   "step": "101. thumb i1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 240,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "102. thumb i2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 107,
+     "bands": 4
+    }
+   }
+  },
+  {
+   "step": "103. thumb i3",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 107,
+     "height": 320,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "104. thumb i4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 240,
+     "height": 320,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "105. compress again (all webp now)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream",
+     "cache-control": "no-cache"
+    },
+    "body": [
+     {
+      "compressed": 0,
+      "current": 1,
+      "skipped": 1,
+      "total": 1,
+      "type": "progress"
+     },
+     {
+      "compressed": 0,
+      "skipped": 1,
+      "total": 1,
+      "type": "done"
+     }
+    ]
+   }
+  },
+  {
+   "step": "107. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "108. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "109. swap: asset png",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/png",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 177099,
+     "sha256": "dd9915c3ba603f9fb7137a7d27d6a94b2617a3759df98fcd45994eff091378e3"
+    }
+   }
+  },
+  {
+   "step": "110. swap: asset big mp4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "video/mp4",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "length": 3145728,
+     "sha256": "35d8f5121a5de2639887004795c5f85051fadf4a31a0f2d582e2a7e018726b98"
+    }
+   }
+  },
+  {
+   "step": "111. swap: list inlays",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"8a-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i3",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "112. swap: sidecar",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c-<sha1>\""
+    },
+    "body": {
+     "length": 44,
+     "sha256": "67947dd4091485dc95edf0c07b7a5fd83f3f1e7c4352703954b3b1f304a36a9a"
+    }
+   }
+  },
+  {
+   "step": "113. swap: inlay signature",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "length": 74,
+     "sha256": "9b418d58cc109619918c49dca29a38349e5bd18e6e2cec30e5255f01e2d84e92"
+    }
+   }
+  },
+  {
+   "step": "114. swap: compressed inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 641,
+     "height": 480,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "115. swap: cached thumb of the other server",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 107,
+     "bands": 4
+    }
+   }
+  },
+  {
+   "step": "116. swap: thumb",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 320,
+     "height": 240,
+     "bands": 3
+    }
+   }
+  },
+  {
+   "step": "117. swap: remove inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "118. swap: list after remove",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"7f-<sha1>\""
+    },
+    "body": {
+     "content": [
+      "inlay/i1",
+      "inlay/i2",
+      "inlay/i4",
+      "inlay/i5",
+      "inlay/ibin",
+      "inlay/ibmp",
+      "inlay/isig",
+      "inlay/legacy1"
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "119. swap: write inlay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "120. thumb i9",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "image/webp",
+     "cache-control": "public, max-age=31536000, immutable",
+     "etag": "\"thumb-<ms>\""
+    },
+    "body": {
+     "format": "webp-lossy",
+     "width": 200,
+     "height": 100,
+     "bands": 3
+    }
+   }
+  }
+ ]
+}

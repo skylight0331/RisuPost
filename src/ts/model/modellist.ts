@@ -1,4 +1,4 @@
-import { getDatabase } from "../storage/database.svelte"
+import { getDatabase } from "../storage/databaseAccess.svelte"
 import {
     LLMFlags,
     LLMProvider,
@@ -12,11 +12,11 @@ import {
 import { OpenAIModels } from './providers/openai'
 import { AnthropicModels } from './providers/anthropic'
 import { GoogleModels } from './providers/google'
-import { fetchNative } from "../globalApi.svelte"
+import { fetchNative } from "../network/fetchNative"
 import { DBState } from "../stores.svelte"
-import { customProviderStore, pluginV2 } from "../plugins/plugins.svelte"
+import { customProviderStore, pluginV2 } from "../plugins/pluginRegistry"
 import { get } from "svelte/store"
-import { customV3ProviderMetaStore } from "../plugins/apiV3/v3.svelte"
+import { customV3ProviderMetaStore } from "../plugins/pluginRegistry"
 
 // Re-export types for backwards compatibility
 export { LLMFlags, LLMProvider, LLMFormat, LLMTokenizer, ProviderNames, OpenAIParameters, ClaudeParameters }

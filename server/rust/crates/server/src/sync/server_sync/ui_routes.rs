@@ -1,0 +1,561 @@
+//! Routes this device's own screens call (status, devices, answers,
+//! settings, presence, pause, LAN, undo, discovery).
+
+use super::*;
+
+// ── routes this device's own UI calls ──
+
+pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let screen = header_str(req.headers(), "x-session-id").unwrap_or("").to_string();
+    let now = crate::auth::now_ms();
+    let (mode, last_used, paused, epoch, undo, peers, tokens) = s
+        .blocking(|s| (s.sync_mode(), s.last_used_at(), s.paused_since(), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0), s.undo_state(), s.get_peers(), s.meta("tokens").filter(|t| t.is_obj()).unwrap_or_else(Value::new_obj)))
+        .await;
+    let ask = mode == "ask";
+    let screen_now = s.screen_state();
+    let (devices, devices_epoch) = s.blocking(|s| (s.other_rows(), s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
+    let other_screens = {
+        let mut vol = s.vol.lock_or_recover();
+        if !screen.is_empty() {
+            vol.screens.insert(screen.clone(), now);
+        }
+        vol.screens.retain(|_, seen| now - *seen <= SCREEN_SEEN_MS);
+        vol.screens.keys().filter(|id| **id != screen).count()
+    };
+    let questions = s.question_list(&peers, &tokens);
+    let vol = s.vol.lock_or_recover();
+    let peer_list: Vec<Value> = peers
+        .as_obj()
+        .map(|o| {
+            o.values()
+                .map(|p| {
+                    let pid = p.get("id").as_str().unwrap_or("");
+                    let mut e = jsobj! {"id" => p.get("id").clone(), "name" => p.get("name").clone(), "url" => p.get("url").clone(), "urls" => Value::from(str_vals(&urls_of(p)))};
+                    let st = vol.status.get(pid).cloned().unwrap_or_else(|| jsobj! {"state" => "idle"});
+                    if let Some(so) = st.as_obj() {
+                        for (k, v) in so.iter() {
+                            e.set(k, v.clone());
+                        }
+                    }
+                    e
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let inbound: Vec<Value> = tokens
+        .as_obj()
+        .map(|o| {
+            o.values()
+                .map(|d| {
+                    let did = d.get("deviceId").as_str().unwrap_or("");
+                    jsobj! {
+                        "id" => d.get("deviceId").clone(), "name" => d.get("name").clone(), "pairedAt" => d.get("pairedAt").clone(),
+                        "lastSeenAt" => vol.inbound_seen.get(did).map(|t| Value::Num(*t)).unwrap_or(Value::Null),
+                        "paused" => vol.inbound_paused.contains(did),
+                        // Waiting for both devices' screens; only while that device keeps calling.
+                        "standby" => if now as f64 - vol.inbound_seen.get(did).copied().unwrap_or(0.0) < 60_000.0 { vol.inbound_standby.get(did).cloned().unwrap_or(Value::Null) } else { Value::Null },
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let syncing = s.running.lock_or_recover().is_some();
+    let body = jsobj! {
+        "deviceId" => s.device_id.as_str(),
+        "name" => s.device_name.as_str(),
+        "syncing" => syncing,
+        "ask" => ask,
+        "mode" => mode,
+        "screen" => screen_now,
+        "lastUsedAt" => last_used.map(Value::Num).unwrap_or(Value::Null),
+        "paused" => match paused { Some(at) => jsobj! {"at" => at}, None => Value::Null },
+        "otherScreens" => other_screens as f64,
+        "questions" => Value::from(questions),
+        "progress" => vol.progress.clone().unwrap_or(Value::Null),
+        "dataEpoch" => epoch,
+        "devices" => devices,
+        "devicesEpoch" => devices_epoch,
+        "undo" => undo,
+        "passwordSet" => s.state.auth.has_password(),
+        "peers" => Value::from(peer_list),
+        "inboundDevices" => tokens.as_obj().map(|o| o.len()).unwrap_or(0) as f64,
+        "inbound" => Value::from(inbound),
+    };
+    drop(vol);
+    json_resp(200, body)
+}
+
+fn clean_url(v: &Value) -> String {
+    let s = if v.is_nullish() { String::new() } else { crate::jsjson::to_js_string(v) };
+    s.trim().trim_end_matches('/').to_string()
+}
+
+pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let url = clean_url(body.get("url"));
+    let first_sync = body.get("firstSync").clone();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return json_resp(400, jsobj! {"error" => "url must start with http:// or https://"});
+    }
+    if !first_sync.as_str().map(|m| session::FIRST_SYNC_MODES.contains(&m)).unwrap_or(false) {
+        return json_resp(400, jsobj! {"error" => "firstSync is required", "modes" => Value::from(session::FIRST_SYNC_MODES.iter().map(|m| Value::from(*m)).collect::<Vec<_>>())});
+    }
+    let password = if body.get("password").is_nullish() { String::new() } else { crate::jsjson::to_js_string(body.get("password")) };
+    let peer = match s.pair_with(&url, &password).await {
+        Ok(p) => p,
+        Err(e) => return json_resp(502, jsobj! {"error" => e.message.as_str(), "code" => e.code.as_deref().unwrap_or("PAIR_FAILED")}),
+    };
+    if peer.get("id").as_str() == Some(s.device_id.as_str()) {
+        return json_resp(400, jsobj! {"error" => "That address is this device."});
+    }
+    let addresses = peer.get("addresses").as_arr().cloned().unwrap_or_default();
+    let mut paired = peer.clone();
+    paired.delete("addresses");
+    let pid = crate::jsjson::to_js_string(peer.get("id"));
+    let existing = s.blocking(|s| s.get_peers()).await.get(&pid).clone();
+    let saved = if existing.truthy() {
+        let mut e = existing.clone();
+        e.set("name", paired.get("name").clone());
+        e.set("token", paired.get("token").clone());
+        e.set("url", paired.get("url").clone());
+        let mut all = vec![paired.get("url").clone()];
+        all.extend(str_vals(&urls_of(&existing)));
+        all.extend(addresses);
+        e.set("urls", Value::from(str_vals(&unique(all))));
+        e
+    } else {
+        let mut e = paired.clone();
+        let mut all = vec![paired.get("url").clone()];
+        all.extend(addresses);
+        e.set("urls", Value::from(str_vals(&unique(all))));
+        e.set("firstSync", first_sync);
+        e
+    };
+    let sv = saved.clone();
+    s.blocking(move |s| s.save_peer(&sv)).await;
+    match s.sync_peer(saved, false).await {
+        Ok(report) => json_resp(
+            200,
+            jsobj! {"ok" => true, "peer" => jsobj! {"id" => peer.get("id").clone(), "name" => peer.get("name").clone(), "url" => peer.get("url").clone()}, "report" => report.map(|r| summarize(&r)).unwrap_or(Value::Null)},
+        ),
+        Err(e) => json_resp(502, jsobj! {"error" => e.message.as_str(), "code" => "FIRST_SYNC_FAILED", "peer" => jsobj! {"id" => peer.get("id").clone()}}),
+    }
+}
+
+pub(super) async fn peers_delete(Extension(r): Extension<SyncRef>, Path(id): Path<String>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let id2 = id.clone();
+    s.blocking(move |s| {
+        let _g = s.meta_lock.lock_or_recover();
+        let mut peers = s.get_peers();
+        peers.delete(&id2);
+        s.set_meta("peers", &peers);
+    })
+    .await;
+    let mut vol = s.vol.lock_or_recover();
+    vol.status.remove(&id);
+    vol.settled.remove(&id);
+    vol.questions.shift_remove(&id);
+    vol.decisions.remove(&id);
+    drop(vol);
+    json_resp(200, jsobj! {"ok" => true})
+}
+
+pub(super) async fn peers_urls(Extension(r): Extension<SyncRef>, Path(id): Path<String>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let peer = s.blocking(|s| s.get_peers()).await.get(&id).clone();
+    if !peer.truthy() {
+        return json_resp(404, jsobj! {"error" => "Unknown device"});
+    }
+    let url = clean_url(body.get("url"));
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return json_resp(400, jsobj! {"error" => "url must start with http:// or https://"});
+    }
+    let hello = async {
+        let r = s.client.get(format!("{url}/api/sync/hello")).timeout(PROBE_TIMEOUT).send().await.map_err(|_| "fetch failed".to_string())?;
+        let b = r.bytes().await.map_err(|_| "fetch failed".to_string())?;
+        crate::jsjson::parse(&b)
+    };
+    let hello = match hello.await {
+        Ok(h) => h,
+        Err(e) => return json_resp(502, jsobj! {"error" => e.as_str(), "code" => "UNREACHABLE"}),
+    };
+    if hello.get("app").as_str() != Some(APP_TAG) || !crate::sync::entities::strict_eq(hello.get("deviceId"), peer.get("id")) {
+        return json_resp(409, jsobj! {"error" => "Another device answered at that address.", "code" => "OTHER_DEVICE"});
+    }
+    let mut saved = peer.clone();
+    let mut all = str_vals(&urls_of(&peer));
+    all.push(Value::from(url.as_str()));
+    saved.set("urls", Value::from(str_vals(&unique(all))));
+    let sv = saved.clone();
+    s.blocking(move |s| s.save_peer(&sv)).await;
+    json_resp(200, jsobj! {"ok" => true, "urls" => Value::from(str_vals(&urls_of(&saved)))})
+}
+
+pub(super) async fn history(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let h = s.blocking(|s| s.meta("history")).await.filter(|h| !h.is_nullish()).unwrap_or_else(Value::new_arr);
+    json_resp(200, jsobj! {"entries" => h})
+}
+
+pub(super) async fn run_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
+    if s.blocking(|s| s.paused_since()).await.is_some() {
+        return json_resp(409, jsobj! {"error" => "This device is resting.", "code" => "SYNC_PAUSED"});
+    }
+    // Asked for by hand: questions put off with "later" come back.
+    s.vol.lock_or_recover().snoozed.clear();
+    let reports = s.sync_all().await;
+    let mut out = Obj::new();
+    if let Some(o) = reports.as_obj() {
+        for (k, v) in o.iter() {
+            out.insert(k.clone(), if v.truthy() { summarize(v) } else { Value::Null });
+        }
+    }
+    json_resp(200, jsobj! {"ok" => true, "reports" => Value::from(out)})
+}
+
+pub(super) async fn answer(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let outgoing = body.get("role").as_str() == Some("outgoing");
+    let peer_id = crate::jsjson::to_js_string(body.get("peerId"));
+    let question = {
+        let vol = s.vol.lock_or_recover();
+        if outgoing { vol.questions.get(&peer_id).cloned() } else { vol.inbound_questions.get(&peer_id).cloned() }
+    };
+    let mut raw = body.clone();
+    raw.set("at", Value::Num(now_ms()));
+    let unknown = || json_resp(400, jsobj! {"error" => "Unknown answer", "choices" => Value::from(decide::CHOICES.iter().map(|c| Value::from(*c)).collect::<Vec<_>>())});
+    let Some(checked) = decide::sanitize_decision(&raw, question.as_ref(), now_ms()) else {
+        return unknown();
+    };
+    let Some(question) = question.filter(|q| crate::sync::entities::strict_eq(q.get("signature"), checked.get("signature"))) else {
+        return json_resp(409, jsobj! {"error" => "That question is no longer open.", "code" => "QUESTION_GONE"});
+    };
+    // "Recently used first" becomes "this device first" or "the other
+    // first" here, by the question as this device sees it.
+    let resolved = match decide::resolve_recent(&raw, Some(&question)) {
+        Ok(v) => v,
+        Err(e) => return json_resp(409, jsobj! {"error" => decide::RecentRefused::MESSAGE, "code" => e.0}),
+    };
+    let Some(decision) = decide::sanitize_decision(&resolved, Some(&question), now_ms()) else {
+        return unknown();
+    };
+    let choice_via = (decision.get("choice").clone(), if decision.get("via").is_nullish() { Value::Null } else { decision.get("via").clone() });
+    let snooze_key = format!("{}:{peer_id}", if outgoing { "out" } else { "in" });
+    if decision.get("choice").as_str() == Some("later") {
+        s.vol.lock_or_recover().snoozed.insert(snooze_key, question.get("signature").as_str().unwrap_or("").to_string());
+        return json_resp(200, jsobj! {"ok" => true, "later" => true});
+    }
+    s.vol.lock_or_recover().snoozed.remove(&snooze_key);
+    if !outgoing {
+        // The device that asked applies it with its next look (seconds).
+        s.vol.lock_or_recover().inbound_decisions.insert(peer_id, decide::flip_decision(&decision));
+        return json_resp(200, jsobj! {"ok" => true, "waiting" => "peer", "choice" => choice_via.0, "via" => choice_via.1});
+    }
+    s.vol.lock_or_recover().decisions.insert(peer_id.clone(), decision.clone());
+    if s.blocking(|s| s.paused_since()).await.is_some() {
+        return json_resp(200, jsobj! {"ok" => true, "waiting" => "paused"});
+    }
+    // A pass already under way read the state before this answer.
+    s.sync_all().await;
+    if s.vol.lock_or_recover().decisions.contains_key(&peer_id) {
+        s.sync_all().await;
+    }
+    let vol = s.vol.lock_or_recover();
+    let open = vol.questions.get(&peer_id).cloned();
+    let waiting = match &open {
+        Some(_) if vol.decisions.contains_key(&peer_id) => {
+            Value::from(if vol.status.get(&peer_id).map(|s| s.get("state").as_str() == Some("paused")).unwrap_or(false) { "peer-paused" } else { "retry" })
+        }
+        _ => Value::Null,
+    };
+    let asked = open.as_ref().map(|o| !crate::sync::entities::strict_eq(o.get("signature"), decision.get("signature"))).unwrap_or(false);
+    drop(vol);
+    json_resp(200, jsobj! {"ok" => true, "choice" => choice_via.0, "via" => choice_via.1, "applied" => open.is_none(), "asked" => asked, "waiting" => waiting})
+}
+
+pub(super) async fn settings(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    // { mode: auto | ask }; the older { ask } is still understood.
+    let mode: &'static str = match (body.get("mode").as_str(), body.get("ask").as_bool()) {
+        (Some("auto"), _) => "auto",
+        (Some("ask"), _) => "ask",
+        (_, Some(true)) => "ask",
+        (_, Some(false)) => "auto",
+        _ => return json_resp(400, jsobj! {"error" => "mode must be auto or ask"}),
+    };
+    let now_mode = s
+        .blocking(move |s| {
+            let _g = s.meta_lock.lock_or_recover();
+            let mut st = s.meta("settings").filter(|v| v.is_obj()).unwrap_or_else(Value::new_obj);
+            st.delete("ask");
+            st.set("mode", Value::from(mode));
+            s.set_meta("settings", &st);
+            drop(_g);
+            s.sync_mode()
+        })
+        .await;
+    {
+        let mut vol = s.vol.lock_or_recover();
+        vol.settled.clear();
+        vol.files_settled.clear();
+    }
+    json_resp(200, jsobj! {"ok" => true, "mode" => now_mode, "ask" => now_mode == "ask"})
+}
+
+/// A screen of this device tells where it is: home, sync, other or hidden.
+/// Repeated every few seconds while shown; a screen that stops is forgotten
+/// after the presence TTL. Arriving on home or sync starts a pass soon.
+pub(super) async fn presence(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let id = header_str(req.headers(), "x-session-id").unwrap_or("").to_string();
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if id.is_empty() {
+        return json_resp(400, jsobj! {"error" => "x-session-id is required"});
+    }
+    let Some(screen) = body.get("screen").as_str().filter(|v| matches!(*v, "home" | "sync" | "other" | "hidden")).map(str::to_string) else {
+        return json_resp(400, jsobj! {"error" => "screen must be home, sync, other or hidden"});
+    };
+    let before = s.screen_state();
+    let moved = {
+        let mut vol = s.vol.lock_or_recover();
+        let moved = vol.presence.get(&id).map(|(sc, _)| sc.as_str()) != Some(screen.as_str());
+        if screen == "hidden" {
+            vol.presence.shift_remove(&id);
+        } else {
+            vol.presence.insert(id.clone(), (screen.clone(), now_ms()));
+        }
+        moved
+    };
+    let now = s.screen_state();
+    let (paused, has_peers, epoch) = s.blocking(|s| (s.paused_since().is_some(), s.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
+    // Arrived on home or sync with every screen: catch up within seconds (the
+    // pass dates what changed). Otherwise date what changed on the screen left.
+    let arrived = now == "ready" && before != "ready" && !paused;
+    if arrived && has_peers {
+        let weak = Arc::downgrade(&s);
+        tokio::spawn(async move {
+            tokio::time::sleep(NOTICE_DELAY).await;
+            if let Some(s) = weak.upgrade() {
+                let f = s.sync_all();
+                drop(s);
+                f.await;
+            }
+        });
+    } else if moved {
+        s.notice_soon();
+    }
+    let syncing = s.running.lock_or_recover().is_some();
+    let devices_epoch = s.blocking(|s| s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0)).await;
+    json_resp(200, jsobj! {"ok" => true, "screen" => now, "dataEpoch" => epoch, "devicesEpoch" => devices_epoch, "syncing" => syncing})
+}
+
+pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let Some(paused) = body.get("paused").as_bool() else {
+        return json_resp(400, jsobj! {"error" => "paused must be true or false"});
+    };
+    let (since, peers) = s
+        .blocking(move |s| {
+            if paused && s.paused_since().is_none() {
+                s.set_meta("paused", &jsobj! {"at" => now_ms()});
+            }
+            if !paused {
+                s.set_meta("paused", &Value::Null);
+            }
+            (s.paused_since(), s.get_peers())
+        })
+        .await;
+    // Let the devices this one syncs with show it as resting. Best effort.
+    if let Some(o) = peers.as_obj() {
+        for peer in o.values() {
+            let peer = peer.clone();
+            let s2 = s.clone();
+            tokio::spawn(async move {
+                for url in urls_of(&peer) {
+                    if s2.remote_for(&peer, &url).question(jsobj! {"paused" => paused}).await.is_ok() {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+    if !paused {
+        {
+            let mut vol = s.vol.lock_or_recover();
+            vol.snoozed.clear();
+            vol.settled.clear();
+        }
+        let _ = s.sync_all();
+    }
+    json_resp(200, jsobj! {"ok" => true, "paused" => match since { Some(at) => jsobj! {"at" => at}, None => Value::Null }})
+}
+
+pub(super) async fn lan_get(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let st = s.lan.state();
+    express::json(200, &st.to_json())
+}
+
+pub(super) async fn lan_post(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let enabled = matches!(body.get("enabled"), Value::Bool(true));
+    let port = match body.get("port") {
+        Value::Num(n) if n.fract() == 0.0 && n.is_finite() => *n,
+        _ => lan::DEFAULT_SYNC_PORT as f64,
+    };
+    // Pairing proves knowledge of the password; without one, any device could pair.
+    if enabled && !s.state.auth.has_password() {
+        return json_resp(409, jsobj! {"error" => "Set a password before accepting devices on the local network.", "code" => "PASSWORD_REQUIRED"});
+    }
+    let result = if enabled {
+        if !(0.0..65536.0).contains(&port) {
+            Err(("ERR_SOCKET_BAD_PORT", format!("options.port should be >= 0 and < 65536. Received type number ({}).", crate::jsjson::number_to_string(port))))
+        } else {
+            s.lan.enable(port as u16, s.lan_router()).await.map_err(|e| ("LAN_FAILED", e))
+        }
+    } else {
+        s.lan.disable();
+        Ok(s.lan.state())
+    };
+    match result {
+        Ok(st) => {
+            let saved = jsobj! {"enabled" => enabled, "port" => st.port.map(|p| p as f64).unwrap_or(port)};
+            s.blocking(move |s| s.set_meta("lan", &saved)).await;
+            express::json(200, &st.to_json())
+        }
+        Err((code, e)) => json_resp(409, jsobj! {"error" => e.as_str(), "code" => if e.contains("EADDRINUSE") { "EADDRINUSE" } else if e.contains("EACCES") { "EACCES" } else { code }}),
+    }
+}
+
+pub(super) async fn undo(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
+    let s2 = s.clone();
+    let restored: Result<bool, String> = s
+        .state
+        .with_db(move |ctx, st| {
+            if !s2.undo_state().get("available").truthy() {
+                return Ok(false);
+            }
+            let r = (|| -> Result<(), String> {
+                ctx.flush_pending(st).map_err(|e| e.message)?;
+                ctx.kv
+                    .tx(|c| {
+                        ctx.doc.restore_from_in(c, SYNC_UNDO_KEY)?;
+                        crate::plugin_storage::restore_from(c, SYNC_UNDO_ID)
+                    })
+                    .map_err(|e| e.to_string())?;
+                let _ = crate::snapshots::trim(&*ctx.doc, None);
+                ctx.invalidate(st);
+                let _ = ctx.kv.del(crate::db::REMOTE_MIGRATION_MARKER);
+                if let Ok(Some(raw)) = ctx.doc.read_encoded() {
+                    match ctx.decode_with_persistent_ids(st, bytes::Bytes::from(raw), false) {
+                        Ok(db) => {
+                            ctx.init_chat_store_from_disk(st, db);
+                        }
+                        Err(e) => log::warn!("[Snapshot restore] post-restore decode failed: {e}"),
+                    }
+                }
+                Ok(())
+            })();
+            {
+                let mut c = s2.cache.lock_or_reset();
+                c.fingerprint = None;
+                c.db = None;
+            }
+            s2.bump_epoch();
+            s2.state.session_lock.revoke_all();
+            r?;
+            s2.set_meta("undo", &Value::Null);
+            let _ = ctx.kv.tx(|c| {
+                crate::kv::raw::del(c, SYNC_UNDO_KEY)?;
+                crate::plugin_storage::drop_snapshot(c, SYNC_UNDO_ID)
+            });
+            Ok(true)
+        })
+        .await;
+    match restored {
+        Ok(false) => json_resp(409, jsobj! {"error" => "Nothing to undo.", "code" => "NOTHING_TO_UNDO"}),
+        Ok(true) => {
+            let epoch = s.blocking(|s| s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0)).await;
+            json_resp(200, jsobj! {"ok" => true, "dataEpoch" => epoch})
+        }
+        Err(e) => err_resp(e),
+    }
+}
+
+pub(super) async fn discover(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let paired = s.blocking(|s| s.get_peers()).await;
+    let devices: Vec<Value> = s
+        .lan
+        .discover(DISCOVER_TIMEOUT)
+        .await
+        .into_iter()
+        .map(|(id, name, url)| jsobj! {"deviceId" => id.as_str(), "name" => name, "url" => url, "paired" => paired.has(&id)})
+        .collect();
+    json_resp(200, jsobj! {"devices" => Value::from(devices)})
+}
+
+/// POST /api/session/release (server.cjs 4082): the holder sets itself aside.
+pub(super) async fn session_release(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let id = header_str(req.headers(), "x-session-id").unwrap_or("");
+    json_resp(200, jsobj! {"ok" => true, "released" => s.state.session_lock.release(id)})
+}

@@ -1,4 +1,4 @@
-import { getDatabase } from "../storage/database.svelte";
+import { getDatabase } from "../storage/databaseAccess.svelte";
 
 export function updateAnimationSpeed(){
     const db = getDatabase();

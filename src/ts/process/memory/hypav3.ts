@@ -19,13 +19,13 @@ import {
     getCurrentCharacter,
     getCurrentChat,
 } from "src/ts/storage/database.svelte";
-import { type OpenAIChat } from "../index.svelte";
+import type { OpenAIChat } from "../index.svelte";
 import { requestChatData } from "../request/request";
 import { resolveChatMaxResponseTokens, resolveClassicModelId } from "../request/modelPresetBinding";
 import { isLocalNetworkUrl } from "src/ts/network/localNetwork";
 import { chatCompletion, unloadEngine } from "../webllm";
 import { hypaV3ProgressStore } from "src/ts/stores.svelte";
-import { type ChatTokenizer } from "src/ts/tokenizer";
+import type { ChatTokenizer } from "src/ts/tokenizer";
 import { inlayTokenRegex } from "src/ts/util/inlayTokens";
 
 export { createHypaV3Preset, type HypaV3Preset, type HypaV3Settings } from "./hypav3Preset";
@@ -108,7 +108,11 @@ export async function hypaMemoryV3(
     /** The send's hold: a summary request lets the send lock go while it waits (generationPin). */
     laneHold?: LaneHold
 ): Promise<HypaV3Result> {
-    const settings = getCurrentHypaV3Preset().settings;
+    // 0.9.0 R3: the preset and chat are those of the send, read here (in its
+    // turn) and handed down, not looked up again as "the current chat" after
+    // an await, which may be another send's by then.
+    const target: HypaV3SummaryTarget = { preset: getCurrentHypaV3Preset(), chat: getCurrentChat(), owner: laneHold };
+    const settings = target.preset.settings;
 
     try {
         if (settings.useExperimentalImpl) {
@@ -121,7 +125,8 @@ export async function hypaMemoryV3(
                 room,
                 char,
                 tokenizer,
-                laneHold
+                laneHold,
+                target
             );
         }
 
@@ -132,7 +137,8 @@ export async function hypaMemoryV3(
             room,
             char,
             tokenizer,
-            laneHold
+            laneHold,
+            target
         );
     } catch (error) {
         if (error instanceof Error) {
@@ -167,10 +173,11 @@ async function hypaMemoryV3MainExp(
     room: Chat,
     char: character,
     tokenizer: ChatTokenizer,
-    laneHold?: LaneHold
+    laneHold?: LaneHold,
+    target?: HypaV3SummaryTarget
 ): Promise<HypaV3Result> {
     const db = getDatabase();
-    const settings = getCurrentHypaV3Preset().settings;
+    const settings = (target?.preset ?? getCurrentHypaV3Preset()).settings;
 
     // Validate settings
     if (settings.recentMemoryRatio + settings.similarMemoryRatio > 1) {
@@ -394,7 +401,7 @@ async function hypaMemoryV3MainExp(
         // and taken back by each of them: only one at a time yields.
         const summaryHold = (settings.summarizationModel !== "subModel" || settings.summarizationMaxConcurrent <= 1) ? laneHold : undefined;
         const summarizationTasks = toSummarizeArray.map(
-            (item) => () => summarize(item, false, summaryHold)
+            (item) => () => summarize(item, false, summaryHold, target)
         );
 
         // Start of performance measurement: summarize
@@ -954,10 +961,11 @@ async function hypaMemoryV3Main(
     room: Chat,
     char: character,
     tokenizer: ChatTokenizer,
-    laneHold?: LaneHold
+    laneHold?: LaneHold,
+    target?: HypaV3SummaryTarget
 ): Promise<HypaV3Result> {
     const db = getDatabase();
-    const settings = getCurrentHypaV3Preset().settings;
+    const settings = (target?.preset ?? getCurrentHypaV3Preset()).settings;
 
     // Validate settings
     if (settings.recentMemoryRatio + settings.similarMemoryRatio > 1) {
@@ -1145,7 +1153,7 @@ async function hypaMemoryV3Main(
             );
 
             try {
-                const summarizeResult = await summarize(toSummarize, false, laneHold);
+                const summarizeResult = await summarize(toSummarize, false, laneHold, target);
 
                 data.summaries.push({
                     text: summarizeResult,
@@ -1380,7 +1388,7 @@ async function hypaMemoryV3Main(
                 );
 
                 try {
-                    const summarizeResult = await summarize(recentChats, false, laneHold);
+                    const summarizeResult = await summarize(recentChats, false, laneHold, target);
 
                     queries.push(summarizeResult);
                 } catch (error) {
@@ -1679,9 +1687,22 @@ function sanitizeSummaryContent(content: string): string {
     return content.replace(inlayTokenRegex, "[Image]");
 }
 
-export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolean = false, laneHold?: LaneHold): Promise<string> {
+/**
+ * What a summary is for, resolved by hypaMemoryV3 in the send's turn: its
+ * memory preset and chat (the chat's memory model binding), and the send
+ * itself — a summary that would start after Stop force-released the send is
+ * not requested (LaneReleasedError, as for one that ends after it).
+ */
+export interface HypaV3SummaryTarget {
+    preset: HypaV3Preset
+    chat: Chat | undefined
+    owner?: LaneHold
+}
+
+export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolean = false, laneHold?: LaneHold, target?: HypaV3SummaryTarget): Promise<string> {
+    if (target?.owner?.lane.dead) throw new LaneReleasedError();
     const db = getDatabase();
-    const settings = getCurrentHypaV3Preset().settings;
+    const settings = (target?.preset ?? getCurrentHypaV3Preset()).settings;
 
     const strMessages = oaiMessages
         .map((chat) => `${chat.role}: ${sanitizeSummaryContent(chat.content)}`)
@@ -1713,7 +1734,7 @@ export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolea
         // Match requestChatDataMain's model resolution (a legacy model bound
         // to the chat's memory slot included). A ModelPreset memory slot sends
         // no classic request, so no local-network URL applies.
-        const actualModel = resolveClassicModelId(getCurrentChat(), 'memory');
+        const actualModel = resolveClassicModelId(target ? target.chat : getCurrentChat(), 'memory');
         let subModelUrl = '';
         if (actualModel === 'reverse_proxy') {
             subModelUrl = db.forceReplaceUrl ?? '';

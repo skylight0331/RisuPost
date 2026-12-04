@@ -3,7 +3,9 @@
 //! Routes (/api/db/snapshots*) belong to the 백업·스냅샷 묶음; this module is
 //! the shared core the persist path needs.
 
-use crate::kv::{raw, Kv, KvResult, DB_BLOB_KEY};
+use crate::doc_store::DocStore;
+use crate::lock::LockExt;
+use crate::kv::{raw, Kv, KvResult};
 use crate::plugin_storage;
 
 pub const PREFIX: &str = "database/dbbackup-";
@@ -55,7 +57,8 @@ pub fn delete_snapshot(kv: &Kv, key: &str) -> KvResult<()> {
 }
 
 /// trimSnapshotsToLimits (never deletes the newest or `protect`).
-pub fn trim(kv: &Kv, protect: Option<&str>) -> KvResult<(usize, usize)> {
+pub fn trim(doc: &dyn DocStore, protect: Option<&str>) -> KvResult<(usize, usize)> {
+    let kv = doc.kv();
     let (max_count, max_bytes) = limits(kv);
     let sizes = kv.tx(|c| plugin_storage::snapshot_sizes(c))?;
     let mut entries: Vec<(String, i64, i64)> = Vec::new();
@@ -65,7 +68,7 @@ pub fn trim(kv: &Kv, protect: Option<&str>) -> KvResult<(usize, usize)> {
             Some((b, _)) => *b,
             None => kv.tx(|c| plugin_storage::legacy_snapshot_bytes(c, &id))?,
         };
-        let size = kv.snapshot_cost(&key, DB_BLOB_KEY)? + plugin;
+        let size = doc.snapshot_cost(&key)? + plugin;
         let ts = id.parse::<i64>().unwrap_or(0);
         entries.push((key, size, ts));
     }
@@ -85,6 +88,10 @@ pub fn trim(kv: &Kv, protect: Option<&str>) -> KvResult<(usize, usize)> {
     for k in &del {
         delete_snapshot(kv, k)?;
     }
+    if !del.is_empty() {
+        // Row store: content only the deleted snapshots held.
+        doc.gc()?;
+    }
     Ok((entries.len() - del.len(), del.len()))
 }
 
@@ -93,7 +100,8 @@ pub fn trim(kv: &Kv, protect: Option<&str>) -> KvResult<(usize, usize)> {
 pub static RESTORING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// createBackupAndRotate. `last` is the cooldown clock (ms) kept by the caller.
-pub fn create_backup_and_rotate(kv: &Kv, last: &mut Option<i64>, interval_ms: u64, force: bool) -> KvResult<()> {
+pub fn create_backup_and_rotate(doc: &dyn DocStore, last: &mut Option<i64>, interval_ms: u64, force: bool) -> KvResult<()> {
+    let kv = doc.kv();
     let now = crate::auth::now_ms();
     if !force {
         if let Some(l) = *last {
@@ -104,7 +112,7 @@ pub fn create_backup_and_rotate(kv: &Kv, last: &mut Option<i64>, interval_ms: u6
     }
     // 0.8.6: on a folder in 0.9.0+'s format a database.bin can only be one a
     // 0.8.5 screen wrote over the real data: never rotate the old snapshots out for it.
-    if kv.size(DB_BLOB_KEY)?.is_none() || crate::storage_format::is_locked(kv) {
+    if !doc.exists()? || crate::storage_format::is_locked(kv) {
         *last = Some(now);
         return Ok(());
     }
@@ -113,11 +121,11 @@ pub fn create_backup_and_rotate(kv: &Kv, last: &mut Option<i64>, interval_ms: u6
     let key = format!("{PREFIX}{id}.bin");
     let id_s = id.to_string();
     kv.tx(|c| {
-        raw::copy_value(c, DB_BLOB_KEY, &key)?;
+        doc.snapshot_to_in(c, &key)?;
         plugin_storage::snapshot_to(c, &id_s)
     })?;
     *last = Some(now);
-    let protect = RESTORING.lock().unwrap().clone();
-    trim(kv, protect.as_deref())?;
+    let protect = RESTORING.lock_or_recover().clone();
+    trim(doc, protect.as_deref())?;
     Ok(())
 }

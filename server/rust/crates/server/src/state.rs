@@ -1,6 +1,7 @@
 //! Shared server state and request helpers (checkAuth, checkActiveSession,
 //! loopback test, storage queue).
 
+use crate::lock::LockExt;
 use crate::auth::Auth;
 use crate::config::Config;
 use crate::db::{DbCtx, DbState};
@@ -126,7 +127,7 @@ enum WriteState {
 
 impl Drop for WriteGuard {
     fn drop(&mut self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock_or_recover();
         match *s {
             WriteState::Ended => {}
             WriteState::Released => self.lock.revoke_all(),
@@ -214,7 +215,7 @@ impl AppState {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(max)).await;
                 let _q = queue.lock().await; // let queued storage work land first
-                let mut s = st.lock().unwrap();
+                let mut s = st.lock_or_recover();
                 if *s == WriteState::Running {
                     *s = WriteState::Released;
                     lock.write_ended();

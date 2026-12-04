@@ -252,6 +252,17 @@ export const searchManifestEntries: ManualSearchEntry[] = [
         subTab: SystemTab.Backups,
     },
     {
+        id: 'manual.system.backups.storageFormat',
+        label: () => language.storageFormat.title,
+        help: () => language.storageFormat.desc,
+        keywords: [
+            'storage format', 'new format', 'old format', 'revert', 'downgrade', '0.8',
+            '저장 형식', '새 형식', '옛 형식', '되돌리기', '다운그레이드',
+        ],
+        route: SettingsRoute.System,
+        subTab: SystemTab.Backups,
+    },
+    {
         id: 'manual.system.logs',
         label: () => language.systemLogs,
         keywords: ['log', 'error log', 'debug', '로그', '오류'],

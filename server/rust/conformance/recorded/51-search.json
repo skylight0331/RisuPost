@@ -1,0 +1,9177 @@
+{
+ "scenario": "51-search",
+ "scenarioSha256": "6301c694f34ff23dcf637c1fe8ef355ea0be837de16c86a7451341e8d47fff81",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. search before any db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"64-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "4. references before any db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "refCounts": {},
+     "scannedAt": "<ignored>",
+     "sources": {
+      "archived": 0,
+      "chats": 0
+     },
+     "totalMessages": 0
+    }
+   }
+  },
+  {
+   "step": "5. write db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"140-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-a": "79d07f40",
+      "cha-b": "73a3a320",
+      "cha-c": "9d30a27f",
+      "cha-d": "86cc6265",
+      "cha-e": "9d5eb18d",
+      "cha-f": "1bd6ac95"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "ad09e4a1"
+     },
+     "serverHash": "61c8f71",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. search no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "7. empty query",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "8. blank query",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "9. no q",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "10. repeated q (array)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"52-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "11. apple",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "12. apple trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"df9-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 7,
+      "messages": 21
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "13. apple archived",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "14. apple archived+trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"df9-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 7,
+      "messages": 21
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "15. AND",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c5-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 14,
+          "start": 11
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         },
+         {
+          "end": 15,
+          "start": 12
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple",
+      "pie"
+     ]
+    }
+   }
+  },
+  {
+   "step": "16. phrase",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"281-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 14,
+          "start": 5
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 15,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple pie"
+     ]
+    }
+   }
+  },
+  {
+   "step": "17. open quote",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"67-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "\"apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "18. korean",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"180-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 3,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 8,
+          "start": 6
+         }
+        ],
+        "text": "안녕하세요 사과 좋아요"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "사과"
+     ]
+    }
+   }
+  },
+  {
+   "step": "19. korean NFD",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"17d-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 3,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 7,
+          "start": 6
+         }
+        ],
+        "text": "안녕하세요 사과 좋아요"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "사"
+     ]
+    }
+   }
+  },
+  {
+   "step": "20. needle snippet",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21a-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 4,
+       "role": "user",
+       "snippet": {
+        "after": true,
+        "before": true,
+        "highlights": [
+         {
+          "end": 66,
+          "start": 60
+         }
+        ],
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxneedleyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "needle"
+     ]
+    }
+   }
+  },
+  {
+   "step": "21. emoji neighbours",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a4-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 4,
+          "start": 0
+         },
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 13,
+          "start": 11
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple",
+      "😀"
+     ]
+    }
+   }
+  },
+  {
+   "step": "22. dotted I (length-changing lowercase)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"166-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "tail"
+     ]
+    }
+   }
+  },
+  {
+   "step": "23. final sigma",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"173-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 4,
+          "start": 0
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "οδος"
+     ]
+    }
+   }
+  },
+  {
+   "step": "24. nine terms",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"7d-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+      "h"
+     ]
+    }
+   }
+  },
+  {
+   "step": "25. page 1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2ca-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjAsIm1pIjo4LCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMSJ9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 2,
+      "messages": 3
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "26. page 2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c6-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjAsIm1pIjo2LCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMSJ9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 1,
+      "messages": 2
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "27. page 3",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3db-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjEsIm1pIjo5MDA3MTk5MjU0NzQwOTkxLCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMiJ9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 1,
+      "messages": 6
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "28. page 4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"583-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 4,
+      "messages": 9
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "29. limit at end of chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1be-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjEsIm1pIjo5MDA3MTk5MjU0NzQwOTkxLCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMiJ9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 1,
+      "messages": 1
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "30. cursor for vanished chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"583-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 4,
+      "messages": 9
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "31. cursor for vanished character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"47d-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 3,
+      "messages": 7
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "32. cursor past the end",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"64-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [],
+     "scanned": {
+      "chats": 0,
+      "messages": 0
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "33. cursor negative hi",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"bf5-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 5,
+      "messages": 18
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "34. cursor negative ci (TypeError 500)",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"41-<sha1>\""
+    },
+    "body": {
+     "error": "Cannot read properties of undefined (reading 'chats')"
+    }
+   }
+  },
+  {
+   "step": "35. cursor non-integer",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "36. cursor garbage",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "37. cursor array",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "38. limit 1.5",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2ca-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjAsIm1pIjo4LCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMSJ9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 2,
+      "messages": 3
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "39. limit 0",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "40. limit -4",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1b8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MCwiaGkiOjEsIm1pIjo5MDA3MTk5MjU0NzQwOTkxLCJjaGEiOiJjaGEtZSIsImNoYXQiOm51bGx9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 1,
+      "messages": 2
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "41. limit abc",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "42. limit 1000",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "43. references",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "refCounts": {
+      "img1": 3,
+      "img2": 1,
+      "img3": 2
+     },
+     "scannedAt": "<ignored>",
+     "sources": {
+      "archived": 0,
+      "chats": 7
+     },
+     "totalMessages": 19
+    }
+   }
+  },
+  {
+   "step": "44. references no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "45. archive",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 210,
+      "chaId": "cha-e",
+      "chatCount": 1,
+      "chatIds": [
+       "e1"
+      ],
+      "image": "",
+      "lastInteraction": 0,
+      "name": "Eve",
+      "tags": []
+     }
+    }
+   }
+  },
+  {
+   "step": "46. client moves it to the stub list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 2,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "47. archived: apple",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"bf5-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 5,
+      "messages": 18
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "48. archived: apple trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf6-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 19
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "49. archived: apple archived",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf7-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "50. archived: apple archived+trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"df8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 7,
+      "messages": 21
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "51. archived: page through",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4ee-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjAsIm1pIjo2LCJjaGEiOiJjaGEtYSIsImNoYXQiOiJhMSJ9",
+     "results": [
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 2,
+      "messages": 5
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "52. archived: page 2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4e1-<sha1>\""
+    },
+    "body": {
+     "nextCursor": "eyJjaSI6MSwiaGkiOjIsIm1pIjo5MDA3MTk5MjU0NzQwOTkxLCJjaGEiOiJjaGEtYSIsImNoYXQiOm51bGx9",
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 2,
+      "messages": 8
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "53. references with archive",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "refCounts": {
+      "img1": 4,
+      "img2": 1,
+      "img3": 3
+     },
+     "scannedAt": "<ignored>",
+     "sources": {
+      "archived": 1,
+      "chats": 7
+     },
+     "totalMessages": 19
+    }
+   }
+  },
+  {
+   "step": "54. progress no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "55. progress list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "jobs": []
+    }
+   }
+  },
+  {
+   "step": "56. progress kind",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "jobs": []
+    }
+   }
+  },
+  {
+   "step": "57. progress unknown id",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"17-<sha1>\""
+    },
+    "body": {
+     "error": "Unknown job"
+    }
+   }
+  },
+  {
+   "step": "58. progress repeated id (not a string)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "jobs": []
+    }
+   }
+  },
+  {
+   "step": "59. write doc",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "60. patch doc hash mismatch",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5b-<sha1>\""
+    },
+    "body": {
+     "code": "HASH_MISMATCH",
+     "error": "Hash mismatch - data out of sync",
+     "serverHash": "2fea1c0a"
+    }
+   }
+  },
+  {
+   "step": "61. patch doc empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"26-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 0,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "62. patch doc",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 2,
+     "success": true,
+     "timings": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "63. patch missing key to primitive 400",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"55-<sha1>\""
+    },
+    "body": {
+     "code": "HASH_MISMATCH",
+     "error": "Hash mismatch - data out of sync",
+     "serverHash": "11"
+    }
+   }
+  },
+  {
+   "step": "64. patch missing key hash",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"55-<sha1>\""
+    },
+    "body": {
+     "code": "HASH_MISMATCH",
+     "error": "Hash mismatch - data out of sync",
+     "serverHash": "11"
+    }
+   }
+  },
+  {
+   "step": "65. patch bad op 500",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "code": "HASH_MISMATCH",
+     "error": "<ignored>",
+     "serverHash": "11"
+    }
+   }
+  },
+  {
+   "step": "66. write text",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "67. patch non-risusave value",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "error": "Patch application failed: invalid block type"
+    }
+   }
+  },
+  {
+   "step": "69. read patched doc (after Node debounce)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "a": 1,
+     "b": "x",
+     "list": [
+      2
+     ]
+    }
+   }
+  },
+  {
+   "step": "71. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "72. restart: apple",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"bf5-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 5,
+      "messages": 18
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "73. restart: apple trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf6-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 19
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "74. restart: apple archived",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf7-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "75. restart: apple archived+trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"df8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 7,
+      "messages": 21
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "77. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "78. swap: apple",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"bf5-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 5,
+      "messages": 18
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "79. swap: apple trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf6-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 19
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "80. swap: apple archived",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"cf7-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 6,
+      "messages": 20
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "81. swap: apple archived+trash",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"df8-<sha1>\""
+    },
+    "body": {
+     "nextCursor": null,
+     "results": [
+      {
+       "archived": false,
+       "chaId": "cha-b",
+       "characterName": "Bob",
+       "chatId": "b1",
+       "chatIndex": 0,
+       "chatName": "B",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple trashed"
+       },
+       "time": null,
+       "trashed": true
+      },
+      {
+       "archived": true,
+       "chaId": "cha-e",
+       "characterName": "Eve",
+       "chatId": "e1",
+       "chatIndex": 0,
+       "chatName": "E",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple archived"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 8,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         },
+         {
+          "end": 20,
+          "start": 15
+         }
+        ],
+        "text": "aaaa apple pie apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 7,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "ΟΔΟΣ apple Σ"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 6,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 22,
+          "start": 17
+         }
+        ],
+        "text": "İstanbul İİİ apple tail"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 5,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 10,
+          "start": 5
+         }
+        ],
+        "text": "😀😀 apple 😀"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 12,
+          "start": 7
+         }
+        ],
+        "text": "I love APPLE juice"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a1",
+       "chatIndex": 0,
+       "chatName": "A one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 11,
+          "start": 6
+         }
+        ],
+        "text": "Hello apple pie"
+       },
+       "time": 11,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-a",
+       "characterName": "Alice",
+       "chatId": "a2",
+       "chatIndex": 1,
+       "chatName": "A two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple again"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-d",
+       "characterName": "",
+       "chatId": "d1",
+       "chatIndex": 0,
+       "chatName": "",
+       "messageIndex": 0,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple d"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 1,
+       "role": "char",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 23,
+          "start": 18
+         }
+        ],
+        "text": "{{inlayed::img2}} apple"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c1",
+       "chatIndex": 0,
+       "chatName": "C one",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple c"
+       },
+       "time": null,
+       "trashed": false
+      },
+      {
+       "archived": false,
+       "chaId": "cha-c",
+       "characterName": "Carol",
+       "chatId": "c2",
+       "chatIndex": 1,
+       "chatName": "C two",
+       "messageIndex": 0,
+       "role": "user",
+       "snippet": {
+        "after": false,
+        "before": false,
+        "highlights": [
+         {
+          "end": 5,
+          "start": 0
+         }
+        ],
+        "text": "apple string date"
+       },
+       "time": null,
+       "trashed": false
+      }
+     ],
+     "scanned": {
+      "chats": 7,
+      "messages": 21
+     },
+     "success": true,
+     "terms": [
+      "apple"
+     ]
+    }
+   }
+  },
+  {
+   "step": "82. swap: references",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "refCounts": {
+      "img1": 3,
+      "img2": 1,
+      "img3": 2
+     },
+     "scannedAt": "<ignored>",
+     "sources": {
+      "archived": 1,
+      "chats": 6
+     },
+     "totalMessages": 17
+    }
+   }
+  }
+ ]
+}

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Headless SPA boot check: start a server (node|rust) on an empty data
+// Headless SPA boot check: start the Rust server on an empty data
 // folder, open http://127.0.0.1:<port>/ in headless Chrome/Edge via CDP,
 // optionally walk the first-run password screen, and report every /api
 // request with its status, console errors and the visible text.
 //
-//   node server/rust/conformance/spa-boot.mjs --server rust|node [--tmp <dir>]
+//   node server/rust/conformance/spa-boot.mjs [--server rust] [--tmp <dir>]
 //        [--port 6211] [--cdp-port 6219] [--shot out.png] [--wait 8000]
 //        [--set-password]   # type a random password into the first-run form
 
@@ -20,6 +20,7 @@ const REPO = path.resolve(HERE, '../../..')
 const args = process.argv.slice(2)
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d }
 const KIND = opt('server', 'rust')
+if (KIND !== 'rust') throw new Error('--server rust only (the Node server was removed in 0.9.0)')
 const PORT = Number(opt('port', KIND === 'rust' ? '6211' : '6210'))
 const CDP = Number(opt('cdp-port', '6219'))
 const WAIT = Number(opt('wait', '8000'))
@@ -45,9 +46,7 @@ async function main() {
         RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true', RISUPOST_DEFAULT_DATA_DIR: data,
         RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: String(864e5),
     }
-    const srv = KIND === 'rust'
-        ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const srv = spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'pipe', 'pipe'] })
     let srvLog = ''
     srv.stdout.on('data', (c) => { srvLog += c }); srv.stderr.on('data', (c) => { srvLog += c })
     for (let i = 0; i < 300; i++) {

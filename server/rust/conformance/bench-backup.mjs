@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Backup benchmark + large round trip, Node vs Rust (same synthetic data).
+// Backup benchmark + large round trip between two server builds (same
+// synthetic data): "ref" = --ref-bin (default: --rust-bin itself) and "rust".
+// Until 0.9.0 the reference was the Node server.
 // Synthetic data only — never point this at a real data folder.
 //
 //   node server/rust/conformance/bench-backup.mjs [--assets 5000] [--asset-kb 64]
 //        [--chars 100] [--chats 5] [--msgs 100] [--tmp <dir>] [--port-base 6210]
+//        [--rust-bin <exe>] [--ref-bin <exe>]
 //
 // Per server (fresh data folder, restarted before each measured step so the
 // peak working set belongs to that step):
@@ -35,7 +38,8 @@ const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench-backu
 const PORT_BASE = Number(opt('port-base', '6210'))
 const exe = process.platform === 'win32' ? '.exe' : ''
 const RUST_BIN = path.resolve(opt('rust-bin', path.join(HERE, '../target/release/risupost-server' + exe)))
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : RUST_BIN
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
 const { Packr, Unpackr } = requireRepo('msgpackr')
 const packr = new Packr({ useRecords: false })
 const unpackr = new Unpackr({ int64AsType: 'number', useRecords: false })
@@ -103,7 +107,7 @@ async function start(kind, port, data) {
         TMP: path.join(data, '.tmp'), TEMP: path.join(data, '.tmp') }
     fs.mkdirSync(path.join(data, '.tmp'), { recursive: true })
     const p = kind === 'rust' ? spawn(RUST_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
-        : spawn(process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
+        : spawn(REF_BIN, [], { cwd: data, env, stdio: ['pipe', 'ignore', 'ignore'] })
     live[kind] = p
     for (;;) { try { await req(port, 'GET', '/api/test_auth'); break } catch { if (p.exitCode !== null) throw new Error(`${kind} exited`); await sleep(20) } }
     return p
@@ -148,10 +152,10 @@ async function login(port, pw) {
     return JSON.parse((await req(port, 'POST', '/api/login', { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ password: pw })))).body).token
 }
 
-const kinds = ['node', 'rust']
-const ports = { node: PORT_BASE, rust: PORT_BASE + 1 }
+const kinds = ['ref', 'rust']
+const ports = { ref: PORT_BASE, rust: PORT_BASE + 1 }
 const st = {}
-const results = { node: { server: 'node' }, rust: { server: 'rust' } }
+const results = { ref: { server: 'ref' }, rust: { server: 'rust' } }
 
 async function phase1(kind, dbBytes) {
     const port = ports[kind], data = path.join(TMP, kind)
@@ -205,7 +209,7 @@ async function phase1(kind, dbBytes) {
 }
 
 async function phase2(kind) {
-    const other = kind === 'node' ? 'rust' : 'node'
+    const other = kind === 'ref' ? 'rust' : 'ref'
     const port = ports[kind], { data, pw } = st[kind]
     const src = st[other].file
     const out = results[kind]
@@ -227,23 +231,23 @@ const dbBytes = Buffer.concat([MAGIC, packr.pack(db)])
 console.log(`synthetic: ${CHARS} chars × ${CHATS} chats × ${MSGS} msgs (${(dbBytes.length / 1048576).toFixed(1)} MB msgpack), ${ASSETS} assets × ${ASSET_KB} KB = ${(ASSETS * ASSET_KB / 1024).toFixed(0)} MB`)
 try {
     for (const k of kinds) await phase1(k, dbBytes)
-    const fs0 = { node: frameSet(st.node.file), rust: frameSet(st.rust.file) }
-    console.log(`exports: node ${fs0.node.frames.length} frames, rust ${fs0.rust.frames.length} frames, same set: ${fs0.node.digest === fs0.rust.digest}, db last: ${fs0.node.lastIsDb}/${fs0.rust.lastIsDb}`)
+    const fs0 = { ref: frameSet(st.ref.file), rust: frameSet(st.rust.file) }
+    console.log(`exports: ref ${fs0.ref.frames.length} frames, rust ${fs0.rust.frames.length} frames, same set: ${fs0.ref.digest === fs0.rust.digest}, db last: ${fs0.ref.lastIsDb}/${fs0.rust.lastIsDb}`)
     const fileHash = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')
-    const sameBytes = fileHash(st.node.file) === fileHash(st.rust.file)
-    if (fs0.node.digest !== fs0.rust.digest) {
-        const a = new Map(fs0.node.frames.map((f) => [f[0], JSON.stringify(f)])), b = new Map(fs0.rust.frames.map((f) => [f[0], JSON.stringify(f)]))
+    const sameBytes = fileHash(st.ref.file) === fileHash(st.rust.file)
+    if (fs0.ref.digest !== fs0.rust.digest) {
+        const a = new Map(fs0.ref.frames.map((f) => [f[0], JSON.stringify(f)])), b = new Map(fs0.rust.frames.map((f) => [f[0], JSON.stringify(f)]))
         const d = [...new Set([...a.keys(), ...b.keys()])].filter((n) => a.get(n) !== b.get(n))
         console.log('differing frames:', d.length, d.slice(0, 10).map((n) => [a.get(n), b.get(n)]))
         const out = []
-        const walk = (x, y, p) => { if (out.length > 20) return; if (x && y && typeof x === 'object' && typeof y === 'object') { for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) walk(x[k], y[k], p + '.' + k) } else if (JSON.stringify(x) !== JSON.stringify(y)) out.push(p + ': N=' + JSON.stringify(x)?.slice(0, 120) + ' R=' + JSON.stringify(y)?.slice(0, 120)) }
-        walk(fs0.node.dbValue, fs0.rust.dbValue, 'db')
+        const walk = (x, y, p) => { if (out.length > 20) return; if (x && y && typeof x === 'object' && typeof y === 'object') { for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) walk(x[k], y[k], p + '.' + k) } else if (JSON.stringify(x) !== JSON.stringify(y)) out.push(p + ': ref=' + JSON.stringify(x)?.slice(0, 120) + ' R=' + JSON.stringify(y)?.slice(0, 120)) }
+        walk(fs0.ref.dbValue, fs0.rust.dbValue, 'db')
         console.log(out.join('\n'))
     }
     console.log(`exports byte-identical: ${sameBytes}`)
     for (const k of kinds) await phase2(k)
-    const fs1 = { node: frameSet(st.node.re), rust: frameSet(st.rust.re) }
-    console.log(`round trip: node(imported rust .bin) re-export == rust export: ${fs1.node.digest === fs0.rust.digest}; rust(imported node .bin) re-export == node export: ${fs1.rust.digest === fs0.node.digest}`)
+    const fs1 = { ref: frameSet(st.ref.re), rust: frameSet(st.rust.re) }
+    console.log(`round trip: ref(imported rust .bin) re-export == rust export: ${fs1.ref.digest === fs0.rust.digest}; rust(imported ref .bin) re-export == ref export: ${fs1.rust.digest === fs0.ref.digest}`)
     for (const k of kinds) console.log(JSON.stringify(results[k]))
 } catch (e) {
     console.error('bench failed:', e?.stack || e)

@@ -8,6 +8,7 @@
 
 use crate::db::{DbCtx, DbState};
 use crate::jsjson;
+use crate::doc_store::{DocStore, PreparedDoc};
 use crate::kv::{raw, Kv, DB_BLOB_KEY};
 use crate::plugin_storage;
 use crate::risusave::{self, DecodeOptions};
@@ -409,7 +410,7 @@ pub fn full_export_db_value(ctx: &DbCtx, st: &DbState) -> Result<Option<Bytes>, 
 /// the blob (plugin rows or archived characters to inline); `None` = the
 /// stored blob is exported as is (not decoded here).
 pub fn full_export_db_parts(ctx: &DbCtx, st: &DbState) -> Result<Option<(Bytes, Option<Value>)>, String> {
-    let Some(raw) = ctx.kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())? else { return Ok(None) };
+    let Some(raw) = ctx.doc.read_encoded().map_err(|e| e.to_string())? else { return Ok(None) };
     let plugin_rows = ctx.kv.tx(|c| plugin_storage::list(c)).map_err(|e| e.to_string())?;
     let has_archive = !ctx.kv.list(Some(crate::archive::META_PREFIX)).map_err(|e| e.to_string())?.is_empty()
         || !ctx.kv.list(Some(crate::archive::PREFIX)).map_err(|e| e.to_string())?.is_empty()
@@ -483,8 +484,9 @@ pub struct SettingsPlan {
 }
 
 /// buildSettingsOnlyPlan
-pub fn settings_plan(kv: &Kv, include_module_assets: bool) -> Result<Option<SettingsPlan>, String> {
-    let Some(raw) = kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())? else { return Ok(None) };
+pub fn settings_plan(doc: &dyn DocStore, include_module_assets: bool) -> Result<Option<SettingsPlan>, String> {
+    let kv = doc.kv();
+    let Some(raw) = doc.read_encoded().map_err(|e| e.to_string())? else { return Ok(None) };
     let mut db = risusave::decode(&Bytes::from(raw), &DecodeOptions::default()).map_err(|e| e.0)?;
     db.set("characters", Value::new_arr());
     db.set("characterOrder", Value::new_arr());
@@ -600,6 +602,8 @@ fn sidecar_json(id: &str, info: &Value) -> Vec<u8> {
 /// blocking thread. kv rows are committed in batches (5000 entries / 64 MB).
 pub struct Importer {
     kv: std::sync::Arc<Kv>,
+    /// Where the imported database document goes (R11 S1).
+    doc: std::sync::Arc<dyn DocStore>,
     save: PathBuf,
     staging: PathBuf,
     backup_inlays: PathBuf,
@@ -620,7 +624,7 @@ pub struct Importer {
 
 impl Importer {
     /// Prepares staging and switches SQLite to `synchronous=OFF`.
-    pub fn begin(kv: std::sync::Arc<Kv>, save: &Path) -> Result<Importer, ImportError> {
+    pub fn begin(kv: std::sync::Arc<Kv>, doc: std::sync::Arc<dyn DocStore>, save: &Path) -> Result<Importer, ImportError> {
         let staging = save.join("inlays_import_staging");
         let backup_inlays = save.join("inlays_import_backup");
         let _ = std::fs::remove_dir_all(&staging);
@@ -629,6 +633,7 @@ impl Importer {
         let _ = kv.lock().pragma_update(None, "synchronous", "OFF");
         Ok(Importer {
             kv,
+            doc,
             save: save.to_path_buf(),
             staging,
             backup_inlays,
@@ -824,11 +829,12 @@ impl Importer {
                 self.stage_sidecar(&id, &info)?;
             }
         }
-        let th = self.kv.threshold();
         let imported = &self.imported_keys;
+        let doc = &self.doc;
+        let db = PreparedDoc::from_encoded(db);
         self.kv
             .tx(|c| {
-                raw::set(c, DB_BLOB_KEY, &db, th)?;
+                doc.write_in(c, &db)?;
                 raw::del_prefix(c, plugin_storage::PREFIX)?;
                 for p in REPLACED_PREFIXES {
                     for k in raw::list(c, p)? {
@@ -890,7 +896,7 @@ impl Importer {
 /// After a committed import: re-decode (migrations) and rebuild the store.
 pub fn after_import(ctx: &DbCtx, st: &mut DbState, result: &mut ImportResult) {
     ctx.invalidate(st);
-    if let Ok(Some(raw)) = ctx.kv.get(DB_BLOB_KEY) {
+    if let Ok(Some(raw)) = ctx.doc.read_encoded() {
         match ctx.decode_with_persistent_ids(st, Bytes::from(raw), false) {
             Ok(db) => {
                 result.cold_storage_failed = st.last_cold_failed;

@@ -11,8 +11,9 @@ import { createClient, type RisuClient } from './helpers/client.js'
 import { createSeedBackup } from './helpers/seed.js'
 import { normalizeBackup } from './helpers/normalize.js'
 
-const utils = require('../../server/node/utils.cjs') as typeof import('../../server/node/utils.cjs')
-const fp = require('../../server/node/chatFingerprint.cjs') as typeof import('../../server/node/chatFingerprint.cjs')
+const utils = require('./helpers/risusave.cjs') as typeof import('./helpers/risusave.cjs')
+// The app's own fingerprints (src/ts/storage/chatFingerprint.ts); the server must verify the same prefixes.
+const fp = await import('../../src/ts/storage/chatFingerprint')
 
 const MAGIC_RAW = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
 const packr = new Packr({ useRecords: false })

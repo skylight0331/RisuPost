@@ -15,7 +15,7 @@
 use crate::archive;
 use crate::db::{DbCtx, DbState};
 use crate::express::{self, Resp};
-use crate::kv::{Kv, DB_BLOB_KEY};
+use crate::kv::Kv;
 use crate::state::{ActiveOpts, AppState};
 use crate::value::Value;
 use axum::extract::{Request, State};
@@ -495,7 +495,7 @@ pub fn compute_asset_sweep(ctx: &DbCtx, st: &mut DbState, include_assets: bool, 
     let db: Value;
     if include_assets {
         ctx.flush_pending(st).map_err(|e| e.to_string())?;
-        let Some(raw) = kv.get(DB_BLOB_KEY).map_err(kv_err)? else { return Err("No database blob".into()) };
+        let Some(raw) = ctx.doc.read_encoded().map_err(kv_err)? else { return Err("No database blob".into()) };
         db = decode_raw(raw)?;
         if new_save_nothing_to_sweep(&db, kv, include_assets, include_remotes, assets.len()) {
             return Ok(Sweep::default());
@@ -634,7 +634,7 @@ pub fn archive_orphan_grace_ms(s: &AppState) -> i64 {
 
 fn decode_live_db(ctx: &DbCtx, st: &mut DbState) -> Result<Value, String> {
     ctx.flush_pending(st).map_err(|e| e.to_string())?;
-    let Some(raw) = ctx.kv.get(DB_BLOB_KEY).map_err(kv_err)? else { return Err("No database blob".into()) };
+    let Some(raw) = ctx.doc.read_encoded().map_err(kv_err)? else { return Err("No database blob".into()) };
     let db = decode_raw(raw)?;
     if db.is_obj() && !db.has("characters") && ctx.kv.list(Some("assets/")).map_err(kv_err)?.is_empty() && ctx.kv.list(Some("archive/")).map_err(kv_err)?.is_empty() {
         let mut d = db.clone();

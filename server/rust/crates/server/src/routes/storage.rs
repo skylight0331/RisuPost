@@ -21,6 +21,16 @@ fn is_snapshot_key(key: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// R11: the keys of the server's database storage — `doc/*` (the
+/// row-format marker `doc/meta`, 0.8.6 contract), the format setting, the
+/// migration attempt record and the kept 0.8 document — are not written or
+/// removed through the generic file API: that would lock or unlock the
+/// folder, switch its format or reset its attempts behind the store's back.
+/// The setting and the attempts change through `/api/db/storage-format/setting`.
+fn refuse_doc_key(key: &str) -> Option<Resp> {
+    crate::doc_rows::is_internal_key(key).then(|| express::json(403, &json!({"error": format!("{key} belongs to the database storage")})))
+}
+
 fn is_ported_key(key: &str) -> Result<(), &'static str> {
     if key == DB_BLOB_KEY {
         return Err("database/database.bin (DB 패치·대화 묶음)");
@@ -63,7 +73,23 @@ pub async fn read(State(s): State<AppState>, req: Request) -> Resp {
     } else if let Err(what) = is_ported_key(&key) {
         return not_ported(what);
     }
-    match s.kv(move |kv| kv.get_with_type(&key)).await {
+    // Row store snapshots (R11 S4): the kv value is a marker; answer the
+    // document it stands for as legacy bytes, as a legacy snapshot reads.
+    // One read of the value either way (review item 5: a large legacy
+    // snapshot is not read twice to find out it is not a marker).
+    let doc = key.starts_with("database/").then(|| s.db.doc.clone());
+    let r = s
+        .kv(move |kv| -> rusqlite::Result<Option<(Vec<u8>, bool)>> {
+            match kv.get_with_type(&key)? {
+                Some((v, false)) if v == crate::doc_rows::SNAP_MARKER => match &doc {
+                    Some(d) => Ok(d.read_snapshot_encoded(&key)?.map(|b| (b, false))),
+                    None => Ok(Some((v, false))),
+                },
+                other => Ok(other),
+            }
+        })
+        .await;
+    match r {
         Ok(None) => express::send_empty(200),
         Ok(Some((v, false))) => express::bytes(200, "application/octet-stream", v),
         Ok(Some((v, true))) => express::bytes(200, "application/octet-stream; charset=utf-8", v),
@@ -103,6 +129,9 @@ pub async fn write(State(s): State<AppState>, req: Request) -> Resp {
     if key.starts_with("inlay/") || key.starts_with("inlay_info/") {
         return super::assets::write_inlay_key(&s, &key, body).await; // 묶음 E (2번)
     }
+    if let Some(r) = refuse_doc_key(&key) {
+        return r;
+    }
     if let Err(what) = is_ported_key(&key) {
         return not_ported(what);
     }
@@ -135,6 +164,9 @@ pub async fn remove(State(s): State<AppState>, req: Request) -> Resp {
     };
     if key.starts_with("assets/") || key.starts_with("remotes/") {
         return express::json(409, &json!({"error": "asset removal must go through server-side cleanup"}));
+    }
+    if let Some(r) = refuse_doc_key(&key) {
+        return r;
     }
     if key.starts_with("inlay/") || key.starts_with("inlay_info/") {
         // 묶음 E (2번): inlay/ answers here; inlay_info/ unlinks the sidecar then deletes the row below
@@ -186,13 +218,20 @@ pub async fn bulk_read(State(s): State<AppState>, req: Request) -> Resp {
     // they never match a row in practice.
     let keys: Vec<String> = keys.into_iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
     let save_dir = s.cfg.save_dir(); // 묶음 E (2번): inlay_info/ sidecars
+    let doc = s.db.doc.clone();
     let rows = s
         .kv(move |kv| -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
             let mut out = Vec::new();
             for chunk in keys.chunks(BULK_BATCH) {
                 for k in chunk {
                     let side = if k.starts_with("inlay_info/") { super::assets::bulk_info_payload(&save_dir, kv, k) } else { None };
-                    if let Some(v) = match side { Some(v) => Some(v), None => kv.get(k)? } {
+                    let v = match side { Some(v) => Some(v), None => kv.get(k)? };
+                    // R11: a row-store snapshot marker reads as its document (as /api/read).
+                    let v = match v {
+                        Some(m) if k.starts_with("database/") && m == crate::doc_rows::SNAP_MARKER => doc.read_snapshot_encoded(k)?,
+                        v => v,
+                    };
+                    if let Some(v) = v {
                         out.push((k.clone(), v));
                     }
                 }
@@ -240,6 +279,9 @@ pub async fn bulk_write(State(s): State<AppState>, req: Request) -> Resp {
     };
     if entries.iter().any(|e| e.get("key").and_then(|k| k.as_str()) == Some(DB_BLOB_KEY)) {
         return express::json(400, &json!({"error": "database/database.bin cannot be written through bulk-write"}));
+    }
+    if let Some(r) = entries.iter().find_map(|e| e.get("key").and_then(|k| k.as_str()).and_then(refuse_doc_key)) {
+        return r;
     }
     let count = entries.len();
     let mut rows = Vec::with_capacity(count);

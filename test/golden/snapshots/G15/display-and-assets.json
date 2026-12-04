@@ -1,0 +1,126 @@
+[
+  {
+    "in": "{{button::Click Me::trigger_command}}",
+    "out": "<button class=\"button-default\" risu-trigger=\"trigger_command\">Click Me</button>"
+  },
+  {
+    "in": "{{risu}}",
+    "out": "<img src=\"/legacy-logo.png\" style=\"height:45px;width:45px\" />"
+  },
+  {
+    "in": "{{risu::60}}",
+    "out": "<img src=\"/legacy-logo.png\" style=\"height:60px;width:60px\" />"
+  },
+  {
+    "in": "{{file::a.txt::aGVsbG8=}}",
+    "out": "hello"
+  },
+  {
+    "in": "{{ruby::漢字::かんじ}}",
+    "out": "<ruby>漢字<rp> (</rp><rt>かんじ</rt><rp>) </rp></ruby>"
+  },
+  {
+    "in": "{{codeblock::let x = 1}}",
+    "out": "<pre><code>let x = 1</code></pre>"
+  },
+  {
+    "in": "{{codeblock::js::let x = 1}}",
+    "out": "<pre-hljs-placeholder lang=\"js\">let x = 1</pre-hljs-placeholder>"
+  },
+  {
+    "in": "{{tex::E=mc^2}}",
+    "out": "$$E=mc^2$$"
+  },
+  {
+    "in": "{{screenwidth}}",
+    "out": "1024"
+  },
+  {
+    "in": "{{screenheight}}",
+    "out": "768"
+  },
+  {
+    "in": "{{asset::map}}",
+    "out": "{{asset::map}}"
+  },
+  {
+    "in": "{{emotion::happy}}",
+    "out": "{{emotion::happy}}"
+  },
+  {
+    "in": "{{audio::theme}}",
+    "out": "{{audio::theme}}"
+  },
+  {
+    "in": "{{bg::map}}",
+    "out": "{{bg::map}}"
+  },
+  {
+    "in": "{{bgm::theme}}",
+    "out": "{{bgm::theme}}"
+  },
+  {
+    "in": "{{video::map}}",
+    "out": "{{video::map}}"
+  },
+  {
+    "in": "{{video-img::map}}",
+    "out": "{{video-img::map}}"
+  },
+  {
+    "in": "{{image::map}}",
+    "out": "{{image::map}}"
+  },
+  {
+    "in": "{{img::map}}",
+    "out": "{{img::map}}"
+  },
+  {
+    "in": "{{path::map}}",
+    "out": "{{path::map}}"
+  },
+  {
+    "in": "{{raw::map}}",
+    "out": "{{raw::map}}"
+  },
+  {
+    "in": "{{source::user}}",
+    "out": "{{source::user}}"
+  },
+  {
+    "in": "{{source::char}}",
+    "out": "{{source::char}}"
+  },
+  {
+    "in": "{{inlay::abc}}",
+    "out": "{{inlay::abc}}"
+  },
+  {
+    "in": "{{inlayed::abc}}",
+    "out": "{{inlayed::abc}}"
+  },
+  {
+    "in": "{{inlayeddata::abc}}",
+    "out": "{{inlayeddata::abc}}"
+  },
+  {
+    "in": "{{moduleenabled::modone}}",
+    "out": "1"
+  },
+  {
+    "in": "{{moduleenabled::nope}}",
+    "out": "0"
+  },
+  {
+    "in": "{{chardisplayasset}}",
+    "out": "[]"
+  },
+  {
+    "in": "{{assetlist}}",
+    "out": "[\"map\",\"theme\"]"
+  },
+  {
+    "in": "{{moduleassetlist::modone}}",
+    "out": "{{moduleassetlist::modone}}"
+  }
+]

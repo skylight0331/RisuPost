@@ -2,6 +2,8 @@
 
 Node 서버(`server/node/`)를 Rust로 다시 써서 앱에서 Node 런타임을 없앤다. **화면(SPA)·HTTP API·디스크 형식·동기화 규격은 그대로**이고, 옮기는 동안 Node 서버가 기준 구현이다. 경로 하나를 옮길 때마다 대조 시나리오를 추가하고 대조를 통과시킨 뒤 이 파일의 상태를 고친다.
 
+> **0.9.0부터**: Node 서버(`server/node/`)·hono·Docker·termux·`node-sidecar` 빌드는 저장소에서 지웠다. 대조의 기준은 이제 Node가 아니라 **고정해 둔 Rust 응답 기록**(`conformance/recorded/`)이다. 지금 쓰는 명령과 절차는 [`conformance/README.md`](conformance/README.md)에 있고, 이 파일에 남은 Node·`node-shim.cjs`·`run-node-test.mjs`·`--target node` 이야기는 이식 당시의 기록이다. `/hub-proxy/*` 경로도 0.9.0에서 뺐다(화면·플러그인 API가 쓰지 않음).
+
 상태 표기: `미착수` / `진행` / `구현`(대조 전) / `대조 통과` / `부분`(일부 키·분기만 대조 통과, 나머지는 501). 대조를 거치지 않은 것은 `대조 통과`로 적지 않는다.
 
 ---
@@ -149,6 +151,9 @@ Rust 판에서 형식을 바꾸지 않고 얻는 이득:
 ---
 
 ## 2. 대조 시험 장치 사용법
+
+> 0.9.0부터의 사용법은 [`conformance/README.md`](conformance/README.md). 아래는 Node 서버와 나란히 돌리던 때의 설명이다(옵션 일부는 바뀌었다).
+
 ```
 cd server/rust && cargo build --release -p risupost-server-bin
 node server/rust/conformance/run.mjs [--only 20-storage] [--target both|node|rust] [--tmp <임시폴더>] [--port-base 6210] [--keep] [--verbose]

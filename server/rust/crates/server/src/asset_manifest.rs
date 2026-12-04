@@ -3,6 +3,7 @@
 //! `additionalAssets`, persona `embeddedModule.assets`) live in SQLite tables
 //! of risuai.db; the client view carries a descriptor instead.
 
+use crate::lock::LockExt;
 use crate::jsjson;
 use crate::kv::Kv;
 use crate::value::{Obj, Value};
@@ -182,7 +183,7 @@ impl AssetManifestStore {
     }
 
     fn cache_get(&self, id: &str) -> Option<Arc<Vec<Value>>> {
-        let mut c = self.cache.lock().unwrap();
+        let mut c = self.cache.lock_or_reset();
         let found = c.map.get(id).map(|(i, _)| i.clone())?;
         c.order.retain(|x| x != id);
         c.order.push_back(id.to_string());
@@ -192,7 +193,7 @@ impl AssetManifestStore {
         if self.max_cache == 0 || raw > self.max_cache {
             return;
         }
-        let mut c = self.cache.lock().unwrap();
+        let mut c = self.cache.lock_or_reset();
         if let Some((_, r)) = c.map.remove(id) {
             c.bytes -= r;
             c.order.retain(|x| x != id);
@@ -217,7 +218,7 @@ impl AssetManifestStore {
     }
 
     fn cache_evict(&self, id: &str) {
-        let mut c = self.cache.lock().unwrap();
+        let mut c = self.cache.lock_or_reset();
         if let Some((_, r)) = c.map.remove(id) {
             c.bytes -= r;
             c.order.retain(|x| x != id);
@@ -492,7 +493,7 @@ impl AssetManifestStore {
         )?;
         let live: i64 = conn.query_row("SELECT COUNT(*) FROM asset_manifest_live", [], |r| r.get(0))?;
         drop(conn);
-        let c = self.cache.lock().unwrap();
+        let c = self.cache.lock_or_reset();
         Ok(crate::jsobj! {"manifests" => count as f64, "liveManifests" => live as f64, "items" => items as f64, "rawBytes" => raw as f64,
             "storedBytes" => stored as f64, "cacheEntries" => c.map.len() as f64, "cacheRawBytes" => c.bytes as f64})
     }

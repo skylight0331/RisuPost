@@ -1,7 +1,9 @@
 import { Packr, Unpackr, decode } from "msgpackr/index-no-eval";
 import * as fflate from "fflate";
-import { createBotPresetTemplate, getDatabase, type Database } from "./database.svelte";
-import { forageStorage } from "../globalApi.svelte";
+import { createBotPresetTemplate } from "./databaseDefaults";
+import { getDatabase } from "./databaseAccess.svelte";
+import type { Database } from "./database.svelte";
+import { forageStorage } from "./forageStorage";
 import { chatToStub } from "./chatStorage";
 
 const packr = new Packr({

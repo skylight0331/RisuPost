@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Data-care benchmark on a large synthetic library, Node vs Rust:
+// Data-care benchmark on a large synthetic library, the Rust server (and a second build with --ref-bin; until 0.9.0 the Node server):
 // orphan preview, trash preview, backup self-test, /api/db/stats/characters.
 // Both servers get the same library (written through the HTTP API + inlay
 // files on disk), then each operation runs --runs times (median, ms).
 //
-//   node server/rust/conformance/bench-maint.mjs --rust-bin <exe> [--port-base 6217] [--tmp <dir>]
+//   node server/rust/conformance/bench-maint.mjs --rust-bin <exe> [--ref-bin <exe>] [--port-base 6217] [--tmp <dir>]
 //        [--chars 300] [--chats 10] [--msgs 40] [--assets 3000] [--inlays 3000] [--archived 40] [--runs 3]
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(HERE, '../../..')
-const { Packr } = createRequire(path.join(REPO, 'server/node/server.cjs'))('msgpackr')
+const { Packr } = createRequire(path.join(REPO, 'package.json'))('msgpackr')
 const packr = new Packr({ useRecords: false })
 const RISU_MAGIC = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
 const args = process.argv.slice(2)
@@ -24,6 +24,7 @@ const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i
 const BASE = Number(opt('port-base', '6217'))
 const TMP = path.resolve(opt('tmp', path.join(os.tmpdir(), 'risupost-bench-maint')))
 const RUST_BIN = opt('rust-bin')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
 const N = { chars: +opt('chars', 300), chats: +opt('chats', 10), msgs: +opt('msgs', 40), assets: +opt('assets', 3000), inlays: +opt('inlays', 3000), archived: +opt('archived', 40), runs: +opt('runs', 3) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
@@ -65,7 +66,7 @@ async function startServer(kind, port) {
     const dir = path.join(TMP, `${kind}-${Date.now()}`)
     fs.mkdirSync(dir, { recursive: true })
     const env = { ...process.env, PORT: String(port), POCKETRISU_HOST: '127.0.0.1', POCKETRISU_APP_ROOT: REPO, RISU_UPDATE_CHECK: 'false', RISU_TUNNEL_DISABLED: 'true', RISUPOST_DEFAULT_DATA_DIR: dir, RISUPOST_EXIT_ON_STDIN_CLOSE: '1', POCKETRISU_SYNC_INTERVAL_MS: '86400000', VITEST: '1' }
-    const [cmd, a] = kind === 'node' ? [process.execPath, [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')]] : [RUST_BIN, []]
+    const [cmd, a] = kind === 'ref' ? [REF_BIN, []] : [RUST_BIN, []]
     const proc = spawn(cmd, a, { cwd: dir, env, stdio: ['pipe', 'ignore', 'ignore'] })
     for (let i = 0; i < 500; i++) { try { await call(port, 'GET', '/api/test_auth'); break } catch { await sleep(20) } }
     const pw = 'bench-' + Math.random().toString(36).slice(2)
@@ -107,7 +108,7 @@ async function main() {
     fs.mkdirSync(TMP, { recursive: true })
     const lib = library()
     const results = { library: { ...N, dbBytes: packr.pack(lib).length } }
-    for (const [kind, port] of [['node', BASE], ['rust', BASE + 1]]) {
+    for (const [kind, port] of [...(REF_BIN ? [['ref', BASE]] : []), ['rust', BASE + 1]]) {
         const s = await startServer(kind, port)
         try {
             const out = { loadMs: await load(s, lib) }

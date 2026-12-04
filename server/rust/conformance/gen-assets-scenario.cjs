@@ -6,7 +6,7 @@
 const fs = require('fs')
 const path = require('path')
 const { createRequire } = require('module')
-const req = createRequire(path.resolve(__dirname, '../../node/server.cjs'))
+const req = createRequire(path.resolve(__dirname, '../../../package.json'))
 
 ;(async () => {
     const vips = await req('wasm-vips')()

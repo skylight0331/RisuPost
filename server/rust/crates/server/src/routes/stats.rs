@@ -4,6 +4,7 @@
 //! scan as the sweep (`maintenance.rs`); an unreadable source reports the
 //! count as unavailable instead of "everything is orphaned".
 
+use crate::lock::LockExt;
 use crate::archive;
 use crate::express::{self, Resp};
 use crate::kv::DB_BLOB_KEY;
@@ -72,7 +73,7 @@ async fn stats(State(s): State<AppState>, req: Request) -> Resp {
         return r;
     }
     let save = s.cfg.save_dir();
-    let backups: PathBuf = s.backups_dir.lock().unwrap().clone();
+    let backups: PathBuf = s.backups_dir.lock_or_recover().clone();
     let default_backups = s.cfg.data_dir.join("backups");
     let grace = mt::archive_orphan_grace_ms(&s);
     let r = s
@@ -108,8 +109,8 @@ async fn stats(State(s): State<AppState>, req: Request) -> Resp {
                 (sqlite, cc, cb, rows, tot)
             };
             let orphan_chunk_bytes = kv.reclaimable_chunk_bytes().map_err(e)?;
-            let live_chunked = kv.is_chunked_key(DB_BLOB_KEY).map_err(e)?;
-            let blob = kv.size(DB_BLOB_KEY).map_err(e)?.unwrap_or(0);
+            let live_chunked = ctx.doc.is_chunked().map_err(e)?;
+            let blob = ctx.doc.size().map_err(e)?.unwrap_or(0);
             let mut prefixes = serde_json::Map::new();
             prefixes.insert(DB_BLOB_KEY.into(), json!({"totalSize": blob, "count": if blob > 0 { 1 } else { 0 }}));
             let backup_keys = kv.list(Some(DB_BACKUP_PREFIX)).map_err(e)?;
@@ -124,7 +125,7 @@ async fn stats(State(s): State<AppState>, req: Request) -> Resp {
                     },
                     None => 0,
                 };
-                btotal += kv.size(k).map_err(e)?.unwrap_or(0) + plugin;
+                btotal += ctx.doc.snapshot_size(k).map_err(e)?.unwrap_or(0) + plugin;
                 // parseInt(k.slice(prefix.length, -4), 10)
                 let mid = &k[DB_BACKUP_PREFIX.len()..k.len().saturating_sub(4).max(DB_BACKUP_PREFIX.len())];
                 let lead: String = mid.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -277,7 +278,7 @@ async fn stats_characters(State(s): State<AppState>, req: Request) -> Resp {
         .with_db(|ctx, st| -> Result<serde_json::Value, String> {
             ctx.ensure_chat_store(st).map_err(|e| e.to_string())?;
             let kv = &ctx.kv;
-            let Some(raw) = kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())? else {
+            let Some(raw) = ctx.doc.read_encoded().map_err(|e| e.to_string())? else {
                 return Ok(json!({"characters": [], "orphan": {"count": 0, "totalSize": 0}, "chatBytesNote": "estimate"}));
             };
             let db = crate::risusave::decode(&bytes::Bytes::from(raw), &crate::risusave::DecodeOptions::default()).map_err(|e| e.0)?;
@@ -413,7 +414,7 @@ async fn stats_modules(State(s): State<AppState>, req: Request) -> Resp {
     let r = s
         .with_db(|ctx, st| -> Result<serde_json::Value, String> {
             let kv = &ctx.kv;
-            let Some(raw) = kv.get(DB_BLOB_KEY).map_err(|e| e.to_string())? else { return Ok(json!({"modules": []})) };
+            let Some(raw) = ctx.doc.read_encoded().map_err(|e| e.to_string())? else { return Ok(json!({"modules": []})) };
             let db = crate::risusave::decode(&bytes::Bytes::from(raw), &crate::risusave::DecodeOptions::default()).map_err(|e| e.0)?;
             let mut asset_size: HashMap<String, i64> = HashMap::new();
             for (k, sz) in kv.list_with_sizes("assets/").map_err(|e| e.to_string())? {

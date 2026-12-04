@@ -18,6 +18,12 @@ vi.mock('src/ts/storage/database.svelte', () => ({
 vi.mock('./storage/database.svelte', () => ({
     getDatabase: () => ({ requestLogEnabled: loggingEnabled }),
 }))
+// requestLog.ts imports getDatabase from databaseAccess directly (0.9.0 R5).
+vi.mock('./storage/databaseAccess.svelte', () => ({
+    getDatabase: () => ({ requestLogEnabled: loggingEnabled }),
+    getCurrentCharacter: () => undefined,
+    getCurrentChat: () => undefined,
+}))
 
 const { createRequestLogScope, extractLegacyUsage } = await import('./requestLog')
 

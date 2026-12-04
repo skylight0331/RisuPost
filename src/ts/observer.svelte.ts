@@ -1,4 +1,4 @@
-import { globalFetch } from "./globalApi.svelte";
+import { globalFetch } from "./network/globalFetch";
 import { CopyIcon, DownloadIcon } from "@lucide/svelte";
 import { language } from "src/lang";
 import { openMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";

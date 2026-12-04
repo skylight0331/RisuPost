@@ -1,0 +1,1521 @@
+{
+ "scenario": "30-db",
+ "scenarioSha256": "2ae9985257fd42795da822bdf1c41acfcf04ea1d6afebb18fd69d5d669409843",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "4. read db before any write",
+   "record": {
+    "status": 200,
+    "headers": {},
+    "body": "<empty>"
+   }
+  },
+  {
+   "step": "5. full write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1b4-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "1537b5aa",
+      "cha-2": "132c5016"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "d8618325",
+      "botPresetsId": "383",
+      "characters": "a4eb96ff",
+      "float": "2c0d537e",
+      "language": "423cfc28",
+      "large": "a5d2fb12",
+      "modules": "2716aee5",
+      "neg": "1faba598",
+      "nested": "98097ab0",
+      "personas": "a94bc2f",
+      "pluginCustomStorage": "11",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "20d7a9ce",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. read db (client view)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4c8-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default",
+       "temperature": 80
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       "chaId": "cha-1",
+       "chatFolders": [],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Chat 1"
+        },
+        {
+         "_stub": true,
+         "id": "chat-2",
+         "name": "Chat 2"
+        }
+       ],
+       "emotionImages": [
+        [
+         "happy",
+         "assets/happy.png"
+        ]
+       ],
+       "firstMessage": "hi",
+       "image": "",
+       "name": "Alice",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main"
+        }
+       ],
+       "name": "Bob"
+      }
+     ],
+     "float": 1.25,
+     "language": "ko",
+     "large": 4294967296,
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       "id": "mod-1",
+       "name": "Mod"
+      }
+     ],
+     "neg": -0.5,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "personas": [
+      {
+       "embeddedModule": {
+        "assetManifest": {
+         "count": 1,
+         "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+         "ownerId": "per-1",
+         "ownerKind": "persona-module",
+         "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+         "version": 1
+        },
+        "name": "pm"
+       },
+       "icon": "",
+       "id": "per-1",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {},
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "7. read db 304",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4c8-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "length": 1224,
+     "sha256": "1262b72e0fee04788d4cc2a67675a294e4ff22b65611e77882844c5bb1e0ca87"
+    }
+   }
+  },
+  {
+   "step": "8. plugin-storage index",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4b-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "key": "obj",
+       "size": 30
+      },
+      {
+       "key": "pk",
+       "size": 4
+      }
+     ],
+     "migrated": true
+    }
+   }
+  },
+  {
+   "step": "9. plugin-storage all",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "[\"obj\",\"{\\\"n\\\":1.5,\\\"big\\\":12345678901234}\"]\n[\"pk\",\"\\\"pv\\\"\"]\n"
+   }
+  },
+  {
+   "step": "10. plugin-storage all compressed (stream)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson; charset=utf-8",
+     "content-encoding": "br",
+     "vary": "Accept-Encoding",
+     "transfer-encoding": "chunked"
+    },
+    "body": "[\"obj\",\"{\\\"n\\\":1.5,\\\"big\\\":12345678901234}\"]\n[\"pk\",\"\\\"pv\\\"\"]\n"
+   }
+  },
+  {
+   "step": "11. plugin-storage all gzip",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/x-ndjson; charset=utf-8",
+     "content-encoding": "gzip",
+     "vary": "Accept-Encoding",
+     "transfer-encoding": "chunked"
+    },
+    "body": "[\"obj\",\"{\\\"n\\\":1.5,\\\"big\\\":12345678901234}\"]\n[\"pk\",\"\\\"pv\\\"\"]\n"
+   }
+  },
+  {
+   "step": "12. manifest owner",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d5-<sha1>\""
+    },
+    "body": {
+     "count": 2,
+     "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+     "ownerId": "cha-1",
+     "ownerKind": "character",
+     "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "13. manifest owner missing",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "error": "Asset manifest owner not found"
+    }
+   }
+  },
+  {
+   "step": "14. manifest page",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"48-<sha1>\""
+    },
+    "body": {
+     "items": [
+      [
+       "b2",
+       "assets/bbb.png",
+       "png"
+      ]
+     ],
+     "limit": 1,
+     "offset": 1,
+     "total": 2
+    }
+   }
+  },
+  {
+   "step": "15. manifest page search",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "private, max-age=31536000, immutable",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "items": [
+      [
+       "a1",
+       "assets/aaa.png",
+       "png"
+      ]
+     ],
+     "limit": 100,
+     "offset": 0,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "16. manifest page missing",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-store",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"24-<sha1>\""
+    },
+    "body": {
+     "error": "Asset manifest not found"
+    }
+   }
+  },
+  {
+   "step": "17. manifest resolve",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"7c-<sha1>\""
+    },
+    "body": {
+     "fuzzy": [
+      "b-2",
+      "zzz"
+     ],
+     "resolved": {
+      "a1": "assets/aaa.png",
+      "b-2": "assets/bbb.png",
+      "x": "assets/x.webp",
+      "zzz": "assets/aaa.png"
+     }
+    }
+   }
+  },
+  {
+   "step": "18. manifest stats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "cacheEntries": "<ignored>",
+     "cacheRawBytes": "<ignored>",
+     "items": 4,
+     "liveManifests": 3,
+     "manifests": 3,
+     "migration": "<ignored>",
+     "rawBytes": 106,
+     "runtime": {
+      "descriptors": [
+       {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       {
+        "count": 1,
+        "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+        "ownerId": "per-1",
+        "ownerKind": "persona-module",
+        "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+        "version": 1
+       }
+      ],
+      "items": 4,
+      "manifests": 3
+     },
+     "storedBytes": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "19. chat body from store",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"f1-<sha1>\""
+    },
+    "body": {
+     "folderId": null,
+     "id": "chat-1",
+     "lastDate": 1700000000001,
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hello",
+       "role": "user",
+       "time": 1700000000000
+      },
+      {
+       "chatId": "m2",
+       "data": "안녕 {{inlay::abc}}",
+       "generationInfo": {
+        "inputTokens": 12,
+        "model": "x"
+       },
+       "role": "char",
+       "time": 1700000000001
+      }
+     ],
+     "name": "Chat 1",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "20. chat body by index (disk)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"49-<sha1>\""
+    },
+    "body": {
+     "id": "chat-3",
+     "message": [
+      {
+       "chatId": "m3",
+       "data": "x",
+       "role": "user"
+      }
+     ],
+     "name": "Main"
+    }
+   }
+  },
+  {
+   "step": "21. chat id mismatch",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"37-<sha1>\""
+    },
+    "body": {
+     "error": "Chat ID mismatch — index may have shifted"
+    }
+   }
+  },
+  {
+   "step": "22. chat not found",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "Chat not found"
+    }
+   }
+  },
+  {
+   "step": "23. patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 4,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "24. read db after patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4e2-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default",
+       "temperature": 80
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       "chaId": "cha-1",
+       "chatFolders": [],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed"
+        },
+        {
+         "_stub": true,
+         "id": "chat-2",
+         "name": "Chat 2"
+        }
+       ],
+       "emotionImages": [
+        [
+         "happy",
+         "assets/happy.png"
+        ]
+       ],
+       "firstMessage": "hi",
+       "image": "",
+       "name": "Alice2",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main"
+        }
+       ],
+       "name": "Bob",
+       "tags": [
+        "t"
+       ]
+      }
+     ],
+     "float": 1.25,
+     "language": "ko",
+     "large": 4294967296,
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       "id": "mod-1",
+       "name": "Mod"
+      }
+     ],
+     "neg": -0.5,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "newKey": 1.5,
+     "personas": [
+      {
+       "embeddedModule": {
+        "assetManifest": {
+         "count": 1,
+         "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+         "ownerId": "per-1",
+         "ownerKind": "persona-module",
+         "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+         "version": 1
+        },
+        "name": "pm"
+       },
+       "icon": "",
+       "id": "per-1",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {},
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "25. stale hash 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"202-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "6f90333d",
+      "cha-2": "92ff7186"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "d8618325",
+      "botPresetsId": "383",
+      "characters": "1575ed3c",
+      "float": "2c0d537e",
+      "language": "423cfc28",
+      "large": "a5d2fb12",
+      "modules": "2716aee5",
+      "neg": "1faba598",
+      "nested": "98097ab0",
+      "newKey": "e8421abc",
+      "personas": "a94bc2f",
+      "pluginCustomStorage": "11",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "92ec36e6"
+    }
+   }
+  },
+  {
+   "step": "26. chat-internal op 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"bc-<sha1>\""
+    },
+    "body": {
+     "chatGuardRejected": true,
+     "code": "CHAT_GUARD_REJECTED",
+     "currentEtag": "<md5>",
+     "error": "Patch rejected: chat-internal field ops not allowed for lazy-loaded chats"
+    }
+   }
+  },
+  {
+   "step": "27. plugin op via patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"50-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 1,
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "28. plugin op rejected",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"97-<sha1>\""
+    },
+    "body": {
+     "code": "PLUGIN_STORAGE_OPS_REJECTED",
+     "currentEtag": "<md5>",
+     "error": "Patch rejected: unsupported op on pluginCustomStorage"
+    }
+   }
+  },
+  {
+   "step": "29. plugin-storage index after op",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"63-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "key": "obj",
+       "size": 30
+      },
+      {
+       "key": "newk",
+       "size": 4
+      },
+      {
+       "key": "pk",
+       "size": 4
+      }
+     ],
+     "migrated": true
+    }
+   }
+  },
+  {
+   "step": "30. bad op 500",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "31. root replaced by array 400",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"36-<sha1>\""
+    },
+    "body": {
+     "error": "Patch must leave the document as an object"
+    }
+   }
+  },
+  {
+   "step": "32. patch missing fields 400",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "error": "File path, patch, and expected hash required"
+    }
+   }
+  },
+  {
+   "step": "33. manifest-loss guard 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d6-<sha1>\""
+    },
+    "body": {
+     "assetManifestGuardRejected": true,
+     "code": "ASSET_MANIFEST_GUARD_REJECTED",
+     "currentEtag": "<md5>",
+     "error": "Patch rejected: owner would lose its asset manifest without an inline asset list"
+    }
+   }
+  },
+  {
+   "step": "34. post chat body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "35. post chat without id 400",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c-<sha1>\""
+    },
+    "body": {
+     "error": "Chat data and x-chat-id required"
+    }
+   }
+  },
+  {
+   "step": "36. chat body after post",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"e7-<sha1>\""
+    },
+    "body": {
+     "id": "chat-1",
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hello",
+       "role": "user",
+       "time": 1700000000000
+      },
+      {
+       "chatId": "m2",
+       "data": "안녕 {{inlay::abc}}",
+       "role": "char",
+       "time": 1700000000001
+      },
+      {
+       "chatId": "m4",
+       "data": "새 메시지",
+       "role": "user",
+       "time": 1700000000009
+      }
+     ],
+     "name": "Renamed",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "37. flush",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "39. read db after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4e2-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default",
+       "temperature": 80
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       "chaId": "cha-1",
+       "chatFolders": [],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed"
+        },
+        {
+         "_stub": true,
+         "id": "chat-2",
+         "name": "Chat 2"
+        }
+       ],
+       "emotionImages": [
+        [
+         "happy",
+         "assets/happy.png"
+        ]
+       ],
+       "firstMessage": "hi",
+       "image": "",
+       "name": "Alice2",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main"
+        }
+       ],
+       "name": "Bob",
+       "tags": [
+        "t"
+       ]
+      }
+     ],
+     "float": 1.25,
+     "language": "ko",
+     "large": 4294967296,
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       "id": "mod-1",
+       "name": "Mod"
+      }
+     ],
+     "neg": -0.5,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "newKey": 1.5,
+     "personas": [
+      {
+       "embeddedModule": {
+        "assetManifest": {
+         "count": 1,
+         "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+         "ownerId": "per-1",
+         "ownerKind": "persona-module",
+         "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+         "version": 1
+        },
+        "name": "pm"
+       },
+       "icon": "",
+       "id": "per-1",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {},
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "40. chat body after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"103-<sha1>\""
+    },
+    "body": {
+     "folderId": null,
+     "id": "chat-1",
+     "lastDate": 1700000000001,
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hello",
+       "role": "user",
+       "time": 1700000000000
+      },
+      {
+       "chatId": "m2",
+       "data": "안녕 {{inlay::abc}}",
+       "role": "char",
+       "time": 1700000000001
+      },
+      {
+       "chatId": "m4",
+       "data": "새 메시지",
+       "role": "user",
+       "time": 1700000000009
+      }
+     ],
+     "name": "Renamed",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "42. read db written by the other server",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4e2-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default",
+       "temperature": 80
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       "chaId": "cha-1",
+       "chatFolders": [],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed"
+        },
+        {
+         "_stub": true,
+         "id": "chat-2",
+         "name": "Chat 2"
+        }
+       ],
+       "emotionImages": [
+        [
+         "happy",
+         "assets/happy.png"
+        ]
+       ],
+       "firstMessage": "hi",
+       "image": "",
+       "name": "Alice2",
+       "type": "character"
+      },
+      {
+       "chaId": "cha-2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main"
+        }
+       ],
+       "name": "Bob",
+       "tags": [
+        "t"
+       ]
+      }
+     ],
+     "float": 1.25,
+     "language": "ko",
+     "large": 4294967296,
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       "id": "mod-1",
+       "name": "Mod"
+      }
+     ],
+     "neg": -0.5,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "newKey": 1.5,
+     "personas": [
+      {
+       "embeddedModule": {
+        "assetManifest": {
+         "count": 1,
+         "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+         "ownerId": "per-1",
+         "ownerKind": "persona-module",
+         "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+         "version": 1
+        },
+        "name": "pm"
+       },
+       "icon": "",
+       "id": "per-1",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {},
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "43. chat body written by the other server",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"103-<sha1>\""
+    },
+    "body": {
+     "folderId": null,
+     "id": "chat-1",
+     "lastDate": 1700000000001,
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hello",
+       "role": "user",
+       "time": 1700000000000
+      },
+      {
+       "chatId": "m2",
+       "data": "안녕 {{inlay::abc}}",
+       "role": "char",
+       "time": 1700000000001
+      },
+      {
+       "chatId": "m4",
+       "data": "새 메시지",
+       "role": "user",
+       "time": 1700000000009
+      }
+     ],
+     "name": "Renamed",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "44. plugin index written by the other server",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"63-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "key": "obj",
+       "size": 30
+      },
+      {
+       "key": "newk",
+       "size": 4
+      },
+      {
+       "key": "pk",
+       "size": 4
+      }
+     ],
+     "migrated": true
+    }
+   }
+  },
+  {
+   "step": "45. manifest owner after swap",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d2-<sha1>\""
+    },
+    "body": {
+     "count": 1,
+     "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+     "ownerId": "mod-1",
+     "ownerKind": "module",
+     "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+     "version": 1
+    }
+   }
+  },
+  {
+   "step": "46. hash after swap (409 gives serverHash)",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"202-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "6f90333d",
+      "cha-2": "92ff7186"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "d8618325",
+      "botPresetsId": "383",
+      "characters": "1575ed3c",
+      "float": "2c0d537e",
+      "language": "423cfc28",
+      "large": "a5d2fb12",
+      "modules": "2716aee5",
+      "neg": "1faba598",
+      "nested": "98097ab0",
+      "newKey": "e8421abc",
+      "personas": "a94bc2f",
+      "pluginCustomStorage": "11",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "92ec36e6"
+    }
+   }
+  },
+  {
+   "step": "47. patch after swap",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 3,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "48. stale etag write 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6d-<sha1>\""
+    },
+    "body": {
+     "currentEtag": "<md5>",
+     "error": "ETag mismatch - concurrent modification detected"
+    }
+   }
+  },
+  {
+   "step": "49. flush 2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "51. read db after swap+patch+restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4ee-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default",
+       "temperature": 80
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-2",
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main"
+        }
+       ],
+       "name": "Bob",
+       "tags": [
+        "t"
+       ]
+      },
+      {
+       "additionalAssetManifest": {
+        "count": 2,
+        "id": "1a657a3279bd49f4dd1f06d8b6c7d90783adaf3c868b5a0d1dda213446b54be1",
+        "ownerId": "cha-1",
+        "ownerKind": "character",
+        "sha256": "be7424050928eeea0efcb45747b4404f7e78e63d23b6126ba60b57bedda13ad3",
+        "version": 1
+       },
+       "chaId": "cha-1",
+       "chatFolders": [],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed"
+        },
+        {
+         "_stub": true,
+         "id": "chat-2",
+         "name": "Chat 2"
+        }
+       ],
+       "emotionImages": [
+        [
+         "happy",
+         "assets/happy.png"
+        ]
+       ],
+       "firstMessage": "hi",
+       "image": "",
+       "name": "Alice2",
+       "type": "character"
+      }
+     ],
+     "float": 1.25,
+     "language": "ko",
+     "large": 4294967296,
+     "modules": [
+      {
+       "assetManifest": {
+        "count": 1,
+        "id": "55f83ef309b5a745ca20c366342fd2da6585658c355d20af147ef71f8787b0f8",
+        "ownerId": "mod-1",
+        "ownerKind": "module",
+        "sha256": "802f6de1e50652c941ae8307a157430d52f5d4a1ab179cd60ce53005582e722d",
+        "version": 1
+       },
+       "id": "mod-1",
+       "name": "Mod"
+      }
+     ],
+     "neg": -0.5,
+     "nested": {
+      "a": [
+       1,
+       2,
+       {
+        "b": null
+       }
+      ]
+     },
+     "newKey": 1.5,
+     "personas": [
+      {
+       "embeddedModule": {
+        "assetManifest": {
+         "count": 1,
+         "id": "4a429f6c953681adf474eddee2aea7d6b73884a70ed002d07f330f6ea13cc02f",
+         "ownerId": "per-1",
+         "ownerKind": "persona-module",
+         "sha256": "87678aac85cc047972c7204bd020e6c5a5813e3b753f24990850ffeb97a7986b",
+         "version": 1
+        },
+        "name": "pm"
+       },
+       "icon": "",
+       "id": "per-1",
+       "name": "Me"
+      }
+     ],
+     "pluginCustomStorage": {},
+     "t2": 0.7,
+     "temperature": 0.7
+    }
+   }
+  }
+ ]
+}

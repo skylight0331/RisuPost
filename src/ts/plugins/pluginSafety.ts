@@ -1,4 +1,4 @@
-import { hasher } from '../parser/parser.svelte';
+import { hasher } from '../hasher';
 import { makeHashedStorageKey, readPersistentJson, writePersistentJson } from '../storage/persistentKv';
 
 export interface CheckResult {

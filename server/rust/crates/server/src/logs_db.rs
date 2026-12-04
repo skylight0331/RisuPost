@@ -5,6 +5,7 @@
 //! Other groups get the per-data-folder instance with [`LogsDb::for_save_dir`]
 //! and call [`LogsDb::server`] where Node calls `logger.error/warn/info`.
 
+use crate::lock::LockExt;
 use crate::jscoerce::{self, slice_utf16, truncate_bytes_lossy};
 use regex::Regex;
 use rusqlite::{params_from_iter, Connection};
@@ -134,7 +135,7 @@ impl LogsDb {
 
     /// The process-wide instance for a data folder (opened on first use).
     pub fn for_save_dir(save_dir: &Path) -> rusqlite::Result<Arc<LogsDb>> {
-        let mut reg = REGISTRY.lock().unwrap();
+        let mut reg = REGISTRY.lock_or_recover();
         let key = save_dir.to_path_buf();
         if let Some(db) = reg.get(&key).and_then(Weak::upgrade) {
             return Ok(db);
@@ -158,7 +159,7 @@ impl LogsDb {
     }
 
     fn insert_all(&self, entries: &[Entry]) -> rusqlite::Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock_or_recover();
         let tx = conn.transaction()?;
         {
             let mut st = tx.prepare_cached(
@@ -199,7 +200,7 @@ impl LogsDb {
     }
 
     fn maybe_rotate(&self, added: u32) -> rusqlite::Result<()> {
-        let mut n = self.inserted_since_rotate.lock().unwrap();
+        let mut n = self.inserted_since_rotate.lock_or_recover();
         *n += added;
         if *n < ROTATE_EVERY_N_ROWS {
             return Ok(());
@@ -207,8 +208,7 @@ impl LogsDb {
         *n = 0;
         drop(n);
         self.conn
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .execute("DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY id DESC LIMIT ?)", [MAX_ROWS])?;
         Ok(())
     }
@@ -241,8 +241,8 @@ impl LogsDb {
     }
 
     pub fn clear(&self) -> rusqlite::Result<()> {
-        self.conn.lock().unwrap().execute("DELETE FROM logs", [])?;
-        *self.inserted_since_rotate.lock().unwrap() = 0;
+        self.conn.lock_or_recover().execute("DELETE FROM logs", [])?;
+        *self.inserted_since_rotate.lock_or_recover() = 0;
         Ok(())
     }
 
@@ -260,7 +260,7 @@ impl LogsDb {
         };
         ps.push(jscoerce::sql_num(lim.trunc()));
         let wh = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock_or_recover();
         let mut st = conn.prepare(&format!("SELECT * FROM logs {wh} ORDER BY id DESC LIMIT ?"))?;
         let rows = st.query_map(params_from_iter(ps.iter()), |r| {
             Ok(json!({

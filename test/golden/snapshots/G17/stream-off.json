@@ -1,0 +1,233 @@
+{
+  "result": true,
+  "requests": [
+    {
+      "model": "model",
+      "signal": true,
+      "arg": {
+        "formated": [
+          {
+            "role": "system",
+            "content": "1. This is role-playing. You play the roles of actor and novelist. You should actively research and utilize the various cultural contents of various countries, such as history, myth, literature, visual media, games, etc.\n\n2. You are never Tester. Only I have the authority to control Tester. Write only from the point of view of the characters.\n\n3. You create compelling and imaginative stories that reflect the latest trends and appeal to young male readers. Choose a genre flexibly or mix multiple genres depending on the situation. Based on clichéd plots, make fresh twists.\n\n4. Write from the third-person omniscient author's point of view. Focus the character's descriptions on the five senses, thoughts, emotions, actions, and reactions. Make it immersive and realistic in diary form.\n\n5. Write a 3+ paragraph response with detailed dialogue.\n\n6. Leave room for Tester interaction. Don't rush through the scene, but write it very slowly. Remove the pre-text and post-text."
+          },
+          {
+            "role": "system",
+            "content": "Alice is Alice. Talks to Tester.\n\nDescription of Alice: Alice is curious\n\nCircumstances and context of the dialogue: A quiet library"
+          },
+          {
+            "role": "system",
+            "content": "Tester is a student."
+          },
+          {
+            "role": "system",
+            "content": "[Start a new chat]",
+            "memo": "NewChat",
+            "removable": true
+          },
+          {
+            "role": "assistant",
+            "content": "Hello, I am Alice.",
+            "removable": true
+          },
+          {
+            "role": "user",
+            "content": "Is there a dragon here? I like the color blue.",
+            "memo": "m-u1",
+            "attr": [],
+            "thoughts": [],
+            "removable": true
+          },
+          {
+            "role": "assistant",
+            "content": "Maybe. Ask the librarian.",
+            "memo": "m-c1",
+            "attr": [],
+            "thoughts": [],
+            "removable": true
+          },
+          {
+            "role": "user",
+            "content": "Where is the librarian?",
+            "memo": "m-u2",
+            "attr": [],
+            "thoughts": []
+          },
+          {
+            "role": "system",
+            "content": "The library never closes."
+          },
+          {
+            "role": "system",
+            "content": "Author note for Alice"
+          }
+        ],
+        "biasString": [
+          [
+            "badword",
+            -5
+          ]
+        ],
+        "currentChar": "<char:A>",
+        "useStreaming": true,
+        "isGroupChat": false,
+        "bias": {},
+        "continue": "<undefined>",
+        "chatId": "<uuid:1>",
+        "realChatId": "chat-a",
+        "imageResponse": "<undefined>",
+        "previewBody": "<undefined>",
+        "escape": "<undefined>",
+        "rememberToolUsage": true,
+        "generationInfo": {
+          "model": "gemini-3-flash-preview",
+          "generationId": "<uuid:1>",
+          "inputTokens": 1316,
+          "outputTokens": 300,
+          "maxContext": 4000,
+          "stageTiming": {
+            "stage1": "<ms>",
+            "stage2": "<ms>",
+            "stage3": "<ms>",
+            "stage4": "<ms>"
+          }
+        },
+        "laneHold": "<hold>"
+      }
+    }
+  ],
+  "calls": [
+    {
+      "tracker": "prepare"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editRequest",
+      "messages": 10
+    },
+    {
+      "tracker": "start"
+    },
+    {
+      "tracker": "response"
+    },
+    {
+      "luaEdit": "editoutput",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editoutput",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editoutput",
+      "messages": "string"
+    },
+    {
+      "tracker": "received"
+    },
+    {
+      "trackCharacterForSave": "A"
+    },
+    {
+      "trackChatForSave": [
+        "A",
+        "chat-a"
+      ]
+    },
+    {
+      "save": "immediate"
+    }
+  ],
+  "tokens": {
+    "calls": 22,
+    "total": 2657
+  },
+  "chatA": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "Is there a dragon here? I like the colour blue.",
+        "saying": "<undefined>",
+        "chatId": "m-u1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "char",
+        "data": "Maybe. Ask the librarian.",
+        "saying": "A",
+        "chatId": "m-c1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "user",
+        "data": "Where is the librarian?",
+        "saying": "<undefined>",
+        "chatId": "m-u2",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "char",
+        "data": "A REPLY in pieces.",
+        "saying": "A",
+        "chatId": "<uuid:1>",
+        "generationInfo": {
+          "model": "gemini-3-flash-preview",
+          "generationId": "<uuid:1>",
+          "inputTokens": 1316,
+          "outputTokens": 300,
+          "maxContext": 4000,
+          "stageTiming": {
+            "stage1": "<ms>",
+            "stage2": "<ms>",
+            "stage3": "<ms>",
+            "stage4": "<ms>"
+          }
+        },
+        "promptInfo": {}
+      }
+    ],
+    "scriptstate": {
+      "$starts": "1",
+      "$repliedBy": "Alice",
+      "$replies": "1"
+    },
+    "hypaV3Data": "<undefined>",
+    "isStreaming": false
+  },
+  "chatB": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "question for B",
+        "saying": "<undefined>",
+        "chatId": "m-b1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      }
+    ],
+    "scriptstate": {},
+    "hypaV3Data": "<undefined>",
+    "isStreaming": "<undefined>"
+  },
+  "generating": [
+    "chat-a"
+  ]
+}

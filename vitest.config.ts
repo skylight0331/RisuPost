@@ -14,12 +14,12 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     setupFiles: ['vitest.setup.ts'],
-    // compat/server suites have their own node-environment configs
-    // (vitest.config.compat.ts / vitest.config.server.ts); exclude here so
-    // `pnpm test` doesn't pick them up under the wrong environment.
-    // tools/** suites use node:test (run with `node --test`), not vitest.
-    // server/rust/** holds the patched copies run-node-test.mjs writes to
-    // conformance/.out/vitest (they need node-shim and the Rust server).
-    exclude: ['node_modules/**', 'test/compat/**', 'server/node/**', 'server/rust/**', 'tools/**'],
+    // The compat suite has its own node-environment config
+    // (vitest.config.compat.ts); exclude it here so `pnpm test` doesn't pick
+    // it up under the wrong environment. tools/** suites use node:test (run
+    // with `node --test`), not vitest. server/rust/** holds the server tests
+    // run-server-tests.mjs runs against a Rust server binary. .claude/** is
+    // local scratch space.
+    exclude: ['node_modules/**', 'test/compat/**', 'server/rust/**', 'tools/**', '.claude/**'],
   },
 })

@@ -1,13 +1,33 @@
 #!/usr/bin/env node
-// Differential conformance runner: the same HTTP scenario against the Node
-// reference server and the Rust server, each on a fresh empty data folder,
-// then a normalized comparison of status / headers / body.
+// Conformance runner: HTTP scenarios (scenarios/*.json) against the Rust
+// server on a fresh empty data folder, each response normalized and compared.
+// See README.md in this folder.
 //
-//   node server/rust/conformance/run.mjs [--only <substr>] [--target both|node|rust]
-//        [--tmp <dir>] [--port-base 6210] [--rust-bin <exe>] [--keep] [--verbose]
+//   node server/rust/conformance/run.mjs [--only <substr>] [--rust-bin <exe>]
+//        [--tmp <dir>] [--port-base 6210] [--mock-port <port>] [--keep] [--verbose]
+//        [--rust-env K=V]... [--fail-on-log <text>]
+//        [--record [--update]]
+//        [--ref-bin <exe>] [--ref-env K=V]... [--skip-swap] [--rust-app-zip <zip>]
 //
-// Scenario format: see README section in server/rust/PORTING.md and
-// scenarios/*.json. Exit code 1 when any step differs.
+// Modes:
+//   default      compare with the frozen records in recorded/<scenario>.json
+//                (the reference since the Node server was removed in 0.9.0).
+//   --record     write records for scenarios that have none (or whose scenario
+//                file changed). A record whose responses would change is left
+//                alone and listed, unless --update is given too.
+//   --ref-bin    no records: run this second binary as the reference side
+//                ("ref") next to --rust-bin ("rust") and compare them live —
+//                e.g. a 0.8.5 build vs this tree, or the same build twice with
+//                different --ref-env / --rust-env (R11: legacy vs rows).
+//                --skip-swap runs "swap" steps as plain restarts (folders stay
+//                with their server), for formats the other side cannot read.
+//                Without --ref-bin, "swap" steps are always plain restarts.
+//
+// --rust-env / --ref-env add environment variables to that side only.
+// --fail-on-log <text>: a server log line containing it fails the scenario.
+// Every server gets the same generated app root (dist/ + package.json, fixed
+// contents and mtimes; see fixtureAppRoot) so records do not depend on the
+// last `pnpm build`. Exit code 1 when any step differs.
 
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -32,19 +52,34 @@ const opt = (name, def) => {
 }
 const flag = (name) => args.includes(`--${name}`)
 const ONLY = opt('only', '')
-const TARGET = opt('target', 'both')
 const PORT_BASE = Number(opt('port-base', '6210'))
 const TMP = path.resolve(opt('tmp', process.env.RISUPOST_CONF_TMP || path.join(os.tmpdir(), 'risupost-conformance')))
 const exe = process.platform === 'win32' ? '.exe' : ''
-// --rust-app-zip <zip>: the Rust server serves dist out of this zip (Config.app_zip),
-// Node from the folder. Static ETag / Last-Modified then come from different
-// clocks (file mtime vs zip entry time): only their shape is compared.
+// --rust-app-zip <zip> (with --ref-bin): the "rust" side serves dist out of this
+// zip (Config.app_zip), the reference from the fixture folder. Static ETag /
+// Last-Modified then come from different clocks (file mtime vs zip entry
+// time): only their shape is compared.
 const RUST_APP_ZIP = opt('rust-app-zip', '')
 const RUST_BIN = path.resolve(opt('rust-bin', process.env.RISUPOST_RUST_SERVER_BIN || path.join(RUST_ROOT, 'target/release/risupost-server' + exe)))
 const KEEP = flag('keep')
+const REF_BIN = opt('ref-bin', '') ? path.resolve(opt('ref-bin', '')) : ''
+const SKIP_SWAP = flag('skip-swap')
+const FAIL_ON_LOG = opt('fail-on-log', '')
+const RECORD = flag('record')
+const UPDATE = flag('update')
+const RECORDED = path.join(HERE, 'recorded')
+if (RECORD && REF_BIN) { console.error('--record and --ref-bin do not mix: records come from --rust-bin alone'); process.exit(2) }
+if (flag('target') || args.includes('--target')) { console.error('--target is gone with the Node server: the default compares --rust-bin with recorded/, --ref-bin compares two binaries'); process.exit(2) }
+// Repeatable K=V options → env object.
+const envOpts = (name) => Object.fromEntries(args.flatMap((a, i) => (a === `--${name}` && args[i + 1]?.includes('=') ? [args[i + 1]] : []))
+    .map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]))
+const SIDE_ENV = { ref: envOpts('ref-env'), rust: envOpts('rust-env') }
 // Local fake upstream for scenarios with "mock": true ({{MOCK}} = its origin).
 const MOCK_PORT = Number(opt('mock-port', String(PORT_BASE + 2)))
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+// Harness-only packages (msgpackr, fflate, ws, better-sqlite3, wasm-vips) from the repo's node_modules.
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
+// Chat-delta fingerprints ({{prefixfp:..}}): the app's own implementation.
+let chatFingerprint = null
 const { Packr, Unpackr } = requireRepo('msgpackr')
 const packr = new Packr({ useRecords: false })
 const unpackr = new Unpackr({ int64AsType: 'number', useRecords: false })
@@ -62,10 +97,83 @@ const VERBOSE = flag('verbose')
 
 // ── servers ────────────────────────────────────────────────────────────────
 
+// "ref" exists only with --ref-bin; otherwise the records are the reference.
 const KINDS = {
-    node: (port) => ({ cmd: process.execPath, args: [path.join(REPO, 'src-tauri/sidecar/server-main.cjs')] }),
-    rust: (port) => ({ cmd: RUST_BIN, args: [] }),
+    ref: () => ({ cmd: REF_BIN, args: [] }),
+    rust: () => ({ cmd: RUST_BIN, args: [] }),
 }
+
+// ── fixture app root ───────────────────────────────────────────────────────
+// What a server needs under POCKETRISU_APP_ROOT: package.json (version) and
+// dist/ (00-static and every GET /). Generated, not the repo's last build:
+// fixed bytes and a fixed mtime, so static ETags, Last-Modified and bodies
+// are the same on every machine and after every `pnpm build`. The file names
+// are the ones 00-static asks for; the contents only have to exercise the same
+// paths (index injection and re-serialization, compression threshold, ranges,
+// a >10 MB JSON, binary types).
+const FIXTURE_MTIME = new Date('2026-01-01T00:00:00Z')
+const FIXTURE_VERSION = '1.17.0'
+function fixtureFiles() {
+    let seed = 20260101
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed }
+    const bytes = (n) => Buffer.from(Array.from({ length: n }, () => rnd() & 0xff))
+    const NL = String.fromCharCode(10)
+    const CRLF = String.fromCharCode(13, 10)
+    const index = [
+        '<!doctype html>',
+        '<html lang="en">',
+        '  <head>',
+        '    <!-- a comment the injection drops -->',
+        '    <meta charset="UTF-8" />',
+        '    <link rel="icon" type="image/png" href="/favicon.png" />',
+        '    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />',
+        '    <title>RisuPost</title>',
+        '    <script type="module" crossorigin src="/assets/index-BfFkJP6n.js"></script>',
+        '    <link rel="stylesheet" crossorigin href="/assets/OptionInput-DQZsr_v0.css">',
+        '    <style>body { background: #282a36; } .a > .b { color: red; }</style>',
+        '    <script>if (1 < 2 && 3 > 2) { window.__boot = "<head>" }</script>',
+        '  </head>',
+        '  <body>',
+        '    <div id="app"></div>',
+        '    <noscript>JavaScript is needed.<br/></noscript>',
+        ...Array.from({ length: 40 }, (_, i) => `    <!-- filler ${i} --><p hidden>line ${i}: ${'lorem ipsum '.repeat(4)}</p>`),
+        '  </body>',
+        '</html>',
+        '',
+    ].join(NL)
+    const js = Array.from({ length: 4000 }, (_, i) => `export const v${i} = ${JSON.stringify('value ' + i + ' ' + 'abcdefghij'.repeat(i % 7))};`).join(NL) + NL
+    const css = '.option-input{display:flex;gap:4px}' + NL
+    const wasm = Buffer.concat([Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), bytes(64 * 1024)])
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), bytes(4096)])
+    const svg = '<svg width="98" height="96" xmlns="http://www.w3.org/2000/svg"><path fill="#fff" d="M48.8 0C21.8 0 0 22 0 49.2c0 21.8 14 40.2 33.4 46.7"/></svg>' + NL
+    // A >10 MB tokenizer-like JSON with CRLF line ends (00-static 34–36 range into the middle).
+    const vocab = []
+    let size = 0
+    for (let i = 0; size < 10_600_000; i++) { const t = `      "▁tok ${i}${i % 3 ? ' x' : ''}",`; vocab.push(t); size += Buffer.byteLength(t) + 2 }
+    const tokenizer = `{${CRLF}  "model": {${CRLF}    "merges": [${CRLF}${vocab.join(CRLF)}${CRLF}      "end"${CRLF}    ]${CRLF}  }${CRLF}}${CRLF}`
+    return {
+        'package.json': JSON.stringify({ name: 'pocketrisu', private: true, version: FIXTURE_VERSION }, null, 2) + NL,
+        'dist/index.html': index,
+        'dist/favicon.png': png,
+        'dist/assets/index-BfFkJP6n.js': js,
+        'dist/assets/OptionInput-DQZsr_v0.css': css,
+        'dist/assets/tiktoken_bg-YjhjrOPs.wasm': wasm,
+        'dist/icon/github-mark-white.svg': svg,
+        'dist/token/claude/LICENSE': 'MIT License' + NL + NL + 'Fixture text without an extension.' + NL,
+        'dist/token/gemma/tokenizer.json': tokenizer,
+    }
+}
+function fixtureAppRoot(dir) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    for (const [rel, data] of Object.entries(fixtureFiles())) {
+        const p = path.join(dir, rel)
+        fs.mkdirSync(path.dirname(p), { recursive: true })
+        fs.writeFileSync(p, data)
+        fs.utimesSync(p, FIXTURE_MTIME, FIXTURE_MTIME)
+    }
+    return dir
+}
+let APP_ROOT = ''
 
 function serverEnv(port, dataDir, extra) {
     const env = { ...process.env }
@@ -76,13 +184,15 @@ function serverEnv(port, dataDir, extra) {
         ...env,
         PORT: String(port),
         POCKETRISU_HOST: '127.0.0.1',
-        POCKETRISU_APP_ROOT: REPO,
+        POCKETRISU_APP_ROOT: APP_ROOT,
         RISU_UPDATE_CHECK: 'false',
         RISU_TUNNEL_DISABLED: 'true',
         RISUPOST_DEFAULT_DATA_DIR: dataDir,
         RISUPOST_EXIT_ON_STDIN_CLOSE: '1',
         // Sync loop / LAN must not reach outside during tests.
         POCKETRISU_SYNC_INTERVAL_MS: String(24 * 3600 * 1000),
+        // Never the installed app's discovery port (16101), should LAN sync start.
+        POCKETRISU_SYNC_DISCOVERY_PORT: '16195',
         TMP: path.join(dataDir, '.tmp'),
         TEMP: path.join(dataDir, '.tmp'),
         ...extra,
@@ -92,10 +202,10 @@ function serverEnv(port, dataDir, extra) {
 async function startServer(kind, port, dataDir, extraEnv) {
     fs.mkdirSync(path.join(dataDir, '.tmp'), { recursive: true })
     const { cmd, args: a } = KINDS[kind](port)
-    if (kind === 'rust' && !fs.existsSync(cmd)) throw new Error(`Rust server binary missing: ${cmd} (cargo build --release)`)
+    if (!fs.existsSync(cmd)) throw new Error(`server binary missing: ${cmd} (cargo build --release)`)
     const t0 = process.hrtime.bigint()
     const zipEnv = kind === 'rust' && RUST_APP_ZIP ? { RISUPOST_APP_ZIP: path.resolve(RUST_APP_ZIP) } : {}
-    const proc = spawn(cmd, a, { cwd: dataDir, env: serverEnv(port, dataDir, { ...extraEnv, ...zipEnv }), stdio: ['pipe', 'pipe', 'pipe'] })
+    const proc = spawn(cmd, a, { cwd: dataDir, env: serverEnv(port, dataDir, { ...extraEnv, ...zipEnv, ...SIDE_ENV[kind] }), stdio: ['pipe', 'pipe', 'pipe'] })
     let log = ''
     proc.stdout.on('data', (c) => { log += c })
     proc.stderr.on('data', (c) => { log += c })
@@ -174,9 +284,8 @@ function subst(value, vars) {
             if (fn === 'prefixfp') {
                 // {{prefixfp:COUNT:VAR}}: chat-delta base fingerprint of the first COUNT messages in VAR (a captured JSON array)
                 const [n, name] = arg.split(':')
-                const fpm = requireRepo('./chatFingerprint.cjs')
                 const msgs = JSON.parse(vars[name])
-                return fpm.prefixFingerprint(fpm.messageFingerprints(msgs.slice(0, Number(n))), Number(n))
+                return chatFingerprint.prefixFingerprint(chatFingerprint.messageFingerprints(msgs.slice(0, Number(n))), Number(n))
             }
             if (!(expr in vars)) {
                 // Only UPPER_CASE names are variables; anything else ({{inlay::x}}…) is data.
@@ -240,11 +349,24 @@ const VOLATILE_KEYS = new Set(['timings'])
 function getPath(obj, p) {
     return p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj)
 }
+// A key may itself hold dots (`prefixes.database/database.bin.totalSize`):
+// at each level the longest run of segments that is a key wins.
 function setPath(obj, p, v) {
     const ks = p.split('.')
     let o = obj
-    for (const k of ks.slice(0, -1)) { if (o == null || typeof o !== 'object') return; o = o[k] }
-    if (o && typeof o === 'object' && ks.at(-1) in o) o[ks.at(-1)] = v
+    let i = 0
+    while (i < ks.length) {
+        if (o == null || typeof o !== 'object') return
+        let j = ks.length
+        while (j > i + 1 && !(ks.slice(i, j).join('.') in o)) j--
+        const k = ks.slice(i, j).join('.')
+        if (j === ks.length) {
+            if (k in o) o[k] = v
+            return
+        }
+        o = o[k]
+        i = j
+    }
 }
 function normJson(v, key) {
     if (typeof v === 'string') {
@@ -278,6 +400,13 @@ function imageInfo(buf) {
 
 function record(res, step) {
     const cmp = step.compare || {}
+    // A body compared only in part (ignored / dropped / picked fields, or not at
+    // all) still leaks the skipped parts through its length, which is the first
+    // half of an express-style weak ETag (W/"<length hex>-<sha1>"): an ignored
+    // count going from 9 to 10, or a snapshot more or less, changes it. Mask
+    // the length for those steps; the compared part of the body still checks
+    // the content.
+    const partialBody = cmp.body === 'none' || (cmp.ignore || []).length > 0 || (cmp.drop || []).length > 0 || Object.keys(cmp.pick || {}).length > 0
     const names = [...DEFAULT_HEADERS, ...(cmp.headers || [])].filter((h) => !(cmp.ignore_headers || []).includes(h))
     const headers = {}
     for (const h of names) {
@@ -285,7 +414,7 @@ function record(res, step) {
         if (v === undefined) continue
         if (Array.isArray(v)) v = v.join('\n')
         if (h === 'set-cookie') v = v.replace(/=([0-9a-f]{32,})/g, '=<hex>')
-        if (h === 'etag') v = v.replace(/^W\/"([0-9a-f]+)-[A-Za-z0-9+/]{27}"$/, 'W/"$1-<sha1>"')
+        if (h === 'etag') v = v.replace(/^W\/"([0-9a-f]+)-[A-Za-z0-9+/]{27}"$/, partialBody ? 'W/"<len>-<sha1>"' : 'W/"$1-<sha1>"')
         if (h === 'ratelimit-reset' || h === 'retry-after') v = /^\d+$/.test(v) ? '<secs>' : v
         if (h === 'x-db-etag') v = /^[0-9a-f]{32}$/.test(v) ? '<md5>' : v
         if (h === 'content-disposition') v = v.replace(/-\d{13}/g, '-<ms>')
@@ -371,6 +500,11 @@ function record(res, step) {
         })
     } else if (mode === 'text') bodyOut = body.toString('utf-8')
     else bodyOut = { length: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') }
+    // Same for a JSON body with VOLATILE_KEYS (`timings`: milliseconds, whose
+    // digit count varies run to run).
+    if (typeof headers.etag === 'string' && (mode === 'json' || mode === 'ndjson') && [...VOLATILE_KEYS].some((k) => body.includes(Buffer.from(`"${k}":`)))) {
+        headers.etag = headers.etag.replace(/^W\/"[0-9a-f]+-/, 'W/"<len>-')
+    }
     const out = { status: res.status, headers, body: bodyOut, _bodyBuf: body, _rawHeaders: res.headers }
     if (res.aborted) out.aborted = true
     return out
@@ -479,11 +613,12 @@ function checkExpect(step, rec) {
     return errs
 }
 
-// Each server's own folders differ: show them as <DATA> / <EXT> (also with `requestedAt`-like times masked by callers).
+// Each server's own folders differ: show them as <DATA> / <EXT>, and the
+// scenario's folder holding both as <ROOT> (also with `requestedAt`-like times masked by callers).
 function maskPaths(v, vars) {
     if (typeof v === 'string') {
         let s = v
-        for (const [name, p] of [['<EXT>', vars.EXT], ['<DATA>', vars.DATA]]) if (p) s = s.split(p).join(name)
+        for (const [name, p] of [['<EXT>', vars.EXT], ['<DATA>', vars.DATA], ['<ROOT>', vars.ROOT]]) if (p) s = s.split(p).join(name)
         return s
     }
     if (Array.isArray(v)) return v.map((x) => maskPaths(x, vars))
@@ -491,24 +626,63 @@ function maskPaths(v, vars) {
     return v
 }
 
-const stable = (o) => JSON.stringify(o, (k, v) => (k === '_bodyBuf' || k === 'rawSetCookie' || k === '_rawHeaders' ? undefined : v), 2)
+const stable = (o) => JSON.stringify(o, (k, v) => (k === '_bodyBuf' || k === 'rawSetCookie' || k === '_rawHeaders' || k === '_masked' ? undefined : v), 2)
 
-async function runScenario(file, pairIndex) {
+// What is compared and recorded for one step: ports chosen for this run (the
+// mock upstream, the fake account server, the server itself) shown as <MOCK>
+// (<MOCK_HOST> without the scheme) / <ACCOUNT> / <SELF>, and bodies above
+// BIG_BODY chars as a digest so records stay small (00-static's 10 MB JSON).
+const BIG_BODY = 32 * 1024
+function comparable(rec, vars) {
+    let r = rec
+    if (r && r.body !== undefined) {
+        const b = JSON.stringify(r.body)
+        if (b && b.length > BIG_BODY) r = { ...r, body: { digest: crypto.createHash('sha256').update(b).digest('hex'), chars: b.length } }
+    }
+    const s0 = stable(r)
+    let s = s0
+    for (const [name, p] of [['<MOCK>', vars.MOCK], ['<MOCK_HOST>', vars.MOCK?.replace('http://', '')], ['<ACCOUNT>', vars.ACCOUNT_URL], ['<SELF>', vars.SELF]]) if (p) s = s.split(p).join(name)
+    // A body with a folder or port in it has a machine-dependent length, which
+    // a weak ETag (W/"<length hex>-…") carries: mask that length as well.
+    if (s !== s0 || rec?._masked) {
+        const o = JSON.parse(s)
+        if (typeof o?.headers?.etag === 'string') o.headers.etag = o.headers.etag.replace(/^W\/"[0-9a-f]+-/, 'W/"<len>-')
+        s = JSON.stringify(o, null, 2)
+    }
+    return s
+}
+
+// ── records ────────────────────────────────────────────────────────────────
+// recorded/<scenario>.json: {scenario, scenarioSha256, steps: [{step, record}]}
+// — one entry per non-action step, in order (null for "no_compare" steps).
+const sha256File = (f) => crypto.createHash('sha256').update(fs.readFileSync(f, 'utf-8').replace(/\r\n/g, '\n')).digest('hex')
+const recordPath = (name) => path.join(RECORDED, `${name}.json`)
+function loadRecord(name) {
+    try { return JSON.parse(fs.readFileSync(recordPath(name), 'utf-8')) } catch { return null }
+}
+
+async function runScenario(file) {
     const sc = JSON.parse(fs.readFileSync(file, 'utf-8'))
     const name = path.basename(file, '.json')
-    const kinds = TARGET === 'both' ? ['node', 'rust'] : [TARGET]
-    const ports = { node: PORT_BASE + pairIndex * 2, rust: PORT_BASE + pairIndex * 2 + 1 }
+    const kinds = REF_BIN ? ['ref', 'rust'] : ['rust']
+    const ports = { ref: PORT_BASE, rust: PORT_BASE + 1 }
     const root = path.join(TMP, `${name}-${Date.now()}`)
     const dirs = Object.fromEntries(kinds.map((k) => [k, path.join(root, k)]))
     const baseVars = { PASSWORD: crypto.randomBytes(32).toString('hex'), MOCK: `http://127.0.0.1:${MOCK_PORT}`, ...(sc.vars || {}) }
-    const vars = Object.fromEntries(kinds.map((k) => [k, { ...baseVars }]))
+    const vars = Object.fromEntries(kinds.map((k) => [k, { ...baseVars, SELF: `127.0.0.1:${ports[k]}` }]))
     // {{DATA}} = this server's data folder, {{EXT}} = a scratch folder beside it
     // (app-shell data-location targets). Both are masked to <DATA>/<EXT> in records.
-    for (const k of kinds) { vars[k].DATA = dirs[k]; vars[k].EXT = `${dirs[k]}-ext`; fs.mkdirSync(vars[k].EXT, { recursive: true }) }
+    for (const k of kinds) { vars[k].ROOT = root; vars[k].DATA = dirs[k]; vars[k].EXT = `${dirs[k]}-ext`; fs.mkdirSync(vars[k].EXT, { recursive: true }) }
     const env = sc.env || {}
     const servers = {}
     const results = []
     const startTimes = {}
+    // Compared against the record (default) or collected for it (--record).
+    const rec0 = REF_BIN ? null : loadRecord(name)
+    const scenarioSha256 = sha256File(file)
+    const recorded = []
+    let recordIndex = 0
+    const recordState = REF_BIN ? null : !rec0 ? 'missing' : rec0.scenarioSha256 !== scenarioSha256 ? 'scenario-changed' : 'ok'
     // "fake_account": true -> one fake risuai.xyz account server per side
     // (test/compat/helpers/fakeRisuAccount.ts, 127.0.0.1, OS-chosen port);
     // {{ACCOUNT}} in env is that side's URL.
@@ -522,6 +696,7 @@ async function runScenario(file, pairIndex) {
                 fakes[k] = { account, server: await fa.startFakeAccountServer(account, 0) }
                 vars[k].ACCOUNT_TOKEN = account.token
                 vars[k].ACCOUNT_ID = account.id
+                vars[k].ACCOUNT_URL = fakes[k].server.url
             }
         }
         for (const k of kinds) {
@@ -533,7 +708,9 @@ async function runScenario(file, pairIndex) {
             const label = step.name || `${step.method || 'GET'} ${step.path || step.action}`
             if (step.action === 'restart' || step.action === 'swap') {
                 for (const k of kinds) await stopServer(servers[k])
-                if (step.action === 'swap' && kinds.length === 2) [dirs.node, dirs.rust] = [dirs.rust, dirs.node]
+                // Folders change servers only between two binaries (--ref-bin);
+                // alone, a swap is a restart ("written by one, opened by the other").
+                if (step.action === 'swap' && kinds.length === 2 && !SKIP_SWAP) [dirs.ref, dirs.rust] = [dirs.rust, dirs.ref]
                 for (const k of kinds) servers[k] = await startServer(k, ports[k], dirs[k], envFor(k))
                 results.push({ step: label, ok: true, action: true })
                 continue
@@ -607,40 +784,90 @@ async function runScenario(file, pairIndex) {
                     await sleep(step.until_ms || 50)
                 }
                 capture(step, recs[k], vars[k])
-                if (recs[k].body && typeof recs[k].body === 'object') recs[k].body = maskPaths(recs[k].body, vars[k])
+                if (recs[k].body && typeof recs[k].body === 'object') {
+                    const masked = maskPaths(recs[k].body, vars[k])
+                    if (JSON.stringify(masked) !== JSON.stringify(recs[k].body)) recs[k]._masked = true
+                    recs[k].body = masked
+                }
             }
             const errs = []
             for (const k of kinds) for (const e of checkExpect(step, recs[k])) errs.push(`${k}: ${e}`)
+            const stepLabel = `${i + 1}. ${label}`
+            const got = step.no_compare ? null : comparable(recs.rust, vars.rust)
             let diff = null
-            if (kinds.length === 2 && !step.no_compare) {
-                const a = stable(recs.node), b = stable(recs.rust)
-                if (a !== b) diff = { node: JSON.parse(a), rust: JSON.parse(b) }
+            if (REF_BIN) {
+                if (!step.no_compare) {
+                    const a = comparable(recs.ref, vars.ref)
+                    if (a !== got) diff = { ref: JSON.parse(a), rust: JSON.parse(got) }
+                }
+            } else {
+                recorded.push({ step: stepLabel, record: got === null ? null : JSON.parse(got) })
+                const want = rec0?.steps?.[recordIndex]
+                recordIndex++
+                if (recordState === 'ok') {
+                    if (!want || want.step !== stepLabel) errs.push(`record out of step: recorded ${JSON.stringify(want?.step)} here (re-record: --record --update)`)
+                    else if (got !== null && JSON.stringify(want.record) !== JSON.stringify(JSON.parse(got))) diff = { recorded: want.record, rust: JSON.parse(got) }
+                }
             }
             const ok = errs.length === 0 && !diff
-            results.push({ step: `${i + 1}. ${label}`, ok, errs, diff, record: VERBOSE ? Object.fromEntries(kinds.map((k) => [k, JSON.parse(stable(recs[k]))])) : undefined })
+            results.push({ step: stepLabel, ok, errs, diff, record: VERBOSE ? Object.fromEntries(kinds.map((k) => [k, JSON.parse(stable(recs[k]))])) : undefined })
+        }
+        if (!REF_BIN && recordState === 'ok' && rec0.steps.length !== recorded.length) {
+            results.push({ step: 'record', ok: false, errs: [`record has ${rec0.steps.length} steps, the scenario ${recorded.length}`] })
         }
     } catch (e) {
         results.push({ step: 'harness', ok: false, errs: [String(e?.stack || e)] })
     } finally {
         for (const k of kinds) await stopServer(servers[k]).catch(() => {})
+        // --fail-on-log <text>: a server log line containing it fails the scenario
+        // (R11: "VERIFY MISMATCH" of RISUPOST_DOC_VERIFY=1).
+        for (const k of kinds) {
+            const log = servers[k]?.log?.() || ''
+            if (FAIL_ON_LOG && log.includes(FAIL_ON_LOG)) results.push({ step: `log (${k})`, ok: false, errs: log.split(/\r?\n/).filter((l) => l.includes(FAIL_ON_LOG)).slice(0, 5) })
+        }
         for (const k of kinds) await fakes[k]?.server.close().catch(() => {})
         if (!KEEP) fs.rmSync(root, { recursive: true, force: true })
     }
-    return { scenario: name, group: sc.group, results, startTimes }
+    // Without a usable record there is nothing to compare: that is a failure
+    // (and the reason to run --record), not a pass.
+    if (!REF_BIN && recordState !== 'ok' && !RECORD) {
+        results.push({ step: 'record', ok: false, errs: [recordState === 'missing' ? `no record in recorded/${name}.json (node server/rust/conformance/run.mjs --record --only ${name})` : `scenarios/${name}.json changed since it was recorded (re-record: --record --only ${name})`] })
+    }
+    return { scenario: name, group: sc.group, results, startTimes, recordState, recorded: { scenario: name, scenarioSha256, steps: recorded } }
+}
+
+// --record: write recorded/<name>.json when there is none or the scenario
+// changed; an existing record whose responses differ only with --update.
+// Never from a run that failed its own expectations or the harness.
+function writeRecord(r) {
+    const failed = r.results.filter((s) => !s.action && !s.ok && !s.diff && s.step !== 'record')
+    if (failed.length) return `not recorded: ${failed.length} step(s) failed on their own (${failed.map((s) => s.step).slice(0, 3).join('; ')})`
+    const changed = r.results.filter((s) => s.diff).map((s) => s.step)
+    if (r.recordState === 'ok' && changed.length === 0) return 'unchanged'
+    if (r.recordState === 'ok' && !UPDATE) return `NOT updated: ${changed.length} step(s) differ from the record (${changed.slice(0, 5).join('; ')}${changed.length > 5 ? ' …' : ''}); check them, then --record --update`
+    fs.mkdirSync(RECORDED, { recursive: true })
+    fs.writeFileSync(recordPath(r.scenario), JSON.stringify(r.recorded, null, 1) + '\n')
+    return r.recordState === 'ok' ? `updated (${changed.length} step(s): ${changed.slice(0, 5).join('; ')}${changed.length > 5 ? ' …' : ''})` : `written (${r.recordState})`
 }
 
 async function main() {
     const dir = path.join(HERE, 'scenarios')
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f.includes(ONLY)).sort().map((f) => path.join(dir, f))
     fs.mkdirSync(TMP, { recursive: true })
+    APP_ROOT = fixtureAppRoot(path.join(TMP, 'app-root'))
     if (files.some((f) => fs.readFileSync(f, 'utf-8').includes('"image"'))) VIPS = await requireRepo('wasm-vips')()
+    if (files.some((f) => fs.readFileSync(f, 'utf-8').includes('{{prefixfp:'))) chatFingerprint = await import(pathToFileURL(path.join(REPO, 'src/ts/storage/chatFingerprint.ts')).href)
     const needsMock = files.some((f) => JSON.parse(fs.readFileSync(f, 'utf-8')).mock)
     const mock = needsMock ? await startMock(MOCK_PORT) : null
     const all = []
     let pass = 0, fail = 0
+    const envText = (k) => (Object.keys(SIDE_ENV[k]).length ? ' ' + JSON.stringify(SIDE_ENV[k]) : '')
+    if (REF_BIN) console.log(`ref: ${REF_BIN}${envText('ref')}\nrust: ${RUST_BIN}${envText('rust')}${SKIP_SWAP ? '\nswap steps run as restarts' : ''}`)
+    else console.log(`rust: ${RUST_BIN}${envText('rust')}\n${RECORD ? 'recording into' : 'compared with'} ${path.relative(REPO, RECORDED)}`)
+    const recordNotes = []
     for (const f of files) {
-        const r = await runScenario(f, 0)
-        all.push(r)
+        const r = await runScenario(f)
+        all.push({ ...r, recorded: undefined })
         for (const s of r.results) {
             if (s.action) continue
             if (s.ok) pass++
@@ -653,12 +880,16 @@ async function main() {
         }
         const st = Object.entries(r.startTimes).map(([k, v]) => `${k} ${v.toFixed(0)}ms`).join(', ')
         console.log(`-- ${r.scenario}: ${r.results.filter((s) => !s.action && s.ok).length}/${r.results.filter((s) => !s.action).length} steps (start: ${st})`)
+        if (RECORD) { const note = writeRecord(r); recordNotes.push(`${r.scenario}: ${note}`); console.log(`   record: ${note}`) }
     }
     const outDir = path.join(HERE, '.out')
     fs.mkdirSync(outDir, { recursive: true })
     fs.writeFileSync(path.join(outDir, 'last-run.json'), JSON.stringify(all, null, 2))
     console.log(`\n${pass} passed, ${fail} failed (${files.length} scenario files)`)
+    if (RECORD) console.log(`records:\n  ${recordNotes.join('\n  ')}`)
     if (mock) { mock.closeAllConnections?.(); mock.close() }
+    // --record exits 0 when every record it was asked for is written or unchanged.
+    if (RECORD) process.exit(recordNotes.some((n) => /: (not recorded|NOT updated)/.test(n)) ? 1 : 0)
     process.exit(fail ? 1 : 0)
 }
 

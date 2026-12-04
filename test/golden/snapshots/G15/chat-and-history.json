@@ -1,0 +1,100 @@
+[
+  {
+    "in": "{{previouscharchat}}",
+    "out": "How can I help?"
+  },
+  {
+    "in": "{{previoususerchat}}",
+    "out": ""
+  },
+  {
+    "in": "{{userhistory}}",
+    "out": "[\"{\\\"role\\\":\\\"user\\\",\\\"data\\\":\\\"Hello Alice\\\",\\\"time\\\":1767322445000}\",\"{\\\"role\\\":\\\"user\\\",\\\"data\\\":\\\"Tell me a story\\\",\\\"time\\\":1767322985000}\"]"
+  },
+  {
+    "in": "{{charhistory}}",
+    "out": "[\"{\\\"role\\\":\\\"char\\\",\\\"data\\\":\\\"Hi there.\\\",\\\"time\\\":1767319445000}\",\"{\\\"role\\\":\\\"char\\\",\\\"data\\\":\\\"How can I help?\\\",\\\"time\\\":1767322925000}\"]"
+  },
+  {
+    "in": "{{chatindex}}",
+    "out": "-1"
+  },
+  {
+    "in": "{{firstmsgindex}}",
+    "out": "-1"
+  },
+  {
+    "in": "{{lastmessage}}",
+    "out": "Tell me a story"
+  },
+  {
+    "in": "{{lastmessageid}}",
+    "out": "3"
+  },
+  {
+    "in": "{{role}}",
+    "out": "null"
+  },
+  {
+    "in": "{{isfirstmsg}}",
+    "out": "0"
+  },
+  {
+    "in": "{{history}}",
+    "out": "[\"{\\\"role\\\":\\\"char\\\",\\\"data\\\":\\\"Greetings.\\\"}\",\"{\\\"role\\\":\\\"char\\\",\\\"data\\\":\\\"Hi there.\\\",\\\"time\\\":1767319445000}\",\"{\\\"role\\\":\\\"user\\\",\\\"data\\\":\\\"Hello Alice\\\",\\\"time\\\":1767322445000}\",\"{\\\"role\\\":\\\"char\\\",\\\"data\\\":\\\"How can I help?\\\",\\\"time\\\":1767322925000}\",\"{\\\"role\\\":\\\"user\\\",\\\"data\\\":\\\"Tell me a story\\\",\\\"time\\\":1767322985000}\"]"
+  },
+  {
+    "in": "{{history::role}}",
+    "out": "[\"char: Hi there.\",\"user: Hello Alice\",\"char: How can I help?\",\"user: Tell me a story\"]"
+  },
+  {
+    "in": "{{previouschatlog::1}}",
+    "out": "Hello Alice"
+  },
+  {
+    "in": "{{previouschatlog::99}}",
+    "out": "Out of range"
+  },
+  {
+    "in": "{{previouscharchat}}|{{previoususerchat}}|{{chatindex}}|{{isfirstmsg}}|{{lastmessageid}}",
+    "options": {
+      "chatID": 2
+    },
+    "out": "Hi there.|Hello Alice|2|0|3"
+  },
+  {
+    "in": "{{previouscharchat}}|{{previoususerchat}}|{{chatindex}}|{{isfirstmsg}}",
+    "options": {
+      "chatID": 3
+    },
+    "out": "How can I help?|Hello Alice|3|0"
+  },
+  {
+    "in": "{{chatindex}}|{{isfirstmsg}}",
+    "options": {
+      "chatID": 0
+    },
+    "out": "0|0"
+  },
+  {
+    "in": "{{role}}",
+    "options": {
+      "role": "user"
+    },
+    "out": "user"
+  },
+  {
+    "in": "{{role}}",
+    "options": {
+      "chatID": 1
+    },
+    "out": "user"
+  },
+  {
+    "in": "{{char}}|{{user}}",
+    "options": {
+      "consistantChar": true
+    },
+    "out": "botname|username"
+  }
+]

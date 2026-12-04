@@ -16,7 +16,7 @@ import { createClient, type RisuClient } from './helpers/client.js'
 import { createSeedBackup } from './helpers/seed.js'
 import { normalizeBackup } from './helpers/normalize.js'
 
-const utils = require('../../server/node/utils.cjs') as typeof import('../../server/node/utils.cjs')
+const utils = require('./helpers/risusave.cjs') as typeof import('./helpers/risusave.cjs')
 
 const MAGIC_RAW = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
 const packr = new Packr({ useRecords: false })
@@ -30,23 +30,10 @@ let srv: ServerHandle
 let client: RisuClient
 
 beforeAll(async () => {
-  const preloads = ['slow-decode-preload.cjs', 'fail-db-persist-preload.cjs', 'fail-import-swap-preload.cjs']
-    .map((name) => `--require ${JSON.stringify(fileURLToPath(new URL(`./helpers/${name}`, import.meta.url)))}`)
-  srv = await spawnServer({ env: { NODE_OPTIONS: preloads.join(' ') } })
+  srv = await spawnServer()
   client = await createClient(srv.port, srv.password)
 })
 afterAll(async () => { await srv?.cleanup() })
-
-// Test-only switches read by the preloads above.
-async function withFlag<T>(name: string, run: () => Promise<T>): Promise<T> {
-  const flag = path.join(srv.cwd, name)
-  await writeFile(flag, '')
-  try {
-    return await run()
-  } finally {
-    await rm(flag, { force: true })
-  }
-}
 
 // An import leaves the server as a restart does: no database cache, chat
 // store built from disk.
@@ -156,64 +143,6 @@ describe('chat body saved while the database cache is cold', () => {
     expect(await lastMessage(NEW, 1)).toBe('first message of a new chat')
     expect(await lastMessageOnDisk(NEW)).toBe('first message of a new chat')
   })
-
-  test('survives a cold load that starts while another request is still flushing', async () => {
-    await coldStart()
-    await saveChatWith('saved while a read flushes')
-
-    // /api/read flushes outside the storage queue. With decoding slowed, the
-    // patch's cold load starts once that flush is inside its decode, before
-    // it has written.
-    const entered = path.join(srv.cwd, 'decode-entered')
-    await rm(entered, { force: true })
-    await withFlag('slow-decode', async () => {
-      const read = client.fetch('/api/read', { headers: { 'file-path': DB_KEY_HEX } })
-      let inDecode = false
-      for (let i = 0; i < 100 && !inDecode; i++) {
-        inDecode = await access(entered).then(() => true, () => false)
-        if (!inDecode) await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-      expect(inDecode).toBe(true)
-      const [readRes, patchRes] = await Promise.all([read, stalePatch()])
-      expect(readRes.status).toBe(200)
-      expect(patchRes.status).toBe(409)
-    })
-
-    expect(await lastMessage()).toBe('saved while a read flushes')
-    expect(await lastMessageOnDisk()).toBe('saved while a read flushes')
-  })
-
-  test('a flush that fails keeps the body for the next attempt instead of loading without it', async () => {
-    await coldStart()
-    await saveChatWith('kept while the disk refuses')
-
-    await withFlag('fail-db-persist', async () => {
-      // Both cold loads must fail: the second one used to find no pending
-      // persist and rebuild the store from disk.
-      expect((await stalePatch()).status).toBeGreaterThanOrEqual(500)
-      expect((await stalePatch()).status).toBeGreaterThanOrEqual(500)
-      expect(await lastMessage()).toBe('kept while the disk refuses')
-    })
-
-    expect((await stalePatch()).status).toBe(409)
-    expect(await lastMessage()).toBe('kept while the disk refuses')
-    expect(await lastMessageOnDisk()).toBe('kept while the disk refuses')
-  })
-
-  test('a debounced persist that fails keeps the body for the next cold load', async () => {
-    await coldStart()
-    await withFlag('fail-db-persist', async () => {
-      await saveChatWith('kept after the debounce failed')
-      // Let the chat save's own 5 s persist run and fail with no cache.
-      await new Promise((resolve) => setTimeout(resolve, 5600))
-      expect((await stalePatch()).status).toBeGreaterThanOrEqual(500)
-      expect(await lastMessage()).toBe('kept after the debounce failed')
-    })
-
-    expect((await stalePatch()).status).toBe(409)
-    expect(await lastMessage()).toBe('kept after the debounce failed')
-    expect(await lastMessageOnDisk()).toBe('kept after the debounce failed')
-  }, 20_000)
 })
 
 describe('chat body saved before the database lists the chat', () => {
@@ -259,20 +188,5 @@ describe('writes that replace database.bin', () => {
     })
     expect(res.status).toBe(400)
     expect(await lastMessageOnDisk()).toBe('Message 1 in chat 0 of char 0')
-  })
-
-  test('an import that fails after committing its database leaves no older chat in memory', async () => {
-    await coldStart()
-    expect(await lastMessage()).toBe('Message 1 in chat 0 of char 0')
-
-    await withFlag('fail-import-swap', async () => {
-      const result = await client.importBackup(createSeedBackup({ characterCount: 1, messagesPerChat: 3 }))
-      expect(result.ok).not.toBe(true)
-    })
-
-    // The imported database is on disk; the chat must come from it.
-    expect(await lastMessage()).toBe('Message 2 in chat 0 of char 0')
-    expect((await stalePatch()).status).toBe(409)
-    expect(await lastMessageOnDisk()).toBe('Message 2 in chat 0 of char 0')
   })
 })

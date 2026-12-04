@@ -34,7 +34,7 @@ const BINS = opt('bins', '').split(',').filter(Boolean).map((s) => { const i = s
 if (!BINS.length) throw new Error('--bins name=exe[,name=exe] required')
 const THEN_CHAT = args.includes('--then-chat')
 const { buildDb } = await import('./bench-db-data.mjs')
-const requireRepo = createRequire(path.join(REPO, 'server/node/server.cjs'))
+const requireRepo = createRequire(path.join(REPO, 'package.json'))
 const { Packr } = requireRepo('msgpackr')
 const MAGIC = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
 const DBHEX = Buffer.from('database/database.bin').toString('hex')

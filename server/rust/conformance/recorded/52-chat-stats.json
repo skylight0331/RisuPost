@@ -1,0 +1,1096 @@
+{
+ "scenario": "52-chat-stats",
+ "scenarioSha256": "519fe3205a9812747f982f8f236f0bc7104e3f5f26ca988625730ac7cc3d7aae",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. before any db",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "4. write cold chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. write cold array chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. write db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-a": "<ignored>",
+      "cha-d": "fd69f087",
+      "cha-e": "419eadb8",
+      "cha-t": "40cb03ed",
+      "cha-z": "7460615c"
+     },
+     "duplicateCharIds": [
+      "cha-d"
+     ],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "3f2e8ca1",
+      "botPresetsId": "383",
+      "characters": "<ignored>"
+     },
+     "serverHash": "<ignored>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "7. no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "8. bad auth",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Internal Server Error"
+    }
+   }
+  },
+  {
+   "step": "9. missing cha",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "cha required"
+    }
+   }
+  },
+  {
+   "step": "10. empty cha",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "cha required"
+    }
+   }
+  },
+  {
+   "step": "11. repeated cha (array)",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "error": "cha required"
+    }
+   }
+  },
+  {
+   "step": "12. unknown character",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "13. encoded id",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "14. cha-a",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "15. trashed",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "16. duplicate id (trashed first)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"94-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-d",
+     "chats": [
+      {
+       "chars": 10,
+       "firstMessageAt": null,
+       "id": "d1",
+       "index": 0,
+       "lastMessageAt": null,
+       "messages": 2,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "17. no chats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-z",
+     "chats": [],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "18. open cold chat (restores in store)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "id": "a4",
+     "lastDate": "<ignored>",
+     "localLore": [],
+     "message": [
+      {
+       "data": "cold one",
+       "role": "user",
+       "time": 1700000000001
+      },
+      {
+       "data": "cold two 😀",
+       "role": "char",
+       "time": 1700000000002
+      }
+     ],
+     "name": "cold",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "19. after opening cold chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "20. open plain chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"1db-<sha1>\""
+    },
+    "body": {
+     "id": "a1",
+     "localLore": [],
+     "message": [
+      {
+       "data": "hello",
+       "role": "user",
+       "time": 1731000000000
+      },
+      {
+       "data": "안녕 😀",
+       "role": "char",
+       "time": 1731000005000
+      },
+      {
+       "data": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+       "role": "user",
+       "time": 1731000009000.5
+      }
+     ],
+     "name": "Chat 1",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "21. rewrite db with an added chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "characterHashes": "<ignored>",
+     "duplicateCharIds": [
+      "cha-d"
+     ],
+     "etag": "<md5>",
+     "keyHashes": "<ignored>",
+     "serverHash": "<ignored>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "22. after rewrite",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      },
+      {
+       "chars": 3,
+       "firstMessageAt": 1731500000000,
+       "id": "a9",
+       "index": 8,
+       "lastMessageAt": 1731500000000,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "25. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "26. restart: cha-a",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      },
+      {
+       "chars": 3,
+       "firstMessageAt": 1731500000000,
+       "id": "a9",
+       "index": 8,
+       "lastMessageAt": 1731500000000,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "27. restart: trashed",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "28. restart: duplicate id (trashed first)",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "29. restart: no chats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-z",
+     "chats": [],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "30. archive Eve",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "stub": {
+      "archivedAt": "<ignored>",
+      "bytes": 165,
+      "chaId": "cha-e",
+      "chatCount": 1,
+      "chatIds": [
+       "e1"
+      ],
+      "image": "",
+      "lastInteraction": 0,
+      "name": "Eve",
+      "tags": []
+     }
+    }
+   }
+  },
+  {
+   "step": "31. archived character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"94-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-e",
+     "chats": [
+      {
+       "chars": 14,
+       "firstMessageAt": null,
+       "id": "e1",
+       "index": 0,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "33. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "34. swap: cha-a",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "chaId": "cha-a",
+     "chats": [
+      {
+       "chars": 310,
+       "firstMessageAt": 1731000000000,
+       "id": "a1",
+       "index": 0,
+       "lastMessageAt": 1731000009000.5,
+       "messages": 3,
+       "userMessages": 2
+      },
+      {
+       "chars": 0,
+       "firstMessageAt": null,
+       "id": "a2",
+       "index": 1,
+       "lastMessageAt": null,
+       "messages": 0,
+       "userMessages": 0
+      },
+      {
+       "chars": 21,
+       "firstMessageAt": null,
+       "id": "a3",
+       "index": 2,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 19,
+       "firstMessageAt": 1700000000001,
+       "id": "a4",
+       "index": 3,
+       "lastMessageAt": 1700000000002,
+       "messages": 2,
+       "userMessages": 1
+      },
+      {
+       "chars": null,
+       "firstMessageAt": null,
+       "id": "a5",
+       "index": 4,
+       "lastMessageAt": null,
+       "messages": null,
+       "userMessages": null
+      },
+      {
+       "chars": 10,
+       "firstMessageAt": 7,
+       "id": "a6",
+       "index": 5,
+       "lastMessageAt": 7,
+       "messages": 1,
+       "userMessages": 0
+      },
+      {
+       "chars": 9,
+       "firstMessageAt": 12,
+       "id": "a7",
+       "index": 6,
+       "lastMessageAt": 12,
+       "messages": 5,
+       "userMessages": 2
+      },
+      {
+       "chars": 1,
+       "firstMessageAt": null,
+       "id": "<ignored>",
+       "index": 7,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      },
+      {
+       "chars": 3,
+       "firstMessageAt": 1731500000000,
+       "id": "a9",
+       "index": 8,
+       "lastMessageAt": 1731500000000,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "35. swap: trashed",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "36. swap: duplicate id (trashed first)",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "error": "Character not found"
+    }
+   }
+  },
+  {
+   "step": "37. swap: no chats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-z",
+     "chats": [],
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "38. swap: archived character",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"94-<sha1>\""
+    },
+    "body": {
+     "chaId": "cha-e",
+     "chats": [
+      {
+       "chars": 14,
+       "firstMessageAt": null,
+       "id": "e1",
+       "index": 0,
+       "lastMessageAt": null,
+       "messages": 1,
+       "userMessages": 1
+      }
+     ],
+     "success": true
+    }
+   }
+  }
+ ]
+}

@@ -5,6 +5,7 @@
 //! check is enabled (never in the shells: `RISU_UPDATE_CHECK=false`), except
 //! `/api/public-stats`, which Node always proxies.
 
+use crate::lock::LockExt;
 use crate::body::{self, JsBody};
 use crate::express::{self, Resp};
 use crate::jscoerce::Query;
@@ -168,7 +169,7 @@ async fn supporters(State(s): State<AppState>) -> Resp {
         return express::ok_json(json!({"disabled": true, "supporters": [], "tiers": []}));
     }
     let now = crate::auth::now_ms();
-    if let Some((at, v)) = SUPPORTERS_CACHE.lock().unwrap().clone() {
+    if let Some((at, v)) = SUPPORTERS_CACHE.lock_or_recover().clone() {
         if now - at < 60_000 {
             return express::json_value(200, &v);
         }
@@ -177,7 +178,7 @@ async fn supporters(State(s): State<AppState>) -> Resp {
     match fetch_json(&sibling(&base, "/supporters")).await {
         Ok(mut v) => {
             v.set("nameUrl", Value::str(&sibling(&base, "/patreon/name")));
-            *SUPPORTERS_CACHE.lock().unwrap() = Some((now, v.clone()));
+            *SUPPORTERS_CACHE.lock_or_recover() = Some((now, v.clone()));
             express::json_value(200, &v)
         }
         Err(Some(st)) => express::json(st, &json!({"error": "upstream error"})),

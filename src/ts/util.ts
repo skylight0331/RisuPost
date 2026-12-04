@@ -1,9 +1,9 @@
 import { get, writable, type Writable } from "svelte/store"
 import type { Database, Message } from "./storage/database.svelte"
-import { getDatabase } from "./storage/database.svelte"
+import { getDatabase } from "./storage/databaseAccess.svelte"
 import { selectedCharID } from "./stores.svelte"
 import { activeCharIndex, activeChatIndexOf } from "./process/generationPin"
-import { createBlankChar, getCharImage } from "./characters"
+import { createBlankChar, getCharImage } from "./characterBasics"
 import { isIOS } from "src/ts/platform"
 import PopupList from "src/lib/UI/PopupList.svelte"
 
@@ -31,9 +31,9 @@ export function messageForm(arg:Message[], loadPages:number){
     return a.slice(0, loadPages)
 }
 
-export function sleep(ms: number) {
-    return new Promise( resolve => setTimeout(resolve, ms) );
-}
+// Moved to sleep.ts (0.9.0 R5); re-exported so existing imports keep working.
+export { sleep } from "./sleep"
+import { sleep } from "./sleep"
 
 export function checkNullish(data:any){
     return data === undefined || data === null

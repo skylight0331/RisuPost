@@ -18,6 +18,7 @@
 //! routes behave exactly like Node's. The page-side routes are the same in
 //! both modes.
 
+use crate::lock::{LockExt, RwLockExt};
 use crate::express::{self, Resp};
 use crate::state::AppState;
 use axum::body::Body;
@@ -115,7 +116,7 @@ static BRIDGES: LazyLock<Mutex<HashMap<PathBuf, Arc<ShellBridge>>>> = LazyLock::
 /// Register hooks before or after `start`; the routes look them up per call.
 pub fn bridge(data_dir: &Path) -> Arc<ShellBridge> {
     let key = resolve(data_dir);
-    let mut m = BRIDGES.lock().unwrap();
+    let mut m = BRIDGES.lock_or_recover();
     if let Some(b) = m.get(&key) {
         return b.clone();
     }
@@ -135,20 +136,20 @@ pub fn bridge(data_dir: &Path) -> Arc<ShellBridge> {
 
 impl ShellBridge {
     pub fn set_hooks(&self, hooks: Arc<dyn ShellHooks>) {
-        *self.hooks.write().unwrap() = Some(hooks);
+        *self.hooks.write_or_recover() = Some(hooks);
     }
     pub fn clear_hooks(&self) {
-        *self.hooks.write().unwrap() = None;
+        *self.hooks.write_or_recover() = None;
     }
     fn hooks(&self) -> Option<Arc<dyn ShellHooks>> {
-        self.hooks.read().unwrap().clone()
+        self.hooks.read_or_recover().clone()
     }
 
     /// Files opened with the app (the in-process form of POST /api/app/open-files).
     /// Returns how many were accepted (.charx/.risum/.risup, ≤ 2 GiB, at most 50).
     pub fn open_files(&self, paths: &[String]) -> usize {
         let now = crate::auth::now_ms();
-        self.open_files.lock().unwrap().retain(|_, e| e.expires >= now);
+        self.open_files.lock_or_recover().retain(|_, e| e.expires >= now);
         let mut accepted = 0;
         for raw in paths.iter().take(50) {
             let p = Path::new(raw);
@@ -168,7 +169,7 @@ impl ShellBridge {
             }
             let id = crate::auth::random_hex(16);
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            self.open_files.lock().unwrap().insert(id.clone(), OpenFile { path: p.to_path_buf(), size: md.len(), expires: now + EVENT_TTL_MS });
+            self.open_files.lock_or_recover().insert(id.clone(), OpenFile { path: p.to_path_buf(), size: md.len(), expires: now + EVENT_TTL_MS });
             self.page_events.push(json!({"type": "open-file", "name": name, "kind": kind, "size": md.len(), "url": format!("/api/app/open-files/{id}")}));
             accepted += 1;
         }
@@ -182,7 +183,7 @@ impl ShellBridge {
     /// that function and the POST route keep their own rules. True when accepted.
     pub fn open_named_file(&self, path: &Path, name: &str) -> bool {
         let now = crate::auth::now_ms();
-        self.open_files.lock().unwrap().retain(|_, e| e.expires >= now);
+        self.open_files.lock_or_recover().retain(|_, e| e.expires >= now);
         if !path.is_absolute() || name.is_empty() || name.contains(['/', '\\']) {
             return false;
         }
@@ -198,7 +199,7 @@ impl ShellBridge {
             return false;
         }
         let id = crate::auth::random_hex(16);
-        self.open_files.lock().unwrap().insert(id.clone(), OpenFile { path: path.to_path_buf(), size: md.len(), expires: now + EVENT_TTL_MS });
+        self.open_files.lock_or_recover().insert(id.clone(), OpenFile { path: path.to_path_buf(), size: md.len(), expires: now + EVENT_TTL_MS });
         self.page_events.push(json!({"type": "open-file", "name": name, "kind": kind, "size": md.len(), "url": format!("/api/app/open-files/{id}")}));
         true
     }
@@ -206,7 +207,7 @@ impl ShellBridge {
     fn shell_connected(&self) -> bool {
         self.hooks().is_some()
             || self.active_polls.load(Ordering::SeqCst) > 0
-            || crate::auth::now_ms() - *self.last_shell_poll.lock().unwrap() < SHELL_SEEN_MS
+            || crate::auth::now_ms() - *self.last_shell_poll.lock_or_recover() < SHELL_SEEN_MS
     }
 }
 
@@ -233,7 +234,7 @@ impl EventQueue {
                 o.insert(k, v);
             }
         }
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.lock_or_recover();
         st.items.push((J::Object(o), crate::auth::now_ms() + EVENT_TTL_MS));
         Self::flush(&mut st);
     }
@@ -255,7 +256,7 @@ impl EventQueue {
     async fn wait(&self, timeout: Duration) -> Vec<J> {
         let (tx, rx) = oneshot::channel();
         let id = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock_or_recover();
             st.next += 1;
             let id = st.next;
             st.waiters.push_back((id, tx));
@@ -265,7 +266,7 @@ impl EventQueue {
         struct Unregister<'a>(&'a EventQueue, u64);
         impl Drop for Unregister<'_> {
             fn drop(&mut self) {
-                self.0.st.lock().unwrap().waiters.retain(|(i, _)| *i != self.1);
+                self.0.st.lock_or_recover().waiters.retain(|(i, _)| *i != self.1);
             }
         }
         let _guard = Unregister(self, id);
@@ -631,14 +632,14 @@ async fn json_body(req: Request) -> Result<crate::value::Value, Resp> {
 
 async fn data_size(c: &Ctx) -> (u64, u64) {
     let now = crate::auth::now_ms();
-    if let Some((at, v)) = *c.bridge.size_cache.lock().unwrap() {
+    if let Some((at, v)) = *c.bridge.size_cache.lock_or_recover() {
         if now - at < SIZE_CACHE_MS {
             return v;
         }
     }
     let dir = c.current.clone();
     let v = tokio::task::spawn_blocking(move || folder_size(&dir)).await.unwrap_or((0, 0));
-    *c.bridge.size_cache.lock().unwrap() = Some((now, v));
+    *c.bridge.size_cache.lock_or_recover() = Some((now, v));
     v
 }
 
@@ -742,12 +743,12 @@ fn data_location_blocking(c: &Ctx, def: &Path, body: &crate::value::Value) -> Re
         let free = free_bytes(&target);
         let (bytes, _) = {
             let now = crate::auth::now_ms();
-            let cached = *c.bridge.size_cache.lock().unwrap();
+            let cached = *c.bridge.size_cache.lock_or_recover();
             match cached {
                 Some((at, v)) if now - at < SIZE_CACHE_MS => v,
                 _ => {
                     let v = folder_size(&c.current);
-                    *c.bridge.size_cache.lock().unwrap() = Some((now, v));
+                    *c.bridge.size_cache.lock_or_recover() = Some((now, v));
                     v
                 }
             }
@@ -796,10 +797,10 @@ async fn pick_folder(State(s): State<AppState>, axum::Extension(c): Ext, Connect
     } else {
         let id = crate::auth::random_hex(8);
         let (tx, rx) = oneshot::channel();
-        c.bridge.pending_picks.lock().unwrap().insert(id.clone(), tx);
+        c.bridge.pending_picks.lock_or_recover().insert(id.clone(), tx);
         c.bridge.shell_events.push(json!({"id": id, "type": "pick-folder", "title": title, "start": pathstr(&c.current)}));
         let r = tokio::time::timeout(PICK_TIMEOUT, rx).await.ok().and_then(Result::ok).flatten();
-        c.bridge.pending_picks.lock().unwrap().remove(&id);
+        c.bridge.pending_picks.lock_or_recover().remove(&id);
         r
     };
     express::ok_json(json!({"path": picked.filter(|p| !p.is_empty())}))
@@ -855,11 +856,11 @@ async fn open_file_get(
     if let Err(r) = page_guard(&s, addr, &req, true) {
         return r;
     }
-    let entry = c.bridge.open_files.lock().unwrap().get(&id).cloned();
+    let entry = c.bridge.open_files.lock_or_recover().get(&id).cloned();
     let Some(entry) = entry.filter(|e| e.expires >= crate::auth::now_ms()) else {
         return express::json(404, &json!({"error": "Gone"}));
     };
-    c.bridge.open_files.lock().unwrap().remove(&id);
+    c.bridge.open_files.lock_or_recover().remove(&id);
     let file = match tokio::fs::File::open(&entry.path).await {
         Ok(f) => f,
         Err(e) => {
@@ -901,10 +902,10 @@ async fn shell_events(State(s): State<AppState>, axum::Extension(c): Ext, Connec
     impl Drop for Poll<'_> {
         fn drop(&mut self) {
             self.0.active_polls.fetch_sub(1, Ordering::SeqCst);
-            *self.0.last_shell_poll.lock().unwrap() = crate::auth::now_ms();
+            *self.0.last_shell_poll.lock_or_recover() = crate::auth::now_ms();
         }
     }
-    *c.bridge.last_shell_poll.lock().unwrap() = crate::auth::now_ms();
+    *c.bridge.last_shell_poll.lock_or_recover() = crate::auth::now_ms();
     c.bridge.active_polls.fetch_add(1, Ordering::SeqCst);
     let _p = Poll(&c.bridge);
     let events = c.bridge.shell_events.wait(LONG_POLL).await;
@@ -920,7 +921,7 @@ async fn shell_reply(State(s): State<AppState>, axum::Extension(c): Ext, Connect
         Err(r) => return r,
     };
     let id = js_or_empty(body.get("id"));
-    if let Some(tx) = c.bridge.pending_picks.lock().unwrap().remove(&id) {
+    if let Some(tx) = c.bridge.pending_picks.lock_or_recover().remove(&id) {
         let _ = tx.send(body.get("path").as_str().map(str::to_string));
     }
     express::ok_json(json!({"status": "ok"}))

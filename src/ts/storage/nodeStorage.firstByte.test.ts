@@ -14,6 +14,11 @@ vi.mock('./risuSave', () => ({
 vi.mock('./database.svelte', () => ({
     normalizeChat: (chat: any) => chat,
 }))
+// nodeStorage.ts imports normalizeChat from databaseDefaults directly (0.9.0 R5).
+vi.mock('./databaseDefaults', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('./databaseDefaults')>()),
+    normalizeChat: (chat: any) => chat,
+}))
 
 const { NodeStorage } = await import('./nodeStorage')
 

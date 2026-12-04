@@ -1,0 +1,79 @@
+[
+  {
+    "in": "{{messagetime}}",
+    "out": "[Cannot get time]"
+  },
+  {
+    "in": "{{messagedate}}",
+    "out": "[Cannot get time]"
+  },
+  {
+    "in": "{{messageunixtimearray}}",
+    "out": "[\"1767319445000\",\"1767322445000\",\"1767322925000\",\"1767322985000\"]"
+  },
+  {
+    "in": "{{unixtime}}",
+    "out": "1767323045"
+  },
+  {
+    "in": "{{time}}",
+    "out": "3:4:5"
+  },
+  {
+    "in": "{{isotime}}",
+    "out": "3:4:5"
+  },
+  {
+    "in": "{{isodate}}",
+    "out": "2026-1-2"
+  },
+  {
+    "in": "{{messageidleduration}}",
+    "out": "[Cannot get time]"
+  },
+  {
+    "in": "{{idleduration}}",
+    "out": "0:01:00"
+  },
+  {
+    "in": "{{date}}",
+    "out": "2026-1-2"
+  },
+  {
+    "in": "{{date::YYYY-MM-DD HH:mm:ss}}",
+    "out": "2026-01-02 03:04:05"
+  },
+  {
+    "in": "{{date::YYYY/MM/DD::1640995200000}}",
+    "out": "1970/01/19"
+  },
+  {
+    "in": "{{datetimeformat::DD.MM.YY}}",
+    "out": "02.01.26"
+  },
+  {
+    "in": "{{time::HH:mm}}",
+    "out": "03:04"
+  },
+  {
+    "in": "{{messagetime}}|{{messagedate}}|{{messageidleduration}}",
+    "options": {
+      "chatID": 2
+    },
+    "out": "3:02:05 AM|1/2/2026|[No previous user message found]"
+  },
+  {
+    "in": "{{messagetime}}|{{messagedate}}|{{messageidleduration}}",
+    "options": {
+      "chatID": 0
+    },
+    "out": "2:04:05 AM|1/2/2026|[No user message found]"
+  },
+  {
+    "in": "{{messageidleduration}}",
+    "options": {
+      "chatID": 3
+    },
+    "out": "0:09:00"
+  }
+]

@@ -1,5 +1,6 @@
 //! Compares against fixtures produced by the Node reference
-//! (`server/rust/conformance/gen-hash-fixtures.cjs`).
+//! (`server/rust/conformance/gen-hash-fixtures.cjs`, removed with the Node
+//! server in 0.9.0: `fixtures.json` is now the frozen reference).
 
 use super::*;
 use crate::risusave::unpack;

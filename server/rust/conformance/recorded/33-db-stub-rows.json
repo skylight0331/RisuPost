@@ -1,0 +1,906 @@
+{
+ "scenario": "33-db-stub-rows",
+ "scenarioSha256": "85cad50f21e08d6071d5e63d0235540e0e849baf93c3c5d3eb75ae4485783c46",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. POST /api/session",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\"",
+     "set-cookie": "risu-session=<hex>; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/"
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "4. full write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10e-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "476a0410",
+      "cha-2": "7107a98c"
+     },
+     "duplicateCharIds": [],
+     "etag": "<md5>",
+     "keyHashes": {
+      "botPresets": "83feab90",
+      "botPresetsId": "383",
+      "characters": "16de6ecf",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "5ba4c17f",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "5. flush after write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "6. hash (409 gives serverHash)",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"148-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "476a0410",
+      "cha-2": "7107a98c"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "83feab90",
+      "botPresetsId": "383",
+      "characters": "16de6ecf",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "5ba4c17f"
+    }
+   }
+  },
+  {
+   "step": "7. patch chat stubs only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 3,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "8. flush after stub patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "9. read db after stub patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18c-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-1",
+       "chatFolders": [
+        {
+         "folded": false,
+         "id": "f1",
+         "name": "Folder 1"
+        }
+       ],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed by patch"
+        },
+        {
+         "_stub": true,
+         "folderId": "f1",
+         "id": "chat-2",
+         "lastDate": 1700000000002,
+         "name": "Chat 2"
+        }
+       ],
+       "name": "Alice"
+      },
+      {
+       "chaId": "cha-2",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main renamed"
+        }
+       ],
+       "name": "Bob"
+      }
+     ],
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "10. export after stub patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "Default"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "chaId": "cha-1",
+          "chatFolders": [
+           {
+            "folded": false,
+            "id": "f1",
+            "name": "Folder 1"
+           }
+          ],
+          "chatPage": 0,
+          "chats": [
+           {
+            "folderId": null,
+            "id": "chat-1",
+            "lastDate": 1700000000001,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hello",
+              "role": "user",
+              "time": 1700000000000
+             }
+            ],
+            "name": "Renamed by patch",
+            "note": ""
+           },
+           {
+            "folderId": "f1",
+            "id": "chat-2",
+            "lastDate": 1700000000002,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m2",
+              "data": "hi",
+              "role": "char",
+              "time": 1700000000002
+             }
+            ],
+            "name": "Chat 2",
+            "note": ""
+           }
+          ],
+          "name": "Alice"
+         },
+         {
+          "chaId": "cha-2",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "chat-3",
+            "message": [
+             {
+              "chatId": "m3",
+              "data": "x",
+              "role": "user"
+             }
+            ],
+            "name": "Main renamed"
+           }
+          ],
+          "name": "Bob"
+         }
+        ],
+        "temperature": 0.7
+       }
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "12. read db after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18c-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-1",
+       "chatFolders": [
+        {
+         "folded": false,
+         "id": "f1",
+         "name": "Folder 1"
+        }
+       ],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": null,
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed by patch"
+        },
+        {
+         "_stub": true,
+         "folderId": "f1",
+         "id": "chat-2",
+         "lastDate": 1700000000002,
+         "name": "Chat 2"
+        }
+       ],
+       "name": "Alice"
+      },
+      {
+       "chaId": "cha-2",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main renamed"
+        }
+       ],
+       "name": "Bob"
+      }
+     ],
+     "temperature": 0.7
+    }
+   }
+  },
+  {
+   "step": "13. chat body after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"94-<sha1>\""
+    },
+    "body": {
+     "folderId": null,
+     "id": "chat-1",
+     "lastDate": 1700000000001,
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m1",
+       "data": "hello",
+       "role": "user",
+       "time": 1700000000000
+      }
+     ],
+     "name": "Renamed by patch",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "14. export after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "Default"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "chaId": "cha-1",
+          "chatFolders": [
+           {
+            "folded": false,
+            "id": "f1",
+            "name": "Folder 1"
+           }
+          ],
+          "chatPage": 0,
+          "chats": [
+           {
+            "folderId": null,
+            "id": "chat-1",
+            "lastDate": 1700000000001,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hello",
+              "role": "user",
+              "time": 1700000000000
+             }
+            ],
+            "name": "Renamed by patch",
+            "note": ""
+           },
+           {
+            "folderId": "f1",
+            "id": "chat-2",
+            "lastDate": 1700000000002,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m2",
+              "data": "hi",
+              "role": "char",
+              "time": 1700000000002
+             }
+            ],
+            "name": "Chat 2",
+            "note": ""
+           }
+          ],
+          "name": "Alice"
+         },
+         {
+          "chaId": "cha-2",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "chat-3",
+            "message": [
+             {
+              "chatId": "m3",
+              "data": "x",
+              "role": "user"
+             }
+            ],
+            "name": "Main renamed"
+           }
+          ],
+          "name": "Bob"
+         }
+        ],
+        "temperature": 0.7
+       }
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "15. hash after restart",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"147-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "4f3cd34c",
+      "cha-2": "30c322fe"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "83feab90",
+      "botPresetsId": "383",
+      "characters": "c9210085",
+      "temperature": "5280b52f"
+     },
+     "serverHash": "de75335"
+    }
+   }
+  },
+  {
+   "step": "16. first patch after restart (full persist)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 1,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "17. flush 2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "18. hash 3",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"148-<sha1>\""
+    },
+    "body": {
+     "characterHashes": {
+      "cha-1": "4f3cd34c",
+      "cha-2": "30c322fe"
+     },
+     "code": "HASH_MISMATCH",
+     "currentEtag": "<md5>",
+     "duplicateCharIds": [],
+     "error": "Hash mismatch - data out of sync",
+     "keyHashes": {
+      "botPresets": "83feab90",
+      "botPresetsId": "383",
+      "characters": "c9210085",
+      "temperature": "5980c034"
+     },
+     "serverHash": "14e75e3a"
+    }
+   }
+  },
+  {
+   "step": "19. second stub patch (partial persist)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "appliedOperations": 3,
+     "etag": "<md5>",
+     "success": true,
+     "timings": "<volatile>"
+    }
+   }
+  },
+  {
+   "step": "20. flush 3",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3a-<sha1>\""
+    },
+    "body": {
+     "etag": "<md5>",
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "21. export after second stub patch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "Default"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "chaId": "cha-1",
+          "chatFolders": [
+           {
+            "folded": false,
+            "id": "f1",
+            "name": "Folder 1"
+           }
+          ],
+          "chatPage": 0,
+          "chats": [
+           {
+            "folderId": "f1",
+            "id": "chat-1",
+            "lastDate": 1700000000001,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hello",
+              "role": "user",
+              "time": 1700000000000
+             }
+            ],
+            "name": "Renamed by patch",
+            "note": ""
+           },
+           {
+            "folderId": "f1",
+            "id": "chat-2",
+            "lastDate": 1700000009999,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m2",
+              "data": "hi",
+              "role": "char",
+              "time": 1700000000002
+             }
+            ],
+            "name": "Second rename",
+            "note": ""
+           }
+          ],
+          "name": "Alice"
+         },
+         {
+          "chaId": "cha-2",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "chat-3",
+            "message": [
+             {
+              "chatId": "m3",
+              "data": "x",
+              "role": "user"
+             }
+            ],
+            "name": "Main renamed"
+           }
+          ],
+          "name": "Bob"
+         }
+        ],
+        "temperature": 0.8
+       }
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  },
+  {
+   "step": "23. read db after second restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"195-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      }
+     ],
+     "botPresetsId": 0,
+     "characters": [
+      {
+       "chaId": "cha-1",
+       "chatFolders": [
+        {
+         "folded": false,
+         "id": "f1",
+         "name": "Folder 1"
+        }
+       ],
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "folderId": "f1",
+         "id": "chat-1",
+         "lastDate": 1700000000001,
+         "name": "Renamed by patch"
+        },
+        {
+         "_stub": true,
+         "folderId": "f1",
+         "id": "chat-2",
+         "lastDate": 1700000009999,
+         "name": "Second rename"
+        }
+       ],
+       "name": "Alice"
+      },
+      {
+       "chaId": "cha-2",
+       "chatFolders": [],
+       "chats": [
+        {
+         "_stub": true,
+         "id": "chat-3",
+         "name": "Main renamed"
+        }
+       ],
+       "name": "Bob"
+      }
+     ],
+     "temperature": 0.8
+    }
+   }
+  },
+  {
+   "step": "24. chat body 2 after second restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "x-chat-base-count, x-chat-base-fp, Accept-Encoding",
+     "etag": "W/\"90-<sha1>\""
+    },
+    "body": {
+     "folderId": "f1",
+     "id": "chat-2",
+     "lastDate": 1700000009999,
+     "localLore": [],
+     "message": [
+      {
+       "chatId": "m2",
+       "data": "hi",
+       "role": "char",
+       "time": 1700000000002
+      }
+     ],
+     "name": "Second rename",
+     "note": ""
+    }
+   }
+  },
+  {
+   "step": "25. export after second restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "content-disposition": "attachment; filename=\"risu-backup-<ms>.bin\""
+    },
+    "body": {
+     "frames": [
+      [
+       "database.risudat",
+       "<db>",
+       {
+        "botPresets": [
+         {
+          "id": "p1",
+          "name": "Default"
+         }
+        ],
+        "botPresetsId": 0,
+        "characters": [
+         {
+          "chaId": "cha-1",
+          "chatFolders": [
+           {
+            "folded": false,
+            "id": "f1",
+            "name": "Folder 1"
+           }
+          ],
+          "chatPage": 0,
+          "chats": [
+           {
+            "folderId": "f1",
+            "id": "chat-1",
+            "lastDate": 1700000000001,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m1",
+              "data": "hello",
+              "role": "user",
+              "time": 1700000000000
+             }
+            ],
+            "name": "Renamed by patch",
+            "note": ""
+           },
+           {
+            "folderId": "f1",
+            "id": "chat-2",
+            "lastDate": 1700000009999,
+            "localLore": [],
+            "message": [
+             {
+              "chatId": "m2",
+              "data": "hi",
+              "role": "char",
+              "time": 1700000000002
+             }
+            ],
+            "name": "Second rename",
+            "note": ""
+           }
+          ],
+          "name": "Alice"
+         },
+         {
+          "chaId": "cha-2",
+          "chatFolders": [],
+          "chats": [
+           {
+            "id": "chat-3",
+            "message": [
+             {
+              "chatId": "m3",
+              "data": "x",
+              "role": "user"
+             }
+            ],
+            "name": "Main renamed"
+           }
+          ],
+          "name": "Bob"
+         }
+        ],
+        "temperature": 0.8
+       }
+      ]
+     ],
+     "trailing": 0,
+     "lastIsDb": true
+    }
+   }
+  }
+ ]
+}

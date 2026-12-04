@@ -22,7 +22,8 @@ import { get } from "svelte/store";
 import { registerMCPModule, unregisterMCPModule } from "src/ts/process/mcp/pluginmcp";
 import { getInlayAsset } from "src/ts/process/files/inlays";
 import { getLLMCache, searchLLMCache } from "src/ts/translator/translator";
-import { hasher, risuChatParser, type CbsConditions } from "src/ts/parser/parser.svelte";
+import { risuChatParser, type CbsConditions } from "src/ts/parser/parser.svelte";
+import { hasher } from "src/ts/hasher";
 import { LLMFlags, LLMFormat, LLMProvider, LLMTokenizer, type LLMModel } from "src/ts/model/types";
 import { readPersistentJson, removePersistentKey, writePersistentJson } from "src/ts/storage/persistentKv";
 import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPermission, type PluginPermissionAnswer, type PluginPermissionPrompt, type PluginPermissionState } from "./pluginPermissionCache";
@@ -740,7 +741,9 @@ type PluginV3ProviderOptions = PluginV2ProviderOptions & {
     model?: LLMModel
 }
 
-export const customV3ProviderMetaStore:LLMModel[] = []
+// Moved to ../pluginRegistry.ts (0.9.0 R5); re-exported, same array.
+export { customV3ProviderMetaStore } from '../pluginRegistry';
+import { customV3ProviderMetaStore } from '../pluginRegistry';
 
 const urlBlacklist = [
     'risuai.xyz',

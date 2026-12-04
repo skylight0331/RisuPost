@@ -120,7 +120,7 @@ test('converter: synthetic RisuNest folder → importable .bin; orphan owner hea
     assert.equal(info.assetReferences.missing, 0);
     assert.equal(info.inlayReferences.missing, 0);
 
-    const { decodeRisuSave } = require('../../../server/node/utils.cjs');
+    const { decodeRisuSave } = require('../../../test/compat/helpers/risusave.cjs');
     let dbEntry;
     for await (const e of readFrames(out)) if (e.name === 'database.risudat') dbEntry = e;
     const decoded = await decodeRisuSave(await readEntryData(out, dbEntry));

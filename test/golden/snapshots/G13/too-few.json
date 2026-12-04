@@ -1,0 +1,75 @@
+{
+  "name": "too-few",
+  "input": {
+    "messages": 3,
+    "currentTokens": 5000,
+    "maxContext": 100,
+    "settings": {
+      "summarizationModel": "subModel",
+      "similarMemoryRatio": 0,
+      "recentMemoryRatio": 0.5,
+      "memoryTokensRatio": 0.2,
+      "extraSummarizationRatio": 0,
+      "maxChatsPerSummary": 4,
+      "queryChatCount": 2,
+      "enableSimilarityCorrection": false,
+      "preserveOrphanedMemory": false,
+      "doNotSummarizeUserMessage": false,
+      "summaryChunkSeparator": "\\n\\n",
+      "useExperimentalImpl": false
+    }
+  },
+  "error": null,
+  "result": {
+    "currentTokens": 4926,
+    "chats": [
+      {
+        "role": "user",
+        "content": "U0: word word word word word word word word",
+        "memo": "m0"
+      },
+      {
+        "role": "assistant",
+        "content": "A1: word word word word word word word word",
+        "memo": "m1"
+      },
+      {
+        "role": "user",
+        "content": "U2: word word word word word word word word",
+        "memo": "m2"
+      }
+    ],
+    "error": "[HypaV3] Cannot summarize further: input token count (4926) exceeds max context size (100), but minimum 2 messages required. (reserved memory: 20, memoryTokensRatio: 0.2)",
+    "memory": {
+      "summaries": [
+        {
+          "text": "SUMMARY 1 of user: U0: word word word word word word word word",
+          "chatMemos": [
+            "m0"
+          ],
+          "isImportant": false,
+          "categoryId": "<undefined>",
+          "tags": []
+        }
+      ]
+    }
+  },
+  "hypaV3Data": "<undefined>",
+  "requests": [
+    {
+      "model": "memory",
+      "formated": [
+        {
+          "role": "user",
+          "content": "user: U0: word word word word word word word word"
+        },
+        {
+          "role": "system",
+          "content": "[Summarize the ongoing role story, It must also remove redundancy and unnecessary text and content from the output.]"
+        }
+      ],
+      "useStreaming": false,
+      "noMultiGen": true
+    }
+  ]
+}

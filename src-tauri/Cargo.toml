@@ -17,8 +17,6 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Loopback-only HTTP to the Node sidecar (shell_events.rs, node-sidecar builds only); no TLS needed.
-ureq = { version = "2", default-features = false, features = ["json"], optional = true }
 getrandom = "0.3"
 log = "0.4"
 # The server, run inside this process (src/server_host.rs). Path dependency, not
@@ -37,16 +35,12 @@ semver = "1"
 webview2-com = "0.39"
 windows-core = "0.62"
 
-# Which server the app runs (src/server_host.rs). Default: the Rust server in
-# this process. The 0.3 layout (bundled node.exe running server/node) is kept as
-# a switch; build it with RISUPOST_BUNDLE_NODE=1 set for both steps:
-#   node src-tauri/scripts/prepare-bundle.mjs
-#   tauri build --features node-sidecar -- --no-default-features
-# (build.rs refuses a build whose feature and RISUPOST_BUNDLE_NODE disagree.)
+# The server the app runs (src/server_host.rs): the Rust server in this
+# process. (The 0.3 layout, a bundled node.exe behind a `node-sidecar`
+# feature, was removed in 0.9.0.)
 [features]
 default = ["rust-server"]
 rust-server = ["dep:risupost-server"]
-node-sidecar = ["dep:ureq"]
 # Test builds only (identifier app.risupost.verify): the update manifest comes
 # from RISUPOST_UPDATE_TEST_ENDPOINT (http://127.0.0.1:<port>/...) instead of
 # GitHub. build.rs refuses it for any other identifier.

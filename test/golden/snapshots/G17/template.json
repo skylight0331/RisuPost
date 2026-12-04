@@ -1,0 +1,269 @@
+{
+  "result": true,
+  "requests": [
+    {
+      "model": "model",
+      "signal": true,
+      "arg": {
+        "formated": [
+          {
+            "role": "system",
+            "content": "Main prompt for Alice."
+          },
+          {
+            "role": "system",
+            "content": "<desc>Alice is Alice. Talks to Tester.\n\nDescription of Alice: Alice is curious\n\nCircumstances and context of the dialogue: A quiet library</desc>"
+          },
+          {
+            "role": "system",
+            "content": "<persona>Tester is a student.</persona>"
+          },
+          {
+            "role": "system",
+            "content": "The library never closes."
+          },
+          {
+            "role": "system",
+            "content": "[Start a new chat]",
+            "memo": "NewChat",
+            "removable": true
+          },
+          {
+            "role": "assistant",
+            "content": "Alice: Hello, I am Alice.",
+            "attr": [
+              "nameAdded"
+            ],
+            "removable": true
+          },
+          {
+            "role": "user",
+            "content": "<Alice's Message>\nIs there a dragon here? I like the color blue.\n</Alice's Message>",
+            "memo": "m-u1",
+            "attr": [],
+            "thoughts": [],
+            "removable": true,
+            "cachePoint": true
+          },
+          {
+            "role": "assistant",
+            "content": "<Alice's Message>\nMaybe. Ask the librarian.\n</Alice's Message>",
+            "memo": "m-c1",
+            "attr": [],
+            "thoughts": [],
+            "removable": true
+          },
+          {
+            "role": "user",
+            "content": "<Alice's Message>\nWhere is the librarian?\n</Alice's Message>",
+            "memo": "m-u2",
+            "attr": [],
+            "thoughts": [],
+            "removable": true,
+            "cachePoint": true
+          },
+          {
+            "role": "system",
+            "content": "<note>Author note for Alice</note>"
+          },
+          {
+            "role": "system",
+            "content": "Global note."
+          },
+          {
+            "role": "system",
+            "content": "Jailbreak text."
+          },
+          {
+            "role": "system",
+            "content": "POST END"
+          }
+        ],
+        "biasString": [
+          [
+            "badword",
+            -5
+          ]
+        ],
+        "currentChar": "<char:A>",
+        "useStreaming": true,
+        "isGroupChat": false,
+        "bias": {},
+        "continue": "<undefined>",
+        "chatId": "<uuid:1>",
+        "realChatId": "chat-a",
+        "imageResponse": "<undefined>",
+        "previewBody": "<undefined>",
+        "escape": "<undefined>",
+        "rememberToolUsage": true,
+        "generationInfo": {
+          "model": "gemini-3-flash-preview",
+          "generationId": "<uuid:1>",
+          "inputTokens": 561,
+          "outputTokens": 300,
+          "maxContext": 4000,
+          "stageTiming": {
+            "stage1": "<ms>",
+            "stage2": "<ms>",
+            "stage3": "<ms>",
+            "stage4": "<ms>"
+          }
+        },
+        "laneHold": "<hold>"
+      }
+    }
+  ],
+  "calls": [
+    {
+      "tracker": "prepare"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editRequest",
+      "messages": 13
+    },
+    {
+      "luaEdit": "editRequest",
+      "messages": 5
+    },
+    {
+      "tracker": "start"
+    },
+    {
+      "tracker": "response"
+    },
+    {
+      "luaEdit": "editoutput",
+      "messages": "string"
+    },
+    {
+      "trackCharacterForSave": "A"
+    },
+    {
+      "trackChatForSave": [
+        "A",
+        "chat-a"
+      ]
+    },
+    {
+      "save": "immediate"
+    }
+  ],
+  "tokens": {
+    "calls": 27,
+    "total": 1143
+  },
+  "chatA": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "Is there a dragon here? I like the colour blue.",
+        "saying": "<undefined>",
+        "chatId": "m-u1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "char",
+        "data": "Maybe. Ask the librarian.",
+        "saying": "A",
+        "chatId": "m-c1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "user",
+        "data": "Where is the librarian?",
+        "saying": "<undefined>",
+        "chatId": "m-u2",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "char",
+        "data": "Template REPLY.",
+        "saying": "A",
+        "chatId": "<uuid:1>",
+        "generationInfo": {
+          "model": "gemini-3-flash-preview",
+          "generationId": "<uuid:1>",
+          "inputTokens": 561,
+          "outputTokens": 300,
+          "maxContext": 4000,
+          "stageTiming": {
+            "stage1": "<ms>",
+            "stage2": "<ms>",
+            "stage3": "<ms>",
+            "stage4": "<ms>"
+          }
+        },
+        "promptInfo": {
+          "promptName": "Default",
+          "promptToggles": [],
+          "promptText": [
+            {
+              "role": "system",
+              "content": "Main prompt for Alice."
+            },
+            {
+              "role": "system",
+              "content": "<desc>{{slot}}</desc>"
+            },
+            {
+              "role": "system",
+              "content": "<persona>{{slot}}</persona>"
+            },
+            {
+              "role": "system",
+              "content": "<note>{{slot}}</note>"
+            },
+            {
+              "role": "system",
+              "content": "Jailbreak text."
+            }
+          ]
+        }
+      }
+    ],
+    "scriptstate": {
+      "$starts": "1",
+      "$repliedBy": "Alice",
+      "$replies": "1"
+    },
+    "hypaV3Data": "<undefined>",
+    "isStreaming": "<undefined>"
+  },
+  "chatB": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "question for B",
+        "saying": "<undefined>",
+        "chatId": "m-b1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      }
+    ],
+    "scriptstate": {},
+    "hypaV3Data": "<undefined>",
+    "isStreaming": "<undefined>"
+  },
+  "generating": [
+    "chat-a"
+  ]
+}

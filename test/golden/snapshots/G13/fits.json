@@ -1,0 +1,68 @@
+{
+  "name": "fits",
+  "input": {
+    "messages": 6,
+    "currentTokens": 314,
+    "maxContext": 10000,
+    "settings": {
+      "summarizationModel": "subModel",
+      "similarMemoryRatio": 0,
+      "recentMemoryRatio": 0.5,
+      "memoryTokensRatio": 0.2,
+      "extraSummarizationRatio": 0,
+      "maxChatsPerSummary": 4,
+      "queryChatCount": 2,
+      "enableSimilarityCorrection": false,
+      "preserveOrphanedMemory": false,
+      "doNotSummarizeUserMessage": false,
+      "summaryChunkSeparator": "\\n\\n",
+      "useExperimentalImpl": false
+    }
+  },
+  "error": null,
+  "result": {
+    "currentTokens": 310,
+    "chats": [
+      {
+        "role": "system",
+        "content": "<Past Events Summary>\n\n</Past Events Summary>",
+        "memo": "supaMemory"
+      },
+      {
+        "role": "user",
+        "content": "U0: word word word word word word word word",
+        "memo": "m0"
+      },
+      {
+        "role": "assistant",
+        "content": "A1: word word word word word word word word",
+        "memo": "m1"
+      },
+      {
+        "role": "user",
+        "content": "U2: word word word word word word word word",
+        "memo": "m2"
+      },
+      {
+        "role": "assistant",
+        "content": "A3: word word word word word word word word",
+        "memo": "m3"
+      },
+      {
+        "role": "user",
+        "content": "U4: word word word word word word word word",
+        "memo": "m4"
+      },
+      {
+        "role": "assistant",
+        "content": "A5: word word word word word word word word",
+        "memo": "m5"
+      }
+    ],
+    "memory": {
+      "summaries": []
+    }
+  },
+  "hypaV3Data": "<undefined>",
+  "requests": []
+}

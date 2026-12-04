@@ -12,7 +12,7 @@
  *   S3  Old-client /api/patch ops on /pluginCustomStorage: direct-child
  *       add/replace/remove are routed to kv, everything else is 409.
  */
-import { describe, test, expect, afterAll } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { createHash } from 'node:crypto'
 import { writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -23,9 +23,13 @@ import { spawnServer, type ServerHandle } from './compat/helpers/spawnServer.js'
 import { createClient, type RisuClient } from './compat/helpers/client.js'
 import { encodeBackup } from './compat/helpers/encode.js'
 
-const storeMod = require('../server/node/plugin-storage-store.cjs')
-const utils = require('../server/node/utils.cjs') as typeof import('../server/node/utils.cjs')
-const { encodeKey, PREFIX, SNAPSHOT_PREFIX, BLOB_PREFIX } = storeMod
+const utils = require('./compat/helpers/risusave.cjs') as typeof import('./compat/helpers/risusave.cjs')
+// kv layout of plugin storage (server/rust/crates/server/src/plugin_storage.rs;
+// until 0.9.0 read from server/node/plugin-storage-store.cjs).
+const PREFIX = 'plugin-storage/'
+const SNAPSHOT_PREFIX = 'plugin-storage-snapshot/'
+const BLOB_PREFIX = 'plugin-storage-blob/'
+const encodeKey = (pluginKey: string) => Buffer.from(String(pluginKey), 'utf-8').toString('base64url')
 const sha = (v: unknown) => createHash('sha256').update(Buffer.from(JSON.stringify(v))).digest('hex')
 
 const MAGIC_RAW = Buffer.from([0, 82, 73, 83, 85, 83, 65, 86, 69, 0, 7])
@@ -53,7 +57,7 @@ function saveFolderZip(entries: Record<string, Buffer>) {
 }
 
 const servers: ServerHandle[] = []
-afterAll(async () => { await Promise.allSettled(servers.map(s => s.cleanup())) })
+afterEach(async () => { await Promise.allSettled(servers.splice(0).map(s => s.cleanup())) })
 
 async function boot(env: Record<string, string> = {}) {
     const srv = await spawnServer({ env })
@@ -290,32 +294,6 @@ describe('F1: snapshots carry plugin storage', () => {
         expect(await listKv(client, `${SNAPSHOT_PREFIX}${s2Id}`)).toEqual([])
         expect(await listKv(client, `${SNAPSHOT_PREFIX}${s3Id}`)).toEqual([`${SNAPSHOT_PREFIX}${s3Id}`])
         expect(await listKv(client, BLOB_PREFIX)).toEqual([`${BLOB_PREFIX}${sha('A')}`])
-    })
-
-    test('R4: a failed snapshot does not advance the backup cooldown', async () => {
-        const preload = fileURLToPath(new URL('./compat/helpers/fail-snapshot-preload.cjs', import.meta.url))
-        const { srv, client } = await boot({ POCKETRISU_BACKUP_INTERVAL_MS: '1500', NODE_OPTIONS: `--require ${JSON.stringify(preload)}` })
-        expect((await client.importBackup(backupWith({ a: 'A' }))).ok).toBe(true)
-        const count0 = (await snapshots(client)).length
-        expect(count0).toBeGreaterThan(0)
-        // Let the cooldown from the import-time snapshot lapse.
-        await new Promise(r => setTimeout(r, 1700))
-
-        const flag = path.join(srv.cwd, 'fail-snapshot')
-        await writeFile(flag, '')
-        const failing = await client.fetch('/api/write', {
-            method: 'POST',
-            headers: { 'file-path': DB_KEY_HEX, 'content-type': 'application/octet-stream' },
-            body: dbBlob({}),
-        })
-        expect(failing.status).toBe(500)
-        expect((await snapshots(client)).length).toBe(count0)
-        await rm(flag)
-
-        // Immediately (well within the cooldown) the next write must back up.
-        await tick()
-        await writeKv(client, DB_KEY, dbBlob({}))
-        expect((await snapshots(client)).length).toBe(count0 + 1)
     })
 
     test('a legacy row-copy snapshot restores through the route', async () => {

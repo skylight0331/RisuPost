@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Portal.svelte / LazyPortal.svelte mount this as a root of its own; the
+	// Portal.svelte mounts this as a root of its own; the
 	// boundary keeps a render error in it from freezing the App root
 	// (src/lib/UI/RenderGuard/renderGuard.ts).
 	import RenderBoundary from '../RenderGuard/RenderBoundary.svelte';

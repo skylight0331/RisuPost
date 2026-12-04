@@ -1,0 +1,673 @@
+{
+ "scenario": "60-app-shell",
+ "scenarioSha256": "edb9b98479427b6a169ae53626294dd55b8007ddd2abeb9cf587dee3b8dce02e",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. info unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. info",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "canMove": true,
+     "canPickFolder": false,
+     "dataBytes": "<ignored>",
+     "dataDir": "<DATA>",
+     "dataFiles": "<ignored>",
+     "defaultDataDir": "<DATA>",
+     "freeBytes": "<ignored>",
+     "isDefault": true,
+     "lastResult": null,
+     "pending": null,
+     "platform": "windows"
+    }
+   }
+  },
+  {
+   "step": "5. info from a forwarded request still answers",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "6. data-location not from the window",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "error": "Only the app window can do this"
+    }
+   }
+  },
+  {
+   "step": "7. INVALID empty",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c-<sha1>\""
+    },
+    "body": {
+     "code": "INVALID",
+     "error": "No folder given"
+    }
+   }
+  },
+  {
+   "step": "8. INVALID relative",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"41-<sha1>\""
+    },
+    "body": {
+     "code": "INVALID",
+     "error": "Use a full path such as D:\\RisuPost"
+    }
+   }
+  },
+  {
+   "step": "9. INVALID no body",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2c-<sha1>\""
+    },
+    "body": {
+     "code": "INVALID",
+     "error": "No folder given"
+    }
+   }
+  },
+  {
+   "step": "10. SAME -> unchanged",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "path": "<DATA>",
+     "status": "unchanged"
+    }
+   }
+  },
+  {
+   "step": "11. NESTED inside",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NESTED",
+     "error": "The folder must not be inside the current data folder or contain it",
+     "path": "<DATA>\\inner"
+    }
+   }
+  },
+  {
+   "step": "12. NESTED parent",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NESTED",
+     "error": "The folder must not be inside the current data folder or contain it",
+     "path": "<ROOT>"
+    }
+   }
+  },
+  {
+   "step": "14. NOT_DIR",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NOT_DIR",
+     "error": "That path is a file",
+     "path": "<EXT>\\file.txt"
+    }
+   }
+  },
+  {
+   "step": "15. NOT_EMPTY",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NOT_EMPTY",
+     "error": "The folder is not empty (\"notes.txt\")",
+     "path": "<EXT>\\docs"
+    }
+   }
+  },
+  {
+   "step": "16. CONFLICT",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "CONFLICT",
+     "error": "The folder already contains \"backups\"",
+     "path": "<EXT>\\busy"
+    }
+   }
+  },
+  {
+   "step": "17. HAS_DATA for a move",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "HAS_DATA",
+     "error": "The folder already has RisuPost data",
+     "path": "<EXT>\\other"
+    }
+   }
+  },
+  {
+   "step": "18. use-existing real data -> scheduled",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "mode": "use-existing",
+     "path": "<EXT>\\other",
+     "status": "scheduled"
+    }
+   }
+  },
+  {
+   "step": "19. NO_DATA for use-existing",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NO_DATA",
+     "error": "The folder has no RisuPost data",
+     "path": "<EXT>\\empty"
+    }
+   }
+  },
+  {
+   "step": "20. INTERRUPTED for use-existing",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NOT_EMPTY",
+     "error": "The folder is not empty (\"keep.txt\")",
+     "path": "<EXT>\\half"
+    }
+   }
+  },
+  {
+   "step": "21. half copy still there",
+   "record": {
+    "exists": [
+     true,
+     true,
+     true
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "22. NOT_EMPTY: keep.txt is not the move's",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "code": "NOT_EMPTY",
+     "error": "The folder is not empty (\"keep.txt\")",
+     "path": "<EXT>\\half"
+    }
+   }
+  },
+  {
+   "step": "24. move over a half copy clears it",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "mode": "move",
+     "path": "<EXT>\\half",
+     "status": "scheduled"
+    }
+   }
+  },
+  {
+   "step": "25. only the listed entries went",
+   "record": {
+    "exists": [
+     false,
+     false,
+     true,
+     true,
+     true
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "26. new folder -> scheduled (probe leaves nothing)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "mode": "move",
+     "path": "<EXT>\\new\\deeper",
+     "status": "scheduled"
+    }
+   }
+  },
+  {
+   "step": "27. probe removed the folders it made",
+   "record": {
+    "exists": [
+     false
+    ],
+    "read": []
+   }
+  },
+  {
+   "step": "28. blank folder with desktop.ini ok",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "mode": "move",
+     "path": "<EXT>\\blank",
+     "status": "scheduled"
+    }
+   }
+  },
+  {
+   "step": "29. info shows pending",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "canMove": true,
+     "canPickFolder": false,
+     "dataBytes": "<ignored>",
+     "dataDir": "<DATA>",
+     "dataFiles": "<ignored>",
+     "defaultDataDir": "<DATA>",
+     "freeBytes": "<ignored>",
+     "isDefault": true,
+     "lastResult": null,
+     "pending": {
+      "mode": "move",
+      "requestedAt": "<ignored>",
+      "target": "<EXT>\\blank"
+     },
+     "platform": "windows"
+    }
+   }
+  },
+  {
+   "step": "30. cancel",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"16-<sha1>\""
+    },
+    "body": {
+     "status": "cancelled"
+    }
+   }
+  },
+  {
+   "step": "31. config after cancel",
+   "record": {
+    "exists": [],
+    "read": [
+     {
+      "pending": null
+     }
+    ]
+   }
+  },
+  {
+   "step": "32. notify without a shell -> 503",
+   "record": {
+    "status": 503,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "error": "The app shell is not connected"
+    }
+   }
+  },
+  {
+   "step": "33. pick-folder without a shell -> 503",
+   "record": {
+    "status": 503,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "error": "The app shell is not connected"
+    }
+   }
+  },
+  {
+   "step": "34. shell-events without token",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"16-<sha1>\""
+    },
+    "body": {
+     "error": "Shell only"
+    }
+   }
+  },
+  {
+   "step": "35. shell-events forwarded",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"16-<sha1>\""
+    },
+    "body": {
+     "error": "Shell only"
+    }
+   }
+  },
+  {
+   "step": "36. open-files wrong token",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"16-<sha1>\""
+    },
+    "body": {
+     "error": "Shell only"
+    }
+   }
+  },
+  {
+   "step": "38. open-files from the shell",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"e-<sha1>\""
+    },
+    "body": {
+     "accepted": 2
+    }
+   }
+  },
+  {
+   "step": "39. page-events delivers them",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "events": [
+      {
+       "kind": "character",
+       "name": "Card One.CHARX",
+       "size": 10,
+       "type": "open-file"
+      },
+      {
+       "kind": "module",
+       "name": "m.risum",
+       "size": 6,
+       "type": "open-file"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "40. opened file bytes",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding"
+    },
+    "body": "card-bytes"
+   }
+  },
+  {
+   "step": "41. opened file only once",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "error": "Gone"
+    }
+   }
+  },
+  {
+   "step": "42. shell long poll (25 s, nothing queued)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d-<sha1>\""
+    },
+    "body": {
+     "events": []
+    }
+   }
+  },
+  {
+   "step": "43. info: shell connected now",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "canMove": true,
+     "canPickFolder": true,
+     "dataBytes": "<ignored>",
+     "dataDir": "<DATA>",
+     "dataFiles": "<ignored>",
+     "defaultDataDir": "<DATA>",
+     "freeBytes": "<ignored>",
+     "isDefault": true,
+     "lastResult": null,
+     "pending": null,
+     "platform": "windows"
+    }
+   }
+  },
+  {
+   "step": "44. notify queued",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"13-<sha1>\""
+    },
+    "body": {
+     "status": "queued"
+    }
+   }
+  },
+  {
+   "step": "45. shell gets the notify",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "events": [
+      {
+       "body": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "title": "RisuPost",
+       "type": "notify"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "46. reply for an unknown pick",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"f-<sha1>\""
+    },
+    "body": {
+     "status": "ok"
+    }
+   }
+  }
+ ]
+}

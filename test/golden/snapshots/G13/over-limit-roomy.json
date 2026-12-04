@@ -1,0 +1,180 @@
+{
+  "name": "over-limit-roomy",
+  "input": {
+    "messages": 20,
+    "currentTokens": 940,
+    "maxContext": 700,
+    "settings": {
+      "summarizationModel": "subModel",
+      "similarMemoryRatio": 0,
+      "recentMemoryRatio": 0.4,
+      "memoryTokensRatio": 0.5,
+      "extraSummarizationRatio": 0,
+      "maxChatsPerSummary": 4,
+      "queryChatCount": 2,
+      "enableSimilarityCorrection": false,
+      "preserveOrphanedMemory": false,
+      "doNotSummarizeUserMessage": false,
+      "summaryChunkSeparator": "\\n\\n",
+      "useExperimentalImpl": false
+    }
+  },
+  "error": null,
+  "result": {
+    "currentTokens": 481,
+    "chats": [
+      {
+        "role": "system",
+        "content": "<Past Events Summary>\nSUMMARY 1 of user: U0: word word word word word word word word\n\nSUMMARY 2 of user: U4: word word word word word word word word\n\nSUMMARY 3 of user: U8: word word word word word word word word\n\nSUMMARY 4 of user: U12: word word word word word word word word\n</Past Events Summary>",
+        "memo": "supaMemory"
+      },
+      {
+        "role": "user",
+        "content": "U16: word word word word word word word word",
+        "memo": "m16"
+      },
+      {
+        "role": "assistant",
+        "content": "A17: word word word word word word word word",
+        "memo": "m17"
+      },
+      {
+        "role": "user",
+        "content": "U18: word word word word word word word word",
+        "memo": "m18"
+      },
+      {
+        "role": "assistant",
+        "content": "A19: word word word word word word word word",
+        "memo": "m19"
+      }
+    ],
+    "memory": {
+      "summaries": [
+        {
+          "text": "SUMMARY 1 of user: U0: word word word word word word word word",
+          "chatMemos": [
+            "m0",
+            "m1",
+            "m2",
+            "m3"
+          ],
+          "isImportant": false,
+          "categoryId": "<undefined>",
+          "tags": []
+        },
+        {
+          "text": "SUMMARY 2 of user: U4: word word word word word word word word",
+          "chatMemos": [
+            "m4",
+            "m5",
+            "m6",
+            "m7"
+          ],
+          "isImportant": false,
+          "categoryId": "<undefined>",
+          "tags": []
+        },
+        {
+          "text": "SUMMARY 3 of user: U8: word word word word word word word word",
+          "chatMemos": [
+            "m8",
+            "m9",
+            "m10",
+            "m11"
+          ],
+          "isImportant": false,
+          "categoryId": "<undefined>",
+          "tags": []
+        },
+        {
+          "text": "SUMMARY 4 of user: U12: word word word word word word word word",
+          "chatMemos": [
+            "m12",
+            "m13",
+            "m14",
+            "m15"
+          ],
+          "isImportant": false,
+          "categoryId": "<undefined>",
+          "tags": []
+        }
+      ],
+      "metrics": {
+        "lastImportantSummaries": [],
+        "lastRecentSummaries": [
+          3
+        ],
+        "lastSimilarSummaries": [],
+        "lastRandomSummaries": [
+          1,
+          2,
+          0
+        ]
+      }
+    }
+  },
+  "hypaV3Data": "<undefined>",
+  "requests": [
+    {
+      "model": "memory",
+      "formated": [
+        {
+          "role": "user",
+          "content": "user: U0: word word word word word word word word\nassistant: A1: word word word word word word word word\nuser: U2: word word word word word word word word\nassistant: A3: word word word word word word word word"
+        },
+        {
+          "role": "system",
+          "content": "[Summarize the ongoing role story, It must also remove redundancy and unnecessary text and content from the output.]"
+        }
+      ],
+      "useStreaming": false,
+      "noMultiGen": true
+    },
+    {
+      "model": "memory",
+      "formated": [
+        {
+          "role": "user",
+          "content": "user: U4: word word word word word word word word\nassistant: A5: word word word word word word word word\nuser: U6: word word word word word word word word\nassistant: A7: word word word word word word word word"
+        },
+        {
+          "role": "system",
+          "content": "[Summarize the ongoing role story, It must also remove redundancy and unnecessary text and content from the output.]"
+        }
+      ],
+      "useStreaming": false,
+      "noMultiGen": true
+    },
+    {
+      "model": "memory",
+      "formated": [
+        {
+          "role": "user",
+          "content": "user: U8: word word word word word word word word\nassistant: A9: word word word word word word word word\nuser: U10: word word word word word word word word\nassistant: A11: word word word word word word word word"
+        },
+        {
+          "role": "system",
+          "content": "[Summarize the ongoing role story, It must also remove redundancy and unnecessary text and content from the output.]"
+        }
+      ],
+      "useStreaming": false,
+      "noMultiGen": true
+    },
+    {
+      "model": "memory",
+      "formated": [
+        {
+          "role": "user",
+          "content": "user: U12: word word word word word word word word\nassistant: A13: word word word word word word word word\nuser: U14: word word word word word word word word\nassistant: A15: word word word word word word word word"
+        },
+        {
+          "role": "system",
+          "content": "[Summarize the ongoing role story, It must also remove redundancy and unnecessary text and content from the output.]"
+        }
+      ],
+      "useStreaming": false,
+      "noMultiGen": true
+    }
+  ]
+}

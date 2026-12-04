@@ -1,6 +1,7 @@
 import { asBuffer } from 'src/ts/util';
 import { getChatVar, getChatVarOf, getGlobalChatVar, setChatVar, setChatVarOf } from "../parser/chatVar.svelte";
-import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
+import { type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
+import { hasher } from "../hasher";
 // Types only: the engine (wasmoon, ~150 KB of JS) is loaded the first time a Lua script runs.
 import type { LuaEngine, LuaFactory } from "wasmoon";
 // The Lua engine's wasm ships with the app (same file as the installed wasmoon version).

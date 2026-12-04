@@ -37,6 +37,9 @@ struct Dec<'a> {
     pos: usize,
     normalize: bool,
     depth: u32,
+    /// Keep every map entry as stored (no `<64` dedupe): the R11 row store
+    /// re-encodes with this so its bytes equal the stored ones.
+    exact: bool,
 }
 
 impl<'a> Dec<'a> {
@@ -134,7 +137,9 @@ impl<'a> Dec<'a> {
                 o.remove(&k);
                 continue;
             }
-            if o.len() < 64 {
+            if self.exact {
+                o.push_stable(k, v);
+            } else if o.len() < 64 {
                 o.insert(k, v);
             } else {
                 o.push_new(k, v);
@@ -468,24 +473,36 @@ enum ViewLevel {
 /// building the client view. `None` when the blob is in another container
 /// format or does not decode cleanly — decode it whole then.
 pub fn decode_view(data: &Bytes) -> Option<Value> {
+    let mut v = decode_view_raw(data)?;
+    ensure_bot_preset_ids(&mut v);
+    Some(v)
+}
+
+/// [`decode_view`] without `ensureBotPresetIds` (R11: the row store checks
+/// its own view against this one, which must not draw fresh preset ids).
+pub fn decode_view_raw(data: &Bytes) -> Option<Value> {
     if !starts(data, &MAGIC) {
         return None;
     }
     let buf = data.slice(MAGIC.len()..);
-    let mut d = Dec { buf: &buf, pos: 0, normalize: true, depth: 0 };
+    let mut d = Dec { buf: &buf, pos: 0, normalize: true, depth: 0, exact: false };
     let v = d.read_view(ViewLevel::Root).ok()?;
     if d.pos < buf.len() {
         return None;
     }
-    let mut v = if v.is_undefined() { Value::Null } else { v };
-    ensure_bot_preset_ids(&mut v);
-    Some(v)
+    Some(if v.is_undefined() { Value::Null } else { v })
 }
 
 /// Decode one msgpack value (zero-copy for strings/binaries).
 /// `normalize` applies `normalizeJSON` while decoding.
 pub fn unpack(buf: &Bytes, normalize: bool) -> Result<Value, DecodeError> {
-    let mut d = Dec { buf, pos: 0, normalize, depth: 0 };
+    unpack_with(buf, normalize, false)
+}
+
+/// [`unpack`]; `exact` keeps duplicate keys of small maps too (a value that
+/// re-encodes to the same bytes, for R11's row store; never for loading).
+pub fn unpack_with(buf: &Bytes, normalize: bool, exact: bool) -> Result<Value, DecodeError> {
+    let mut d = Dec { buf, pos: 0, normalize, depth: 0, exact };
     let v = d.read()?;
     // msgpackr `unpack` rejects bytes left after the value.
     if d.pos < buf.len() {
@@ -515,7 +532,137 @@ pub fn ext_date_ms(d: &[u8]) -> Option<f64> {
 
 // ── msgpack encoder ──────────────────────────────────────────────────────
 
-pub fn pack_into(out: &mut Vec<u8>, v: &Value) {
+/// Where [`pack_into`] writes: a byte vector, or a running digest
+/// ([`legacy_digest`]) that never holds the whole encoding.
+pub trait PackOut {
+    fn push(&mut self, b: u8);
+    fn extend_from_slice(&mut self, s: &[u8]);
+}
+
+impl PackOut for Vec<u8> {
+    #[inline]
+    fn push(&mut self, b: u8) {
+        Vec::push(self, b)
+    }
+    #[inline]
+    fn extend_from_slice(&mut self, s: &[u8]) {
+        Vec::extend_from_slice(self, s)
+    }
+}
+
+/// SHA-256 over the bytes written, buffered in 1 MiB pieces.
+struct DigestOut {
+    buf: Vec<u8>,
+    h: sha2::Sha256,
+}
+
+impl DigestOut {
+    fn flush(&mut self) {
+        use sha2::Digest;
+        self.h.update(&self.buf);
+        self.buf.clear();
+    }
+}
+
+impl PackOut for DigestOut {
+    #[inline]
+    fn push(&mut self, b: u8) {
+        self.buf.push(b);
+        if self.buf.len() >= 1 << 20 {
+            self.flush();
+        }
+    }
+    #[inline]
+    fn extend_from_slice(&mut self, s: &[u8]) {
+        if self.buf.len() + s.len() >= 1 << 20 {
+            self.flush();
+            if s.len() >= 1 << 20 {
+                use sha2::Digest;
+                self.h.update(s);
+                return;
+            }
+        }
+        self.buf.extend_from_slice(s);
+    }
+}
+
+/// The header [`pack_into`] writes before `n` array elements.
+pub fn pack_arr_header<O: PackOut + ?Sized>(out: &mut O, n: usize) {
+    if n < 16 {
+        out.push(0x90 | n as u8);
+    } else if n < 65536 {
+        out.push(0xdc);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(0xdd);
+        out.extend_from_slice(&(n as u32).to_be_bytes());
+    }
+}
+
+/// The header [`pack_into`] writes before `n` map entries (msgpackr
+/// writePlainObject: always map16 or map32, byte-identical output).
+pub fn pack_map_header<O: PackOut + ?Sized>(out: &mut O, n: usize) {
+    if n < 65536 {
+        out.push(0xde);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(0xdf);
+        out.extend_from_slice(&(n as u32).to_be_bytes());
+    }
+}
+
+/// A [`PackOut`] that only counts bytes.
+#[derive(Default)]
+pub struct CountOut(pub u64);
+
+impl PackOut for CountOut {
+    fn push(&mut self, _b: u8) {
+        self.0 += 1;
+    }
+    fn extend_from_slice(&mut self, s: &[u8]) {
+        self.0 += s.len() as u64;
+    }
+}
+
+/// A running SHA-256 [`PackOut`] (1 MiB buffer).
+pub struct Digester(DigestOut);
+
+impl Default for Digester {
+    fn default() -> Self {
+        use sha2::Digest;
+        Digester(DigestOut { buf: Vec::with_capacity(1 << 20), h: sha2::Sha256::new() })
+    }
+}
+
+impl Digester {
+    pub fn finish(mut self) -> [u8; 32] {
+        use sha2::Digest;
+        self.0.flush();
+        self.0.h.finalize().into()
+    }
+}
+
+impl PackOut for Digester {
+    fn push(&mut self, b: u8) {
+        self.0.push(b)
+    }
+    fn extend_from_slice(&mut self, s: &[u8]) {
+        self.0.extend_from_slice(s)
+    }
+}
+
+/// SHA-256 of `encode_legacy(v)` without building those bytes (R11: the
+/// migration compares documents by this instead of holding two encodings).
+pub fn legacy_digest(v: &Value) -> [u8; 32] {
+    use sha2::Digest;
+    let mut o = DigestOut { buf: Vec::with_capacity(1 << 20), h: sha2::Sha256::new() };
+    o.extend_from_slice(&MAGIC);
+    pack_into(&mut o, v);
+    o.flush();
+    o.h.finalize().into()
+}
+
+pub fn pack_into<O: PackOut + ?Sized>(out: &mut O, v: &Value) {
     match v {
         Value::Undefined => out.extend_from_slice(&[0xd4, 0, 0]),
         Value::Null => out.push(0xc0),
@@ -571,30 +718,13 @@ pub fn pack_into(out: &mut Vec<u8>, v: &Value) {
             out.extend_from_slice(d);
         }
         Value::Arr(a) => {
-            let n = a.len();
-            if n < 16 {
-                out.push(0x90 | n as u8);
-            } else if n < 65536 {
-                out.push(0xdc);
-                out.extend_from_slice(&(n as u16).to_be_bytes());
-            } else {
-                out.push(0xdd);
-                out.extend_from_slice(&(n as u32).to_be_bytes());
-            }
+            pack_arr_header(out, a.len());
             for x in a.iter() {
                 pack_into(out, x);
             }
         }
         Value::Obj(o) => {
-            // msgpackr writePlainObject: always map16 (byte-identical output).
-            let n = o.len();
-            if n < 65536 {
-                out.push(0xde);
-                out.extend_from_slice(&(n as u16).to_be_bytes());
-            } else {
-                out.push(0xdf);
-                out.extend_from_slice(&(n as u32).to_be_bytes());
-            }
+            pack_map_header(out, o.len());
             for (k, x) in o.iter() {
                 pack_into(out, &Value::Str(k.clone()));
                 pack_into(out, x);
@@ -603,7 +733,7 @@ pub fn pack_into(out: &mut Vec<u8>, v: &Value) {
     }
 }
 
-fn pack_num(out: &mut Vec<u8>, n: f64) {
+fn pack_num<O: PackOut + ?Sized>(out: &mut O, n: f64) {
     // msgpackr: `value >>> 0 === value` → uint, `value >> 0 === value` → int.
     if n.fract() == 0.0 && n >= 0.0 && n <= u32::MAX as f64 {
         let u = n as u32;
@@ -712,6 +842,8 @@ pub type BlockErrorHook<'a> = &'a dyn Fn(&str, i32);
 #[derive(Default)]
 pub struct DecodeOptions<'a> {
     pub normalize: bool,
+    /// See [`unpack_with`]: plain/compressed MAGIC containers only.
+    pub exact: bool,
     pub resolve_remote: Option<RemoteResolver<'a>>,
     pub on_block_error: Option<BlockErrorHook<'a>>,
 }
@@ -723,17 +855,23 @@ pub fn decode(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeError> 
     Ok(v)
 }
 
+/// [`decode`] without `ensureBotPresetIds`: the document exactly as stored
+/// (R11 row store keeps this; loading applies `ensureBotPresetIds` as `decode` does).
+pub fn decode_raw(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeError> {
+    decode_internal(data, opts)
+}
+
 fn decode_internal(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeError> {
     let first = (|| -> Result<Value, DecodeError> {
         if data.len() >= MAGIC.len() {
             if starts(data, &MAGIC) {
-                return unpack(&data.slice(MAGIC.len()..), opts.normalize);
+                return unpack_with(&data.slice(MAGIC.len()..), opts.normalize, opts.exact);
             }
             if starts(data, &MAGIC_COMPRESSED) {
-                return unpack(&Bytes::from(decompress_auto(&data[MAGIC.len()..])?), opts.normalize);
+                return unpack_with(&Bytes::from(decompress_auto(&data[MAGIC.len()..])?), opts.normalize, opts.exact);
             }
             if starts(data, &MAGIC_STREAM) {
-                return unpack(&Bytes::from(gunzip(&data[MAGIC.len()..])?), opts.normalize);
+                return unpack_with(&Bytes::from(gunzip(&data[MAGIC.len()..])?), opts.normalize, opts.exact);
             }
             if starts(data, MAGIC_BLOCKS) {
                 let v = decode_blocks(data, opts)?;
@@ -955,9 +1093,9 @@ mod tests {
                 buf.truncate(cut);
             }
             let b = Bytes::from(buf);
-            let mut r = Dec { buf: &b, pos: 0, normalize: true, depth: 0 };
+            let mut r = Dec { buf: &b, pos: 0, normalize: true, depth: 0, exact: false };
             let read = r.read();
-            let mut s = Dec { buf: &b, pos: 0, normalize: true, depth: 0 };
+            let mut s = Dec { buf: &b, pos: 0, normalize: true, depth: 0, exact: false };
             let skip = s.skip();
             if skip.is_ok() {
                 assert!(read.is_ok(), "skip accepted what read rejects: {:02x?}", &b[..]);
@@ -973,8 +1111,8 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(256 << 20)
             .spawn(move || {
-                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0 }.skip().is_err());
-                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0 }.read().is_err());
+                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0, exact: false }.skip().is_err());
+                assert!(Dec { buf: &b, pos: 0, normalize: true, depth: 0, exact: false }.read().is_err());
             })
             .unwrap()
             .join()

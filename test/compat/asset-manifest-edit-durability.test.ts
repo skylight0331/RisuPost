@@ -3,7 +3,7 @@ import { spawnServer, type ServerHandle } from './helpers/spawnServer.js'
 import { createClient, type RisuClient } from './helpers/client.js'
 import { encodeBackup } from './helpers/encode.js'
 
-const utils = require('../../server/node/utils.cjs') as any
+const utils = require('./helpers/risusave.cjs') as any
 const DB_KEY_HEX = Buffer.from('database/database.bin').toString('hex')
 
 let srv: ServerHandle

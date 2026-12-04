@@ -1,0 +1,180 @@
+{
+ "scenario": "62-update-enabled",
+ "scenarioSha256": "9ff861b270e9def7d0868ea21360e8b04b25ecdcfc3156d1c7d8ea7568263a51",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. update-check",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b7-<sha1>\""
+    },
+    "body": {
+     "canSelfUpdate": false,
+     "deploymentType": "unknown",
+     "got": {
+      "d": "unknown",
+      "idOk": true,
+      "l": null,
+      "os": "win32-x64",
+      "v": "1.17.0"
+     },
+     "hasUpdate": true,
+     "latestVersion": "9.9.9",
+     "severity": "minor"
+    }
+   }
+  },
+  {
+   "step": "4. update-check lang",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"c5-<sha1>\""
+    },
+    "body": {
+     "canSelfUpdate": false,
+     "deploymentType": "unknown",
+     "got": {
+      "d": "unknown",
+      "idOk": true,
+      "l": "ko-KR-very-long-",
+      "os": "win32-x64",
+      "v": "1.17.0"
+     },
+     "hasUpdate": true,
+     "latestVersion": "9.9.9",
+     "severity": "minor"
+    }
+   }
+  },
+  {
+   "step": "5. supporters",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "nameUrl": "<MOCK>/patreon/name",
+     "supporters": [
+      {
+       "name": "a"
+      }
+     ],
+     "tiers": []
+    }
+   }
+  },
+  {
+   "step": "6. supporters cached",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "nameUrl": "<MOCK>/patreon/name",
+     "supporters": [
+      {
+       "name": "a"
+      }
+     ],
+     "tiers": []
+    }
+   }
+  },
+  {
+   "step": "7. data-location not on this platform",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Not supported here"
+    }
+   }
+  },
+  {
+   "step": "8. pick-folder not on this platform",
+   "record": {
+    "status": 503,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2a-<sha1>\""
+    },
+    "body": {
+     "error": "The app shell is not connected"
+    }
+   }
+  },
+  {
+   "step": "9. info",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "canMove": false,
+     "canPickFolder": false,
+     "dataBytes": "<ignored>",
+     "dataDir": "<DATA>",
+     "dataFiles": "<ignored>",
+     "defaultDataDir": "<DATA>",
+     "freeBytes": "<ignored>",
+     "isDefault": true,
+     "lastResult": null,
+     "pending": null,
+     "platform": "win32"
+    }
+   }
+  }
+ ]
+}

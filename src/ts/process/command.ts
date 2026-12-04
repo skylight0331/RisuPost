@@ -289,7 +289,8 @@ async function processCommand(command:string, pipe:string, owner?:LaneHold):Prom
             const { triggerChar, triggerChat } = scoped(() => ({ triggerChar: getCurrentCharacter(), triggerChat: getCurrentChat() }))
             const triggerResult = await runTrigger(triggerChar, 'manual', {
                 chat: triggerChat,
-                manualName: arg
+                manualName: arg,
+                owner,
             });
             stillOwner()
             if(triggerResult){

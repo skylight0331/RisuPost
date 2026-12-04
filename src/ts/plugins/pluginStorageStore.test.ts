@@ -1,4 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest'
+// Node's Buffer (base64url): the app's polyfill.ts swaps the global for the
+// npm one, which lacks it, once anything in the import graph loads polyfill.ts.
+import { Buffer } from 'node:buffer'
 
 // In-memory stand-in for the server kv. Mocked before the store is imported
 // so the module-level forageStorage binding resolves to this object.

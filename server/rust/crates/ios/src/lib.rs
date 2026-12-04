@@ -23,31 +23,20 @@
 
 mod update;
 
-use risupost_server::{app_shell, Config, ServerHandle};
+use risupost_server::shell_slot::{self, panic_text, ServerSlot};
+use risupost_server::{app_shell, Config};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-/// A shutdown running on its own thread; `done` flips when flush + checkpoint finished.
-type Stopping = Arc<(Mutex<bool>, Condvar)>;
-
-struct Slot {
-    running: Option<ServerHandle>,
-    stopping: Option<Stopping>,
-    data_dir: Option<PathBuf>,
-}
-
-static SLOT: Mutex<Slot> = Mutex::new(Slot { running: None, stopping: None, data_dir: None });
+/// The server this process runs (start/stop/wait for an earlier stop:
+/// `shell_slot`), with the data folder of the last one started.
+static SLOT: ServerSlot<Option<PathBuf>> = ServerSlot::new(None);
 static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
-
-/// How long `start` waits for an earlier shutdown that `stop` gave up on.
-const PREVIOUS_STOP_WAIT: Duration = Duration::from_secs(30);
-/// Upper bound for the background shutdown itself.
-const SHUTDOWN_LIMIT: Duration = Duration::from_secs(600);
 /// server.log is started over when it is bigger than this at launch.
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
 
@@ -70,13 +59,6 @@ fn set_error(e: impl Into<String>) {
     let e = e.into();
     log::error!("[Server] {e}");
     *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = e;
-}
-
-fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
-    p.downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| p.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".into())
 }
 
 /// A C string argument (NULL = empty). Invalid UTF-8 is replaced, never fatal.
@@ -133,11 +115,7 @@ pub fn init_logging(data_dir: &Path) {
     ONCE.call_once(|| {
         let file = if data_dir.as_os_str().is_empty() { None } else { open_log(data_dir) };
         risupost_server::logging::init_with(Box::new(Tee(file)));
-        let default = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            log::error!("[Server] panic: {info}");
-            default(info);
-        }));
+        shell_slot::log_panics();
     });
 }
 
@@ -188,102 +166,40 @@ pub fn pick_port(preferred: u16, attempts: u16) -> Option<u16> {
     (0..attempts).filter_map(|i| preferred.checked_add(i)).filter(|p| *p != 0).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
 }
 
-/// Wait for a shutdown that an earlier `stop` timed out on. True when none is left.
-fn wait_previous(slot: &mut Slot, limit: Duration) -> bool {
-    let Some(s) = slot.stopping.clone() else { return true };
-    let (lock, cv) = &*s;
-    let done = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, _) = cv.wait_timeout_while(done, limit, |d| !*d).unwrap_or_else(|e| e.into_inner());
-    if *done {
-        slot.stopping = None;
-        true
-    } else {
-        false
-    }
-}
-
 /// Start the server, or return the running one's port.
 pub fn start_server(l: Launch) -> Result<u16, String> {
-    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(h) = slot.running.as_ref() {
-        return Ok(h.port);
-    }
-    if !wait_previous(&mut slot, PREVIOUS_STOP_WAIT) {
-        return Err("the previous server is still shutting down".into());
-    }
-    if l.data_dir.is_empty() {
-        return Err("no data directory".into());
-    }
-    if l.shell_token.is_empty() {
-        return Err("no shell token".into());
-    }
-    if !l.app_zip.is_empty() && !Path::new(&l.app_zip).is_file() {
-        return Err(format!("the app files are missing ({})", l.app_zip));
-    }
-    std::fs::create_dir_all(&l.data_dir).map_err(|e| format!("cannot create the data folder: {e}"))?;
-    let port = pick_port(l.preferred_port, l.port_attempts).ok_or_else(|| {
-        format!("no free port in {}..{}", l.preferred_port, l.preferred_port.saturating_add(l.port_attempts.max(1) - 1))
-    })?;
-    let cfg = ios_config(&l, port);
-    let bridge = app_shell::bridge(&cfg.data_dir);
-    bridge.set_hooks(Arc::new(update::Hooks::new(l.app_version.clone())));
-    let data_dir = cfg.data_dir.clone();
-    let h = risupost_server::start(cfg).map_err(|e| e.to_string())?;
-    let port = h.port;
-    log::info!("[Server] native server listening on 127.0.0.1:{port} (iOS)");
-    slot.running = Some(h);
-    slot.data_dir = Some(data_dir);
-    Ok(port)
+    SLOT.start_with(|| {
+        if l.data_dir.is_empty() {
+            return Err("no data directory".into());
+        }
+        if l.shell_token.is_empty() {
+            return Err("no shell token".into());
+        }
+        if !l.app_zip.is_empty() && !Path::new(&l.app_zip).is_file() {
+            return Err(format!("the app files are missing ({})", l.app_zip));
+        }
+        std::fs::create_dir_all(&l.data_dir).map_err(|e| format!("cannot create the data folder: {e}"))?;
+        let port = pick_port(l.preferred_port, l.port_attempts).ok_or_else(|| {
+            format!("no free port in {}..{}", l.preferred_port, l.preferred_port.saturating_add(l.port_attempts.max(1) - 1))
+        })?;
+        let cfg = ios_config(&l, port);
+        let bridge = app_shell::bridge(&cfg.data_dir);
+        bridge.set_hooks(Arc::new(update::Hooks::new(l.app_version.clone())));
+        let data_dir = cfg.data_dir.clone();
+        let h = risupost_server::start(cfg).map_err(|e| e.to_string())?;
+        let port = h.port;
+        log::info!("[Server] native server listening on 127.0.0.1:{port} (iOS)");
+        Ok((h, Some(data_dir)))
+    })
 }
 
 /// Shut down (flush + WAL checkpoint). True when it finished within `timeout`.
 pub fn stop_server(timeout: Duration) -> bool {
-    let stopping = {
-        let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        match slot.running.take() {
-            Some(h) => {
-                let s: Stopping = Arc::new((Mutex::new(false), Condvar::new()));
-                slot.stopping = Some(s.clone());
-                let signal = s.clone();
-                let spawned = std::thread::Builder::new().name("risupost-stop".into()).spawn(move || {
-                    if !h.shutdown(SHUTDOWN_LIMIT) {
-                        log::error!("[Server] shutdown did not finish within {SHUTDOWN_LIMIT:?}");
-                    }
-                    let (lock, cv) = &*signal;
-                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                    cv.notify_all();
-                });
-                if let Err(e) = spawned {
-                    log::error!("[Server] could not start the shutdown thread: {e}");
-                    return false;
-                }
-                s
-            }
-            None => match slot.stopping.clone() {
-                Some(s) => s,
-                None => return true,
-            },
-        }
-    };
-    let (lock, cv) = &*stopping;
-    let done = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, _) = cv.wait_timeout_while(done, timeout, |d| !*d).unwrap_or_else(|e| e.into_inner());
-    let finished = *done;
-    drop(done);
-    if finished {
-        let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.stopping.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stopping)) {
-            slot.stopping = None;
-        }
-        log::info!("[Server] native server stopped");
-    } else {
-        log::warn!("[Server] shutdown still running after {timeout:?}; it continues in the background");
-    }
-    finished
+    SLOT.stop(timeout)
 }
 
 pub fn running_port() -> u16 {
-    SLOT.lock().unwrap_or_else(|e| e.into_inner()).running.as_ref().map(|h| h.port).unwrap_or(0)
+    SLOT.port()
 }
 
 /// Memory warning: drop rebuildable caches, then hand freed heap back to the system.
@@ -309,7 +225,7 @@ fn purge_allocator() -> bool {
 }
 
 pub fn open_file(path: &Path, name: &str) -> bool {
-    let data_dir = SLOT.lock().unwrap_or_else(|e| e.into_inner()).data_dir.clone();
+    let data_dir = SLOT.with_extra(|d| d.clone());
     let Some(data_dir) = data_dir else { return false };
     let ok = app_shell::bridge(&data_dir).open_named_file(path, name);
     log::info!("[Shell] opened file {name:?}: {}", if ok { "handed to the page" } else { "refused" });

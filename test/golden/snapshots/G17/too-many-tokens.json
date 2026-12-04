@@ -1,0 +1,95 @@
+{
+  "result": false,
+  "requests": [],
+  "calls": [
+    {
+      "tracker": "prepare"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "luaEdit": "editprocess",
+      "messages": "string"
+    },
+    {
+      "alertError": "language.errors.toomuchtoken\n\nRequired Tokens: 1247 / Max Context: 50 / Reserved Output: 10\nMax context source: global max context setting"
+    },
+    {
+      "trackCharacterForSave": "A"
+    },
+    {
+      "trackChatForSave": [
+        "A",
+        "chat-a"
+      ]
+    },
+    {
+      "save": "immediate"
+    }
+  ],
+  "tokens": {
+    "calls": 15,
+    "total": 1434
+  },
+  "chatA": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "Is there a dragon here? I like the colour blue.",
+        "saying": "<undefined>",
+        "chatId": "m-u1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "char",
+        "data": "Maybe. Ask the librarian.",
+        "saying": "A",
+        "chatId": "m-c1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      },
+      {
+        "role": "user",
+        "data": "Where is the librarian?",
+        "saying": "<undefined>",
+        "chatId": "m-u2",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      }
+    ],
+    "scriptstate": {
+      "$starts": "1"
+    },
+    "hypaV3Data": "<undefined>",
+    "isStreaming": "<undefined>"
+  },
+  "chatB": {
+    "messages": [
+      {
+        "role": "user",
+        "data": "question for B",
+        "saying": "<undefined>",
+        "chatId": "m-b1",
+        "generationInfo": "<undefined>",
+        "promptInfo": "<undefined>"
+      }
+    ],
+    "scriptstate": {},
+    "hypaV3Data": "<undefined>",
+    "isStreaming": "<undefined>"
+  },
+  "generating": [
+    "chat-a"
+  ]
+}

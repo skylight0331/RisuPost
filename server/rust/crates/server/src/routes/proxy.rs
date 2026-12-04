@@ -1,4 +1,4 @@
-//! 묶음 G/H route table: /proxy*, /hub-proxy/*, /proxy-stream-jobs (+ WS),
+//! 묶음 G/H route table: /proxy*, /proxy-stream-jobs (+ WS),
 //! /api/model-jobs*, /api/pending-sends*, google service-account token,
 //! /api/logs, /api/request-logs*. Module state rides in an `Extension` so the
 //! shared `AppState` stays untouched; boot work (DB open, "server restart"
@@ -83,8 +83,6 @@ pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/proxy", get(proxy_any).post(proxy_any).put(proxy_any).patch(proxy_any).delete(proxy_any))
         .route("/proxy2", get(proxy_any).post(proxy_any).put(proxy_any).patch(proxy_any).delete(proxy_any))
-        .route("/hub-proxy/", get(hub).post(hub))
-        .route("/hub-proxy/{*rest}", get(hub).post(hub))
         .route("/proxy-stream-jobs", post(stream_create))
         .route("/proxy-stream-jobs/{job_id}", axum::routing::delete(stream_delete))
         .route("/proxy-stream-jobs/{job_id}/ws", get(stream_ws))
@@ -136,10 +134,6 @@ fn obj_of(v: &Value) -> Map<String, Value> {
 
 async fn proxy_any(State(s): State<AppState>, Extension(g): G, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
     proxy::reverse_proxy(s, g.proxy.clone(), crate::state::client_ip(addr), req).await
-}
-
-async fn hub(Extension(g): G, req: Request) -> Resp {
-    proxy::hub_proxy(proxy::HUB_URL, g.proxy.clone(), req).await
 }
 
 async fn google_token(State(s): State<AppState>, req: Request) -> Resp {

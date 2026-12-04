@@ -135,7 +135,6 @@ export const advancedAssetItems: SettingItem[] = [
             ]
         }
     },
-    { id: 'adv.realmOpen', type: 'check', labelKey: 'realmDirectOpen', bindKey: 'realmDirectOpen', helpKey: 'realmDirectOpen', classes: 'mt-4' },
 ];
 
 /** Developer & experimental tab — visibility toggles for the sections below */
@@ -189,10 +188,6 @@ export const advancedExperimentalItems: SettingItem[] = [
     {
         id: 'adv.exp.claudeRet', type: 'check', labelKey: 'claudeCachingRetrival', bindKey: 'claudeRetrivalCaching',
         condition: (ctx) => ctx.db.useExperimental, helpKey: 'unrecommendedClaudeCachingRetrival', helpUnrecommended: true, classes: 'mt-4'
-    },
-    {
-        id: 'adv.sync.realm', type: 'check', fallbackLabel: 'Lightning Realm Import', bindKey: 'lightningRealmImport',
-        condition: (ctx) => !!ctx.db.account?.useSync, helpKey: 'lightningRealmImport', showExperimental: true, classes: 'mt-4'
     },
 ];
 

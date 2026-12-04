@@ -320,7 +320,6 @@ export const displaySizeSettingsItems: SettingItem[] = [
 ];
 
 export const displayOtherHomeItems: SettingItem[] = [
-    { id: 'display.hideRealm', type: 'check', labelKey: 'hideRealm', helpKey: 'hideRealm', bindKey: 'hideRealm', keywords: ['realm', 'hide'] },
     { id: 'display.hideMessagePageCount', type: 'check', labelKey: 'hideMessagePageCount', helpKey: 'hideMessagePageCountDesc', bindKey: 'hideMessagePageCount', keywords: ['message', 'page', 'count', 'hide'] },
 ];
 

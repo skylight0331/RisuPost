@@ -2,7 +2,7 @@ import { get } from "svelte/store"
 import { alertClear, alertMd, alertSelect, alertWait, doingAlert } from "./alert"
 import { getDatabase, getShownCharacter, getShownChat } from "./storage/database.svelte"
 import { setChatMemoryPreset } from "./process/memory/memoryPresets"
-import { alertStore, DBState, MobileGUIStack, MobileSideBar, openPersonaList, personaSelectCallback, openPresetList, openModelPresetList, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, OpenRealmStore, PlaygroundStore, QuickSettings, SafeModeStore, selectedCharID, settingsOpen } from "./stores.svelte"
+import { alertStore, DBState, MobileGUIStack, MobileSideBar, openPersonaList, personaSelectCallback, openPresetList, openModelPresetList, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, QuickSettings, SafeModeStore, selectedCharID, settingsOpen } from "./stores.svelte"
 import { language } from "src/lang"
 import { updateTextThemeAndCSS } from "./gui/colorscheme"
 import { defaultHotkeys } from "./defaulthotkeys"
@@ -115,8 +115,6 @@ export function initHotkey(){
                             localStorage.setItem('risu-last-active-character', char.chaId)
                         }
                     } catch {}
-                    PlaygroundStore.set(0)
-                    OpenRealmStore.set(false)
                     break
                 }
                 case 'nextChar':{
@@ -136,8 +134,6 @@ export function initHotkey(){
                             localStorage.setItem('risu-last-active-character', char.chaId)
                         }
                     } catch {}
-                    PlaygroundStore.set(0)
-                    OpenRealmStore.set(false)
                     break
                 }
                 case 'quickMenu':{

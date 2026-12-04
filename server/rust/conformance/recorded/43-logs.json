@@ -1,0 +1,1372 @@
+{
+ "scenario": "43-logs",
+ "scenarioSha256": "0bffcccb61badcd89068c279fb24c70d1409c903f5b8a96930e280ce7ac2f0d2",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. logs unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. logs: one entry",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "5. logs: filtered batch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 3
+    }
+   }
+  },
+  {
+   "step": "6. logs: empty array",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 0
+    }
+   }
+  },
+  {
+   "step": "7. logs: text body -> 0",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 0
+    }
+   }
+  },
+  {
+   "step": "8. logs: no body -> 0",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 0
+    }
+   }
+  },
+  {
+   "step": "9. logs: >1000 entries -> 413",
+   "record": {
+    "status": 413,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "error": "too many entries (max 1000)"
+    }
+   }
+  },
+  {
+   "step": "10. logs: client rows",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "clientId": null,
+       "count": 1,
+       "description": null,
+       "level": "error",
+       "message": "promise",
+       "origin": "client",
+       "platform": null,
+       "source": "promise",
+       "timestamp": 4000,
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd...[truncated]",
+       "level": "error",
+       "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+       "origin": "client",
+       "platform": null,
+       "source": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+       "timestamp": 3000,
+       "userAgent": null
+      },
+      {
+       "clientId": null,
+       "count": 1,
+       "description": null,
+       "level": "info",
+       "message": "kept",
+       "origin": "client",
+       "platform": null,
+       "source": null,
+       "timestamp": 2000,
+       "userAgent": null
+      },
+      {
+       "clientId": "c-1",
+       "count": 3,
+       "description": "{\"x-api-key\":\"[REDACTED_API_KEY]\", \"client_secret\":\"[REDACTED]\"} [REDACTED_API_KEY] [REDACTED_JWT] [REDACTED_PRIVATE_KEY]",
+       "level": "warning",
+       "message": "auth Bearer [REDACTED_TOKEN] failed",
+       "origin": "client",
+       "platform": "Web",
+       "source": "console",
+       "timestamp": 1000,
+       "userAgent": "UA"
+      }
+     ],
+     "success": true,
+     "total": 4
+    }
+   }
+  },
+  {
+   "step": "11. logs: level filter",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "level": "error",
+       "message": "promise",
+       "timestamp": 4000
+      },
+      {
+       "level": "error",
+       "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+       "timestamp": 3000
+      }
+     ],
+     "success": true,
+     "total": 2
+    }
+   }
+  },
+  {
+   "step": "12. logs: exclude_levels + exclude_background",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "source": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+       "timestamp": 3000
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "13. logs: exclude_origins server, since, limit",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "timestamp": 4000
+      },
+      {
+       "timestamp": 3000
+      }
+     ],
+     "success": true,
+     "total": 3
+    }
+   }
+  },
+  {
+   "step": "14. logs: since NaN -> nothing",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "content": [],
+     "success": true,
+     "total": 0
+    }
+   }
+  },
+  {
+   "step": "15. logs: delete",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "16. logs: empty after delete",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"27-<sha1>\""
+    },
+    "body": {
+     "content": [],
+     "success": true,
+     "total": 0
+    }
+   }
+  },
+  {
+   "step": "17. rl unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "18. rl: single llm entry",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "19. rl: batch",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 3
+    }
+   }
+  },
+  {
+   "step": "20. rl: list (no bodies)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "aborted": false,
+       "cachedTokens": null,
+       "category": "other",
+       "chaId": null,
+       "chatId": null,
+       "chatUid": null,
+       "clientId": null,
+       "durationMs": null,
+       "errorMessage": null,
+       "firstTokenMs": null,
+       "generationId": null,
+       "id": 4,
+       "inputTokens": null,
+       "method": "P,OST",
+       "model": "[object Object]",
+       "outputTokens": null,
+       "provider": null,
+       "reasoningTokens": null,
+       "responseType": null,
+       "route": null,
+       "sizeBytes": 0,
+       "source": "other",
+       "status": null,
+       "streaming": false,
+       "success": true,
+       "timestamp": 1700090000000,
+       "truncated": false,
+       "url": "https://q.example/y"
+      },
+      {
+       "aborted": true,
+       "cachedTokens": null,
+       "category": "llm",
+       "chaId": null,
+       "chatId": null,
+       "chatUid": null,
+       "clientId": null,
+       "durationMs": null,
+       "errorMessage": "401 api_key=[REDACTED_API_KEY]",
+       "firstTokenMs": null,
+       "generationId": null,
+       "id": 3,
+       "inputTokens": 10,
+       "method": null,
+       "model": "m2",
+       "outputTokens": 1,
+       "provider": "p",
+       "reasoningTokens": null,
+       "responseType": null,
+       "route": null,
+       "sizeBytes": 2097176,
+       "source": "plugin",
+       "status": null,
+       "streaming": false,
+       "success": false,
+       "timestamp": 1700086400000,
+       "truncated": true,
+       "url": "https://p.example/x"
+      },
+      {
+       "aborted": false,
+       "cachedTokens": null,
+       "category": "tts",
+       "chaId": null,
+       "chatId": null,
+       "chatUid": null,
+       "clientId": null,
+       "durationMs": null,
+       "errorMessage": null,
+       "firstTokenMs": null,
+       "generationId": null,
+       "id": 2,
+       "inputTokens": 5,
+       "method": null,
+       "model": null,
+       "outputTokens": null,
+       "provider": null,
+       "reasoningTokens": null,
+       "responseType": null,
+       "route": null,
+       "sizeBytes": 0,
+       "source": "tts",
+       "status": null,
+       "streaming": false,
+       "success": true,
+       "timestamp": 1700000100000,
+       "truncated": false,
+       "url": "https://tts.example/a"
+      },
+      {
+       "aborted": false,
+       "cachedTokens": -5,
+       "category": "llm",
+       "chaId": "cha-1",
+       "chatId": "chat-1",
+       "chatUid": "u-1",
+       "clientId": "cl",
+       "durationMs": 1235,
+       "errorMessage": null,
+       "firstTokenMs": 99,
+       "generationId": "g-1",
+       "id": 1,
+       "inputTokens": 1000,
+       "method": "POST",
+       "model": "gemini-x",
+       "outputTokens": 201,
+       "provider": "google",
+       "reasoningTokens": null,
+       "responseType": "sse",
+       "route": "proxy",
+       "sizeBytes": 56,
+       "source": "main",
+       "status": 200,
+       "streaming": true,
+       "success": true,
+       "timestamp": 1700000000000,
+       "truncated": false,
+       "url": "https://gen.example/v1beta/models/x:generate?key=[REDACTED_API_KEY]"
+      }
+     ],
+     "success": true,
+     "total": 4
+    }
+   }
+  },
+  {
+   "step": "21. rl: with bodies",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "digest": "ad20bc8621bc442d69835fe98d36b0eefd68642192bf735aab80ee1d83df6451",
+     "chars": 2098356
+    }
+   }
+  },
+  {
+   "step": "22. rl: categories filter",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "category": "llm",
+       "id": 3
+      },
+      {
+       "category": "tts",
+       "id": 2
+      },
+      {
+       "category": "llm",
+       "id": 1
+      }
+     ],
+     "success": true,
+     "total": 3
+    }
+   }
+  },
+  {
+   "step": "23. rl: sources filter",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 3,
+       "source": "plugin"
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "24. rl: chat_id filter",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 1
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "25. rl: success / failed",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 3,
+       "success": false
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "26. rl: since/until",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 3
+      },
+      {
+       "id": 2
+      }
+     ],
+     "success": true,
+     "total": 2
+    }
+   }
+  },
+  {
+   "step": "27. rl: pagination",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 2
+      }
+     ],
+     "success": true,
+     "total": 4
+    }
+   }
+  },
+  {
+   "step": "28. rl: limit 0 -> default",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "id": 4
+      },
+      {
+       "id": 2
+      },
+      {
+       "id": 1
+      }
+     ],
+     "success": true,
+     "total": 3
+    }
+   }
+  },
+  {
+   "step": "29. rl: usage",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6bf-<sha1>\""
+    },
+    "body": {
+     "byCharacter": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byChat": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "chatUid": "u-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "chatUid": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byModel": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "model": "gemini-x",
+       "outputTokens": 201,
+       "provider": "google",
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "model": "m2",
+       "outputTokens": 1,
+       "provider": "p",
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "bySource": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "main"
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "plugin"
+      }
+     ],
+     "daily": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "day": "2023-11-15",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "day": "2023-11-16",
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "dimensions": {
+      "categories": [
+       "llm"
+      ],
+      "models": [
+       "gemini-x",
+       "m2"
+      ],
+      "sources": [
+       "main",
+       "plugin"
+      ]
+     },
+     "success": true,
+     "total": {
+      "avgDurationMs": 1235,
+      "cachedTokens": 0,
+      "failed": 1,
+      "inputTokens": 1010,
+      "outputTokens": 202,
+      "reasoningTokens": 0,
+      "requests": 2
+     }
+    }
+   }
+  },
+  {
+   "step": "30. rl: usage filtered",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"12b-<sha1>\""
+    },
+    "body": {
+     "byCharacter": [],
+     "byChat": [],
+     "byModel": [],
+     "bySource": [],
+     "daily": [],
+     "dimensions": {
+      "categories": [
+       "llm"
+      ],
+      "models": [
+       "gemini-x",
+       "m2"
+      ],
+      "sources": [
+       "main",
+       "plugin"
+      ]
+     },
+     "success": true,
+     "total": {
+      "avgDurationMs": null,
+      "cachedTokens": 0,
+      "failed": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "reasoningTokens": 0,
+      "requests": 0
+     }
+    }
+   }
+  },
+  {
+   "step": "31. rl: usage by source",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6bf-<sha1>\""
+    },
+    "body": {
+     "byCharacter": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byChat": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "chatUid": "u-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "chatUid": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byModel": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "model": "gemini-x",
+       "outputTokens": 201,
+       "provider": "google",
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "model": "m2",
+       "outputTokens": 1,
+       "provider": "p",
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "bySource": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "main"
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "plugin"
+      }
+     ],
+     "daily": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "day": "2023-11-15",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "day": "2023-11-16",
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "dimensions": {
+      "categories": [
+       "llm"
+      ],
+      "models": [
+       "gemini-x",
+       "m2"
+      ],
+      "sources": [
+       "main",
+       "plugin"
+      ]
+     },
+     "success": true,
+     "total": {
+      "avgDurationMs": 1235,
+      "cachedTokens": 0,
+      "failed": 1,
+      "inputTokens": 1010,
+      "outputTokens": 202,
+      "reasoningTokens": 0,
+      "requests": 2
+     }
+    }
+   }
+  },
+  {
+   "step": "32. rl: stats",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"7b-<sha1>\""
+    },
+    "body": {
+     "maxPluginBytes": 33554432,
+     "maxTotalBytes": 268435456,
+     "requestBytes": 2097232,
+     "requestCount": 4,
+     "success": true,
+     "usageCount": 2
+    }
+   }
+  },
+  {
+   "step": "33. rl: one",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b9-<sha1>\""
+    },
+    "body": {
+     "content": {
+      "aborted": false,
+      "cachedTokens": -5,
+      "category": "llm",
+      "chaId": "cha-1",
+      "chatId": "chat-1",
+      "chatUid": "u-1",
+      "clientId": "cl",
+      "durationMs": 1235,
+      "errorMessage": null,
+      "firstTokenMs": 99,
+      "generationId": "g-1",
+      "id": 1,
+      "inputTokens": 1000,
+      "method": "POST",
+      "model": "gemini-x",
+      "outputTokens": 201,
+      "provider": "google",
+      "reasoningTokens": null,
+      "requestBody": "{\"prompt\":\"hi\"}",
+      "requestHeaders": "{\"authorization\":\"[REDACTED_TOKEN]\"}",
+      "responseBody": "hello",
+      "responseType": "sse",
+      "route": "proxy",
+      "sizeBytes": 56,
+      "source": "main",
+      "status": 200,
+      "streaming": true,
+      "success": true,
+      "timestamp": 1700000000000,
+      "truncated": false,
+      "url": "https://gen.example/v1beta/models/x:generate?key=[REDACTED_API_KEY]"
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "34. rl: one 1.0",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b9-<sha1>\""
+    },
+    "body": {
+     "content": {
+      "aborted": false,
+      "cachedTokens": -5,
+      "category": "llm",
+      "chaId": "cha-1",
+      "chatId": "chat-1",
+      "chatUid": "u-1",
+      "clientId": "cl",
+      "durationMs": 1235,
+      "errorMessage": null,
+      "firstTokenMs": 99,
+      "generationId": "g-1",
+      "id": 1,
+      "inputTokens": 1000,
+      "method": "POST",
+      "model": "gemini-x",
+      "outputTokens": 201,
+      "provider": "google",
+      "reasoningTokens": null,
+      "requestBody": "{\"prompt\":\"hi\"}",
+      "requestHeaders": "{\"authorization\":\"[REDACTED_TOKEN]\"}",
+      "responseBody": "hello",
+      "responseType": "sse",
+      "route": "proxy",
+      "sizeBytes": 56,
+      "source": "main",
+      "status": 200,
+      "streaming": true,
+      "success": true,
+      "timestamp": 1700000000000,
+      "truncated": false,
+      "url": "https://gen.example/v1beta/models/x:generate?key=[REDACTED_API_KEY]"
+     },
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "35. rl: unknown id",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"15-<sha1>\""
+    },
+    "body": {
+     "error": "not found"
+    }
+   }
+  },
+  {
+   "step": "36. rl: NaN id",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"15-<sha1>\""
+    },
+    "body": {
+     "error": "not found"
+    }
+   }
+  },
+  {
+   "step": "37. rl: delete keeps usage",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "38. rl: stats after delete",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"75-<sha1>\""
+    },
+    "body": {
+     "maxPluginBytes": 33554432,
+     "maxTotalBytes": 268435456,
+     "requestBytes": 0,
+     "requestCount": 0,
+     "success": true,
+     "usageCount": 2
+    }
+   }
+  },
+  {
+   "step": "40. rl: usage survives restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6bf-<sha1>\""
+    },
+    "body": {
+     "byCharacter": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byChat": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "chaId": "cha-1",
+       "chatUid": "u-1",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": null,
+       "chatUid": null,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byModel": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "model": "gemini-x",
+       "outputTokens": 201,
+       "provider": "google",
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "model": "m2",
+       "outputTokens": 1,
+       "provider": "p",
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "bySource": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "main"
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "plugin"
+      }
+     ],
+     "daily": [
+      {
+       "avgDurationMs": 1235,
+       "cachedTokens": 0,
+       "day": "2023-11-15",
+       "failed": 0,
+       "inputTokens": 1000,
+       "outputTokens": 201,
+       "reasoningTokens": 0,
+       "requests": 1
+      },
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "day": "2023-11-16",
+       "failed": 1,
+       "inputTokens": 10,
+       "outputTokens": 1,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "dimensions": {
+      "categories": [
+       "llm"
+      ],
+      "models": [
+       "gemini-x",
+       "m2"
+      ],
+      "sources": [
+       "main",
+       "plugin"
+      ]
+     },
+     "success": true,
+     "total": {
+      "avgDurationMs": 1235,
+      "cachedTokens": 0,
+      "failed": 1,
+      "inputTokens": 1010,
+      "outputTokens": 202,
+      "reasoningTokens": 0,
+      "requests": 2
+     }
+    }
+   }
+  },
+  {
+   "step": "41. rl: delete with usage",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "42. rl: stats empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"75-<sha1>\""
+    },
+    "body": {
+     "maxPluginBytes": 33554432,
+     "maxTotalBytes": 268435456,
+     "requestBytes": 0,
+     "requestCount": 0,
+     "success": true,
+     "usageCount": 0
+    }
+   }
+  }
+ ]
+}

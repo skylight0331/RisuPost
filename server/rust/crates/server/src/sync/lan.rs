@@ -3,6 +3,7 @@
 //! needs to pair (`ALLOWED_PATHS`, enforced before routing), and the UDP
 //! discovery responder / probe. Both wait on sockets only (no polling).
 
+use crate::lock::LockExt;
 use axum::extract::Request;
 use axum::response::IntoResponse;
 use axum::Router;
@@ -119,7 +120,7 @@ impl Lan {
 
     /// enable(wantedPort): binds 0.0.0.0, serves `app` behind the path gate, answers probes.
     pub async fn enable(self: &Arc<Self>, wanted: u16, app: Router) -> Result<LanState, String> {
-        if let Some(r) = self.running.lock().unwrap().as_ref() {
+        if let Some(r) = self.running.lock_or_recover().as_ref() {
             if r.port == wanted {
                 return Ok(self.state());
             }
@@ -157,20 +158,20 @@ impl Lan {
             }
             Err(e) => log::warn!("[Sync] Discovery responder unavailable: {e}"),
         }
-        *self.running.lock().unwrap() = Some(Running { port, stop });
+        *self.running.lock_or_recover() = Some(Running { port, stop });
         log::info!("[Sync] Accepting devices on the local network, port {port}");
         Ok(self.state())
     }
 
     pub fn disable(&self) {
-        if let Some(r) = self.running.lock().unwrap().take() {
+        if let Some(r) = self.running.lock_or_recover().take() {
             let _ = r.stop.send(true);
         }
     }
 
     pub fn state(&self) -> LanState {
         let networks = local_networks();
-        let port = self.running.lock().unwrap().as_ref().map(|r| r.port);
+        let port = self.running.lock_or_recover().as_ref().map(|r| r.port);
         let mut addresses: Vec<(String, &'static str)> = match port {
             Some(p) => networks.iter().map(|n| (format!("http://{}:{p}", n.address), n.kind)).collect(),
             None => Vec::new(),

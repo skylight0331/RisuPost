@@ -1,5 +1,5 @@
 import { writable, get } from "svelte/store"
-import { forageStorage } from "./globalApi.svelte"
+import { forageStorage } from "./storage/forageStorage"
 import { DBState } from "./stores.svelte"
 
 export interface UpdateInfo {

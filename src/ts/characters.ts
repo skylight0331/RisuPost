@@ -1,7 +1,7 @@
 import { get, writable } from "svelte/store";
-import { saveImage, setDatabase, type character, type Chat, defaultSdDataFunc, type loreBook, getDatabase, getCharacterByIndex, setCharacterByIndex, getShownChat, loadTogglesFromChat, normalizeChat, newChatModelDefaults } from "./storage/database.svelte";
+import { saveImage, type character, type Chat, defaultSdDataFunc, type loreBook, getDatabase, getCharacterByIndex, setCharacterByIndex, getShownChat, loadTogglesFromChat, normalizeChat, newChatModelDefaults } from "./storage/database.svelte";
 import { ensureChatHydrated } from "./storage/chatStorage";
-import { alertAddCharacter, alertConfirm, alertError, alertSelect, alertStore, alertWait, notifySuccess, notifyInfo, notifyWarning } from "./alert";
+import { alertAddCharacter, alertConfirm, alertError, alertSelect, alertWait, notifySuccess, notifyInfo, notifyWarning } from "./alert";
 import { isCharacterGenerating } from "./process/generationState";
 import { archiveCharacter } from "./characterArchive";
 import { claimLoadingOverlay, chatDeselected, CHAT_LOAD_OVERLAY_MAX_MS } from "./stores.svelte";
@@ -9,8 +9,8 @@ import { language } from "../lang";
 import { checkNullish, findCharacterbyId, findCharacterIndexbyId, getUserName, selectMultipleFile, selectSingleFile } from "./util";
 import { v4 as uuidv4, v4 } from 'uuid';
 import { getImageType } from "./media";
-import { MobileGUIStack, OpenRealmStore, selectedCharID } from "./stores.svelte";
-import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, getFileSrc, requiresFullEncoderReload } from "./globalApi.svelte";
+import { MobileGUIStack, selectedCharID } from "./stores.svelte";
+import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, requiresFullEncoderReload } from "./globalApi.svelte";
 import { updateInlayScreen } from "./process/inlayScreen";
 import { parseMarkdownSafe } from "./parser/parser.svelte";
 import { translateHTML } from "./translator/translator";
@@ -18,46 +18,15 @@ import { importCharacter } from "./characterCards";
 import { importCharacterPackage } from "./characterPackage";
 import { protonImportDialogOpen } from "./proton/protonImport";
 import { PngChunk } from "./pngChunk";
+import { createBlankChar, deselectCharacter } from "./characterBasics";
+// Moved to characterBasics.ts (0.9.0 R5); re-exported so existing imports keep working.
+export { createBlankChar, deselectCharacter, getCharImage } from "./characterBasics";
 
 export function createNewCharacter() {
     let db = getDatabase()
     db.characters.push(createBlankChar())
     checkCharOrder()
     return db.characters.length - 1
-}
-
-export async function getCharImage(loc:string, type:'plain'|'css'|'contain'|'lgcss') {
-    const db = getDatabase()
-    
-    // Return placeholder when hideAllImages is enabled
-    if(db.hideAllImages){
-        if(type === 'plain'){
-            return '/none.webp'
-        }
-        return ''  // For CSS types, return empty to show default ? icon
-    }
-    
-    if(!loc || loc === ''){
-        if(type ==='css'){
-            return ''
-        }
-        return null
-    }
-    const filesrc = await getFileSrc(loc)
-    if(type === 'plain'){
-        return filesrc
-    }
-    else if(type ==='css'){
-        return `background: url("${filesrc}");background-size: cover;`
-    }
-    else if(type === 'lgcss'){
-        return `background: url("${filesrc}");background-size: cover;height: 10.66rem;`
-
-    }
-
-    else{
-        return `background: url("${filesrc}");background-size: contain;background-repeat: no-repeat;background-position: center;`
-    }
 }
 
 export async function selectCharImg(charIndex:number) {
@@ -646,73 +615,8 @@ export function updateLorebooks(book:loreBook[]){
 
 }
 
-// SYNC: server/node/server.cjs promoteFailedColdStorageStub() mirrors these defaults.
-export function createBlankChar():character{
-    return {
-        name: '',
-        firstMessage: '',
-        desc: '',
-        notes: '',
-        chats: [{
-            message: [],
-            note: '',
-            name: 'Chat 1',
-            localLore: [],
-            // An id from the start: the save path uploads only chats that have one.
-            id: v4(),
-            ...newChatModelDefaults()
-        }],
-        chatFolders: [],
-        chatPage: 0,
-        emotionImages: [],
-        bias: [],
-        viewScreen: 'none',
-        globalLore: [],
-        chaId: uuidv4(),
-        type: 'character',
-        sdData: defaultSdDataFunc(),
-        utilityBot: false,
-        customscript: [],
-        exampleMessage: '',
-        creatorNotes:'',
-        systemPrompt:'',
-        postHistoryInstructions:'',
-        alternateGreetings:[],
-        tags:[],
-        creator:"",
-        characterVersion: '',
-        personality:"",
-        scenario:"",
-        firstMsgIndex: -1,
-        replaceGlobalNote: "",
-        triggerscript: [{
-            comment: "",
-            type: "manual",
-            conditions: [],
-            effect: [{
-                type: "v2Header",
-                code: "",
-                indent: 0
-            }]
-        }, {
-            comment: "New Event",
-            type: 'manual',
-            conditions: [],
-            effect: []
-        }],
-        additionalText: ''
-    }
-}
 
 
-export function deselectCharacter() {
-    try {
-        localStorage.removeItem('risu-last-active-character')
-    } catch {
-        // Best effort only.
-    }
-    selectedCharID.set(-1)
-}
 
 export async function removeChar(identifier:string|number,name:string, type:'normal'|'permanent'|'permanentForce' = 'normal', arg:{ skipConfirm?: boolean } = {}){
     const db = getDatabase()
@@ -766,12 +670,6 @@ export async function addCharacter(arg:{
     MobileGUIStack.set(100)
     const reseter = arg.reseter ?? (() => {})
     const r = await alertAddCharacter()
-    if(r === 'importFromRealm'){
-        deselectCharacter()
-        OpenRealmStore.set(true)
-        MobileGUIStack.set(0)
-        return
-    }
     if(r === 'importProton'){
         protonImportDialogOpen.set(true)
         MobileGUIStack.set(1)

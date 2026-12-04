@@ -1,0 +1,2444 @@
+{
+ "scenario": "50-sync",
+ "scenarioSha256": "36ae48f3888ae892eb78e248999c1b79f1559f4317e0677a75d450c7b5a0cf00",
+ "steps": [
+  {
+   "step": "1. hello",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "app": "risupost-sync",
+     "deviceId": "<ignored>",
+     "name": "conformance",
+     "protocol": 6
+    }
+   }
+  },
+  {
+   "step": "2. status without auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "3. index without token",
+   "record": {
+    "status": 401,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_UNAUTHORIZED",
+     "error": "Unknown sync token"
+    }
+   }
+  },
+  {
+   "step": "4. index unknown token",
+   "record": {
+    "status": 401,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_UNAUTHORIZED",
+     "error": "Unknown sync token"
+    }
+   }
+  },
+  {
+   "step": "5. version without token",
+   "record": {
+    "status": 401,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_UNAUTHORIZED",
+     "error": "Unknown sync token"
+    }
+   }
+  },
+  {
+   "step": "6. base without token",
+   "record": {
+    "status": 401,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"39-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_UNAUTHORIZED",
+     "error": "Unknown sync token"
+    }
+   }
+  },
+  {
+   "step": "7. status no password (as kiosk would)",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Internal Server Error"
+    }
+   }
+  },
+  {
+   "step": "8. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "9. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "10. status fresh",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": false,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [],
+     "inboundDevices": 0,
+     "lastUsedAt": null,
+     "mode": "auto",
+     "name": "conformance",
+     "otherScreens": 0,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "11. status other screen",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": false,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [],
+     "inboundDevices": 0,
+     "lastUsedAt": null,
+     "mode": "auto",
+     "name": "conformance",
+     "otherScreens": 1,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "12. settings bad",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"24-<sha1>\""
+    },
+    "body": {
+     "error": "mode must be auto or ask"
+    }
+   }
+  },
+  {
+   "step": "13. settings ask off",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"25-<sha1>\""
+    },
+    "body": {
+     "ask": false,
+     "mode": "auto",
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "14. settings ask on",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"23-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "mode": "ask",
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "15. settings mode bad",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"24-<sha1>\""
+    },
+    "body": {
+     "error": "mode must be auto or ask"
+    }
+   }
+  },
+  {
+   "step": "16. settings mode auto",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"25-<sha1>\""
+    },
+    "body": {
+     "ask": false,
+     "mode": "auto",
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "17. status mode auto",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": false,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [],
+     "inboundDevices": 0,
+     "lastUsedAt": null,
+     "mode": "auto",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "18. settings mode ask",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"23-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "mode": "ask",
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "19. presence without session",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"24-<sha1>\""
+    },
+    "body": {
+     "error": "x-session-id is required"
+    }
+   }
+  },
+  {
+   "step": "20. presence bad screen",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"36-<sha1>\""
+    },
+    "body": {
+     "error": "screen must be home, sync, other or hidden"
+    }
+   }
+  },
+  {
+   "step": "21. presence without auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "22. presence home",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4b-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 0,
+     "devicesEpoch": 0,
+     "ok": true,
+     "screen": "ready",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "23. presence second screen in a chat",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 0,
+     "devicesEpoch": 0,
+     "ok": true,
+     "screen": "busy",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "24. status two screens, one busy",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [],
+     "inboundDevices": 0,
+     "lastUsedAt": null,
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "busy",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "25. presence second screen on sync",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4b-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 0,
+     "devicesEpoch": 0,
+     "ok": true,
+     "screen": "ready",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "26. presence hidden",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4b-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 0,
+     "devicesEpoch": 0,
+     "ok": true,
+     "screen": "ready",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "27. presence last screen hidden",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 0,
+     "devicesEpoch": 0,
+     "ok": true,
+     "screen": "none",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "28. pause bad",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"28-<sha1>\""
+    },
+    "body": {
+     "error": "paused must be true or false"
+    }
+   }
+  },
+  {
+   "step": "29. pause",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "paused": {
+      "at": "<ignored>"
+     }
+    }
+   }
+  },
+  {
+   "step": "30. run while paused",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_PAUSED",
+     "error": "This device is resting."
+    }
+   }
+  },
+  {
+   "step": "31. status paused",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [],
+     "inboundDevices": 0,
+     "lastUsedAt": null,
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": {
+      "at": "<ignored>"
+     },
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "32. resume",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "paused": null
+    }
+   }
+  },
+  {
+   "step": "33. run with no peers",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"18-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "reports": {}
+    }
+   }
+  },
+  {
+   "step": "34. lan state",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3e-<sha1>\""
+    },
+    "body": {
+     "addresses": [],
+     "enabled": false,
+     "port": null,
+     "tailscale": false
+    }
+   }
+  },
+  {
+   "step": "35. lan bad port",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"6f-<sha1>\""
+    },
+    "body": {
+     "code": "ERR_SOCKET_BAD_PORT",
+     "error": "options.port should be >= 0 and < 65536. Received type number (70000)."
+    }
+   }
+  },
+  {
+   "step": "36. lan disable",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3e-<sha1>\""
+    },
+    "body": {
+     "addresses": [],
+     "enabled": false,
+     "port": null,
+     "tailscale": false
+    }
+   }
+  },
+  {
+   "step": "37. history empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"e-<sha1>\""
+    },
+    "body": {
+     "entries": []
+    }
+   }
+  },
+  {
+   "step": "38. undo nothing",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"35-<sha1>\""
+    },
+    "body": {
+     "code": "NOTHING_TO_UNDO",
+     "error": "Nothing to undo."
+    }
+   }
+  },
+  {
+   "step": "39. discover none",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"e-<sha1>\""
+    },
+    "body": {
+     "devices": []
+    }
+   }
+  },
+  {
+   "step": "40. peers bad url",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"33-<sha1>\""
+    },
+    "body": {
+     "error": "url must start with http:// or https://"
+    }
+   }
+  },
+  {
+   "step": "41. peers no firstSync",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"65-<sha1>\""
+    },
+    "body": {
+     "error": "firstSync is required",
+     "modes": [
+      "adopt-remote",
+      "adopt-local",
+      "merge-local",
+      "merge-remote"
+     ]
+    }
+   }
+  },
+  {
+   "step": "42. peers unreachable",
+   "record": {
+    "status": 502,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2d-<sha1>\""
+    },
+    "body": {
+     "code": "PAIR_FAILED",
+     "error": "fetch failed"
+    }
+   }
+  },
+  {
+   "step": "43. peers urls unknown",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "Unknown device"
+    }
+   }
+  },
+  {
+   "step": "44. peers delete unknown",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "45. answer unknown choice",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"75-<sha1>\""
+    },
+    "body": {
+     "choices": [
+      "merge-local",
+      "merge-remote",
+      "merge-recent",
+      "take-remote",
+      "take-local",
+      "later"
+     ],
+     "error": "Unknown answer"
+    }
+   }
+  },
+  {
+   "step": "46. answer no question",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"43-<sha1>\""
+    },
+    "body": {
+     "code": "QUESTION_GONE",
+     "error": "That question is no longer open."
+    }
+   }
+  },
+  {
+   "step": "47. session release nobody",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "released": false
+    }
+   }
+  },
+  {
+   "step": "48. session release no auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "49. pair without auth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "50. pair without deviceId",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "deviceId is required"
+    }
+   }
+  },
+  {
+   "step": "51. pair",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "addresses": [],
+     "deviceId": "<ignored>",
+     "name": "conformance",
+     "token": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "52. version",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "addresses": [],
+     "ask": true,
+     "decision": null,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "now": "<ignored>",
+     "protocol": 6,
+     "question": null,
+     "screen": "none",
+     "version": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "53. question paused",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "54. question set",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "55. status inbound question",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": true,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": null,
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [
+      {
+       "answered": null,
+       "conflicts": [],
+       "counts": {
+        "both": 0,
+        "local": 1,
+        "remote": 0
+       },
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "peerPaused": true,
+       "role": "incoming",
+       "signature": "sig-1",
+       "snoozed": false
+      }
+     ],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "56. answer recent, question cannot tell",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5c-<sha1>\""
+    },
+    "body": {
+     "code": "RECENT_UNCERTAIN",
+     "error": "It is not certain which device was used more recently."
+    }
+   }
+  },
+  {
+   "step": "57. question set with recent",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "58. answer recent, screen saw the other device",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"5a-<sha1>\""
+    },
+    "body": {
+     "code": "RECENT_CHANGED",
+     "error": "It is not certain which device was used more recently."
+    }
+   }
+  },
+  {
+   "step": "59. answer recent",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"49-<sha1>\""
+    },
+    "body": {
+     "choice": "merge-remote",
+     "ok": true,
+     "via": "merge-recent",
+     "waiting": "peer"
+    }
+   }
+  },
+  {
+   "step": "60. version carries the recent answer",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "addresses": [],
+     "ask": true,
+     "decision": {
+      "at": "<ignored>",
+      "choice": "merge-local",
+      "picks": {
+       "root:t": "remote"
+      },
+      "signature": "sig-2",
+      "via": "merge-recent"
+     },
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "now": "<ignored>",
+     "protocol": 6,
+     "question": "sig-2",
+     "screen": "none",
+     "version": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "61. question set again",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "62. answer inbound",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3d-<sha1>\""
+    },
+    "body": {
+     "choice": "take-local",
+     "ok": true,
+     "via": null,
+     "waiting": "peer"
+    }
+   }
+  },
+  {
+   "step": "63. version carries the answer",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "addresses": [],
+     "ask": true,
+     "decision": {
+      "at": "<ignored>",
+      "choice": "take-remote",
+      "picks": {},
+      "signature": "sig-1"
+     },
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "now": "<ignored>",
+     "protocol": 6,
+     "question": "sig-1",
+     "screen": "none",
+     "version": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "64. question cleared",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "65. version after clear",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "addresses": [],
+     "ask": true,
+     "decision": null,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "now": "<ignored>",
+     "protocol": 6,
+     "question": null,
+     "screen": "none",
+     "version": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "66. question standby",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "67. status inbound standby",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": {
+        "here": "busy",
+        "there": "ready"
+       }
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": null,
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "68. question standby bad",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "69. status standby cleared",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 0,
+     "deviceId": "<ignored>",
+     "devices": {},
+     "devicesEpoch": 0,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": null,
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "70. index empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "deviceId": "<ignored>",
+     "entries": {},
+     "rev": "CciJ-aS-BQg3ZLhwID3Xn-XLZqw"
+    }
+   }
+  },
+  {
+   "step": "71. write db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": "<not compared>"
+   }
+  },
+  {
+   "step": "72. write plugin row",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "73. index after write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "deviceId": "<ignored>",
+     "entries": {
+      "char:alice": {
+       "h": "eg0-RIT0wgQdCsiVDWdymHmtDkg",
+       "t": "<ignored>"
+      },
+      "chat:alice:a1": {
+       "h": "D7xq1HhT2KxlFLwdY_2jMZvtkww",
+       "t": "<ignored>"
+      },
+      "chats:alice": {
+       "f": "id",
+       "h": "gO1o923gsWTPfCVHd87ugTQ9jx4",
+       "t": "<ignored>"
+      },
+      "device:D": {
+       "h": "Ki0o9tR8Pv3D2rj_xp4Yy5s556g",
+       "t": "<ignored>"
+      },
+      "item:botPresets:p1": {
+       "h": "FXDDLijQ3JjNZMaPNVvuWifb5Q4",
+       "t": "<ignored>"
+      },
+      "item:botPresets:p2": {
+       "h": "qLVAj1pvdTmbvU_e99TWi-YL7nM",
+       "t": "<ignored>"
+      },
+      "item:modules:m1": {
+       "h": "W46XWVce5G73OEQ3v-FxUF73Cs8",
+       "t": "<ignored>"
+      },
+      "list:botPresets": {
+       "f": "id",
+       "h": "9G4CoCxHsZexhhAzfWls4QIFWXU",
+       "t": "<ignored>"
+      },
+      "list:characters": {
+       "f": "chaId",
+       "h": "kZuEi8qY70EJ3Q3JXjWCl6TWTwM",
+       "t": "<ignored>"
+      },
+      "list:modules": {
+       "f": "id",
+       "h": "DnvMjXnWhpHLg271sQy8yGz3cUg",
+       "t": "<ignored>"
+      },
+      "plugin:settings": {
+       "h": "iPbEBlLKlcrxTKJlH6C-sG7x-mo",
+       "t": "<ignored>"
+      },
+      "root:botPresetsId": {
+       "h": "CUqhtwiAIatwB9V5xxFbpCOiTko",
+       "t": "<ignored>"
+      },
+      "root:temperature": {
+       "h": "wfy8Sp9vWW8pDbhRldAzp0YLDEA",
+       "t": "<ignored>"
+      }
+     },
+     "rev": "5lXOhN3U0pFzhERAHoy7hT5hcSk"
+    }
+   }
+  },
+  {
+   "step": "74. entities",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "length": 31,
+     "sha256": "871fb9e687105ad10a201832a02dc27edf0ca189a3422e36351589b45f7e0496"
+    }
+   }
+  },
+  {
+   "step": "75. entities not packed",
+   "record": {
+    "status": 500,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "error": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "76. apply refused (expect differs)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4f-<sha1>\""
+    },
+    "body": {
+     "changed": [
+      "root:temperature"
+     ],
+     "ok": false,
+     "rev": "5lXOhN3U0pFzhERAHoy7hT5hcSk"
+    }
+   }
+  },
+  {
+   "step": "77. apply upsert",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "rev": "pzqpHgsa1NDy2x8eFqz5qKGxozg"
+    }
+   }
+  },
+  {
+   "step": "78. apply refused (no screen on home)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"43-<sha1>\""
+    },
+    "body": {
+     "ok": false,
+     "refused": "screen",
+     "rev": "pzqpHgsa1NDy2x8eFqz5qKGxozg"
+    }
+   }
+  },
+  {
+   "step": "79. presence sync page",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4b-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 1,
+     "devicesEpoch": 1,
+     "ok": true,
+     "screen": "ready",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "80. apply on the sync page",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "rev": "UFm1-n1JdMFB3rP7T6Tplemur8o"
+    }
+   }
+  },
+  {
+   "step": "81. presence sync page hidden",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"4a-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 2,
+     "devicesEpoch": 1,
+     "ok": true,
+     "screen": "none",
+     "syncing": false
+    }
+   }
+  },
+  {
+   "step": "82. index carries m of what was applied",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "deviceId": "<ignored>",
+     "entries": {
+      "char:alice": {
+       "h": "eg0-RIT0wgQdCsiVDWdymHmtDkg",
+       "t": "<ignored>"
+      },
+      "chat:alice:a1": {
+       "h": "D7xq1HhT2KxlFLwdY_2jMZvtkww",
+       "t": "<ignored>"
+      },
+      "chats:alice": {
+       "f": "id",
+       "h": "gO1o923gsWTPfCVHd87ugTQ9jx4",
+       "t": "<ignored>"
+      },
+      "device:D": {
+       "h": "Ki0o9tR8Pv3D2rj_xp4Yy5s556g",
+       "t": "<ignored>"
+      },
+      "item:botPresets:p1": {
+       "h": "FXDDLijQ3JjNZMaPNVvuWifb5Q4",
+       "t": "<ignored>"
+      },
+      "item:botPresets:p2": {
+       "h": "qLVAj1pvdTmbvU_e99TWi-YL7nM",
+       "t": "<ignored>"
+      },
+      "item:modules:m1": {
+       "h": "W46XWVce5G73OEQ3v-FxUF73Cs8",
+       "t": "<ignored>"
+      },
+      "list:botPresets": {
+       "f": "id",
+       "h": "9G4CoCxHsZexhhAzfWls4QIFWXU",
+       "t": "<ignored>"
+      },
+      "list:characters": {
+       "f": "chaId",
+       "h": "kZuEi8qY70EJ3Q3JXjWCl6TWTwM",
+       "t": "<ignored>"
+      },
+      "list:modules": {
+       "f": "id",
+       "h": "DnvMjXnWhpHLg271sQy8yGz3cUg",
+       "t": "<ignored>"
+      },
+      "plugin:settings": {
+       "h": "iPbEBlLKlcrxTKJlH6C-sG7x-mo",
+       "t": "<ignored>"
+      },
+      "root:botPresetsId": {
+       "h": "CUqhtwiAIatwB9V5xxFbpCOiTko",
+       "t": "<ignored>"
+      },
+      "root:newKey": {
+       "h": "mQ6EgnxnPE0TLPEWAZpIGh343RY",
+       "t": "<ignored>"
+      },
+      "root:screenTest": {
+       "h": "OfGOcaPXM_Por1Z2dqNQrxkYb_c",
+       "m": 1700000000000,
+       "t": "<ignored>"
+      },
+      "root:temperature": {
+       "h": "wfy8Sp9vWW8pDbhRldAzp0YLDEA",
+       "t": "<ignored>"
+      }
+     },
+     "rev": "UFm1-n1JdMFB3rP7T6Tplemur8o"
+    }
+   }
+  },
+  {
+   "step": "83. apply another device's row only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "rev": "q9h7O0hT3Jm3wRgjjZ-Zr2Zsh5k"
+    }
+   }
+  },
+  {
+   "step": "84. status after a row-only apply (epoch kept, devices carried)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 2,
+     "deviceId": "<ignored>",
+     "devices": {
+      "D": {
+       "at": 1
+      },
+      "peer-9": {
+       "at": 1,
+       "chaId": "x",
+       "chatId": "y"
+      }
+     },
+     "devicesEpoch": 2,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": "<ignored>",
+      "available": true
+     }
+    }
+   }
+  },
+  {
+   "step": "85. db after a row-only apply (row not written there)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"115-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      },
+      {
+       "id": "p2",
+       "name": "Creative"
+      }
+     ],
+     "botPresetsId": 1,
+     "characters": [
+      {
+       "chaId": "alice",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "a1",
+         "name": "Chat 1"
+        }
+       ],
+       "name": "앨리스"
+      }
+     ],
+     "language": "ko",
+     "modules": [
+      {
+       "id": "m1",
+       "name": "모듈"
+      }
+     ],
+     "newKey": {
+      "a": [
+       1,
+       "한글"
+      ]
+     },
+     "screenTest": "applied",
+     "temperature": 80,
+     "zoomsize": 120
+    }
+   }
+  },
+  {
+   "step": "86. db after apply",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"115-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      },
+      {
+       "id": "p2",
+       "name": "Creative"
+      }
+     ],
+     "botPresetsId": 1,
+     "characters": [
+      {
+       "chaId": "alice",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "a1",
+         "name": "Chat 1"
+        }
+       ],
+       "name": "앨리스"
+      }
+     ],
+     "language": "ko",
+     "modules": [
+      {
+       "id": "m1",
+       "name": "모듈"
+      }
+     ],
+     "newKey": {
+      "a": [
+       1,
+       "한글"
+      ]
+     },
+     "screenTest": "applied",
+     "temperature": 80,
+     "zoomsize": 120
+    }
+   }
+  },
+  {
+   "step": "87. status after apply",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 2,
+     "deviceId": "<ignored>",
+     "devices": {
+      "D": {
+       "at": 1
+      },
+      "peer-9": {
+       "at": 1,
+       "chaId": "x",
+       "chatId": "y"
+      }
+     },
+     "devicesEpoch": 2,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 2,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": "<ignored>",
+      "available": true
+     }
+    }
+   }
+  },
+  {
+   "step": "88. history incoming",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "at": "<ignored>",
+       "changed": false,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      },
+      {
+       "at": "<ignored>",
+       "changed": true,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      },
+      {
+       "at": "<ignored>",
+       "changed": true,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "89. write asset",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "90. blobs list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"22-<sha1>\""
+    },
+    "body": {
+     "length": 34,
+     "sha256": "8225cdfd246b06df7b1c6837ebb64e40654a8fa12e8cd9bc2f0f3da6e712144e"
+    }
+   }
+  },
+  {
+   "step": "91. blobs read",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2f-<sha1>\""
+    },
+    "body": {
+     "length": 47,
+     "sha256": "9959a16e2c6c64e5bf9b16736d5b6541c53e9b117018b36da03f303adb1fa598"
+    }
+   }
+  },
+  {
+   "step": "92. blobs write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d-<sha1>\""
+    },
+    "body": {
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "93. blobs write again (never replaces)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"d-<sha1>\""
+    },
+    "body": {
+     "written": 0
+    }
+   }
+  },
+  {
+   "step": "94. blobs list after",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"31-<sha1>\""
+    },
+    "body": {
+     "length": 49,
+     "sha256": "c303d6814be7c29c58be6d22d5093ef22a68b5cd76da68b2d9bda9469cdc8661"
+    }
+   }
+  },
+  {
+   "step": "95. base",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "96. paused refuses data routes",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "paused": {
+      "at": "<ignored>"
+     }
+    }
+   }
+  },
+  {
+   "step": "97. index while paused",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"38-<sha1>\""
+    },
+    "body": {
+     "code": "SYNC_PAUSED",
+     "error": "This device is resting."
+    }
+   }
+  },
+  {
+   "step": "98. version while paused",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"2b-<sha1>\""
+    },
+    "body": {
+     "addresses": [],
+     "paused": true,
+     "protocol": 6
+    }
+   }
+  },
+  {
+   "step": "99. base while paused",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "100. POST /api/sync/pause",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "ok": true,
+     "paused": null
+    }
+   }
+  },
+  {
+   "step": "101. undo the applied change",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "dataEpoch": 3,
+     "ok": true
+    }
+   }
+  },
+  {
+   "step": "102. db after undo",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"109-<sha1>\"",
+     "x-db-etag": "<md5>"
+    },
+    "body": {
+     "botPresets": [
+      {
+       "id": "p1",
+       "name": "Default"
+      },
+      {
+       "id": "p2",
+       "name": "Creative"
+      }
+     ],
+     "botPresetsId": 1,
+     "characters": [
+      {
+       "chaId": "alice",
+       "chatPage": 0,
+       "chats": [
+        {
+         "_stub": true,
+         "id": "a1",
+         "name": "Chat 1"
+        }
+       ],
+       "name": "앨리스"
+      }
+     ],
+     "language": "ko",
+     "modules": [
+      {
+       "id": "m1",
+       "name": "모듈"
+      }
+     ],
+     "risuPostDevices": {
+      "D": {
+       "at": 1
+      }
+     },
+     "temperature": 80,
+     "zoomsize": 120
+    }
+   }
+  },
+  {
+   "step": "103. undo again",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"35-<sha1>\""
+    },
+    "body": {
+     "code": "NOTHING_TO_UNDO",
+     "error": "Nothing to undo."
+    }
+   }
+  },
+  {
+   "step": "105. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "106. status after restart (epoch, undo kept)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 3,
+     "deviceId": "<ignored>",
+     "devices": {
+      "D": {
+       "at": 1
+      },
+      "peer-9": {
+       "at": 1,
+       "chaId": "x",
+       "chatId": "y"
+      }
+     },
+     "devicesEpoch": 2,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": null,
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 0,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  },
+  {
+   "step": "107. token survives restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "addresses": [],
+     "ask": true,
+     "decision": null,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "now": "<ignored>",
+     "protocol": 6,
+     "question": null,
+     "screen": "none",
+     "version": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "109. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "110. history written by the other implementation",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "entries": [
+      {
+       "at": "<ignored>",
+       "changed": false,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      },
+      {
+       "at": "<ignored>",
+       "changed": true,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      },
+      {
+       "at": "<ignored>",
+       "changed": true,
+       "conflictCount": 0,
+       "conflicts": [],
+       "direction": "incoming",
+       "durationMs": null,
+       "error": null,
+       "files": {
+        "pulled": 0,
+        "pushed": 0
+       },
+       "ok": true,
+       "peerId": "peer-1",
+       "peerName": "피어",
+       "pulled": 1,
+       "pushed": 0,
+       "removedHere": 0,
+       "removedThere": 0
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "111. status of the other implementation's meta",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "ask": true,
+     "dataEpoch": 3,
+     "deviceId": "<ignored>",
+     "devices": {
+      "D": {
+       "at": 1
+      },
+      "peer-9": {
+       "at": 1,
+       "chaId": "x",
+       "chatId": "y"
+      }
+     },
+     "devicesEpoch": 2,
+     "inbound": [
+      {
+       "id": "peer-1",
+       "lastSeenAt": "<ignored>",
+       "name": "피어",
+       "pairedAt": "<ignored>",
+       "paused": false,
+       "standby": null
+      }
+     ],
+     "inboundDevices": 1,
+     "lastUsedAt": "<ignored>",
+     "mode": "ask",
+     "name": "conformance",
+     "otherScreens": 0,
+     "passwordSet": true,
+     "paused": null,
+     "peers": [],
+     "progress": null,
+     "questions": [],
+     "screen": "none",
+     "syncing": false,
+     "undo": {
+      "at": null,
+      "available": false
+     }
+    }
+   }
+  }
+ ]
+}

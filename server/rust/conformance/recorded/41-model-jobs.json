@@ -1,0 +1,1036 @@
+{
+ "scenario": "41-model-jobs",
+ "scenarioSha256": "abafa5e0a8419f48a4af326077031c8a1afcc8bd3460a083278abb8f5a8d0a29",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. unauth create",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "4. list needs filter",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"36-<sha1>\""
+    },
+    "body": {
+     "error": "active=1 or unclaimed=1 filter is required"
+    }
+   }
+  },
+  {
+   "step": "5. active empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "jobs": []
+    }
+   }
+  },
+  {
+   "step": "6. missing chatId",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "chatId is required"
+    }
+   }
+  },
+  {
+   "step": "7. invalid url",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid target URL"
+    }
+   }
+  },
+  {
+   "step": "8. ftp url",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid target URL"
+    }
+   }
+  },
+  {
+   "step": "9. GET method refused",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "Invalid method"
+    }
+   }
+  },
+  {
+   "step": "10. non-string body refused",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"21-<sha1>\""
+    },
+    "body": {
+     "error": "Body must be a string"
+    }
+   }
+  },
+  {
+   "step": "11. non-JSON body = no fields",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "chatId is required"
+    }
+   }
+  },
+  {
+   "step": "12. create streaming job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "13. second main job same chat -> 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "error": "A job is already running for this chat",
+     "generationId": "gen-1",
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "14. aux job same chat allowed",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "15. active list = the main job only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobs": [
+      {
+       "chatId": "chat-1",
+       "claimed": false,
+       "generationId": "gen-1",
+       "inputTokens": 1234,
+       "kind": "main",
+       "maxContext": 32768,
+       "model": "provider/model-id",
+       "modelLabel": "My Preset",
+       "outputTokens": 512,
+       "status": "running",
+       "streaming": true,
+       "targetOrigin": "<MOCK>/sse"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "16. live stream (replay + tail; status header timing-dependent)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "no-cache, no-transform",
+     "x-accel-buffering": "no",
+     "x-model-job-upstream-status": "200",
+     "transfer-encoding": "chunked"
+    },
+    "body": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: {\"i\":2,\"text\":\"chunk-2\"}\n\ndata: {\"i\":3,\"text\":\"chunk-3\"}\n\ndata: {\"i\":4,\"text\":\"chunk-4\"}\n\ndata: {\"i\":5,\"text\":\"chunk-5\"}\n\ndata: [DONE]\n\n"
+   }
+  },
+  {
+   "step": "17. job done",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": "openai",
+     "bytes": 206,
+     "chatId": "chat-1",
+     "claimed": false,
+     "contentType": "text/event-stream",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": "gen-1",
+     "id": "<ignored>",
+     "inputTokens": 1234,
+     "kind": "main",
+     "maxContext": 32768,
+     "model": "provider/model-id",
+     "modelLabel": "My Preset",
+     "outputTokens": 512,
+     "status": "done",
+     "streaming": true,
+     "targetOrigin": "<MOCK>/sse",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "18. replay after done",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "no-cache, no-transform",
+     "x-accel-buffering": "no",
+     "x-model-job-status": "done",
+     "x-model-job-upstream-status": "200"
+    },
+    "body": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: {\"i\":2,\"text\":\"chunk-2\"}\n\ndata: {\"i\":3,\"text\":\"chunk-3\"}\n\ndata: {\"i\":4,\"text\":\"chunk-4\"}\n\ndata: {\"i\":5,\"text\":\"chunk-5\"}\n\ndata: [DONE]\n\n"
+   }
+  },
+  {
+   "step": "19. aux job done",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 78,
+     "chatId": "chat-1",
+     "claimed": false,
+     "contentType": "text/event-stream",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "aux",
+     "status": "done",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/sse",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "20. aux stream still replayable",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "no-cache, no-transform"
+    },
+    "body": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: [DONE]\n\n"
+   }
+  },
+  {
+   "step": "21. unclaimed = main only",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobs": [
+      {
+       "bytes": 206,
+       "chatId": "chat-1",
+       "claimed": false,
+       "contentType": "text/event-stream",
+       "kind": "main",
+       "status": "done",
+       "upstreamStatus": 200
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "22. claim",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "23. claim unknown",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "error": "Job not found"
+    }
+   }
+  },
+  {
+   "step": "24. unclaimed now empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"b-<sha1>\""
+    },
+    "body": {
+     "jobs": []
+    }
+   }
+  },
+  {
+   "step": "25. get unknown",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "error": "Job not found"
+    }
+   }
+  },
+  {
+   "step": "26. stream unknown",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "error": "Job not found"
+    }
+   }
+  },
+  {
+   "step": "27. delete terminal -> deleted",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "deleted": true,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "28. deleted is gone",
+   "record": {
+    "status": 404,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"19-<sha1>\""
+    },
+    "body": {
+     "error": "Job not found"
+    }
+   }
+  },
+  {
+   "step": "29. hanging job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "30. running has upstream status",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 6,
+     "chatId": "chat-2",
+     "claimed": false,
+     "contentType": "text/plain",
+     "createdAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "running",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/stall",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "31. claim running -> 409",
+   "record": {
+    "status": 409,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"20-<sha1>\""
+    },
+    "body": {
+     "error": "Job is still running"
+    }
+   }
+  },
+  {
+   "step": "32. delete running -> aborted",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\""
+    },
+    "body": {
+     "aborted": true,
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "33. aborted state",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 6,
+     "chatId": "chat-2",
+     "claimed": false,
+     "contentType": "text/plain",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "aborted",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/stall",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "34. aborted journal replay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "cache-control": "no-cache, no-transform",
+     "x-model-job-status": "aborted",
+     "x-model-job-upstream-status": "200"
+    },
+    "body": "first;"
+   }
+  },
+  {
+   "step": "35. refused job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "36. refused -> failed ECONNREFUSED",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 0,
+     "chatId": "chat-3",
+     "claimed": false,
+     "contentType": null,
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "error": "connect ECONNREFUSED 127.0.0.1:1",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "failed",
+     "streaming": false,
+     "targetOrigin": "http://127.0.0.1:1/v1",
+     "upstreamStatus": null
+    }
+   }
+  },
+  {
+   "step": "37. failed stream: headers, empty body",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/octet-stream",
+     "cache-control": "no-cache, no-transform",
+     "x-model-job-status": "failed"
+    },
+    "body": {
+     "length": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+   }
+  },
+  {
+   "step": "38. timeout job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "39. timeout -> failed",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 0,
+     "chatId": "chat-4",
+     "claimed": false,
+     "contentType": null,
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "error": "Upstream request timed out after 300ms",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "failed",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/hang",
+     "upstreamStatus": null
+    }
+   }
+  },
+  {
+   "step": "40. upstream 500 json job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "41. upstream 500 -> done with status",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 11,
+     "chatId": "chat-5",
+     "claimed": false,
+     "contentType": "application/json",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "done",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/status",
+     "upstreamStatus": 500
+    }
+   }
+  },
+  {
+   "step": "42. upstream 500 replay content-type",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache, no-transform",
+     "x-model-job-status": "done",
+     "x-model-job-upstream-status": "500"
+    },
+    "body": {
+     "error": 1
+    }
+   }
+  },
+  {
+   "step": "43. echo job (forwarded headers)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "44. echo job done",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": "<ignored>",
+     "chatId": "chat-6",
+     "claimed": false,
+     "contentType": "application/json",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "done",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/echo",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "45. echo replay (reqwest adds accept: */*)",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache, no-transform"
+    },
+    "body": {
+     "body": "{\"p\":1}",
+     "bodyLength": 7,
+     "headers": {
+      "accept-encoding": "identity",
+      "authorization": "Bearer sk-secret",
+      "connection": "keep-alive",
+      "content-length": "7",
+      "host": "<MOCK_HOST>",
+      "x-api-key": "k"
+     },
+     "method": "POST",
+     "path": "/echo?key=x"
+    }
+   }
+  },
+  {
+   "step": "46. pending: chatId required",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1e-<sha1>\""
+    },
+    "body": {
+     "error": "chatId is required"
+    }
+   }
+  },
+  {
+   "step": "47. pending: register c1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "49. pending: register c2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "51. pending: upsert c1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "52. pending: list",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "pendingSends": [
+      {
+       "chatId": "c2",
+       "generationId": null
+      },
+      {
+       "chatId": "c1",
+       "generationId": "g2"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "53. pending: claim c1",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "claimed": true
+    }
+   }
+  },
+  {
+   "step": "54. pending: claim c1 again",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"11-<sha1>\""
+    },
+    "body": {
+     "claimed": false
+    }
+   }
+  },
+  {
+   "step": "55. pending: delete c2",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "56. pending: empty",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"13-<sha1>\""
+    },
+    "body": {
+     "pendingSends": []
+    }
+   }
+  },
+  {
+   "step": "57. pending: unauth",
+   "record": {
+    "status": 400,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1a-<sha1>\""
+    },
+    "body": {
+     "error": "No auth header"
+    }
+   }
+  },
+  {
+   "step": "58. job left running",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "59. running before restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 6,
+     "chatId": "chat-7",
+     "claimed": false,
+     "contentType": "text/plain",
+     "createdAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "running",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/stall",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "61. restart -> failed 'server restart'",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": "<ignored>",
+     "chatId": "chat-7",
+     "claimed": false,
+     "contentType": "text/plain",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "error": "server restart",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "failed",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/stall",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "62. unclaimed after restart",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "jobs": [
+      {
+       "chatId": "chat-3",
+       "error": "connect ECONNREFUSED 127.0.0.1:1",
+       "status": "failed",
+       "upstreamStatus": null
+      },
+      {
+       "chatId": "chat-4",
+       "error": "Upstream request timed out after 300ms",
+       "status": "failed",
+       "upstreamStatus": null
+      },
+      {
+       "chatId": "chat-5",
+       "status": "done",
+       "upstreamStatus": 500
+      },
+      {
+       "chatId": "chat-6",
+       "status": "done",
+       "upstreamStatus": 200
+      },
+      {
+       "chatId": "chat-7",
+       "error": "server restart",
+       "status": "failed",
+       "upstreamStatus": 200
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

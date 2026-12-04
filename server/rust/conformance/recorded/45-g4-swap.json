@@ -1,0 +1,452 @@
+{
+ "scenario": "45-g4-swap",
+ "scenarioSha256": "4d186595d10753ede97fdd912a3177ad2b57aff80e2223508959c6f9fa554451",
+ "steps": [
+  {
+   "step": "1. POST /api/set_password",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"14-<sha1>\""
+    },
+    "body": {
+     "status": "success"
+    }
+   }
+  },
+  {
+   "step": "2. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "3. log entry",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "4. request log",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "5. done job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "6. job finished",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 110,
+     "chatId": "swap-1",
+     "claimed": false,
+     "contentType": "text/event-stream",
+     "createdAt": "<ignored>",
+     "endedAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "inputTokens": 9,
+     "kind": "main",
+     "model": "m",
+     "status": "done",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/sse",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "7. running job",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"<len>-<sha1>\""
+    },
+    "body": {
+     "jobId": "<ignored>"
+    }
+   }
+  },
+  {
+   "step": "8. running has headers",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "adapterKind": null,
+     "bytes": 6,
+     "chatId": "swap-2",
+     "claimed": false,
+     "contentType": "text/plain",
+     "createdAt": "<ignored>",
+     "generationId": null,
+     "id": "<ignored>",
+     "kind": "main",
+     "status": "running",
+     "streaming": false,
+     "targetOrigin": "<MOCK>/stall",
+     "upstreamStatus": 200
+    }
+   }
+  },
+  {
+   "step": "9. pending send",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"10-<sha1>\""
+    },
+    "body": {
+     "success": true
+    }
+   }
+  },
+  {
+   "step": "11. POST /api/login",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "12. other's logs.db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "content": [
+      {
+       "clientId": "c",
+       "count": 1,
+       "level": "error",
+       "message": "swap me",
+       "origin": "client",
+       "source": "s",
+       "timestamp": 1234
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "13. other's request-logs.db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"237-<sha1>\""
+    },
+    "body": {
+     "content": [
+      {
+       "aborted": false,
+       "cachedTokens": null,
+       "category": "llm",
+       "chaId": "ch",
+       "chatId": null,
+       "chatUid": null,
+       "clientId": null,
+       "durationMs": null,
+       "errorMessage": null,
+       "firstTokenMs": null,
+       "generationId": null,
+       "id": 1,
+       "inputTokens": 3,
+       "method": null,
+       "model": "m",
+       "outputTokens": 4,
+       "provider": null,
+       "reasoningTokens": null,
+       "requestBody": "b",
+       "requestHeaders": null,
+       "responseBody": "r",
+       "responseType": null,
+       "route": null,
+       "sizeBytes": 2,
+       "source": "main",
+       "status": null,
+       "streaming": false,
+       "success": true,
+       "timestamp": 1700000000000,
+       "truncated": false,
+       "url": "https://x/y"
+      }
+     ],
+     "success": true,
+     "total": 1
+    }
+   }
+  },
+  {
+   "step": "14. other's usage",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"3c2-<sha1>\""
+    },
+    "body": {
+     "byCharacter": [
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": "ch",
+       "failed": 0,
+       "inputTokens": 3,
+       "outputTokens": 4,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byChat": [
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "chaId": "ch",
+       "chatUid": null,
+       "failed": 0,
+       "inputTokens": 3,
+       "outputTokens": 4,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "byModel": [
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 3,
+       "model": "m",
+       "outputTokens": 4,
+       "provider": null,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "bySource": [
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "failed": 0,
+       "inputTokens": 3,
+       "outputTokens": 4,
+       "reasoningTokens": 0,
+       "requests": 1,
+       "source": "main"
+      }
+     ],
+     "daily": [
+      {
+       "avgDurationMs": null,
+       "cachedTokens": 0,
+       "day": "2023-11-15",
+       "failed": 0,
+       "inputTokens": 3,
+       "outputTokens": 4,
+       "reasoningTokens": 0,
+       "requests": 1
+      }
+     ],
+     "dimensions": {
+      "categories": [
+       "llm"
+      ],
+      "models": [
+       "m"
+      ],
+      "sources": [
+       "main"
+      ]
+     },
+     "success": true,
+     "total": {
+      "avgDurationMs": null,
+      "cachedTokens": 0,
+      "failed": 0,
+      "inputTokens": 3,
+      "outputTokens": 4,
+      "reasoningTokens": 0,
+      "requests": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "15. other's jobs: done + running->failed",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "jobs": [
+      {
+       "bytes": 110,
+       "chatId": "swap-1",
+       "contentType": "text/event-stream",
+       "inputTokens": 9,
+       "model": "m",
+       "status": "done",
+       "targetOrigin": "<MOCK>/sse",
+       "upstreamStatus": 200
+      },
+      {
+       "bytes": 0,
+       "chatId": "swap-2",
+       "contentType": "text/plain",
+       "error": "server restart",
+       "status": "failed",
+       "targetOrigin": "<MOCK>/stall",
+       "upstreamStatus": 200
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "16. other's journal replay",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "text/event-stream; charset=utf-8",
+     "cache-control": "no-cache, no-transform",
+     "x-model-job-status": "done",
+     "x-model-job-upstream-status": "200"
+    },
+    "body": "data: {\"i\":0,\"text\":\"chunk-0\"}\n\ndata: {\"i\":1,\"text\":\"chunk-1\"}\n\ndata: {\"i\":2,\"text\":\"chunk-2\"}\n\ndata: [DONE]\n\n"
+   }
+  },
+  {
+   "step": "17. other's pending sends",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding"
+    },
+    "body": {
+     "pendingSends": [
+      {
+       "chatId": "p1",
+       "generationId": "g"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "step": "18. write into other's request-logs.db",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1c-<sha1>\""
+    },
+    "body": {
+     "success": true,
+     "written": 1
+    }
+   }
+  },
+  {
+   "step": "19. stats after write",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"75-<sha1>\""
+    },
+    "body": {
+     "maxPluginBytes": 33554432,
+     "maxTotalBytes": 268435456,
+     "requestBytes": 2,
+     "requestCount": 2,
+     "success": true,
+     "usageCount": 2
+    }
+   }
+  }
+ ]
+}

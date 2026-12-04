@@ -1,0 +1,94 @@
+{
+ "scenario": "12-shell-login",
+ "scenarioSha256": "c322dbd9bbb84833f23d4e67378b10280ce3c3dac9bfa0824da455104f24f686",
+ "steps": [
+  {
+   "step": "1. no token",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "9",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Shell login refused"
+    }
+   }
+  },
+  {
+   "step": "2. wrong token",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "8",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Shell login refused"
+    }
+   }
+  },
+  {
+   "step": "3. forwarded",
+   "record": {
+    "status": 403,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "7",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "error": "Shell login refused"
+    }
+   }
+  },
+  {
+   "step": "4. ok",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"9f-<sha1>\"",
+     "ratelimit-policy": "10;w=30",
+     "ratelimit-limit": "10",
+     "ratelimit-remaining": "6",
+     "ratelimit-reset": "<secs>"
+    },
+    "body": {
+     "status": "success",
+     "token": "<jwt>"
+    }
+   }
+  },
+  {
+   "step": "5. token works",
+   "record": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "etag": "W/\"1d-<sha1>\""
+    },
+    "body": {
+     "content": [],
+     "success": true
+    }
+   }
+  }
+ ]
+}

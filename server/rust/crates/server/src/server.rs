@@ -7,6 +7,7 @@
 //! - shutdown (SIGTERM/SIGINT, stdin close, or `ServerHandle::shutdown`) stops
 //!   accepting, flushes pending DB writes, then `wal_checkpoint(TRUNCATE)`.
 
+use crate::lock::LockExt;
 use crate::auth::Auth;
 use crate::config::Config;
 use crate::express;
@@ -69,7 +70,9 @@ fn init_state(cfg: Config) -> Result<AppState, StartError> {
     let auth = Auth::load(&save, &cfg.shell_token).map_err(err("auth files in save/"))?;
     let manifest_cache = cfg.env.get("POCKETRISU_ASSET_MANIFEST_CACHE_BYTES").and_then(|v| v.parse::<usize>().ok());
     let retry_ms = cfg.env.get("POCKETRISU_PERSIST_RETRY_MS").and_then(|v| v.parse::<u64>().ok()).unwrap_or(30_000);
-    let db = Arc::new(DbCtx::new(kv.clone(), manifest_cache, cfg.backup_interval_ms, retry_ms).map_err(err("asset manifest tables"))?);
+    // R11 S3: the storage format (flag `RISUPOST_DOC_FORMAT` / kv `config/doc-format`; default legacy).
+    let doc_options = crate::doc_store::DocOptions::from_env(&cfg.env, &kv);
+    let db = Arc::new(DbCtx::with_options(kv.clone(), manifest_cache, cfg.backup_interval_ms, retry_ms, doc_options).map_err(err("asset manifest tables"))?);
     let statics = match &cfg.app_zip {
         Some(z) => Statics::with_zip(&cfg.dist_dir(), crate::statics_zip::ZipIndex::open(z).map_err(StartError)?),
         None => Statics::new(&cfg.dist_dir()),
@@ -172,8 +175,6 @@ fn waits_outside(path: &str) -> bool {
         path,
         "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/api/app/update/check" | "/api/app/update/install" | "/proxy" | "/proxy2"
     )
-        || path.starts_with("/hub-proxy/")
-        || path == "/hub-proxy"
 }
 
 async fn in_flight_layer(
@@ -414,7 +415,7 @@ pub async fn flush_and_checkpoint(state: &AppState) {
 /// The debounced database.bin persist (`saveTimers[DB_HEX_KEY]`).
 async fn persist_loop(state: AppState) {
     loop {
-        let due = *state.db.persist_due.lock().unwrap();
+        let due = *state.db.persist_due.lock_or_recover();
         match due {
             None => state.db.persist_notify.notified().await,
             Some(d) => {
@@ -428,14 +429,95 @@ async fn persist_loop(state: AppState) {
                 }
                 state
                     .with_db(|ctx, st| {
-                        let fire = matches!(*ctx.persist_due.lock().unwrap(), Some(d) if d <= std::time::Instant::now());
+                        let fire = matches!(*ctx.persist_due.lock_or_recover(), Some(d) if d <= std::time::Instant::now());
                         if fire {
-                            *ctx.persist_due.lock().unwrap() = None;
+                            *ctx.persist_due.lock_or_recover() = None;
                             let _ = ctx.write_pending(st, "database");
                         }
                     })
                     .await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod poison_tests {
+    //! 0.9.0 R8: a panic while a request holds a `std::sync::Mutex` poisons
+    //! it. Before R8 every later `lock().unwrap()` on it panicked too, so
+    //! the route stayed broken until restart; now the next request answers.
+    use super::*;
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, method: &str, path: &str, token: Option<&str>, body: serde_json::Value) -> (u16, serde_json::Value) {
+        let mut b = http::Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-session-id", "poison-test");
+        if let Some(t) = token {
+            b = b.header("risu-auth", t);
+        }
+        let text = body.to_string();
+        let mut req = b.header("content-length", text.len()).body(Body::from(text)).unwrap();
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Removes the data folder once the runtime (and with it every task
+    /// still holding the database) is gone, also when an assert failed.
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_poisoned_lock_does_not_break_later_requests() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-poison-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(check(folder.0.clone()));
+        drop(rt);
+    }
+
+    async fn check(dir: std::path::PathBuf) {
+        let env = [("PORT", "0"), ("POCKETRISU_HOST", "127.0.0.1"), ("RISU_UPDATE_CHECK", "false"), ("RISU_TUNNEL_DISABLED", "true")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let cfg = Config::from_map(env, dir.clone());
+        let state = tokio::task::spawn_blocking(move || init_state(cfg)).await.unwrap().expect("init");
+        let app = build_app(state.clone());
+        let pw = "0123456789abcdef";
+        let (st, set) = call(&app, "POST", "/api/set_password", None, serde_json::json!({"password": pw})).await;
+        assert_eq!(st, 200, "set_password: {set}");
+        let (st, login) = call(&app, "POST", "/api/login", None, serde_json::json!({"password": pw})).await;
+        assert_eq!(st, 200, "login: {login}");
+        let token = login["token"].as_str().unwrap().to_string();
+
+        // A holder panics with the backup-folder lock held (what a panicking
+        // handler would leave behind).
+        let s2 = state.clone();
+        let held = std::thread::spawn(move || {
+            let _g = s2.backups_dir.lock().unwrap();
+            panic!("poison on purpose");
+        })
+        .join();
+        assert!(held.is_err() && state.backups_dir.is_poisoned());
+
+        let (st, got) = call(&app, "GET", "/api/backup/server/path", Some(&token), serde_json::Value::Null).await;
+        assert_eq!(st, 200, "read after poison: {got}");
+        assert_eq!(got["isDefault"], serde_json::Value::Bool(true));
+
+        let next = dir.join("elsewhere");
+        let (st, put) = call(&app, "PUT", "/api/backup/server/path", Some(&token), serde_json::json!({"path": next.to_string_lossy()})).await;
+        assert_eq!(st, 200, "write after poison: {put}");
+        let (st, got) = call(&app, "GET", "/api/backup/server/path", Some(&token), serde_json::Value::Null).await;
+        assert_eq!(st, 200);
+        assert_eq!(got["path"].as_str().map(std::path::PathBuf::from), Some(std::path::absolute(&next).unwrap()));
     }
 }
