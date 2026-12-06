@@ -171,15 +171,17 @@
         loading = true
         loadError = null
         try {
-            const data = await fetchRequestLogPage({ ...filter, limit: PAGE_SIZE })
+            const [data, stats] = await Promise.all([
+                fetchRequestLogPage({ ...filter, limit: PAGE_SIZE }),
+                fetchRequestLogStats(),
+            ])
             if (gen !== fetchGen) return
             entries = data.content
             totalCount = data.total
             hasMore = data.content.length >= PAGE_SIZE && data.content.length < data.total
             expanded = {}
             details = {}
-            const stats = await fetchRequestLogStats()
-            if (gen === fetchGen && stats) {
+            if (stats) {
                 storage = { used: stats.requestBytes, max: stats.maxTotalBytes }
             }
         } catch (err) {
@@ -285,6 +287,7 @@
     function shortUrl(url: string): string {
         try {
             const u = new URL(url)
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') return url
             return u.host + u.pathname
         } catch {
             return url

@@ -571,7 +571,8 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
     ) {
         const reader = stream.getReader()
         const decoder = new TextDecoder()
-        let text = ''
+        const chunks: string[] = []
+        let assembledLen = 0
         let overflowed = false
         let onAbort: (() => void) | undefined
         const onCallerGone = () => { reader.cancel().catch(() => {}) }
@@ -589,14 +590,21 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
                 if (done) break
                 if (entry.firstTokenMs === undefined) entry.firstTokenMs = Date.now() - started
                 if (!overflowed) {
-                    text += decoder.decode(value, { stream: true })
-                    if (text.length > MAX_ASSEMBLED_CHARS) {
-                        text = text.slice(0, MAX_ASSEMBLED_CHARS)
+                    const part = decoder.decode(value, { stream: true })
+                    if (assembledLen + part.length > MAX_ASSEMBLED_CHARS) {
+                        chunks.push(part.slice(0, MAX_ASSEMBLED_CHARS - assembledLen))
+                        assembledLen = MAX_ASSEMBLED_CHARS
                         overflowed = true
+                    } else if (part.length > 0) {
+                        chunks.push(part)
+                        assembledLen += part.length
                     }
                 }
             }
-            if (!overflowed) text += decoder.decode()
+            if (!overflowed) {
+                const tail = decoder.decode()
+                if (tail.length > 0) chunks.push(tail)
+            }
         } catch (err) {
             entry.errorMessage ??= (err as Error)?.message ?? String(err)
         } finally {
@@ -615,7 +623,7 @@ export function createRequestLogScope(init: RequestLogScopeInit): RequestLogScop
             // OpenRouter pads a non-streaming response with kilobytes of
             // keep-alive whitespace before the JSON; kept verbatim it fills the
             // viewer's response box with blank lines and looks like no response.
-            const stripped = stripInlineMedia(text.trimStart())
+            const stripped = stripInlineMedia(chunks.join('').trimStart())
             entry.responseBody = overflowed ? stripped + '\n...[truncated by client]' : stripped
             entry.durationMs = Date.now() - started
         }

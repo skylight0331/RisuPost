@@ -6,6 +6,7 @@ import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterCha
 import { tapProviderResponse } from "../../notifications/generationTracker.svelte";
 import { guardSseResponse } from "../../network/sseDoneGuard";
 import { createProviderFetchTracker } from "./providerFetchTracker";
+import { sanitizeFetchLogUrl } from "./fetchLogUrl";
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
 import { recordOwner, removeOwner, clearOwners } from "../pluginStorageMeta";
@@ -594,16 +595,22 @@ const unloadV3Plugin = async (pluginName: string) => {
         pluginUnloadCallbacks.delete(pluginName); 
         let promises: Promise<void>[] = [];
         for(const callback of callbacks){
-            const result = callback();
-            if(result instanceof Promise){
-                promises.push(result);
+            try {
+                const result = callback();
+                if(result instanceof Promise){
+                    promises.push(result);
+                }
+            } catch (error) {
+                console.error(`Error in unload callback for plugin ${pluginName}:`, error);
             }
         }
 
-        await Promise.any([
-            Promise.all(promises),
-            sleep(1000) //timeout after 1 second
-        ])
+        if(promises.length > 0){
+            await Promise.any([
+                Promise.allSettled(promises),
+                sleep(1000) //timeout after 1 second
+            ])
+        }
     }
     for(let i = pluginEventListeners.length - 1; i >= 0; i--){
         const entry = pluginEventListeners[i];
@@ -782,6 +789,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     // Responses opened during this plugin's provider calls, cancelled if still
     // open a while after the last call ended (providerFetchTracker.ts).
     const providerFetches = createProviderFetchTracker()
+    let chatPanelUnloadRegistered = false;
+    const registeredSettingUnloadIds = new Set<string>();
+    const registeredButtonUnloadIds = new Set<string>();
     return {
 
         //Old APIs from v2.1
@@ -842,15 +852,18 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                //Alternative to mode will be added in future
                arg.mode = 'v3'
                const call = providerFetches.begin()
-               abortSignal?.addEventListener('abort', () => call.end(), { once: true })
+               const onAbort = () => call.end()
+               abortSignal?.addEventListener('abort', onAbort, { once: true })
                try {
                    const result = await func(arg, abortSignal);
                    if (result && result.content instanceof ReadableStream) {
                        return { ...result, content: call.wrapContent(result.content) };
                    }
+                   abortSignal?.removeEventListener('abort', onAbort)
                    call.end()
                    return result
                } catch (err) {
+                   abortSignal?.removeEventListener('abort', onAbort)
                    call.end()
                    throw err
                }
@@ -1288,17 +1301,16 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             const existingIndex = additionalSettingsMenu.findIndex(item => item.id === menuId)
             if(existingIndex !== -1){
                 additionalSettingsMenu[existingIndex] = menuDef
+            } else {
+                additionalSettingsMenu.push(menuDef)
+            }
+            if(!registeredSettingUnloadIds.has(menuId)){
+                registeredSettingUnloadIds.add(menuId)
                 addPluginUnloadCallback(
                     plugin.name,
                     makeMenuUnloadCallback(menuId, additionalSettingsMenu)
                 )
-                return {id: menuId}
             }
-            additionalSettingsMenu.push(menuDef)
-            addPluginUnloadCallback(
-                plugin.name,
-                makeMenuUnloadCallback(menuId, additionalSettingsMenu)
-            )
             return {id: menuId};
         },
         registerBodyIntercepter: async (callback: (body: any, type: string) => any) => {
@@ -1364,10 +1376,13 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 const existingIndex = store.findIndex(item => item.id === id)
                 if(existingIndex !== -1){
                     store[existingIndex] = menuDef
-                    addPluginUnloadCallback(
-                        plugin.name,
-                        makeMenuUnloadCallback(id, store)
-                    )
+                    if(!registeredButtonUnloadIds.has(id)){
+                        registeredButtonUnloadIds.add(id)
+                        addPluginUnloadCallback(
+                            plugin.name,
+                            makeMenuUnloadCallback(id, store)
+                        )
+                    }
                     return {id}
                 }
             }
@@ -1375,26 +1390,35 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             switch(location){
                 case 'action':{
                     additionalFloatingActionButtons.push(menuDef)
-                    addPluginUnloadCallback(
-                        plugin.name,
-                        makeMenuUnloadCallback(menuDef.id, additionalFloatingActionButtons)
-                    )
+                    if(!registeredButtonUnloadIds.has(menuDef.id)){
+                        registeredButtonUnloadIds.add(menuDef.id)
+                        addPluginUnloadCallback(
+                            plugin.name,
+                            makeMenuUnloadCallback(menuDef.id, additionalFloatingActionButtons)
+                        )
+                    }
                     break
                 }
                 case 'hamburger':{
                     additionalHamburgerMenu.push(menuDef)
-                    addPluginUnloadCallback(
-                        plugin.name,
-                        makeMenuUnloadCallback(menuDef.id, additionalHamburgerMenu)
-                    )
+                    if(!registeredButtonUnloadIds.has(menuDef.id)){
+                        registeredButtonUnloadIds.add(menuDef.id)
+                        addPluginUnloadCallback(
+                            plugin.name,
+                            makeMenuUnloadCallback(menuDef.id, additionalHamburgerMenu)
+                        )
+                    }
                     break
                 }
                 case 'chat':{
                     additionalChatMenu.push(menuDef)
-                    addPluginUnloadCallback(
-                        plugin.name,
-                        makeMenuUnloadCallback(menuDef.id, additionalChatMenu)
-                    )
+                    if(!registeredButtonUnloadIds.has(menuDef.id)){
+                        registeredButtonUnloadIds.add(menuDef.id)
+                        addPluginUnloadCallback(
+                            plugin.name,
+                            makeMenuUnloadCallback(menuDef.id, additionalChatMenu)
+                        )
+                    }
                     break
                 }
                 default:{
@@ -1437,7 +1461,10 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             else{
                 chatPanelStore.push(panel);
             }
-            addPluginUnloadCallback(plugin.name, () => removePluginChatPanels(plugin.name));
+            if(!chatPanelUnloadRegistered){
+                chatPanelUnloadRegistered = true;
+                addPluginUnloadCallback(plugin.name, () => removePluginChatPanels(plugin.name));
+            }
             return {id};
         },
         registerMCP: registerMCPModule,
@@ -1477,17 +1504,13 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             // Reads the server request log; the shape returned to plugins is
             // unchanged from when this came from the in-memory fetch log.
             const unsafeFetchLog = await getFetchLogs()
-            return unsafeFetchLog.map(log => {
-
-                const url = new URL(log.url);
-                return {
-                    url: url.origin + url.pathname,
-                    body: log.requestBody ?? '',
-                    status: log.status,
-                    response: log.responseBody,
-                    timestamp: log.timestamp,
-                }
-            })
+            return unsafeFetchLog.map(log => ({
+                url: sanitizeFetchLogUrl(log.url),
+                body: log.requestBody ?? '',
+                status: log.status,
+                response: log.responseBody,
+                timestamp: log.timestamp,
+            }))
         },
 
         alert: (msg:string) => {

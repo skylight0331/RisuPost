@@ -90,19 +90,7 @@
             oncontextmenu={(e) => {
                 if(DBState.db.longPressToPopupEditor){
                     e.preventDefault()
-                    popUpEditorStore.value = value
-                    popUpEditorStore.mode = 'default'
-                    popUpEditorStore.language = popupLanguage
-                    popUpEditorStore.open = true
-
-                    //lazy wait
-                    const checkInterval = setInterval(() => {
-                        if(!popUpEditorStore.open){
-                            value = popUpEditorStore.value
-                            onInput()
-                            clearInterval(checkInterval)
-                        }
-                    }, 100)
+                    openPopupEditor()
                 }
             }}
 ></textarea>
@@ -136,18 +124,7 @@
         oncontextmenu={(e) => {
             if(DBState.db.longPressToPopupEditor){
                 e.preventDefault()
-                popUpEditorStore.value = value
-                popUpEditorStore.mode = 'default'
-                popUpEditorStore.language = popupLanguage
-                popUpEditorStore.open = true
-
-                const checkInterval = setInterval(() => {
-                    if(!popUpEditorStore.open){
-                        value = popUpEditorStore.value
-                        onInput()
-                        clearInterval(checkInterval)
-                    }
-                }, 100)
+                openPopupEditor()
             }
         }}
         role="textbox"
@@ -241,6 +218,7 @@
     const showActionBar = $derived(actionBar ?? DBState.db.showInputActionBar ?? true)
     let copied = $state(false)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
+    let popupCheckInterval: ReturnType<typeof setInterval> | null = null
     let selectingAutoComplete = $state(0)
     // TODO: Review if highlight prop can change dynamically - if so, this needs to be reactive
     // svelte-ignore state_referenced_locally
@@ -346,11 +324,15 @@
         popUpEditorStore.language = popupLanguage
         popUpEditorStore.open = true
 
-        const checkInterval = setInterval(() => {
+        if (popupCheckInterval) clearInterval(popupCheckInterval)
+        popupCheckInterval = setInterval(() => {
             if(!popUpEditorStore.open){
                 value = popUpEditorStore.value
                 onInput()
-                clearInterval(checkInterval)
+                if (popupCheckInterval) {
+                    clearInterval(popupCheckInterval)
+                    popupCheckInterval = null
+                }
             }
         }, 100)
     }
@@ -393,6 +375,7 @@
     onDestroy(() => {
         if (hlTimer) clearTimeout(hlTimer)
         if (copiedTimer) clearTimeout(copiedTimer)
+        if (popupCheckInterval) clearInterval(popupCheckInterval)
         removeHighlight(highlightId)
     })
 

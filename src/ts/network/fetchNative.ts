@@ -195,6 +195,7 @@ export async function fetchNative(url: string, arg: FetchNativeArgs): Promise<Re
             method: arg.method ?? 'POST',
             headers: arg.headers,
             body: arg.body as BodyInit | undefined,
+            signal: arg.signal,
         })
     } finally {
         // Fire-and-forget: close() waits for the tee'd body to finish
@@ -216,6 +217,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
 
     const headers = arg.headers ?? {}
     let realBody: Uint8Array | undefined
+    let realBodyText: string | undefined
 
     if (arg.method === 'GET' || arg.method === 'DELETE') {
         realBody = undefined
@@ -232,6 +234,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
                 }
             }
         }
+        realBodyText = body
         realBody = new TextEncoder().encode(body)
     }
     else if (arg.body instanceof Uint8Array) {
@@ -247,7 +250,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
     // The logged body is the one actually sent — after any body interceptor
     // rewrote it — which is why it is reported from here rather than from the
     // wrapper's view of arg.body.
-    hooks?.onRealBody?.(realBody ? new TextDecoder().decode(realBody) : '')
+    hooks?.onRealBody?.(realBodyText ?? (realBody ? new TextDecoder().decode(realBody) : ''))
     const useLocalNetworkRoute = arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
     const timeoutSignal = buildTimeoutSignal(arg.signal, arg.requestTimeoutMs)
     const requestSignal = timeoutSignal.signal

@@ -20,6 +20,6 @@ export default defineConfig({
     // with `node --test`), not vitest. server/rust/** holds the server tests
     // run-server-tests.mjs runs against a Rust server binary. .claude/** is
     // local scratch space.
-    exclude: ['node_modules/**', 'test/compat/**', 'server/rust/**', 'tools/**', '.claude/**'],
+    exclude: ['node_modules/**', 'test/compat/**', 'server/rust/**', 'tools/**', '.claude/**', 'plugins-illust/**'],
   },
 })
