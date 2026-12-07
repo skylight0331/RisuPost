@@ -27,7 +27,8 @@
     import ShDropdownMenuContent from "./GUI/ShDropdownMenuContent.svelte";
     import ShDropdownMenuItem from "./GUI/ShDropdownMenuItem.svelte";
     import ShDropdownMenuSeparator from "./GUI/ShDropdownMenuSeparator.svelte";
-    import { contextMenu } from "./ContextMenu/contextMenuAction";
+    import { contextMenu, isTouchHoldEvent } from "./ContextMenu/contextMenuAction";
+    import { withSelectEntry } from "src/ts/contextMenus/entries";
     import type { MenuEntry } from "./ContextMenu/menuModel";
     import { ArrowDownIcon, ArrowUpIcon, CopyIcon, DownloadIcon, PencilIcon, Trash2Icon } from "@lucide/svelte";
 
@@ -379,6 +380,14 @@
         ].filter(Boolean) as MenuEntry[];
     }
 
+    // A long press (touch) on a row: "Select" first, as the long press did before 0.9.2.
+    function rowMenu(el: HTMLElement, e: MouseEvent | KeyboardEvent): MenuEntry[] | null {
+        const entries = rowMenuEntries(el);
+        const index = Number(el.dataset.folderedRow);
+        if (!entries || el.dataset.folderedRow === undefined || !Number.isInteger(index)) return entries;
+        return withSelectEntry(entries, () => pickItem(index, 'toggle'), selectable && !selectMode && isTouchHoldEvent(e));
+    }
+
     function moveItem(index: number, delta: -1 | 1) {
         const placements = placementsFromData();
         const from = placements.findIndex(p => p.index === index);
@@ -392,9 +401,10 @@
 </script>
 
 <div class="flex flex-col gap-2" bind:this={rootEl}
-    use:contextMenu={{ items: rowMenuEntries, itemSelector: '[data-foldered-row], [data-foldered-folder]', label: menuLabel }}
+    use:contextMenu={{ items: rowMenu, itemSelector: '[data-foldered-row], [data-foldered-folder]', label: menuLabel, touch: !selectMode }}
     use:longPressRelease={{
-        enabled: selectable,
+        // Outside selection mode a long press opens the menu (its "Select" starts selection mode).
+        enabled: selectable && selectMode,
         itemSelector: '[data-sortable-key]',
         onLongPress: (el) => pickItem(Number(el.dataset.sortableKey), 'toggle'),
     }}>

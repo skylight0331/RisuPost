@@ -41,7 +41,8 @@
     import { cachedChatStats, chatListPrefs, refreshChatStats } from "src/ts/chatManage/chatStats.svelte";
     import { chatInfo, chatSortKeys, matchStat, orderWithPins } from "src/ts/chatManage/chatManage";
     import { togglePin } from "src/ts/chatManage/actions.svelte";
-    import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { contextMenu, isTouchHoldEvent } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { withSelectEntry } from "src/ts/contextMenus/entries";
     import { buildChatMenu } from "src/ts/contextMenus/actions.svelte";
 
     interface Props {
@@ -358,8 +359,12 @@
 
     {#key sorted}
     <div class="flex flex-col mt-2 overflow-y-auto max-h-80" bind:this={listEle}
-        use:longPressRelease={{ enabled: !editMode, itemSelector: '[data-risu-chat-idx]', onLongPress: (el) => pickChat(parseInt(el.getAttribute('data-risu-chat-idx')), 'toggle') }}
-        use:contextMenu={{ enabled: !editMode, items: (el) => buildChatMenu(chara, parseInt(el.getAttribute('data-risu-chat-idx'))), itemSelector: '[data-risu-chat-idx]', label: language.contextMenu.chatMenu }}>
+        use:longPressRelease={{ enabled: !editMode && chatSelectMode, itemSelector: '[data-risu-chat-idx]', onLongPress: (el) => pickChat(parseInt(el.getAttribute('data-risu-chat-idx')), 'toggle') }}
+        use:contextMenu={{ enabled: !editMode, touch: !chatSelectMode, items: (el, e) => {
+            // Long press (touch): the menu, with "Select" first (it started selection mode before 0.9.2).
+            const idx = parseInt(el.getAttribute('data-risu-chat-idx'))
+            return withSelectEntry(buildChatMenu(chara, idx), () => pickChat(idx, 'toggle'), isTouchHoldEvent(e))
+        }, itemSelector: '[data-risu-chat-idx]', label: language.contextMenu.chatMenu }}>
         <!-- folder div -->
         <div class="flex flex-col" bind:this={folderEles}>
             <!-- chat folder -->

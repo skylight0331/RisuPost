@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { MenuAction, MenuEntry } from 'src/lib/UI/ContextMenu/menuModel'
 import {
-    addMenuEntries, characterMenuEntries, chatMenuEntries, folderMenuEntries, generationCardMenuEntries, messageMenuEntries, notificationMenuEntries,
+    addMenuEntries, characterMenuEntries, chatMenuEntries, folderMenuEntries, generationCardMenuEntries, messageMenuEntries, notificationMenuEntries, withSelectEntry,
     type MessageMenuContext,
 } from './entries'
 
@@ -114,5 +114,21 @@ describe('notification and generation card menus', () => {
         const a = { open: noop, stop: noop, toggleCollapse: noop, dismiss: noop }
         expect(ids(generationCardMenuEntries({ finished: false, hasChat: true, collapsed: false }, a))).toEqual(['open', 'stop', 'collapse', '-', 'dismiss'])
         expect(ids(generationCardMenuEntries({ finished: true, hasChat: false, collapsed: true }, a))).toEqual(['collapse', '-', 'dismiss'])
+    })
+})
+
+describe('"Select" (long press on lists with a selection mode)', () => {
+    const chat = () => chatMenuEntries({ pinned: false, hasId: true, generating: false, onlyChat: false, current: false }, { open: noop, togglePin: noop, rename: noop, duplicate: noop, exportChat: noop, remove: noop })
+    test('first, then a separator, then the menu as it was', () => {
+        const pick = vi.fn()
+        const list = withSelectEntry(chat(), pick)
+        expect(ids(list)).toEqual(['select', '-', ...ids(chat())])
+        byId(list, 'select')!.onSelect!()
+        expect(pick).toHaveBeenCalledTimes(1)
+    })
+    test('not shown (mouse, selection mode already on): the menu unchanged; nothing to add to an empty menu', () => {
+        expect(ids(withSelectEntry(chat(), noop, false))).toEqual(ids(chat()))
+        expect(withSelectEntry([], noop)).toEqual([])
+        expect(withSelectEntry(null, noop)).toEqual([])
     })
 })

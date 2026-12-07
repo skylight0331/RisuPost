@@ -78,9 +78,9 @@
     import { isFolderEntry, moveCharactersToFolder, moveEntriesToEdge } from "src/ts/characterOrder";
     import { archiveCharacters, trashDeactivatedCharacter } from "../../ts/characterArchive";
     import { alertConfirm, alertError, alertSelect, notifySuccess } from "src/ts/alert";
-    import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
+    import { contextMenu, isTouchHoldEvent } from "src/lib/UI/ContextMenu/contextMenuAction";
     import { isMenuOwnedBy, menuState, toggleMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
-    import { addMenuEntries } from "src/ts/contextMenus/entries";
+    import { addMenuEntries, withSelectEntry } from "src/ts/contextMenus/entries";
     import { addCharacterFromMenu, buildCharacterMenu, buildFolderMenu, newCharacterFolder } from "src/ts/contextMenus/actions.svelte";
 
   let sideBarMode = $state(0);
@@ -363,21 +363,22 @@
 
   // Right-click / menu key on the rail (desktop; touch keeps its long press):
   // a character's or a folder's menu, the add menu on empty space.
-  function railMenu(el: HTMLElement) {
+  function railMenu(el: HTMLElement, e?: MouseEvent | KeyboardEvent) {
     const folderId = el.dataset.railFolderId
     if (folderId) return buildFolderMenu(folderId, openFolders.includes(folderId), () => toggleRailFolder(folderId))
     const chaId = el.dataset.railChaId
     if (!chaId) return null
     const live = DBState.db.characters.find((c) => c.chaId === chaId)
     const stub = live ? undefined : (DBState.db.nodeOnlyArchivedCharacters ?? []).find((x) => x.chaId === chaId)
-    return buildCharacterMenu({
+    // Long press (touch): "Select" first (it started selection mode before 0.9.2).
+    return withSelectEntry(buildCharacterMenu({
       chaId,
       name: live?.name ?? stub?.name ?? '',
       archived: !live,
       folderId: el.dataset.dragFolder || undefined,
       orderMoves: !railSorting,
       afterOpen: reseter,
-    })
+    }), () => pickRail(chaId, 'toggle'), !!e && isTouchHoldEvent(e))
   }
   // aria-expanded of the rail "+": re-read whenever the menu opens or closes.
   const railAddOpen = $derived(menuState.open && menuState.owner !== null && typeof document !== 'undefined' && isMenuOwnedBy(document.querySelector<HTMLElement>('[data-rail-add-menu]')))
@@ -690,25 +691,33 @@
     const el = e.currentTarget
 
     if (touchDragTimer) clearTimeout(touchDragTimer)
+    // 0.9.2: held 400 ms the drag is armed (the list no longer scrolls), but
+    // it shows only once the finger moves: held still, the long press opens
+    // the menu (touchHold.ts) and moving away from it starts this drag.
     touchDragTimer = window.setTimeout(() => {
       touchDragState = { data, element: el, ghost: null, highlighted: null }
-      el.style.opacity = '0.4'
-      try { navigator.vibrate?.(30) } catch {}
-
-      const rect = el.getBoundingClientRect()
-      const ghost = el.cloneNode(true) as HTMLElement
-      ghost.style.cssText = `position:fixed;pointer-events:none;z-index:9999;opacity:0.7;width:${rect.width}px;left:${touch.clientX - rect.width / 2}px;top:${touch.clientY - rect.height / 2}px;`
-      document.body.appendChild(ghost)
-      touchDragState.ghost = ghost
     }, 400)
+  }
+
+  function showTouchDrag(touch: Touch) {
+    if (!touchDragState || touchDragState.ghost) return
+    const el = touchDragState.element
+    el.style.opacity = '0.4'
+    try { navigator.vibrate?.(30) } catch {}
+
+    const rect = el.getBoundingClientRect()
+    const ghost = el.cloneNode(true) as HTMLElement
+    ghost.style.cssText = `position:fixed;pointer-events:none;z-index:9999;opacity:0.7;width:${rect.width}px;left:${touch.clientX - rect.width / 2}px;top:${touch.clientY - rect.height / 2}px;`
+    document.body.appendChild(ghost)
+    touchDragState.ghost = ghost
   }
 
   function onTouchDragMove(e: TouchEvent) {
     const touch = e.touches[0]
 
+    const dx = Math.abs(touch.clientX - touchStartPos.x)
+    const dy = Math.abs(touch.clientY - touchStartPos.y)
     if (!touchDragState) {
-      const dx = Math.abs(touch.clientX - touchStartPos.x)
-      const dy = Math.abs(touch.clientY - touchStartPos.y)
       if (dx > 8 || dy > 8) {
         if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = 0 }
       }
@@ -716,6 +725,11 @@
     }
 
     e.preventDefault()
+    // Armed but not moved yet (a finger trembles): no drag, the menu may still open.
+    if (!touchDragState.ghost) {
+      if (dx <= 10 && dy <= 10) return
+      showTouchDrag(touch)
+    }
 
     if (touchDragState.ghost) {
       const rect = touchDragState.element.getBoundingClientRect()
@@ -761,10 +775,12 @@
   function onTouchDragEnd(e: TouchEvent) {
     if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = 0 }
     if (!touchDragState) return
+    // Armed, never moved: no drop (a long press held still is the menu's).
+    if (!touchDragState.ghost) { cleanupTouchDrag(); return }
 
     const touch = e.changedTouches[0]
 
-    if (touchDragState.ghost) touchDragState.ghost.style.display = 'none'
+    touchDragState.ghost.style.display = 'none'
     const el = document.elementFromPoint(touch.clientX, touch.clientY)
 
     const spacer = el?.closest('[data-spacer-index]') as HTMLElement | null
@@ -945,8 +961,8 @@
     <OrganizeBar vertical className="mx-1 mt-1 w-[4.5rem]" count={railSelected.size} actions={railActions} onDone={exitRailSelect} />
   {/if}
   <div class="character-list flex grow w-full flex-col items-center overflow-x-hidden overflow-y-auto pr-0" class:max-xs:hidden={$leftBarCollapsed} use:touchDragContainer
-    use:longPressRelease={{ itemSelector: '[data-rail-cha-id]', onLongPress: (el) => pickRail(el.dataset.railChaId, 'toggle') }}
-    use:contextMenu={{ items: railMenu, itemSelector: '[data-rail-cha-id], [data-rail-folder-id]', empty: railAddMenu, label: language.contextMenu.characterMenu }}>
+    use:longPressRelease={{ enabled: railSelectMode, itemSelector: '[data-rail-cha-id]', onLongPress: (el) => pickRail(el.dataset.railChaId, 'toggle') }}
+    use:contextMenu={{ items: railMenu, touch: !railSelectMode, itemSelector: '[data-rail-cha-id], [data-rail-folder-id]', empty: railAddMenu, label: language.contextMenu.characterMenu }}>
     <div class="h-4 min-h-4 w-14" role="listitem" data-spacer-index="0" ondragover={(e) => {
       if(!getCurrentSidebarDrag(e)){ return }
       e.preventDefault()

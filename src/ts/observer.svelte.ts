@@ -2,7 +2,7 @@ import { globalFetch } from "./network/globalFetch";
 import { CopyIcon, DownloadIcon } from "@lucide/svelte";
 import { language } from "src/lang";
 import { openMenu } from "src/lib/UI/ContextMenu/contextMenu.svelte";
-import { pointInSelection } from "src/lib/UI/ContextMenu/contextMenuAction";
+import { contextMenuPointerType, isTouchHoldEvent, pointInSelection, touchEventsSeen } from "src/lib/UI/ContextMenu/contextMenuAction";
 import { releaseRemovedMedia } from "./gui/mediaRelease";
 
 let bgmElement:HTMLAudioElement|null = null;
@@ -22,6 +22,10 @@ function nodeObserve(node:HTMLElement){
         node.addEventListener('contextmenu', (e)=>{
             if (e.defaultPrevented) return
             if (pointInSelection(getSelection(), { x: e.clientX, y: e.clientY })) return
+            // Touch (0.9.2): the browser's own long press on the code's text
+            // stays text selection, as in the rest of the message body; a long
+            // press on the block's blank space comes from touchHold.ts.
+            if (!isTouchHoldEvent(e) && contextMenuPointerType(e) === 'touch' && touchEventsSeen()) return
             e.preventDefault()
             const t = language.contextMenu
             openMenu({ x: e.clientX, y: e.clientY }, [

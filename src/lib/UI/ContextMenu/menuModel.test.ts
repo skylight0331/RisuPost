@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { firstIndex, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeSubmenu, tidyEntries, typeaheadIndex, type MenuEntry } from './menuModel'
+import { FINGER_CLEARANCE, firstIndex, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeAtTouch, placeSubmenu, tidyEntries, typeaheadIndex, type MenuEntry } from './menuModel'
 
 const vp = { width: 1000, height: 800 }
 const size = { width: 200, height: 300 }
@@ -101,5 +101,31 @@ describe('tidyEntries', () => {
     test('tidies submenus too', () => {
         const out = tidyEntries([{ label: 'More', submenu: [{ type: 'separator' }, { label: 'x' }] }])
         expect((out[0] as any).submenu).toHaveLength(1)
+    })
+})
+
+describe('placeAtTouch', () => {
+    const phone = { width: 375, height: 812 }
+    const menu = { width: 220, height: 280 }
+    test('above the finger, centered on it, clear of the fingertip', () => {
+        const p = placeAtTouch({ x: 180, y: 600 }, menu, phone)
+        expect(p).toEqual({ x: 70, y: 600 - FINGER_CLEARANCE - 280, flippedX: false, flippedY: true })
+        expect(p.y + menu.height).toBeLessThanOrEqual(600 - FINGER_CLEARANCE)
+    })
+    test('below when there is no room above; clamped inside the screen sideways', () => {
+        const p = placeAtTouch({ x: 360, y: 120 }, menu, phone)
+        expect(p.y).toBe(120 + FINGER_CLEARANCE)
+        expect(p.flippedY).toBe(false)
+        expect(p.x).toBe(375 - 8 - 220)
+        expect(placeAtTouch({ x: 5, y: 120 }, menu, phone).x).toBe(8)
+    })
+    test('fits neither way: the side with more room, kept inside the window', () => {
+        const tall = { width: 220, height: 600 }
+        const low = placeAtTouch({ x: 180, y: 500 }, tall, phone)
+        expect(low.flippedY).toBe(true)
+        expect(low.y).toBe(8)
+        const high = placeAtTouch({ x: 180, y: 300 }, tall, phone)
+        expect(high.flippedY).toBe(false)
+        expect(high.y + tall.height).toBeLessThanOrEqual(812 - 8)
     })
 })

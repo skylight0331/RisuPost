@@ -6,10 +6,11 @@
     import { CheckIcon, ChevronRightIcon } from '@lucide/svelte'
     import { closeMenu, menuState, registerMenuElement, selectEntry, setEscapeHook } from './contextMenu.svelte'
     import {
-        firstIndex, isAction, isSelectable, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeSubmenu, typeaheadIndex,
+        firstIndex, isAction, isSelectable, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeAtTouch, placeSubmenu, typeaheadIndex,
         type MenuAction, type MenuEntry,
     } from './menuModel'
     import { installAppContextMenuPolicy } from './appContextMenu'
+    import { installTouchContextMenu } from './touchHold'
     import { alertStore } from 'src/ts/stores.svelte'
     import { safeSubscriber } from 'src/ts/safeSubscriber'
 
@@ -29,11 +30,13 @@
     })
 
     onMount(() => {
+        // Before the policy: the long-press detector's capture listeners run first.
+        const removeTouch = installTouchContextMenu()
         const removePolicy = installAppContextMenuPolicy()
         // An app dialog opening takes over the screen: the menu goes.
         const unsub = alertStore.subscribe(safeSubscriber('context-menu-alert', (a: { type?: string }) => { if (a?.type && a.type !== 'none' && menuState.open) closeMenu({ restoreFocus: false }) }))
         setEscapeHook(() => { if (subOpen < 0) return false; closeSub(subActive >= 0); return true })
-        return () => { removePolicy(); unsub(); setEscapeHook(null) }
+        return () => { removeTouch(); removePolicy(); unsub(); setEscapeHook(null) }
     })
 
     $effect(() => {
@@ -58,7 +61,7 @@
             const size = { width: panel.offsetWidth, height: panel.offsetHeight }
             const viewport = { width: window.innerWidth, height: window.innerHeight }
             const placed = menuState.point
-                ? placeAtPoint(menuState.point, size, viewport)
+                ? (menuState.source === 'touch' ? placeAtTouch(menuState.point, size, viewport) : placeAtPoint(menuState.point, size, viewport))
                 : placeAtAnchor(menuState.anchor ?? { left: 8, top: 8, right: 8, bottom: 8 }, size, viewport, menuState.align)
             pos = { x: Math.round(placed.x), y: Math.round(placed.y) }
             flipped = [placed.flippedX ? 'x' : '', placed.flippedY ? 'y' : ''].join('')
@@ -187,6 +190,7 @@
     <div class="rp-menu" role="menu" tabindex="-1" bind:this={panel}
         aria-label={menuState.label || undefined}
         data-rp-menu data-flipped={flipped || undefined}
+        data-touch={menuState.source === 'touch' ? 'true' : undefined}
         style:left={pos ? pos.x + 'px' : '-9999px'}
         style:top={pos ? pos.y + 'px' : '-9999px'}
         style:visibility={pos ? 'visible' : 'hidden'}
@@ -201,6 +205,7 @@
         <div class="rp-menu rp-menu-submenu" role="menu" tabindex="-1" bind:this={subPanel}
             aria-label={(entries[subOpen] as MenuAction)?.label}
             data-rp-menu="sub"
+            data-touch={menuState.source === 'touch' ? 'true' : undefined}
             style:left={subPos ? subPos.x + 'px' : '-9999px'}
             style:top={subPos ? subPos.y + 'px' : '-9999px'}
             style:visibility={subPos ? 'visible' : 'hidden'}
@@ -279,6 +284,10 @@
     @media (pointer: coarse) {
         .rp-menu-item { min-height: 40px; }
     }
+    /* Opened by a long press (also on a touchscreen PC with a mouse): finger-sized rows. */
+    .rp-menu[data-touch="true"] .rp-menu-item { min-height: 40px; }
+    .rp-menu[data-touch="true"] { transform-origin: bottom center; }
+    .rp-menu[data-touch="true"]:not([data-flipped]) { transform-origin: top center; }
     .rp-menu-item[data-active="true"], .rp-menu-item[aria-expanded="true"] { background: var(--rp-menu-hover); }
     .rp-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--rp-menu-focus); }
     .rp-menu-item[data-danger="true"] { color: var(--rp-menu-danger); }
@@ -319,6 +328,13 @@
         outline-offset: -2px;
     }
     :global(.rp-menu-sub) { color: var(--rp-menu-text-2); flex-shrink: 0; }
+    /* A long press is being timed here (touchHold.ts): no text selection and
+       no iOS callout start under the finger meanwhile. */
+    :global([data-touch-pressing]) {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
     .rp-menu-sep {
         height: 1px;
         margin: 4px 6px;

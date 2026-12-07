@@ -116,6 +116,29 @@ export function placeAtAnchor(anchor: Rect, size: Size, viewport: Size, align: '
     return { x: clamp(x, margin, viewport.width - margin - size.width), y: clamp(y, margin, viewport.height - margin - size.height), flippedX, flippedY }
 }
 
+/** Space kept between a long-press point and a menu opened by it (a fingertip's half height and some). */
+export const FINGER_CLEARANCE = 28
+
+/**
+ * Top-left corner for a menu opened by a long press: centered on the finger,
+ * above it (the hand is below the fingertip), or below it when there is no
+ * room above; when it fits neither way, on the side with more room, clamped
+ * inside the window (it may then cover the finger, which has lifted by the
+ * time the menu is used).
+ */
+export function placeAtTouch(p: Point, size: Size, viewport: Size, clearance = FINGER_CLEARANCE, margin = EDGE_MARGIN): Point & { flippedX: boolean, flippedY: boolean } {
+    const above = p.y - clearance - size.height
+    const below = p.y + clearance
+    let y: number
+    let flippedY: boolean
+    if (above >= margin) { y = above; flippedY = true }
+    else if (below + size.height <= viewport.height - margin) { y = below; flippedY = false }
+    else if (p.y - margin > viewport.height - margin - p.y) { y = above; flippedY = true }
+    else { y = below; flippedY = false }
+    const x = p.x - size.width / 2
+    return { x: clamp(x, margin, viewport.width - margin - size.width), y: clamp(y, margin, viewport.height - margin - size.height), flippedX: false, flippedY }
+}
+
 /** A submenu beside its parent item: to the right, or to the left when it does not fit. */
 export function placeSubmenu(item: Rect, size: Size, viewport: Size, margin = EDGE_MARGIN): Point & { flippedX: boolean } {
     let x = item.right - 2

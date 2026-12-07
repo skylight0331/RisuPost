@@ -5,7 +5,8 @@
 //   openMenu({ x, y }, items)            at a pointer position (right-click)
 //   openMenu(buttonEl, items)            under a button (a "+" picker)
 //   use:contextMenu={() => items}        on an element: right-click,
-//                                        Shift+F10 and the menu key
+//                                        Shift+F10, the menu key and a
+//                                        long press on touch (touchHold.ts)
 //
 // Only one menu is open at a time; opening another replaces it. It closes on
 // a press outside, Esc, the user scrolling (wheel, touch, scroll keys), its
@@ -16,7 +17,8 @@
 // streams, scroll anchoring) does not close it unless its element moved.
 import { tidyEntries, type MenuEntry, type Point, type Rect } from './menuModel'
 
-export type MenuSource = 'pointer' | 'keyboard' | 'button'
+/** touch: opened by a long press (placed clear of the finger, larger rows). */
+export type MenuSource = 'pointer' | 'keyboard' | 'button' | 'touch'
 
 export interface OpenMenuOptions {
     /** Accessible name of the menu. */
@@ -66,6 +68,21 @@ let anchorPos: { left: number, top: number } | null = null
 let orphanFocus: { el: HTMLElement, at: number } | null = null
 let onCloseCallback: (() => void) | null = null
 let menuElements = new Set<HTMLElement>()
+/** touchHold.ts: a long press is being turned into a menu right now (menus opened at a point get source 'touch'). */
+let touchOpening = false
+/** The finger that opened the menu is still down: its own small moves and the browser's long-press contextmenu do not close it. */
+let touchHeld = false
+
+/** touchHold.ts: runs `fn` (sending the long press's contextmenu) with menus opened at a point counted as touch-opened. */
+export function whileTouchOpening<T>(fn: () => T): T {
+    touchOpening = true
+    try { return fn() } finally { touchOpening = false }
+}
+
+/** touchHold.ts: the finger that opened the menu is down (true) or lifted / gone (false). */
+export function setMenuTouchHeld(held: boolean): void {
+    touchHeld = held
+}
 
 export function isMenuOpen(): boolean {
     return menuState.open
@@ -121,7 +138,9 @@ export function openMenu(at: Point | HTMLElement | DOMRect | Rect, entries: (Men
     menuState.entries = tidy
     menuState.align = opts.align ?? 'start'
     menuState.label = opts.label ?? ''
-    menuState.source = opts.source ?? (menuState.anchor ? 'button' : 'pointer')
+    menuState.source = opts.source === 'touch' || (touchOpening && menuState.point && (opts.source ?? 'pointer') === 'pointer')
+        ? 'touch'
+        : opts.source ?? (menuState.anchor ? 'button' : 'pointer')
     menuState.owner = opts.owner ?? (isElement ? at as HTMLElement : null)
     anchorEl = opts.anchorEl ?? (isElement ? at as HTMLElement : null)
     anchorPos = anchorEl ? (({ left, top }) => ({ left, top }))(anchorEl.getBoundingClientRect()) : null
@@ -147,6 +166,7 @@ export function isMenuOwnedBy(el: HTMLElement | null | undefined): boolean {
 export function closeMenu(opts: { restoreFocus?: boolean } = {}): void {
     if (!menuState.open) return
     menuState.open = false
+    touchHeld = false
     menuState.entries = []
     menuState.owner = null
     removeDismissListeners()
@@ -226,6 +246,8 @@ function onKeyDown(e: KeyboardEvent) {
 /** The user scrolls (wheel, touch): the menu goes. */
 function onUserScroll(e: Event) {
     if (insideMenu(e.target)) return
+    // The finger that opened it: touchHold.ts closes the menu when it really moves.
+    if (touchHeld && e.type === 'touchmove') return
     closeMenu({ restoreFocus: false })
 }
 
@@ -271,7 +293,7 @@ function onBlur() {
 
 function onContextMenu(e: Event) {
     // Another right-click: this menu goes; the new target may open its own.
-    if (insideMenu(e.target)) {
+    if (insideMenu(e.target) || touchHeld) {
         e.preventDefault()
         return
     }
@@ -318,4 +340,6 @@ export function resetMenuForTests(): void {
     menuElements = new Set()
     menuState.serial = 0
     orphanFocus = null
+    touchOpening = false
+    touchHeld = false
 }

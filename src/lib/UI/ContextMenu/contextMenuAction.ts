@@ -8,12 +8,59 @@
 //  - Anything else: in the Windows app the WebView menu (back, reload,
 //    save page, print) is not shown; in a browser and on Android nothing
 //    changes.
-//  - Touch: a long press opens an app menu only where a target opts in
-//    (touch: true); otherwise the long press keeps doing what it did.
+//  - Touch (0.9.2): a long press opens the same app menu (touchHold.ts finds
+//    the press itself and sends this action a `contextmenu` of its own, so it
+//    also works where the browser sends none, as in iOS). The same reasons
+//    keep the browser's long press: text fields, selected text, links (and
+//    pictures / text where a target says so: message bodies keep text
+//    selection). A target turns it off with touch: false.
 import { openMenu } from './contextMenu.svelte'
 import type { MenuEntry } from './menuModel'
 
 export type NativeReason = 'editable' | 'selection' | 'link' | 'media'
+
+// ─── Long press on touch (shared with touchHold.ts) ────────────────────────
+
+/** What a long press does on an element with a menu (data-touch-menu). */
+export interface TouchMenuConfig {
+    native: NativeReason[]
+    /** Inside these elements a long press on text keeps the browser's text selection. */
+    textSelector?: string
+}
+
+const touchConfigs = new WeakMap<Element, TouchMenuConfig>()
+const holdEvents = new WeakSet<Event>()
+let lastTouchStart = -Infinity
+
+/** The config a long press inside `host` (an element with data-touch-menu) follows. */
+export function touchMenuConfig(host: Element): TouchMenuConfig {
+    return touchConfigs.get(host) ?? { native: DEFAULT_NATIVE }
+}
+
+/** touchHold.ts: this contextmenu is the one it sends for a long press. */
+export function markTouchHoldEvent(e: Event): void {
+    holdEvents.add(e)
+}
+
+/** A contextmenu sent for a long press on touch (touchHold.ts), not by the browser. */
+export function isTouchHoldEvent(e: Event): boolean {
+    return holdEvents.has(e)
+}
+
+/** touchHold.ts notes every touchstart: the browser's own long-press contextmenu is then its business. */
+export function noteTouchStart(now = Date.now()): void {
+    lastTouchStart = now
+}
+
+/** Whether touch events arrive (a finger touched within `ms`). Without them the browser's long-press contextmenu is used as before. */
+export function touchEventsSeen(now = Date.now(), ms = 2000): boolean {
+    return now - lastTouchStart <= ms
+}
+
+/** Test hook. */
+export function resetTouchStateForTests(): void {
+    lastTouchStart = -Infinity
+}
 
 const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 
@@ -94,6 +141,7 @@ export function isKeyboardContextMenu(e: MouseEvent): boolean {
 
 /** 'touch' when this contextmenu came from a long press; 'keyboard' for the menu keys. */
 export function contextMenuPointerType(e: MouseEvent): string {
+    if (holdEvents.has(e)) return 'touch'
     const own = (e as PointerEvent).pointerType
     if (own) return own
     if (isKeyboardContextMenu(e)) return 'keyboard'
@@ -118,8 +166,14 @@ export interface ContextMenuParams {
     itemSelector?: string
     /** With itemSelector: entries for a right-click on the element's empty space (no item under it). */
     empty?: (node: HTMLElement, e: MouseEvent | KeyboardEvent) => (MenuEntry | null | undefined | false)[] | null | undefined
-    /** Long press on touch opens this menu too (only where it replaces an existing long-press menu). */
+    /** Long press on touch opens this menu too (default). false: the long press keeps the browser's behavior here. */
     touch?: boolean
+    /**
+     * Touch only: inside elements matching this selector, a long press on
+     * text keeps the browser's text selection (message bodies); elsewhere in
+     * them it opens the menu.
+     */
+    touchText?: string
     /**
      * Reasons that still show the browser's menu here. Default: text fields,
      * selected text and links. Pictures are added where they are content
@@ -145,9 +199,24 @@ export function contextMenu(node: HTMLElement, params: ContextMenuParams | Conte
         return hit && node.contains(hit) ? hit : null
     }
 
+    const applyTouch = () => {
+        // touchHold.ts looks for the closest element with data-touch-menu.
+        // Disabled: as if there were no menu here (an outer one may answer, as
+        // with a right-click); touch: false: the long press is the browser's.
+        if (current.enabled === false) node.removeAttribute('data-touch-menu')
+        else node.setAttribute('data-touch-menu', current.touch === false ? 'off' : 'on')
+        touchConfigs.set(node, { native: current.native ?? DEFAULT_NATIVE, textSelector: current.touchText })
+    }
+    applyTouch()
+
     const onContextMenu = (e: MouseEvent) => {
         if (current.enabled === false || e.defaultPrevented) return
-        if (!current.touch && contextMenuPointerType(e) === 'touch') return
+        const fromHold = isTouchHoldEvent(e)
+        if (fromHold && current.touch === false) return
+        // The browser's own long-press contextmenu: touchHold.ts already
+        // decided about this press (it sends its own event when a menu is
+        // wanted). Only where no touch events arrive is this one used.
+        if (!fromHold && contextMenuPointerType(e) === 'touch' && (current.touch === false || touchEventsSeen())) return
         const fromKeyboard = isKeyboardContextMenu(e)
         const native = nativeMenuReason(e.target as Element, typeof getSelection === 'function' ? getSelection() : null, {
             point: fromKeyboard ? null : { x: e.clientX, y: e.clientY },
@@ -160,7 +229,7 @@ export function contextMenu(node: HTMLElement, params: ContextMenuParams | Conte
         e.preventDefault()
         // Empty space (no item) is not marked.
         if (fromKeyboard) openMarked(target, target ?? node, entries, { label: current.label, source: 'keyboard', returnFocus: target ?? node, owner: null })
-        else openMarked(target, { x: e.clientX, y: e.clientY }, entries, { label: current.label, source: 'pointer', returnFocus: document.activeElement === document.body ? null : document.activeElement as HTMLElement })
+        else openMarked(target, { x: e.clientX, y: e.clientY }, entries, { label: current.label, source: fromHold ? 'touch' : 'pointer', returnFocus: document.activeElement === document.body ? null : document.activeElement as HTMLElement })
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -180,10 +249,13 @@ export function contextMenu(node: HTMLElement, params: ContextMenuParams | Conte
     return {
         update(next: ContextMenuParams | ContextMenuParams['items']) {
             current = typeof next === 'function' ? { items: next } : next
+            applyTouch()
         },
         destroy() {
             node.removeEventListener('contextmenu', onContextMenu)
             node.removeEventListener('keydown', onKeyDown)
+            node.removeAttribute('data-touch-menu')
+            touchConfigs.delete(node)
         },
     }
 }

@@ -2386,7 +2386,7 @@
         >
             {#if menuMode === 0}
                 <div class="pr-2 md:w-96 flex flex-col md:h-full mt-2 md:mt-0">
-                    <div class="flex-1 flex flex-col overflow-y-auto" bind:this={triggerScrollRef} onscroll={scrollManager.handleTriggerScroll} 
+                    <div class="flex-1 flex flex-col overflow-y-auto" data-touch-menu="on" bind:this={triggerScrollRef} onscroll={scrollManager.handleTriggerScroll} 
                          ondragover={handleTriggerDragOver}
                          ondragleave={(e) => {
                              if (!isMobileScreen) {
@@ -2617,7 +2617,7 @@
                         </div>
                     </div> -->
                     
-                    <div class="border border-darkborderc mx-2 mb-2 rounded-md flex-1 overflow-x-hidden overflow-y-auto relative" bind:this={menu0Container}
+                    <div class="border border-darkborderc mx-2 mb-2 rounded-md flex-1 overflow-x-hidden overflow-y-auto relative" data-touch-menu="on" bind:this={menu0Container}
                          onscroll={scrollManager.handleMenu0Scroll}
                          ondragover={handleEffectDragOver}
                          ondragleave={(e) => {

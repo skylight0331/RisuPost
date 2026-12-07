@@ -1022,6 +1022,11 @@ export const sortableOptions = {
     // A finger drifts a few pixels during a long press; without a tolerance
     // that drift cancels the press-to-drag delay on phones.
     touchStartThreshold: 6,
+    // Touch drags (Sortable's fallback mode; the mouse uses native drag and
+    // drop) start only after the finger moves this far: held still, the long
+    // press opens the row's menu instead (touchHold.ts, same 10 px), and
+    // moving away from that menu starts the drag.
+    fallbackTolerance: 10,
     filter: '.no-sort',
     // Sortable's default preventOnFilter calls preventDefault() on the
     // pointerdown of filtered elements, which blocks input focus by mouse and

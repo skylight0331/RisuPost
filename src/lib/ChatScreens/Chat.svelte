@@ -487,7 +487,9 @@
 
     // Right-click / menu key on the message: its own buttons as one menu
     // (the same functions; nothing the buttons cannot do). Selected text,
-    // links, pictures and the edit box keep the browser menu.
+    // links, pictures and the edit box keep the browser menu. Long press
+    // (touch): on the body's text it stays text selection (touchText); on
+    // the name, avatar, buttons and blank space it opens this menu.
     function messageMenu() {
         const char = DBState.db.characters[selIdState.selId]
         const isSwipeTarget = role !== 'user' && (!!rerollIcon || altGreeting)
@@ -1429,7 +1431,7 @@
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
      data-role={role === 'user' ? 'user' : role === 'char' ? 'char' : undefined}
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
-     use:contextMenu={{ items: messageMenu, label: language.contextMenu.messageMenu, native: ['editable', 'selection', 'link', 'media'] }}
+     use:contextMenu={{ items: messageMenu, label: language.contextMenu.messageMenu, native: ['editable', 'selection', 'link', 'media'], touchText: '.chattext' }}
      onclickcapture={handleButtonTriggerWithin}
      onsubmitcapture={handleFormTriggerWithin}>
     <div class="text-textcolor grow max-w-full sm:px-4 py-4">
@@ -1491,7 +1493,7 @@
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
      data-role={role === 'user' ? 'user' : role === 'char' ? 'char' : undefined}
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
-     use:contextMenu={{ items: messageMenu, label: language.contextMenu.messageMenu, native: ['editable', 'selection', 'link', 'media'] }}
+     use:contextMenu={{ items: messageMenu, label: language.contextMenu.messageMenu, native: ['editable', 'selection', 'link', 'media'], touchText: '.chattext' }}
      onclickcapture={handleButtonTriggerWithin}
      onsubmitcapture={handleFormTriggerWithin}>
     <div class="text-textcolor mt-1 ml-4 mr-4 mb-1 p-2 bg-transparent grow border-t-gray-900 border-opacity/30 border-transparent flexium items-start max-w-full" >

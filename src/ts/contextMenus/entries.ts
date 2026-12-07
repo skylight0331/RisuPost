@@ -14,12 +14,25 @@ import {
     CopyIcon, DownloadIcon, EyeOffIcon, FolderInputIcon, FolderPlusIcon, LanguagesIcon, MessageSquareIcon,
     PencilIcon, PinIcon, PinOffIcon, PowerOffIcon, RefreshCcwIcon, ScissorsIcon, SettingsIcon, SplitIcon,
     SquarePenIcon, Trash2Icon, UserPlusIcon, Volume2Icon, XIcon, SquareIcon, ChevronsDownUpIcon, CheckCheckIcon,
-    MailIcon, ExternalLinkIcon, ArrowLeftIcon, ArrowRightIcon,
+    MailIcon, ExternalLinkIcon, ArrowLeftIcon, ArrowRightIcon, ListChecksIcon,
 } from '@lucide/svelte'
 import { language } from 'src/lang'
 import { tidyEntries, type MenuEntry } from 'src/lib/UI/ContextMenu/menuModel'
 
 const sep = { type: 'separator' } as const
+
+// ─── Selection (lists with a selection mode, touch) ────────────────────────
+
+/**
+ * Lists whose long press used to start selection mode (0.9.2: a long press
+ * opens the menu instead): "Select" first, so that is one tap away. Only in
+ * menus opened by a long press; the mouse has Ctrl/Shift+click.
+ */
+export function withSelectEntry(entries: (MenuEntry | null | undefined | false)[] | null | undefined, onSelect: () => void, show = true): MenuEntry[] {
+    const rest = tidyEntries(entries ?? [])
+    if (!show || rest.length === 0) return rest
+    return tidyEntries([{ id: 'select', label: language.contextMenu.selectItem, icon: ListChecksIcon, onSelect }, sep, ...rest])
+}
 
 // ─── Characters ────────────────────────────────────────────────────────────
 

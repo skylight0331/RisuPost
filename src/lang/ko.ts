@@ -5,6 +5,7 @@ export const languageKorean = {
     linkMenu: "링크",
     openLink: "링크 열기",
     copyLinkAddress: "링크 주소 복사",
+    selectItem: "선택",
     copyCode: "코드 복사",
     downloadCode: "파일로 내려받기",
     busyGenerating: "이 캐릭터의 채팅에서 응답을 만드는 중입니다. 끝나거나 멈춘 뒤에 하세요.",

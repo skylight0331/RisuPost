@@ -71,7 +71,7 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - One menu for right-click menus and small pickers (the character list "+"), in `src/lib/UI/ContextMenu`; drawn outside both UIs from the color scheme, so Classic uses it too. Rows 32px (40 on touch), radius 8 panel / 6 items, shadow only on the panel, red only for deleting.
 - Items only reach things a button or menu already does (`src/ts/contextMenus`); deleting keeps its own confirmation.
 - Text fields, selected text and links keep the browser menu (pictures too inside messages). In the Windows app the WebView menu never shows on empty space; a plain browser and Android are left alone.
-- Touch long press opens an app menu only where a target opts in; none does yet (rows keep their own long press).
+- Touch (0.9.2): a long press (one finger, still within 10px for 500ms) opens the same menu while the finger is down, found from touch events (`touchHold.ts`; iOS sends no `contextmenu`). It opens above the finger (below when there is no room), rows 40px; lifting does not click; moving 10px away closes it so a list's press-and-drag takes over. The same things keep the browser's long press as keep its right-click menu, and in a message body text keeps text selection (the name, avatar, buttons and blank space open the menu). Lists with a selection mode put "Select" first in a long-press menu; while selecting, a long press still toggles.
 - Character list "My order": drag with mouse or pen to reorder (line between rows, a folder lights up to take it, edge auto-scroll, Esc cancels, under 6px is a click). Never in "Recent" or while searching.
 
 ## Theme and plugin contract

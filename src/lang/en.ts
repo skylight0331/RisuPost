@@ -5,6 +5,7 @@ export const languageEnglish = {
         linkMenu: "Link",
         openLink: "Open link",
         copyLinkAddress: "Copy link address",
+        selectItem: "Select",
         copyCode: "Copy code",
         downloadCode: "Download as file",
         busyGenerating: "A reply is generating in this character's chat. Wait for it to finish or stop it.",

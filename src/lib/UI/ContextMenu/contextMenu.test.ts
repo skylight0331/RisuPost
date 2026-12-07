@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { closeMenu, closeMenuForBack, isMenuOpen, isMenuOwnedBy, menuState, openMenu, registerMenuElement, resetMenuForTests, selectEntry, toggleMenu } from './contextMenu.svelte'
-import { contextMenu, contextMenuPointerType, decideUnhandled, isMenuKey, nativeMenuReason } from './contextMenuAction'
+import { contextMenu, contextMenuPointerType, decideUnhandled, isMenuKey, nativeMenuReason, noteTouchStart, resetTouchStateForTests, touchMenuConfig } from './contextMenuAction'
 
 const item = (label: string, onSelect = () => {}) => ({ label, onSelect })
 
@@ -263,7 +263,8 @@ describe('use:contextMenu', () => {
         action.destroy()
     })
 
-    test('a long press (touch) is ignored unless the target opts in', () => {
+    test("the browser's own long-press contextmenu: left alone once touch events arrive (touchHold.ts decides), used where none arrive", () => {
+        resetTouchStateForTests()
         const { action } = setup({ itemSelector: '[data-row]', items: () => [item('A')] })
         const touch = () => {
             const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 })
@@ -271,12 +272,33 @@ describe('use:contextMenu', () => {
             document.getElementById('r1')!.dispatchEvent(ev)
             return ev
         }
-        expect(touch().defaultPrevented).toBe(false)
-        expect(isMenuOpen()).toBe(false)
-        action.update({ itemSelector: '[data-row]', items: () => [item('A')], touch: true })
+        // No touch events seen (an engine without them): as before with touch on.
         expect(touch().defaultPrevented).toBe(true)
         expect(isMenuOpen()).toBe(true)
+        closeMenu()
+        noteTouchStart()
+        expect(touch().defaultPrevented).toBe(false)
+        expect(isMenuOpen()).toBe(false)
+        // touch: false never takes it.
+        resetTouchStateForTests()
+        action.update({ itemSelector: '[data-row]', items: () => [item('A')], touch: false })
+        expect(touch().defaultPrevented).toBe(false)
+        expect(isMenuOpen()).toBe(false)
         action.destroy()
+    })
+
+    test('marks the element for the long-press detector: on by default, off with touch: false, none when disabled', () => {
+        const { list, action } = setup({ itemSelector: '[data-row]', items: () => [item('A')], native: ['editable'], touchText: '.body' })
+        expect(list.getAttribute('data-touch-menu')).toBe('on')
+        expect(touchMenuConfig(list)).toEqual({ native: ['editable'], textSelector: '.body' })
+        action.update({ itemSelector: '[data-row]', items: () => [item('A')], touch: false })
+        expect(list.getAttribute('data-touch-menu')).toBe('off')
+        action.update({ itemSelector: '[data-row]', items: () => [item('A')], enabled: false })
+        expect(list.hasAttribute('data-touch-menu')).toBe(false)
+        action.update({ itemSelector: '[data-row]', items: () => [item('A')] })
+        expect(touchMenuConfig(list).native).toEqual(['editable', 'selection', 'link'])
+        action.destroy()
+        expect(list.hasAttribute('data-touch-menu')).toBe(false)
     })
 
     test('an inner handler that already took the event wins', () => {

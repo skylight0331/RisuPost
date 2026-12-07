@@ -1,6 +1,10 @@
 /**
  * Touch "press and release" detector for entering selection mode.
  *
+ * 0.9.2: lists that also have a right-click menu enable this only while
+ * selection mode is on (a long press otherwise opens the menu, whose
+ * "Select" starts selection mode; ContextMenu/touchHold.ts).
+ *
  * Lists that reorder by long-press drag start the drag while the finger is
  * still down; this fires only when the finger is lifted after `ms` without
  * moving, so a long press that turns into a drag never also selects. Mouse
