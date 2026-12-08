@@ -1,4 +1,5 @@
 import { v4 } from "uuid";
+import { isMobile } from "src/ts/platform";
 import { getImageType } from "src/ts/media";
 import { getDatabase } from "../../storage/database.svelte";
 import { getModelInfo, LLMFlags, LLMFormat } from "src/ts/model/modellist";
@@ -103,23 +104,23 @@ function getNavigatorDeviceMemory(): number | undefined {
 }
 
 function getInlayCacheLimit(deviceMemory = getNavigatorDeviceMemory()): number {
-    if (deviceMemory === undefined) {
-        return 192 * MB
+    if (isMobile) {
+        return deviceMemory !== undefined && deviceMemory <= 2 ? 16 * MB : 32 * MB
     }
 
-    if (deviceMemory <= 2) {
-        return 48 * MB
+    if (deviceMemory === undefined) {
+        return 64 * MB
     }
 
     if (deviceMemory <= 4) {
-        return 96 * MB
+        return 48 * MB
     }
 
     if (deviceMemory <= 8) {
-        return 192 * MB
+        return 64 * MB
     }
 
-    return 256 * MB
+    return 96 * MB
 }
 
 const INLAY_CACHE_LIMIT = getInlayCacheLimit()
@@ -127,24 +128,29 @@ const INLAY_CACHE_LIMIT = getInlayCacheLimit()
 function lruGet(id: string): InlayAsset | null {
     const entry = inlayLRUCache.get(id)
     if (!entry) return null
+    // Refresh Map insertion order for O(1) LRU eviction.
+    inlayLRUCache.delete(id)
     entry.lastAccessed = Date.now()
+    inlayLRUCache.set(id, entry)
     return entry.asset
 }
 
 function lruSet(id: string, asset: InlayAsset): void {
     const size = asset.data instanceof Blob ? asset.data.size : (asset.data as string).length
     const existing = inlayLRUCache.get(id)
-    if (existing) totalLRUSize -= existing.size
+    if (existing) {
+        totalLRUSize -= existing.size
+        inlayLRUCache.delete(id)
+    }
     inlayLRUCache.set(id, { asset, lastAccessed: Date.now(), size })
     totalLRUSize += size
-    // evict oldest entries if over limit
-    if (totalLRUSize > INLAY_CACHE_LIMIT) {
-        const sorted = [...inlayLRUCache.entries()].sort((a, b) => a[1].lastAccessed - b[1].lastAccessed)
-        for (const [key, entry] of sorted) {
-            if (totalLRUSize <= INLAY_CACHE_LIMIT) break
-            inlayLRUCache.delete(key)
-            totalLRUSize -= entry.size
-        }
+    // Evict oldest entries in O(1) using Map insertion order.
+    while (totalLRUSize > INLAY_CACHE_LIMIT && inlayLRUCache.size > 0) {
+        const oldestKey = inlayLRUCache.keys().next().value
+        if (oldestKey === undefined) break
+        const oldest = inlayLRUCache.get(oldestKey)
+        inlayLRUCache.delete(oldestKey)
+        if (oldest) totalLRUSize -= oldest.size
     }
 }
 
@@ -416,8 +422,13 @@ export async function postInlayAsset(img: { name: string, data: Uint8Array }) {
     const imgObj = new Image()
 
     if (inlayImageExts.includes(extention)) {
-        imgObj.src = URL.createObjectURL(new Blob([asBuffer(img.data)], { type: `image/${extention}` }))
-        return await writeInlayImage(imgObj, { name: img.name, ext: extention })
+        const blobUrl = URL.createObjectURL(new Blob([asBuffer(img.data)], { type: `image/${extention}` }))
+        imgObj.src = blobUrl
+        try {
+            return await writeInlayImage(imgObj, { name: img.name, ext: extention })
+        } finally {
+            URL.revokeObjectURL(blobUrl)
+        }
     }
 
     if (inlayAudioExts.includes(extention)) {
@@ -748,15 +759,20 @@ export async function reencodeImage(img: Uint8Array) {
     if (getImageType(img) === 'PNG') return img
     const canvas = document.createElement('canvas')
     const imgObj = new Image()
-    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], { type: `image/png` }))
-    await imgObj.decode()
-    let drawHeight = imgObj.height
-    let drawWidth = imgObj.width
-    canvas.width = drawWidth
-    canvas.height = drawHeight
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
-    const b64 = canvas.toDataURL('image/png').split(',')[1]
-    const b = Buffer.from(b64, 'base64')
-    return b
+    const blobUrl = URL.createObjectURL(new Blob([asBuffer(img)], { type: `image/png` }))
+    imgObj.src = blobUrl
+    try {
+        await imgObj.decode()
+        let drawHeight = imgObj.height
+        let drawWidth = imgObj.width
+        canvas.width = drawWidth
+        canvas.height = drawHeight
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
+        const b64 = canvas.toDataURL('image/png').split(',')[1]
+        const b = Buffer.from(b64, 'base64')
+        return b
+    } finally {
+        URL.revokeObjectURL(blobUrl)
+    }
 }

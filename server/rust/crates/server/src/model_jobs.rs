@@ -324,6 +324,7 @@ impl ModelJobs {
         let db = Connection::open(save_dir.join("model-jobs.db"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
+        db.pragma_update(None, "cache_size", -2000)?;
         db.pragma_update(None, "busy_timeout", 5000)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS model_jobs (
@@ -376,6 +377,14 @@ impl ModelJobs {
 
     pub fn journal_path(&self, id: &str) -> PathBuf {
         self.journal_dir.join(format!("{id}.journal"))
+    }
+
+    /// `PRAGMA shrink_memory`, skipped when the connection is busy.
+    pub fn try_shrink_memory(&self) -> bool {
+        match self.db.try_lock() {
+            Ok(c) => c.execute_batch("PRAGMA shrink_memory").is_ok(),
+            Err(_) => false,
+        }
     }
 
     fn mark_running_failed(&self, reason: &str) -> rusqlite::Result<()> {

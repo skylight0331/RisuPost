@@ -94,6 +94,7 @@
         } catch { /* keep the last placement */ }
     }
     function schedule() {
+        if (document.visibilityState === 'hidden') return
         if (!frame) frame = requestAnimationFrame(measure)
     }
     $effect(() => {
@@ -101,7 +102,7 @@
         void cards.length
         void notices.length
         measure()
-        const timer = setInterval(schedule, 400)
+        const timer = setInterval(schedule, 2000)
         let observer: MutationObserver | null = null
         const section = document.querySelector('section[aria-relevant="additions text"]')
         if (section) {

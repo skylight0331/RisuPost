@@ -86,7 +86,7 @@ function generateScriptCacheKey(scripts: customscript[], data: string, mode: Scr
 function cacheScript(hash:string, result:string){
     processScriptCache.set(hash, result)
 
-    if(processScriptCache.size > 1000){
+    if(processScriptCache.size > 300){
         processScriptCache.delete(processScriptCache.keys().next().value)
     }
 
@@ -98,6 +98,7 @@ function getScriptCache(hash:string){
 
 export function resetScriptCache(){
     processScriptCache = new Map()
+    bestMatchCache = new Map()
 }
 // stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
 setScriptCacheResetHandler(resetScriptCache)
@@ -446,6 +447,9 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                     if(bestMatch){
                         data = data.replaceAll(match[0], `{{${type}::${bestMatch}}}`)
                         bestMatchCache.set(cacheKey, bestMatch)
+                        if(bestMatchCache.size > 500){
+                            bestMatchCache.delete(bestMatchCache.keys().next().value)
+                        }
                     }
                 }
             }

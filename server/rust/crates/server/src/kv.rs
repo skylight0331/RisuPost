@@ -212,10 +212,14 @@ impl Kv {
     fn init(conn: Connection, threshold: usize, path: PathBuf, save_dir: Option<&Path>) -> KvResult<Kv> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "cache_size", -64000)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let (cache_kb, mmap_bytes): (i64, i64) = (-8000, 0);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let (cache_kb, mmap_bytes): (i64, i64) = (-16000, 67108864);
+        conn.pragma_update(None, "cache_size", cache_kb)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
-        conn.pragma_update(None, "mmap_size", 268435456i64)?;
+        conn.pragma_update(None, "mmap_size", mmap_bytes)?;
         conn.pragma_update(None, "journal_size_limit", 268435456i64)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS kv (

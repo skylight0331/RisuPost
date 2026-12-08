@@ -58,9 +58,21 @@ class ServerService : Service() {
 
         private val listeners = CopyOnWriteArraySet<() -> Unit>()
         private val main = Handler(Looper.getMainLooper())
+        @Volatile private var activeInstance: ServerService? = null
+        @Volatile private var screenVisible = false
 
         fun addListener(listener: () -> Unit) { listeners.add(listener) }
         fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
+
+        /**
+         * Hold the Wi-Fi multicast lock only while the UI is visible so LAN
+         * discovery works when pairing/using the app without waking the Wi-Fi
+         * radio on every broadcast/multicast packet during background standby.
+         */
+        fun setScreenVisible(visible: Boolean) {
+            screenVisible = visible
+            activeInstance?.updateMulticastLock()
+        }
 
         private fun publish(next: State, error: String? = null) {
             state = next
@@ -78,6 +90,7 @@ class ServerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         val notification = buildNotification()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
@@ -112,6 +125,7 @@ class ServerService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         stopServer()
         releaseMulticast()
         super.onDestroy()
@@ -139,10 +153,19 @@ class ServerService : Service() {
     }
 
     /**
-     * Device sync announces and discovers devices by UDP broadcast. Many Wi-Fi
-     * drivers filter broadcast and multicast packets for apps that do not
-     * hold a multicast lock, so hold one for as long as the server runs.
+     * Device sync announces and discovers devices by UDP broadcast. Holding a
+     * multicast lock permanently drains battery because the Wi-Fi chip wakes
+     * the CPU on every multicast/broadcast packet on the network, so only hold
+     * it while the server is running and the app screen is visible.
      */
+    @Synchronized private fun updateMulticastLock() {
+        if (running && screenVisible) {
+            acquireMulticast()
+        } else {
+            releaseMulticast()
+        }
+    }
+
     @Synchronized private fun acquireMulticast() {
         if (multicastLock != null) return
         try {
@@ -168,7 +191,6 @@ class ServerService : Service() {
             // The server runs in this process; give its temp files a writable home.
             Os.setenv("TMPDIR", layout.tempDir.absolutePath, true)
             Os.setenv("HOME", layout.dataDir.absolutePath, true)
-            acquireMulticast()
             val chosenPort = pickPort()
             val token = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
                 .joinToString("") { "%02x".format(it) }
@@ -183,6 +205,7 @@ class ServerService : Service() {
                 port = bound
                 shellToken = token
             }
+            updateMulticastLock()
             Log.i(TAG, "Server ready on port $port after ${System.currentTimeMillis() - started} ms")
             publish(State.READY)
         } catch (error: Throwable) {

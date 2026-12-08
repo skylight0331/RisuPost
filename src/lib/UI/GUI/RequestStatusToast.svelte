@@ -9,7 +9,6 @@
     //   row1: ●dot  phase(bold)  [kind chip]  elapsed ........ output N (right)
     //   row2: model · think N · tok/s   (dim detail; 0/empty hidden)
     //   row3+: cache/search/tool badges (future)
-    import { onMount } from 'svelte'
     import { toast } from 'svelte-sonner'
     import { requestStatuses, clearStatus, isTerminalPhase, type RequestPhase, type RequestKind } from 'src/ts/status/requestStatus'
     import { language } from 'src/lang'
@@ -20,10 +19,16 @@
     const entry = $derived($requestStatuses.get(id))
     const rs = language.requestStatus
 
-    // Live elapsed clock: tick while the entry is non-terminal.
+    // Live elapsed clock: tick only while the entry is non-terminal and visible.
     let now = $state(Date.now())
-    onMount(() => {
-        const t = setInterval(() => { now = Date.now() }, 200)
+    const active = $derived(!!entry && !isTerminalPhase(entry.phase))
+    $effect(() => {
+        if (!active) return
+        now = Date.now()
+        const t = setInterval(() => {
+            if (document.visibilityState === 'hidden') return
+            now = Date.now()
+        }, 250)
         return () => clearInterval(t)
     })
 

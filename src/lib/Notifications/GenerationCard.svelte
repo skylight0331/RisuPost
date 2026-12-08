@@ -1,6 +1,5 @@
 <script lang="ts">
     // Generation info card: live while a reply is made, then its summary.
-    import { onMount } from 'svelte'
     import { ChevronsDownUpIcon, GripVerticalIcon, SquareIcon, XIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { notificationState } from 'src/ts/notifications/center.svelte'
@@ -18,13 +17,17 @@
     let { rec, collapsed = false, ontogglecollapse }: { rec: GenerationRecord, collapsed?: boolean, ontogglecollapse?: () => void } = $props()
     const t = language.notifications
 
+    const finished = $derived(isFinished(rec.phase))
     let now = $state(Date.now())
-    onMount(() => {
-        const timer = setInterval(() => { now = Date.now() }, 250)
+    $effect(() => {
+        if (finished) return
+        now = Date.now()
+        const timer = setInterval(() => {
+            if (document.visibilityState === 'hidden') return
+            now = Date.now()
+        }, 250)
         return () => clearInterval(timer)
     })
-
-    const finished = $derived(isFinished(rec.phase))
     const detailed = $derived(notificationState.settings.generationDetail === 'detailed')
     const summary = $derived(summarizeGeneration(rec, finished ? (rec.endedAt ?? now) : now))
 

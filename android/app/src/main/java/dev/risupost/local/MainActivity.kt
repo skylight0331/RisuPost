@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -131,6 +132,7 @@ class MainActivity : Activity() {
     private var gaveUp = false
     private var started = false
     private var resumed = false
+    private var webViewPaused = false
     private var unresponsiveSince = 0L
     private var probeSerial = 0
     /** Uptime of the last loadUrl; a page still loading is not probed. */
@@ -465,6 +467,7 @@ class MainActivity : Activity() {
         super.onStart()
         started = true
         visibleActivities++
+        ServerService.setScreenVisible(visibleActivities > 0)
         NativeServer.tryCall("setScreenVisible") { NativeServer.setScreenVisible(visibleActivities > 0) }
         resumeTimers()
         ServerService.addListener(onServerState)
@@ -525,6 +528,7 @@ class MainActivity : Activity() {
             ui.removeCallbacks(pauseWhenIdle)
             resumeTimers()
         } else {
+            if (visibleActivities == 0) pauseWebViewRendering()
             schedulePause()
         }
     }
@@ -599,6 +603,17 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Pauses per-WebView rendering, animations, and GPU compositing when hidden
+     * and idle without touching process-wide `pauseTimers()` (which caused the
+     * 0.6.1 cross-activity freeze bug).
+     */
+    private fun pauseWebViewRendering() {
+        if (destroyed || webViewPaused || visibleActivities > 0 || pageBusy) return
+        webViewPaused = true
+        webView.onPause()
+    }
+
+    /**
      * Unconditional: resuming running timers is harmless, and the flag
      * cannot know about a pause made by another activity's WebView.
      */
@@ -607,6 +622,7 @@ class MainActivity : Activity() {
         if (destroyed) return
         val wasPaused = timersPaused
         timersPaused = false
+        webViewPaused = false
         webView.resumeTimers()
         webView.onResume()
         if (wasPaused) Log.i(TAG, "Page timers resumed")
@@ -636,12 +652,24 @@ class MainActivity : Activity() {
         started = false
         visibleActivities = (visibleActivities - 1).coerceAtLeast(0)
         ui.removeCallbacks(startTimedOut)
+        ServerService.setScreenVisible(visibleActivities > 0)
         NativeServer.tryCall("setScreenVisible") { NativeServer.setScreenVisible(visibleActivities > 0) }
+        if (visibleActivities == 0 && !pageBusy) {
+            pauseWebViewRendering()
+        }
         schedulePause()
         ServerService.removeListener(onServerState)
         // Leaving the screen (home, app switch, screen off) is when the app is
-        // most likely to be killed; save what the server still holds in memory.
-        if (ServerService.state == ServerService.State.READY) ServerFlush.request(ServerService.port)
+        // most likely to be killed; save what the server still holds in memory,
+        // then release rebuildable server caches when backgrounded and idle.
+        if (ServerService.state == ServerService.State.READY) {
+            ServerFlush.request(ServerService.port)
+            if (visibleActivities == 0 && !pageBusy) {
+                thread(name = "pr-bg-trim", isDaemon = true) {
+                    NativeServer.tryCall("trimMemory") { NativeServer.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
+                }
+            }
+        }
         super.onStop()
     }
 

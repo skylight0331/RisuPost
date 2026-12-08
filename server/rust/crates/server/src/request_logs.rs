@@ -394,6 +394,7 @@ impl RequestLogs {
         let conn = Connection::open(save_dir.join("request-logs.db"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "cache_size", -4000)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "journal_size_limit", 67108864)?;
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
@@ -725,6 +726,14 @@ impl RequestLogs {
             "byChat": by_chat,
             "dimensions": dims,
         }))
+    }
+
+    /// `PRAGMA shrink_memory`, skipped when the connection is busy.
+    pub fn try_shrink_memory(&self) -> bool {
+        match self.conn.try_lock() {
+            Ok(c) => c.execute_batch("PRAGMA shrink_memory").is_ok(),
+            Err(_) => false,
+        }
     }
 
     pub fn stats(&self) -> rusqlite::Result<Value> {

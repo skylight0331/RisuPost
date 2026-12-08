@@ -74,6 +74,7 @@
     }
     let boundsFrame = 0
     function refreshBounds() {
+        if (document.visibilityState === 'hidden') return
         if (boundsFrame) return
         boundsFrame = requestAnimationFrame(() => {
             boundsFrame = 0
@@ -95,7 +96,7 @@
         vv?.addEventListener('resize', refreshBounds)
         vv?.addEventListener('scroll', refreshBounds)
         // Screens change under the card (a top bar comes or goes) without a resize.
-        const barTimer = setInterval(refreshBounds, 1000)
+        const barTimer = setInterval(refreshBounds, 2500)
         let ro: ResizeObserver | null = null
         if (el && typeof ResizeObserver === 'function') {
             ro = new ResizeObserver(() => {

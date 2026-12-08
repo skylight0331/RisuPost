@@ -522,9 +522,15 @@ export async function runScripted(code:string, arg:{
                     const imgObj = new Image()
                     const extention = character.image.split('.').at(-1)
 
-                    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
+                    const blobUrl = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
+                    imgObj.src = blobUrl
 
-                    const imgid = await writeInlayImage(imgObj, { name: character.image, ext: extention, id: character.image})
+                    let imgid: string | null = null
+                    try {
+                        imgid = await writeInlayImage(imgObj, { name: character.image, ext: extention, id: character.image})
+                    } finally {
+                        URL.revokeObjectURL(blobUrl)
+                    }
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`
@@ -549,9 +555,15 @@ export async function runScripted(code:string, arg:{
                     const imgObj = new Image()
                     const extention = icon.split('.').at(-1)
 
-                    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
+                    const blobUrl = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
+                    imgObj.src = blobUrl
 
-                    const imgid = await writeInlayImage(imgObj, { name: icon, ext: extention, id: icon})
+                    let imgid: string | null = null
+                    try {
+                        imgid = await writeInlayImage(imgObj, { name: icon, ext: extention, id: icon})
+                    } finally {
+                        URL.revokeObjectURL(blobUrl)
+                    }
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`

@@ -57,6 +57,21 @@ pub fn router(state: &AppState) -> Router<AppState> {
         model_jobs: open_or_log("save/model-jobs.db", ModelJobs::open(&save)),
         streams: Arc::new(ProxyStreamJobs::default()),
     });
+    {
+        let w: Weak<G4> = Arc::downgrade(&g);
+        crate::memory::add_releaser(move || match w.upgrade() {
+            Some(g) => {
+                if let Some(rl) = &g.request_logs {
+                    rl.try_shrink_memory();
+                }
+                if let Some(mj) = &g.model_jobs {
+                    mj.try_shrink_memory();
+                }
+                true
+            }
+            None => false,
+        });
+    }
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         let w: Weak<G4> = Arc::downgrade(&g);
         rt.spawn(async move {

@@ -88,14 +88,18 @@ pub(super) fn start(sync: &Arc<Sync>) {
         }
     });
     // While this device waits on the home or sync screen for the other one
-    // to get there: one small request per look.
+    // to get there: one small request per look. Back off when nothing is in
+    // standby or the screen is not visible so idle devices don't wake every 2s.
     let weak = Arc::downgrade(sync);
     tokio::spawn(async move {
+        let idle_poll = poll.max(30_000);
+        let mut active = false;
         loop {
-            tokio::time::sleep(Duration::from_millis(poll)).await;
+            tokio::time::sleep(Duration::from_millis(if active { poll } else { idle_poll })).await;
             let Some(s) = weak.upgrade() else { break };
             let waiting = s.vol.lock_or_recover().status.values().any(|st| st.get("state").as_str() == Some("standby"));
-            if waiting && s.screen_state() == "ready" {
+            active = waiting && s.screen_state() == "ready";
+            if active {
                 let f = s.sync_all();
                 drop(s);
                 f.await;
