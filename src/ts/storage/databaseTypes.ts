@@ -491,6 +491,8 @@ export interface Database{
     }
     doNotChangeFallbackModels: boolean
     fallbackWhenBlankResponse: boolean
+    /** Main model rotation (0.9.4): absent until the user first sets it up. */
+    modelRotation?: ModelRotationSettings
     customModels: {
         id: string
         internalId: string
@@ -1013,6 +1015,7 @@ export interface botPreset{
         model: string[]
     }
     fallbackWhenBlankResponse?: boolean
+    modelRotation?: ModelRotationSettings
     verbosity?:number
     dynamicOutput?:DynamicOutput
     modelBinding?: ModelBindingFields['modelBinding']
@@ -1328,6 +1331,19 @@ export interface Message{
     isComment?:boolean
     swipes?: string[]
     swipeId?: number
+}
+
+/**
+ * Main model rotation (0.9.4). With `enabled` and two or more `models`, each
+ * send of a classic-model chat takes the next model of the list as its main
+ * model (the turn is kept per device, not here). `models` holds ModelList ids
+ * (built-in, `xcustom:::…`, `pluginmodel:::…`). `retryOn429`: a send whose
+ * model answers 429 goes to the next model of the list, at most once round.
+ */
+export interface ModelRotationSettings{
+    enabled: boolean
+    models: string[]
+    retryOn429: boolean
 }
 
 export interface MessageGenerationInfo{

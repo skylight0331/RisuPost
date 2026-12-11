@@ -3,6 +3,7 @@
 // calls the register functions in the original order, so the registration
 // order (later names override earlier ones) is unchanged.
 import type { CBSRegisterArg } from '../cbs';
+import { pinnedMainModel } from '../process/generationPin';
 
 export function registerMetadataCBS(arg: CBSRegisterArg) {
     const {
@@ -47,27 +48,27 @@ export function registerMetadataCBS(arg: CBSRegisterArg) {
                     return navigator.language
                 }
                 case 'modelshortname':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.shortName ?? modelInfo.name ?? modelInfo.id
                 }
                 case 'modelname':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.name ?? modelInfo.id
                 }
                 case 'modelinternalid':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.internalID ?? modelInfo.id
                 }
                 case 'modelformat':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.format.toString()
                 }
                 case 'modelprovider':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.provider.toString()
                 }
                 case 'modeltokenizer':{
-                    const modelInfo = getModelInfo(db.aiModel)
+                    const modelInfo = getModelInfo(pinnedMainModel() ?? db.aiModel)
                     return modelInfo.tokenizer.toString()
                 }
                 case 'imateapot':{

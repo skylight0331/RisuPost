@@ -40,6 +40,8 @@ export interface alertData{
 export interface NotifyOptions {
     description?: string
     source?: string
+    /** Leave a wait / progress modal on screen (a notice from work running behind it). */
+    keepTransitional?: boolean
 }
 
 type AlertGenerationInfoStoreData = {
@@ -256,7 +258,7 @@ export function notifyWarning(msg: unknown, opts?: NotifyOptions) {
 }
 
 export function notifyInfo(msg: unknown, opts?: NotifyOptions) {
-    clearTransitionalAlert()
+    if (!opts?.keepTransitional) clearTransitionalAlert()
     const { message } = normalizeErrorMessage(msg)
     addLog({ level: 'info', message, description: opts?.description, source: opts?.source })
     toast.info(message, opts?.description ? { description: opts.description } : undefined)

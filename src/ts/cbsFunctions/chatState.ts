@@ -3,6 +3,7 @@
 // calls the register functions in the original order, so the registration
 // order (later names override earlier ones) is unchanged.
 import type { CBSRegisterArg } from '../cbs';
+import { pinnedMainModel } from '../process/generationPin';
 
 export function registerChatStateCBS(arg: CBSRegisterArg) {
     const {
@@ -25,7 +26,8 @@ export function registerChatStateCBS(arg: CBSRegisterArg) {
         name: 'model',
         callback: (str, matcherArg, args, vars) => {
             const db = getDatabase()
-            return db.aiModel
+            // A running send's rotated main model (0.9.4), else the global one.
+            return pinnedMainModel() ?? db.aiModel
         },
         alias: [],
         description: 'Returns the ID/name of the currently selected AI model (e.g., "gpt-4", "claude-3-opus").\n\nUsage:: {{model}}',

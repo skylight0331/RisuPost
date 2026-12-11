@@ -3,6 +3,7 @@ import { isMobile } from "src/ts/platform";
 import { getImageType } from "src/ts/media";
 import { getDatabase } from "../../storage/database.svelte";
 import { getModelInfo, LLMFlags, LLMFormat } from "src/ts/model/modellist";
+import { pinnedMainModel } from "src/ts/process/generationPin";
 import { asBuffer } from "../../util";
 import { NodeStorage } from "../../storage/nodeStorage";
 import { forageStorage } from "../../globalApi.svelte";
@@ -752,7 +753,8 @@ export function scanLocalInlayReferences(): InlayScanResult {
 
 export function supportsInlayImage() {
     const db = getDatabase()
-    return getModelInfo(db.aiModel).flags.includes(LLMFlags.hasImageInput)
+    // A running send's rotated main model (0.9.4), else the global one.
+    return getModelInfo(pinnedMainModel() ?? db.aiModel).flags.includes(LLMFlags.hasImageInput)
 }
 
 export async function reencodeImage(img: Uint8Array) {

@@ -5,6 +5,8 @@ import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding
 import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterChats, fillPluginDatabaseChats, loadPluginChat } from "../pluginChatAccess.svelte";
 import { tapProviderResponse } from "../../notifications/generationTracker.svelte";
 import { guardSseResponse } from "../../network/sseDoneGuard";
+import { createPluginCallScopes } from 'src/ts/network/attemptStatus';
+import { noteFetchStatus, wireProviderCall } from './providerCallWiring';
 import { createProviderFetchTracker } from "./providerFetchTracker";
 import { sanitizeFetchLogUrl } from "./fetchLogUrl";
 import { safeSubscriber } from 'src/ts/safeSubscriber'
@@ -789,6 +791,10 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     // Responses opened during this plugin's provider calls, cancelled if still
     // open a while after the last call ended (providerFetchTracker.ts).
     const providerFetches = createProviderFetchTracker()
+    // 0.9.4: which provider call a fetch belongs to, so a 429 the plugin's
+    // own request got is seen by the model request it served (model
+    // rotation). Overlapping calls of this plugin are never guessed at.
+    const providerCalls = createPluginCallScopes()
     let chatPanelUnloadRegistered = false;
     const registeredSettingUnloadIds = new Set<string>();
     const registeredButtonUnloadIds = new Set<string>();
@@ -810,7 +816,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     console.warn(`Request contains potentially sensitive header '${headerName}'. handling of such headers may be changed to only work with nativeFetch.`);
                 }
             }
-            return oldApis.risuFetch(url, withPluginName(options));
+            return noteFetchStatus(providerCalls, () => oldApis.risuFetch(url, withPluginName(options)));
         },
         nativeFetch: (url, options) => {
             for(const blocked of urlBlacklist){
@@ -832,7 +838,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             // connection open (sseDoneGuard.ts): a plugin that stops reading
             // there would otherwise hold a connection to the app's server.
             const duringProviderCall = providerFetches.active() > 0
-            return oldApis.nativeFetch(url, withPluginName(options))
+            return noteFetchStatus(providerCalls, () => oldApis.nativeFetch(url, withPluginName(options)))
                 .then(guardSseResponse)
                 .then(tapProviderResponse)
                 .then((res) => providerFetches.track(res, duringProviderCall));
@@ -851,23 +857,10 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                //mode is overridden to v3, due to vulnerabilities using mode.
                //Alternative to mode will be added in future
                arg.mode = 'v3'
-               const call = providerFetches.begin()
-               const onAbort = () => call.end()
-               abortSignal?.addEventListener('abort', onAbort, { once: true })
-               try {
-                   const result = await func(arg, abortSignal);
-                   if (result && result.content instanceof ReadableStream) {
-                       return { ...result, content: call.wrapContent(result.content) };
-                   }
-                   abortSignal?.removeEventListener('abort', onAbort)
-                   call.end()
-                   return result
-               } catch (err) {
-                   abortSignal?.removeEventListener('abort', onAbort)
-                   call.end()
-                   throw err
-               }
+               return wired(arg, abortSignal)
             }
+            // The call and its fetches (providerCallWiring.ts).
+            const wired = wireProviderCall(func, providerFetches, providerCalls)
             pluginV2.providers.set(name, provider)
             pluginV2.providerOptions.set(name, options ?? {})
             customProviderStore.set(provs)

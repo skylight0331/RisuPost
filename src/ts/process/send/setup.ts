@@ -2,7 +2,7 @@
 // Moved from src/ts/process/index.svelte.ts (sendChatPinned) without other
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
 // stage returns undefined to go on or the value the send returns.
-import { LaneReleasedError, withSendScope } from "../generationPin";
+import { LaneReleasedError, setSendMainModel, withSendScope } from "../generationPin";
 import { type character, type MessageGenerationInfo, type Chat, type Message, changeToPreset, type MessagePresetInfo } from "../../storage/database.svelte";
 import { type SendTargetRef, locateSendTarget } from "../sendTarget";
 import { DBState } from "../../stores.svelte";
@@ -19,6 +19,8 @@ import { promptCbsSources } from "./helpers.svelte";
 import { ChatTokenizer } from "../../tokenizer";
 import { resolveModelPresetContextBudget } from "../request/contextBudget";
 import type { SendContext } from "./context";
+import { activeRotationModels, takeRotationTurn } from "../request/modelRotation.svelte";
+import { getGenerationModelString } from "../models/modelString";
 import { attachChatWriters, characterAt, retargetAfterRebase, sendStartTarget } from "./writers";
 
 export function sendSetup(ctx: SendContext): boolean | undefined {
@@ -265,6 +267,7 @@ export async function sendResolveTarget(ctx: SendContext): Promise<boolean | und
     // included); the global db.aiModel when the main slot is a ModelPreset, as
     // before. Drives the classic prompt-shaping checks below.
     ctx.mainModel = resolveClassicModelId(ctx.nowChatroom.chats[ctx.selectedChat], 'model') ?? DBState.db.aiModel
+    sendPickRotation(ctx)
     ctx.caculatedChatTokens = 0
     if(ctx.mainModel.startsWith('gpt')){
         ctx.caculatedChatTokens += 5
@@ -323,4 +326,57 @@ export function sendPrepareChat(ctx: SendContext): void {
             ctx.presetVisionCapable = presetSupportsVision(mainBinding.preset)
         }
     }
+}
+
+/**
+ * 0.9.4 model rotation: the main model of this send from db.modelRotation,
+ * when it is on (two or more models) and the chat's main model is the global
+ * classic one (not a model preset, not a slot-pinned legacy model). Sets
+ * ctx.mainModel (token counting, prompt shape) and ctx.rotation (the request
+ * goes to the same model, send/request.ts), and pins it for code that reads
+ * "the main model" while the send runs (generationPin.pinnedMainModel).
+ * Previews and token counts take the next model without moving the turn;
+ * continue keeps the model that wrote the reply (modelRotation.svelte.ts).
+ */
+export function sendPickRotation(ctx: SendContext): void {
+    ctx.rotation = undefined
+    const models = activeRotationModels(DBState.db.modelRotation)
+    if (models.length < 2) return
+    const chat = ctx.nowChatroom?.chats?.[ctx.selectedChat]
+    const binding = resolveChatModelBinding(chat, 'model')
+    if (binding.kind !== 'classic' || binding.fromSlot) return
+    const keep = ctx.arg.keepRotation
+    let continueIndex: number | undefined
+    if (keep) {
+        // Auto-continue / resend of a rotating send: that send's model.
+        continueIndex = keep.index >= 0 && keep.index < models.length && models[keep.index] === keep.model
+            ? keep.index : models.indexOf(keep.model)
+    }
+    else if (ctx.arg.continue) {
+        continueIndex = -1
+        const last = chat?.message?.[chat.message.length - 1]
+        const label = last?.role === 'char' ? last.generationInfo?.model : undefined
+        if (label) {
+            continueIndex = models.findIndex((m) => {
+                try { return getGenerationModelString(m) === label } catch { return false }
+            })
+        }
+    }
+    // A send that really goes out takes its turn now (two sends started
+    // together get different models); previews and continues take none.
+    const taken = takeRotationTurn(models, {
+        preview: !!(ctx.arg.preview || ctx.arg.previewPrompt),
+        continueIndex,
+    })
+    if (!taken) return
+    const pick = taken.pick
+    ctx.rotation = {
+        models: [...models],
+        index: pick.index,
+        retryOn429: !!DBState.db.modelRotation?.retryOn429,
+        advance: pick.advance,
+        turnSet: taken.set,
+    }
+    ctx.mainModel = pick.model
+    setSendMainModel(ctx.hold, pick.model)
 }

@@ -43,6 +43,10 @@ interface Pin extends GenerationPinRef {
     chatIndex: number
     /** Prompt toggle values (globalChatVariables toggle_*) when the send started. */
     toggles?: Record<string, string>
+    /** 0.9.4: the main model this send picked from the rotation list (setSendMainModel). */
+    mainModel?: string
+    /** 0.9.4: aux requests (mode !== 'model') this send runs right now (enterAuxRequest). */
+    aux?: { model?: string }[]
     /** Creation order: without a lock holder the newest pin wins (as before 0.8.5). */
     seq: number
 }
@@ -140,6 +144,7 @@ interface SyncScope {
     /** withSendScope: a send's own chat, read with that send's toggles. */
     send?: boolean
     toggles?: Record<string, string>
+    mainModel?: string
 }
 const syncScopes: SyncScope[] = []
 
@@ -567,6 +572,70 @@ export function pinnedToggleValue(key: string): string | undefined | null {
     return pin.toggles[key] ?? null
 }
 
+/**
+ * 0.9.4 model rotation: the main model this send uses when it differs from
+ * the global db.aiModel (it picked one from the rotation list, or moved to
+ * another after a 429). Code that reads "the main model" while the send runs
+ * (CBS {{model}}, the tokenizer's default, image-input checks) reads it via
+ * pinnedMainModel(). Set on the send's own (newest) pin; follow-up sends
+ * (auto-continue, resend) set their own.
+ */
+export function setSendMainModel(hold: LaneHold, model: string | undefined): void {
+    const pin = hold.lane.pins[hold.lane.pins.length - 1]
+    if (pin) pin.mainModel = model
+}
+
+/** An aux request (summary, memory, emotion, translation...) of a rotating send. */
+export interface AuxRequestScope {
+    /** The model the aux request goes to, once the request code knows it. */
+    setModel(model: string | undefined): void
+    end(): void
+}
+
+/**
+ * An aux request starts (requestChatData with mode !== 'model'). While it
+ * runs in a rotating send, "the main model" read by its own code (encode()'s
+ * default, bias tokens) is the aux request's model, never the rotated main
+ * model. Outside a rotating send that holds the lock: undefined, nothing to do.
+ */
+export function enterAuxRequest(): AuxRequestScope | undefined {
+    const pin = holderPin()
+    if (!pin || pin.mainModel === undefined) return undefined
+    const entry: { model?: string } = {}
+    ;(pin.aux ??= []).push(entry)
+    return {
+        setModel(model) { entry.model = model },
+        end() {
+            const i = pin.aux?.indexOf(entry) ?? -1
+            if (i !== -1) pin.aux!.splice(i, 1)
+        },
+    }
+}
+
+/** The pin of the send that holds the send lock right now (none while it waits on the network). */
+function holderPin(): Pin | undefined {
+    if (holder && !holder.dead && holder.pins.length > 0) return holder.pins[holder.pins.length - 1]
+    return undefined
+}
+
+/**
+ * The running send's rotated main model (see setSendMainModel), or undefined:
+ * read db.aiModel. Only that send's own code sees it: inside its
+ * withSendScope, or while it holds the send lock. While it waits on the
+ * network (or another send holds the lock) everything else reads db.aiModel.
+ * During one of its aux requests: that request's model (undefined until known).
+ */
+export function pinnedMainModel(): string | undefined {
+    if (syncScopes.length > 0) {
+        const scope = syncScopes[syncScopes.length - 1]
+        return scope.send ? scope.mainModel : undefined
+    }
+    const pin = holderPin()
+    if (!pin || pin.mainModel === undefined) return undefined
+    if (pin.aux && pin.aux.length > 0) return pin.aux[pin.aux.length - 1].model
+    return pin.mainModel
+}
+
 export function releaseGenerationPin(token: symbol): void {
     for (const lane of lanes.values()) {
         const before = lane.pins.length
@@ -732,7 +801,7 @@ export function withSendScope<T>(hold: LaneHold, fn: () => T): T {
             pin.chatIndex = chatIndex
         }
     }
-    syncScopes.push({ charIndex, chatIndex, send: true, toggles: pin.toggles })
+    syncScopes.push({ charIndex, chatIndex, send: true, toggles: pin.toggles, mainModel: pin.mainModel })
     try {
         return fn()
     } finally {

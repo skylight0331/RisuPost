@@ -34,6 +34,8 @@ vi.mock("./plugins/pluginRegistry", async (importOriginal) => ({
     pluginV2: { providerOptions },
 }));
 vi.mock("./process/files/inlays", () => ({ supportsInlayImage: () => false }));
+// 0.9.4: a running send's rotated main model (none here: db.aiModel decides).
+vi.mock("./process/generationPin", () => ({ pinnedMainModel: () => undefined }));
 vi.mock("./parser/parser.svelte", () => ({ risuChatParser: (data: string) => data }));
 vi.mock("./process/models/local", () => ({ tokenizeGGUFModel: async () => [] }));
 vi.mock("./globalApi.svelte", () => ({ globalFetch: async () => ({ ok: false }) }));

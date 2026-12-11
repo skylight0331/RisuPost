@@ -44,6 +44,10 @@
     import { downloadFile } from "src/ts/globalApi.svelte";
     import { selectSingleFile } from "src/ts/util";
     import { alertError } from "src/ts/alert";
+    import { RefreshCwIcon } from "@lucide/svelte";
+    import ModelRotationSection from "src/lib/NewUI/ModelRotationSection.svelte";
+    import { uiMode } from "src/lib/NewUI/uiMode.svelte";
+    import { activeRotationModels } from "src/ts/process/request/modelRotation.svelte";
 
     interface Props {
         /** Only the main / sub model pickers and their fields (New UI model popup). */
@@ -109,6 +113,8 @@
         console.log('Vertex AI token cleared');
     }
 
+    const newUiShell = $derived(uiMode.current === 'new')
+    const rotationOn = $derived(activeRotationModels(DBState.db.modelRotation).length >= 2)
     let modelInfo = $derived(getModelInfo(DBState.db.aiModel))
     let subModelInfo = $derived(getModelInfo(DBState.db.subModel))
     let nanogptInputMode = $state<'list' | 'manual'>(DBState.db.nanogptRequestModel && !DBState.db.nanogptRequestModelName ? 'manual' : 'list')
@@ -132,9 +138,25 @@
      Also shown alone in the New UI chat header's model popup (compact). -->
 {#snippet modelFields()}
 <div class="py-3 border-t border-darkborderc flex flex-col gap-2">
+        <div class="flex items-center gap-2">
         <SettingFieldLabel label={language.model} helpKey="model" />
+        {#if newUiShell && rotationOn}
+            <span class="text-xs px-1.5 rounded-full border border-darkborderc text-textcolor2 inline-flex items-center gap-1" data-model-rotation-badge><RefreshCwIcon size={12} aria-hidden="true" />{language.modelRotation.active}</span>
+        {/if}
+        </div>
     <ModelList bind:value={DBState.db.aiModel}/>
     </div>
+    <!-- 0.9.4 model rotation: New UI only (Classic is frozen); the data works in both. -->
+    {#if newUiShell}
+        <ModelRotationSection />
+    {:else if DBState.db.modelRotation?.enabled}
+        <!-- Classic: no list editor, but a rotation left on is visible and can be turned off. -->
+        <label class="py-2 flex items-center gap-2" data-model-rotation-classic>
+            <RefreshCwIcon size={14} class="shrink-0 text-textcolor2" aria-hidden="true" />
+            <span class="text-xs text-textcolor2 flex-1">{language.modelRotation.classicOn}</span>
+            <ShSwitch checked={DBState.db.modelRotation.enabled} onCheckedChange={(v) => { DBState.db.modelRotation.enabled = v }} />
+        </label>
+    {/if}
 
 <div class="py-3 border-t border-darkborderc flex flex-col gap-2">
         <SettingFieldLabel label={language.submodel} helpKey="submodel" />

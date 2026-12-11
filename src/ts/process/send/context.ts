@@ -6,6 +6,7 @@
 import type { character, Chat, MessageGenerationInfo, MessagePresetInfo } from "../../storage/database.svelte";
 import type { PromptItem } from "../prompt";
 import type { ChatTokenizer } from "../../tokenizer";
+import type { RotationTurn } from "../request/modelRotation.svelte";
 import type { LaneHold } from "../generationPin";
 import type { SendTargetRef } from "../sendTarget";
 import type { SendTargetSlot } from "./writers";
@@ -63,6 +64,16 @@ export interface SendContext {
     nowChatroom: character
     promptInfo: MessagePresetInfo
     mainModel: string
+    /** 0.9.4: the model this send took from the rotation list (send/setup.ts sendPickRotation); absent without rotation. */
+    rotation?: {
+        models: string[]
+        /** Position of the model the send uses now (moves after a 429). */
+        index: number
+        retryOn429: boolean
+        advance: boolean
+        /** The turn this send set when it picked (or after a 429), null: it set none. */
+        turnSet: RotationTurn | null
+    }
     caculatedChatTokens: number
     tokenizer: ChatTokenizer
     currentChat: Chat

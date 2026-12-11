@@ -54,6 +54,8 @@ export async function sendAutoContinue(ctx: SendContext): Promise<boolean | unde
             usedContinueTokens: resultTokens,
             target: ctx.sendTarget,
             laneHold: ctx.hold,
+            // 0.9.4: the follow-up keeps this send's rotated model (no new turn).
+            ...(ctx.rotation ? { keepRotation: { model: ctx.mainModel, index: ctx.rotation.index } } : {}),
         })
     }
 }
@@ -128,6 +130,8 @@ export async function sendResendOrNotify(ctx: SendContext): Promise<boolean | un
             signal: ctx.abortSignal,
             target: ctx.sendTarget,
             laneHold: ctx.hold,
+            // 0.9.4: the follow-up keeps this send's rotated model (no new turn).
+            ...(ctx.rotation ? { keepRotation: { model: ctx.mainModel, index: ctx.rotation.index } } : {}),
         })
     }
 

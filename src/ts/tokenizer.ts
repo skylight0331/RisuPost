@@ -8,6 +8,7 @@ import { tokenizeGGUFModel } from "./process/models/local";
 import { globalFetch } from "./globalApi.svelte";
 import { getModelInfo, LLMTokenizer, type LLMModel } from "./model/modellist";
 import { pluginV2 } from "./plugins/pluginRegistry";
+import { pinnedMainModel } from "./process/generationPin";
 import { LRUMap } from 'mnemonist';
 import { makeHashedStorageKey, readPersistentJson, writePersistentJson } from "./storage/persistentKv";
 
@@ -73,7 +74,7 @@ export async function encodeWithTokenizer(data: string, tokenizerType: string): 
 // it differs from the global db.aiModel (a legacy model bound to the slot).
 export async function encode(data:string, modelId?:string):Promise<(number[]|Uint32Array|Int32Array)>{
     const db = getDatabase();
-    const aiModel = modelId || db.aiModel;
+    const aiModel = modelId || pinnedMainModel() || db.aiModel;
     const modelInfo = getModelInfo(aiModel);
     const pluginTokenizer = pluginV2.providerOptions.get(db.currentPluginProvider)?.tokenizer ?? "none";
 
@@ -197,7 +198,7 @@ let googleCloudTokenizedCache = new Map<string, number>()
 
 async function tokenizeGoogleCloud(text:string, modelId?:string) {
     const db = getDatabase()
-    const model = getModelInfo(modelId || db.aiModel)
+    const model = getModelInfo(modelId || pinnedMainModel() || db.aiModel)
     const cacheKey = text + model.internalID
 
     if(googleCloudTokenizedCache.has(cacheKey)){
@@ -264,7 +265,7 @@ async function tikJS(text:string, model='cl100k_base') {
 
 async function geminiTokenizer(text:string) {
     const db = getDatabase()
-    const fetchResult = await globalFetch(`https://generativelanguage.googleapis.com/v1beta/${db.aiModel}:countTextTokens`, {
+    const fetchResult = await globalFetch(`https://generativelanguage.googleapis.com/v1beta/${pinnedMainModel() ?? db.aiModel}:countTextTokens`, {
         "headers": {
             "content-type": "application/json",
             "authorization": `Bearer ${db.google.accessToken}`
@@ -472,11 +473,11 @@ export async function strongBan(data:string, bias:{[key:number]:number}) {
     const pluginTokenizer = pluginV2.providerOptions.get(db.currentPluginProvider)?.tokenizer ?? "none"
     const cacheKey = 'strongBan_' + getHash(
         data,
-        db.aiModel,
+        pinnedMainModel() ?? db.aiModel,
         db.customTokenizer,
         db.currentPluginProvider,
         db.googleClaudeTokenizing,
-        getModelInfo(db.aiModel),
+        getModelInfo(pinnedMainModel() ?? db.aiModel),
         pluginTokenizer
     )
     const cached = await getPersistedStrongBan(cacheKey)

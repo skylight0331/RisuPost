@@ -232,6 +232,8 @@ export function saveCurrentPreset(){
         modelTools: safeStructuredClone(db.modelTools),
         fallbackModels: safeStructuredClone(db.fallbackModels),
         fallbackWhenBlankResponse: db.fallbackWhenBlankResponse ?? false,
+        // 0.9.4: only once the user has set it up (older presets stay as they were).
+        ...(db.modelRotation ? { modelRotation: safeStructuredClone(db.modelRotation) } : {}),
         verbosity: db.verbosity ?? 1,
         dynamicOutput: db.dynamicOutput ?? null
     }
@@ -383,6 +385,15 @@ export function setPreset(db:Database, newPres: botPreset){
         }   
     }
     db.modelTools = safeStructuredClone(newPres.modelTools ?? [])
+    // 0.9.4 model rotation travels with the preset. A preset saved without it
+    // turns rotation off (the outgoing preset kept its own list when it was
+    // saved); nothing is written when rotation was never set up.
+    if(newPres.modelRotation){
+        db.modelRotation = safeStructuredClone(newPres.modelRotation)
+    }
+    else if(db.modelRotation){
+        db.modelRotation = { enabled: false, models: [], retryOn429: false }
+    }
     db.verbosity = newPres.verbosity ?? 1
     db.dynamicOutput = newPres.dynamicOutput
 

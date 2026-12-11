@@ -74,6 +74,14 @@ From the reference material (impeccable.style slop catalog, Anthropic frontend-d
 - Touch (0.9.2): a long press (one finger, still within 10px for 500ms) opens the same menu while the finger is down, found from touch events (`touchHold.ts`; iOS sends no `contextmenu`). It opens above the finger (below when there is no room), rows 40px; lifting does not click; moving 10px away closes it so a list's press-and-drag takes over. The same things keep the browser's long press as keep its right-click menu, and in a message body text keeps text selection (the name, avatar, buttons and blank space open the menu). Lists with a selection mode put "Select" first in a long-press menu; while selecting, a long press still toggles.
 - Character list "My order": drag with mouse or pen to reorder (line between rows, a folder lights up to take it, edge auto-scroll, Esc cancels, under 6px is a click). Never in "Recent" or while searching.
 
+## Main model rotation (0.9.4)
+
+- In the shared bot settings (`BotSettings.svelte`), shown only when the New UI is on: the model popup and the settings page get the same section (`ModelRotationSection.svelte`, `[data-model-rotation]`) right under the main model picker. Classic has no list editor: while rotation is on it shows one line under the main model picker (`[data-model-rotation-classic]`, the notice and an off switch), and the saved list still works there.
+- Section: on/off switch, a numbered list of model pickers (the existing `ModelList`, compact) with up / down / remove icon buttons, a blank `ModelList` row to add, a small "Next" pill on the model whose turn is next plus a "Next: X" line, then the "retry on 429" switch with a one-line hint. Fewer than two models: a hint that two are needed. Chats bound to a model preset show a warning that rotation does not apply there.
+- While it is on, a small outlined badge (refresh icon + "Rotating") sits beside the main model label (`[data-model-rotation-badge]`). No new colors: the badge and pill use the border/muted tokens; the warning uses the existing warning style.
+- Rows keep to the sheet width on phones (no horizontal scroll at 375px).
+- The 429 hint says the prompt built for the first model is sent as is after a switch, so the list should hold models of the same format.
+
 ## Theme and plugin contract
 
 Stable hooks for themes, custom CSS and plugins (0.5.0). Find elements by these, not by position or Tailwind classes. Existing classes and attributes are never removed.

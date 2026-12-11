@@ -79,6 +79,9 @@ export type SendChatArg = {
     toggles?:Record<string, string>
     /** Auto-continue / resend: the hold of the send it continues (generationPin). */
     laneHold?:LaneHold
+    /** 0.9.4 auto-continue / resend of a rotating send: that send's model
+     *  (and list position), kept without taking another turn. */
+    keepRotation?:{ model:string, index:number }
     /** The user started it on screen (Send, reroll, auto-resume): never from
      *  inside a script or plugin hook another send is awaiting. */
     fromUser?:boolean

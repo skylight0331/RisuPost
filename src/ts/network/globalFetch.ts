@@ -12,6 +12,7 @@ import {
 } from "../requestLog";
 import { forageStorage } from "../storage/forageStorage";
 import { buildTimeoutSignal } from "./timeoutSignal";
+import { noteAttemptStatus } from "./attemptStatus";
 
 const knownHostes = ["localhost", "127.0.0.1", "0.0.0.0"];
 
@@ -100,18 +101,23 @@ export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promi
             : { ...arg, abortSignal: timeoutSignal.signal }
 
         try {
+            let result: GlobalFetchResult
             if (useLocalNetworkRoute) {
-                return await fetchWithProxy(url, requestArg);
+                result = await fetchWithProxy(url, requestArg);
             }
-
-            if (forcePlainFetch) {
-                return await fetchWithPlainFetch(url, requestArg);
+            else if (forcePlainFetch) {
+                result = await fetchWithPlainFetch(url, requestArg);
             }
             //userScriptFetch is provided by userscript
-            if (window.userScriptFetch && !arg.plainFetchDeforce) {
-                return await fetchWithUSFetch(url, requestArg);
+            else if (window.userScriptFetch && !arg.plainFetchDeforce) {
+                result = await fetchWithUSFetch(url, requestArg);
             }
-            return await fetchWithProxy(url, requestArg);
+            else {
+                result = await fetchWithProxy(url, requestArg);
+            }
+            // A model request attempt that watches its status (0.9.4 rotation).
+            noteAttemptStatus(arg.abortSignal, result?.status);
+            return result;
         } finally {
             timeoutSignal.cleanup()
         }

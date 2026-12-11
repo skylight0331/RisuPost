@@ -394,7 +394,8 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
     }
     // generationId minted at the top of sendChat (registered in the
     // generation-state map alongside the real chat id).
-    ctx.generationModel = getGenerationModelString()
+    // A rotated send names the model it picked (send/setup.ts sendPickRotation).
+    ctx.generationModel = ctx.rotation ? getGenerationModelString(ctx.mainModel) : getGenerationModelString()
 
     ctx.generationInfo = {
         model: ctx.generationModel,

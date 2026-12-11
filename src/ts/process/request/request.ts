@@ -5,7 +5,7 @@ import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/mo
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
 import { pluginProcess, pluginV2 } from "../../plugins/pluginRegistry";
 import { raceAbort, runAwaitedPluginHook } from "../generationState";
-import { inLane, yieldLane, type LaneHold } from "../generationPin";
+import { enterAuxRequest, inLane, yieldLane, type AuxRequestScope, type LaneHold } from "../generationPin";
 import { noteGenerationStage } from "../../notifications/generationTracker.svelte";
 import { getCurrentCharacter, getCurrentChat, getDatabase, type character, type MessageGenerationInfo } from "../../storage/database.svelte";
 import { tokenizeNum, encodeWithTokenizer } from "../../tokenizer";
@@ -43,6 +43,9 @@ import { toLogSource, toRequestKind } from "./logSource";
 import { resolveChatModelBinding, classicModelIdFor, buildModelPresetCredential, applyPromptPresetParams, presetSupportsVision } from "./modelPresetBinding";
 import { expandAdapterMessages, toAdapterMessage, toolResponseText } from "./modelPresetMessages";
 import { isLocalNetworkUrl } from "src/ts/network/localNetwork";
+import { retryOrder, type RotationRequest } from "./modelRotation.svelte";
+import { attemptWasRateLimited, watchAttempt } from "src/ts/network/attemptStatus";
+import { notifyInfo } from "src/ts/alert";
 import { createRequestLogScope, recordRequestLog, stripInlineMedia, type RequestLogRoute, type RequestLogSource, type RequestLogUsage } from "src/ts/requestLog";
 import {
     startStatus, appendText, endStatus, setStatusTokenCounter, addBadge,
@@ -97,6 +100,14 @@ interface requestDataArgument{
      *  so other chats' sends run meanwhile; code run later from a stream takes
      *  the send's turn again (inLane). Absent for every other request. */
     laneHold?: LaneHold
+    /** 0.9.4: the main send's model rotation (send/request.ts). Only read for
+     *  mode 'model'; the request goes to `models[index]` (when the chat's main
+     *  model is classic) and, with retryOn429, to the next ones after a 429. */
+    rotation?: RotationRequest
+    /** The rotation model of this attempt (requestChatData → requestChatDataMain). */
+    rotationModel?: string
+    /** An aux request of a rotating send (requestChatData → requestChatDataMain): told its model. */
+    auxScope?: AuxRequestScope
 }
 
 export interface RequestDataArgumentExtended extends requestDataArgument{
@@ -152,10 +163,45 @@ export type requestDataResponse = {
 export interface StreamResponseChunk{[key:string]:string}
 
 export async function requestChatData(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
+    // 0.9.4: an aux request of a rotating send reads its own model as "the
+    // main model" (encode()'s default, bias tokens), not the rotated one.
+    const auxScope = model !== 'model' ? enterAuxRequest() : undefined
+    if(auxScope) arg.auxScope = auxScope
+    try {
+        return await requestChatDataLoop(arg, model, abortSignal)
+    }
+    finally {
+        if(auxScope){
+            auxScope.end()
+            if(arg.auxScope === auxScope) delete arg.auxScope
+        }
+    }
+}
+
+async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
     const db = getDatabase()
     const fallBackModels:string[] = safeStructuredClone(db?.fallbackModels?.[model] ?? [])
     const tools = arg.tools ?? (await getTools())
-    fallBackModels.push('')
+    // 0.9.4 model rotation (main send only). The rotation model is the first
+    // attempt (the '' slot: the chat's own model, see requestChatDataMain),
+    // then the fallback models as configured. Without rotation the order is
+    // the one it always was (fallbacks, then '').
+    const rotation = model === 'model' && arg.rotation && arg.rotation.models.length >= 2
+        && arg.rotation.index >= 0 && arg.rotation.index < arg.rotation.models.length
+        ? arg.rotation : undefined
+    if(rotation){
+        fallBackModels.unshift('')
+    }
+    else{
+        fallBackModels.push('')
+    }
+    let rotationModel = rotation ? rotation.models[rotation.index] : undefined
+    // Whether an exhausted rotation goes on to the fallbacks follows the
+    // model the send picked (the usual rule: a plugin model fails directly),
+    // whatever model of the list answered last.
+    const rotationStartIsPlugin = !!rotationModel && isPluginModelId(rotationModel)
+    // After a 429: the rest of the list, one lap, each model once.
+    const rotationQueue = rotation?.retryOn429 ? retryOrder(rotation.models, rotation.index) : []
     let da:requestDataResponse
 
     if(arg.escape){
@@ -229,11 +275,47 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             }
             
     
-            da = await requestChatDataMain({
+            // The rotation attempt (fallbackIndex 0 with rotation): its own
+            // signal, linked to the send's, so the transport can report this
+            // attempt's HTTP status (network/attemptStatus.ts) and a 429 is
+            // told from other failures without reading error text.
+            const rotationAttempt = !!rotation && fallbackIndex === 0
+            let attemptSignal = abortSignal
+            let unlinkAttempt: (() => void) | undefined
+            if(rotationAttempt && rotation?.retryOn429){
+                const ctl = new AbortController()
+                if(abortSignal?.aborted) ctl.abort(abortSignal.reason)
+                else if(abortSignal){
+                    const onAbort = () => ctl.abort(abortSignal.reason)
+                    abortSignal.addEventListener('abort', onAbort, { once: true })
+                    unlinkAttempt = () => abortSignal.removeEventListener('abort', onAbort)
+                }
+                attemptSignal = ctl.signal
+                watchAttempt(attemptSignal)
+            }
+            const mainArg: requestDataArgument = {
                 ...arg,
                 staticModel: fallBackModels[fallbackIndex],
                 tools: tools,
-            }, model, abortSignal)
+            }
+            delete mainArg.rotation
+            if(rotationAttempt) mainArg.rotationModel = rotationModel
+            else delete mainArg.rotationModel
+            try {
+                da = await requestChatDataMain(mainArg, model, attemptSignal)
+            }
+            catch(e){
+                unlinkAttempt?.()
+                throw e
+            }
+            // The attempt is over: its link to the send's signal goes (retries
+            // would pile them up). A stream still being read keeps it, so Stop
+            // still reaches the transport reading it; it ends with the send.
+            if(da?.type !== 'streaming') unlinkAttempt?.()
+            // The model this attempt really went to (requestChatDataMain sets
+            // aiModel on the arg); a rotation model only when it was used.
+            const usedRotationModel = rotationAttempt && (mainArg as RequestDataArgumentExtended).aiModel === rotationModel
+                ? rotationModel : undefined
 
             // A ModelPreset response that already executed tools must be returned
             // as-is and NEVER re-run: the side effects (possibly writes) are done.
@@ -251,7 +333,7 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
                 }
                 return {
                     ...da,
-                    model: fallBackModels[fallbackIndex] || da.model
+                    model: fallBackModels[fallbackIndex] || usedRotationModel || da.model
                 }
             }
 
@@ -303,13 +385,42 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
                 }
             }
     
+            // 0.9.4: the rotation model answered 429 → the next model of the
+            // list, right away (no same-model retries, also for plugin models).
+            // Only a status the transport saw for this attempt counts. A
+            // stream already handed out never comes here (it is not a fail).
+            if(rotationAttempt && da.type === 'fail' && usedRotationModel && attemptWasRateLimited(attemptSignal)){
+                const next = rotationQueue.shift()
+                if(next){
+                    const from = rotationModel
+                    rotationModel = next.model
+                    trys = 0
+                    // The next model gets the prompt as the send built it (the
+                    // request hooks run again on it, not on their own output).
+                    arg.formated = safeStructuredClone(originalFormated)
+                    try { rotation?.onSwitch?.(from, next.model, next.index) } catch(e){ console.error(e) }
+                    try {
+                        notifyInfo(language.modelRotation.switched
+                            .replace('{from}', rotationModelLabel(from))
+                            .replace('{to}', rotationModelLabel(next.model)), { source: 'model-rotation', keepTransitional: true })
+                    } catch(e){ console.error(e) }
+                    continue
+                }
+                // Every model of the list answered 429: the last failure goes
+                // on to the usual rules for an exhausted model (fallbacks).
+                if(fallbackIndex === fallBackModels.length-1 || rotationStartIsPlugin || da.noRetry){
+                    return { ...da, model: usedRotationModel }
+                }
+                break
+            }
+
             if(da.type !== 'fail' || da.noRetry){
                 return {
                     ...da,
                     // fallBackModels[fallbackIndex] is '' for the primary (non-fallback)
                     // attempt; keep the dispatcher's own model label (e.g. a ModelPreset
                     // name) instead of clobbering it with the empty sentinel.
-                    model: fallBackModels[fallbackIndex] || da.model
+                    model: fallBackModels[fallbackIndex] || usedRotationModel || da.model
                 }
             }
     
@@ -322,9 +433,10 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             
             trys += 1
             if(trys > db.requestRetrys){
-                const isPluginModel = da.model === 'custom' || da.model?.startsWith('pluginmodel:::')
+                const isPluginModel = rotationAttempt ? rotationStartIsPlugin
+                    : (da.model === 'custom' || da.model?.startsWith('pluginmodel:::'))
                 if(fallbackIndex === fallBackModels.length-1 || isPluginModel){
-                    return da
+                    return usedRotationModel ? { ...da, model: usedRotationModel } : da
                 }
                 break
             }
@@ -335,6 +447,19 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
     return da ?? {
         type: 'fail',
         result: "All models failed"
+    }
+}
+
+function isPluginModelId(id: string): boolean {
+    return id === 'custom' || id.startsWith('pluginmodel:::')
+}
+
+function rotationModelLabel(id: string): string {
+    try {
+        const info = getModelInfo(id)
+        return info?.shortName || info?.name || id
+    } catch {
+        return id
     }
 }
 
@@ -452,10 +577,17 @@ export async function requestChatDataMain(arg:requestDataArgument, model:ModelMo
         // binding.kind === 'classic' → fall through to the classic path below,
         // with the model a legacy slot names (or the global classic config).
         classicModel = classicModelIdFor(binding, model, db)
+        // 0.9.4: the main send's rotation model replaces the global main model
+        // only — never a slot-pinned legacy model (that chat follows its
+        // model binding) and never a module's own request.
+        if(arg.rotationModel && model === 'model' && !binding.fromSlot && !arg.moduleId){
+            classicModel = arg.rotationModel
+        }
     }
 
     targ.aiModel = arg.staticModel ? arg.staticModel : (classicModel ?? db.aiModel)
     targ.modelInfo = getModelInfo(targ.aiModel)
+    arg.auxScope?.setModel(targ.aiModel)
 
     if(arg.blockPlugins && targ.modelInfo.id.startsWith('pluginmodel:::')){
         return {

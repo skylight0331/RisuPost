@@ -5,6 +5,7 @@
 import type { CBSRegisterArg } from '../cbs';
 import { LLMFlags, LLMFormat } from '../model/types';
 import { getCachedFullAssetManifest } from '../storage/assetManifestCache';
+import { pinnedMainModel } from '../process/generationPin';
 
 export function registerEnvironmentCBS(arg: CBSRegisterArg) {
     const {
@@ -53,11 +54,13 @@ export function registerEnvironmentCBS(arg: CBSRegisterArg) {
         name: 'prefillsupported',
         callback: (str, matcherArg, args, vars) => {
             const db = getDatabase()
-            const modelInfo = getModelInfo(db.aiModel)
+            // A running send's rotated main model (0.9.4), else the global one.
+            const mainModel = pinnedMainModel() ?? db.aiModel
+            const modelInfo = getModelInfo(mainModel)
             if(modelInfo.format === LLMFormat.Anthropic || modelInfo.format === LLMFormat.AnthropicLegacy){
                 return modelInfo.flags.includes(LLMFlags.hasPrefill) ? '1' : '0'
             }
-            return db.aiModel.startsWith('claude') ? '1' : '0'
+            return mainModel.startsWith('claude') ? '1' : '0'
         },
         alias: ['prefill_supported', 'prefill'],
         description: 'Returns "1" if the current AI model supports prefill functionality (like Claude models), "0" otherwise. Prefill allows pre-filling the assistant\'s response start.\n\nUsage:: {{prefillsupported}}',

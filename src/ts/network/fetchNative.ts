@@ -14,6 +14,7 @@ import {
 import { safeHost, watchResponse } from '../process/request/streamWatchdog'
 import { forageStorage } from "../storage/forageStorage";
 import { buildTimeoutSignal } from "./timeoutSignal";
+import { noteAttemptStatus } from "./attemptStatus";
 
 // The send whose model request this is, when it let the send lock go for the
 // request (generationPin.yieldLane). Plugin body interceptors run in that
@@ -160,6 +161,13 @@ export interface FetchNativeArgs {
 }
 
 export async function fetchNative(url: string, arg: FetchNativeArgs): Promise<Response> {
+    const res = await fetchNativeLogged(url, arg)
+    // A model request attempt that watches its status (0.9.4 rotation).
+    noteAttemptStatus(arg.signal, res?.status)
+    return res
+}
+
+async function fetchNativeLogged(url: string, arg: FetchNativeArgs): Promise<Response> {
     const interceptorHold = currentYieldingHold()
     if (interceptorHold) interceptorHolds.set(arg, interceptorHold)
     // Logging is OPT-IN: only call sites that tag a category are recorded.

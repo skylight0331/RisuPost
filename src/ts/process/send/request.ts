@@ -9,6 +9,8 @@ import { requestChatData } from "../request/request";
 import { DBState } from "../../stores.svelte";
 import { getGenerationModelString } from "../models/modelString";
 import type { SendContext } from "./context";
+import { followRotationTurn, type RotationRequest } from "../request/modelRotation.svelte";
+import { setSendMainModel } from "../generationPin";
 
 export async function sendRequest(ctx: SendContext): Promise<boolean | undefined> {
     setGenerationStage(ctx.genKey, 3)
@@ -29,6 +31,25 @@ export async function sendRequest(ctx: SendContext): Promise<boolean | undefined
     if(!ctx.arg.previewPrompt) trackGenerationStart({ generationId: ctx.generationId, chatKey: ctx.genKey, chaId: ctx.currentChar?.chaId, chatId: ctx.realChatId, charName: ctx.currentChar?.name, chatName: ctx.nowChatroom.chats?.[ctx.selectedChat]?.name, model: ctx.generationModel, inputTokens: ctx.inputTokens, abortSignal: ctx.abortSignal })
     // From here Stop is handled where it lands (see owned).
     ctx.stopEndsSend = false
+    // 0.9.4 model rotation: the request goes to the model the send picked
+    // (its turn was taken when it picked, send/setup.ts). After a 429 the
+    // send uses the next model; the turn follows it only when no other send
+    // moved the turn meanwhile (followRotationTurn).
+    let rotation: RotationRequest | undefined
+    if(ctx.rotation){
+        const picked = ctx.rotation
+        rotation = {
+            models: picked.models,
+            index: picked.index,
+            retryOn429: picked.retryOn429 && !ctx.arg.previewPrompt,
+            onSwitch: (_from, to, index) => {
+                picked.index = index
+                if(picked.turnSet) picked.turnSet = followRotationTurn(picked.turnSet, to, index)
+                ctx.mainModel = to
+                setSendMainModel(ctx.hold, to)
+            },
+        }
+    }
     ctx.req = await ctx.owned(requestChatData({
         formated: ctx.formated,
         biasString: ctx.biases,
@@ -46,6 +67,8 @@ export async function sendRequest(ctx: SendContext): Promise<boolean | undefined
         generationInfo: ctx.generationInfo,
         // Lets the send lock go while the model request waits on the network.
         laneHold: ctx.hold,
+        // Only present with rotation (the request arguments stay as they were otherwise).
+        ...(rotation ? { rotation } : {}),
     }, 'model', ctx.abortSignal))
 
     console.log(ctx.req)
