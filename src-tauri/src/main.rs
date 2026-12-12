@@ -29,12 +29,44 @@ use data_location::{Config, LastResult, Step};
 const DEFAULT_PORT: u16 = 16001;
 const PORT_CANDIDATES: u16 = 20;
 
+/// Windows Win32 window class name for the main window.
+/// Tauri/tao defaults to the generic `"Window Class"`, which causes OBS Studio's
+/// Automatic window capture to fall back to BitBlt (producing a blank/glitched
+/// WebView2 frame) and collides with other Tauri apps in window matching.
+/// Including `"Chrome"` matches OBS's `wgc_partial_match_classes` so Automatic
+/// mode selects Windows Graphics Capture (WGC), while the `RisuPost_` prefix
+/// keeps the class unique to this app.
+#[cfg(windows)]
+const WINDOW_CLASSNAME: &str = "RisuPost_Chrome_WidgetWin_1";
+
+/// WebView2 flags for reliable audio playback and OBS audio capture on Windows:
+///  - `AudioServiceOutOfProcess` disabled: keeps WASAPI audio in the direct
+///    `msedgewebview2.exe` child process instead of a detached/sandboxed
+///    AudioService utility subprocess, improving OBS process-tree audio capture.
+///  - `autoplay-policy=no-user-gesture-required`: matches Android's
+///    `mediaPlaybackRequiresUserGesture = false` so TTS/SFX/plugin audio plays
+///    without being silently blocked.
+#[cfg(windows)]
+const BASE_BROWSER_ARGS: &str = "--disable-features=AudioServiceOutOfProcess --autoplay-policy=no-user-gesture-required";
+
 /// Update test builds only (`update-test`, test identifier; build.rs): nothing
 /// may leave the machine while they run, including after the installer
 /// restarted them (a fresh environment): the server's outgoing requests go to
 /// a dead proxy, the window's to nowhere but loopback. Not in other builds.
 #[cfg(feature = "update-test")]
 const TEST_BROWSER_ARGS: &str = "--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\" --remote-debugging-port=9334";
+
+#[cfg(windows)]
+fn browser_args() -> String {
+    #[cfg(feature = "update-test")]
+    {
+        format!("{BASE_BROWSER_ARGS} {TEST_BROWSER_ARGS}")
+    }
+    #[cfg(not(feature = "update-test"))]
+    {
+        BASE_BROWSER_ARGS.to_string()
+    }
+}
 
 #[cfg(feature = "update-test")]
 fn isolate_test_build() {
@@ -108,7 +140,11 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let popup_origin = origin.clone();
     let popup_app = app.clone();
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-    #[cfg(feature = "update-test")]
+    #[cfg(windows)]
+    let builder = builder
+        .window_classname(WINDOW_CLASSNAME)
+        .additional_browser_args(&browser_args());
+    #[cfg(all(not(windows), feature = "update-test"))]
     let builder = builder.additional_browser_args(TEST_BROWSER_ARGS);
     builder
         .title("RisuPost")
