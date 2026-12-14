@@ -8,6 +8,7 @@ import { checkRisuUpdate } from "./update";
 import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking, newStorageFormatBlocking } from "./stores.svelte";
 import { isNewStorageFormatError } from "./storage/newStorageFormat";
 import { recordDbTransferSize } from "./transferSize";
+import { mobileShell, mobilePluginBoot } from './native/mobileWork'
 import { loadPlugins } from "./plugins/plugins.svelte";
 import { alertError, alertMd, waitAlert, alertConfirm, alertInput, notifyInfo } from "./alert";
 import { autoEnablePlainDisplay } from "./gui/plainDisplay.svelte";
@@ -187,9 +188,17 @@ export async function loadData() {
             bootMark('fresh-done')
             bootMeasure('fresh-database-setup', 'db-ready', 'fresh-done')
             LoadingStatusState.text = "Loading Plugins..."
+            let skippedPlugins = false
             try {
-                await loadPlugins()
-            } catch (error) { }
+                if (mobileShell() && getDatabase().plugins.some(p => p.enabled)) {
+                    const { reportMobileWork } = await import('./native/shell')
+                    skippedPlugins = !await mobilePluginBoot(loadPlugins, reportMobileWork)
+                } else {
+                    await loadPlugins()
+                }
+            } catch (error) {
+                console.error('[bootstrap] plugin startup failed', error)
+            }
             bootMark('plugins-loaded')
             bootMeasure('load-plugins', 'fresh-done', 'plugins-loaded')
             try {
@@ -270,6 +279,9 @@ export async function loadData() {
                     bootMeasure('start-to-first-frame', 'start', 'first-frame')
                 }, 0))
             } catch { /* timing only */ }
+            if (skippedPlugins) notifyInfo(getDatabase().language === 'ko'
+                ? '이전 플러그인 로딩이 중단되어 이번에는 건너뛰었습니다. 설정에서 문제가 있는 플러그인을 끄거나 앱을 다시 시작하세요.'
+                : 'Plugin startup was interrupted. Plugins were skipped this time. Disable problematic plugins in settings or restart to retry.')
             void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
             void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
 

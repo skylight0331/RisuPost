@@ -15,6 +15,7 @@ import { checkCodeSafety } from "./pluginSafety";
 import { SafeDocument, SafeIdbFactory, SafeLocalStorage } from "./pluginSafeClass";
 import { loadV3Plugins, reloadV3Plugin } from "./apiV3/v3.svelte";
 import { pluginCodeTranspiler } from "./apiV3/transpiler";
+import { mobileShell } from '../native/mobileWork'
 import * as pluginStorageStore from "./pluginStorageStore";
 import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pluginCustomStorageProxy } from "./pluginDbProxy";
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
@@ -529,7 +530,9 @@ export async function loadPlugins() {
     let db = getDatabase()
 
 
-    const enabledPlugins = safeStructuredClone(db.plugins).filter((p: RisuPlugin) => p.enabled)
+    const enabledPlugins = db.plugins.filter((p: RisuPlugin) => p.enabled && (
+        p.version === '3.0' || p.version === '2.1' || (p.version === 2 && db.allowV2Plugin)
+    )).map(p => safeStructuredClone(p))
     const pluginV2 = enabledPlugins.filter((a: RisuPlugin) => a.version === 2 || a.version === '2.1')
     const pluginV3 = enabledPlugins.filter((a: RisuPlugin) => a.version === '3.0')
 
@@ -954,6 +957,7 @@ export async function loadV2Plugin(plugins: RisuPlugin[]) {
     globalThis.__pluginApis__ = getV2PluginAPIs()
 
     for (const plugin of plugins) {
+        if (mobileShell()) await new Promise(resolve => setTimeout(resolve, 16))
         let data = ''
         let version = plugin.version || 2
 
@@ -1010,8 +1014,7 @@ export async function loadV2Plugin(plugins: RisuPlugin[]) {
         if(version === '2.1'){
             const safety = (await checkCodeSafety(plugin.script))
             data = safety.modifiedCode
-            console.log('Safety check result:', safety)
-            console.log('Loading V2.1 Plugin', plugin.name, data)
+            console.log('Loading V2.1 Plugin', plugin.name)
 
             try {
                 new Function(createRealScript(data))()

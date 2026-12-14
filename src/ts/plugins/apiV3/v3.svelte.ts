@@ -1760,6 +1760,8 @@ const v3PluginInstances: V3PluginInstance[] = [];
 // Plugins already told (once per session) why pluginCustomStorage is empty.
 const fullStorageHintShown = new Set<string>()
 
+import { mobileShell } from '../../native/mobileWork'
+
 export async function loadV3Plugins(plugins:RisuPlugin[]){
     await Promise.all([...v3PluginInstances].map(async (instance) => {
         await unloadV3Plugin(instance.name);
@@ -1770,6 +1772,16 @@ export async function loadV3Plugins(plugins:RisuPlugin[]){
     }
     pluginEventListeners.length = 0;
 
+    if (mobileShell()) {
+        for (const plugin of plugins) {
+            try {
+                await executePluginV3(plugin)
+            } catch (error) {
+                console.error('[plugin] failed to start', plugin.name, error)
+            }
+        }
+        return
+    }
     const loadPromises = plugins.map(plugin => executePluginV3(plugin));
     await Promise.all(loadPromises);
 }
@@ -1809,7 +1821,28 @@ export async function executePluginV3(plugin:RisuPlugin){
         name: plugin.name,
         host
     });
-    host.run(iframe, plugin.script);
+    try {
+        host.run(iframe, plugin.script);
+        if (mobileShell()) {
+            // srcdoc starts asynchronously. Wait for this frame before creating
+            // another, but never let a stalled subresource block startup.
+            await new Promise<void>(resolve => {
+                const finish = () => {
+                    clearTimeout(timeout)
+                    iframe.removeEventListener('load', finish)
+                    resolve()
+                }
+                const timeout = setTimeout(finish, 1500)
+                iframe.addEventListener('load', finish)
+            })
+            await new Promise(resolve => setTimeout(resolve, 16))
+        }
+    } catch (error) {
+        host.terminate()
+        const index = v3PluginInstances.findIndex(instance => instance.host === host)
+        if (index >= 0) v3PluginInstances.splice(index, 1)
+        throw error
+    }
     console.log(`[RisuAI Plugin: ${plugin.name}] Loaded API V3 plugin.`);
 }
 

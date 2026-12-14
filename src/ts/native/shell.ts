@@ -6,6 +6,7 @@
 //    `webkit.messageHandlers.risupostIOS` for what only the page knows
 //    (loaded, generating). See ios/RisuPost/WebViewController.swift.
 // In a plain browser neither exists and callers keep their web behavior.
+import { workReporter } from './mobileWork'
 import { forageStorage } from "../globalApi.svelte"
 import { language } from "src/lang"
 import { alertConfirm, notifyError } from "../alert"
@@ -190,6 +191,13 @@ async function pollPageEvents() {
     }
 }
 
+export const reportMobileWork = workReporter((busy) => {
+    try {
+        if (androidBridge()) androidBridge()?.setBusy?.(busy)
+        else postToIOS({ type: 'busy', busy })
+    } catch { /* native view already closed */ }
+})
+
 let started = false
 
 /** Called once the app has loaded; files opened before that wait in the shell or server. */
@@ -204,14 +212,14 @@ export function startAppShell() {
         void import('./backButton').then((m) => m.installShellBack()).catch(() => {})
         // Hidden and idle, the shell pauses this page's timers; never while generating.
         const bridge = androidBridge()
-        if (bridge?.setBusy) isAnyGenerating.subscribe((busy) => { try { bridge.setBusy!(busy) } catch {} })
+        if (bridge?.setBusy) isAnyGenerating.subscribe(reportMobileWork)
     } else if (kind === 'windows') {
         void pollPageEvents()
     } else if (kind === 'ios') {
         // Opened files and the like come through the server, as on Windows.
         void pollPageEvents()
         // While generating, the shell asks iOS for a little background time.
-        isAnyGenerating.subscribe(safeSubscriber('ios-busy', (busy) => postToIOS({ type: 'busy', busy })))
+        isAnyGenerating.subscribe(safeSubscriber('ios-busy', reportMobileWork))
         postToIOS({ type: 'ready' })
     }
 }

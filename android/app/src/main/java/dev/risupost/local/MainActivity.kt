@@ -518,6 +518,7 @@ class MainActivity : Activity() {
      * The server, its saves and device sync keep running.
      */
     private fun onPageBusy(busy: Boolean) {
+        if (destroyed) return
         pageReportsBusy = true
         // Before the early return: pageBusy is per process, and a new
         // activity must still take (or drop) its own locks.
@@ -528,7 +529,10 @@ class MainActivity : Activity() {
             ui.removeCallbacks(pauseWhenIdle)
             resumeTimers()
         } else {
-            if (visibleActivities == 0) pauseWebViewRendering()
+            if (visibleActivities == 0) {
+                ui.removeCallbacks(settleHiddenPage)
+                settleHiddenPage.run()
+            }
             schedulePause()
         }
     }
@@ -618,6 +622,7 @@ class MainActivity : Activity() {
      * cannot know about a pause made by another activity's WebView.
      */
     private fun resumeTimers() {
+        ui.removeCallbacks(settleHiddenPage)
         ui.removeCallbacks(pauseWhenIdle)
         if (destroyed) return
         val wasPaused = timersPaused
@@ -648,14 +653,29 @@ class MainActivity : Activity() {
         false
     }
 
+    private val settleHiddenPage = Runnable {
+        if (!destroyed && visibleActivities == 0 && !pageBusy) {
+            // Also flush replies completed after the onStop snapshot.
+            if (ServerService.state == ServerService.State.READY) ServerFlush.request(ServerService.port)
+            pauseWebViewRendering()
+        }
+    }
+
     override fun onStop() {
         started = false
         visibleActivities = (visibleActivities - 1).coerceAtLeast(0)
         ui.removeCallbacks(startTimedOut)
         ServerService.setScreenVisible(visibleActivities > 0)
         NativeServer.tryCall("setScreenVisible") { NativeServer.setScreenVisible(visibleActivities > 0) }
-        if (visibleActivities == 0 && !pageBusy) {
-            pauseWebViewRendering()
+        if (visibleActivities == 0) {
+            ui.removeCallbacks(settleHiddenPage)
+            if (pageBusy) {
+                // Give screen-off work a full bounded lease even after a long foreground run.
+                holdGenerationLocks(true)
+            } else {
+                // Allow a queued setBusy message to reach the UI thread first.
+                ui.postDelayed(settleHiddenPage, 5_000L)
+            }
         }
         schedulePause()
         ServerService.removeListener(onServerState)
