@@ -2,7 +2,9 @@
     import { FileMusicIcon, PlusIcon } from "@lucide/svelte";
     import { type character } from "src/ts/storage/database.svelte";
     import { appendAssetManifestItems, forageStorage, getFileSrc, recoverAssetManifestConflict, saveAsset } from "src/ts/globalApi.svelte";
-    import { selectMultipleFile } from "src/ts/util";
+    import { language } from 'src/lang'
+    import { notifyError } from 'src/ts/alert'
+    import { selectFileByDom } from "src/ts/util";
     interface Props {
         currentCharacter: character;
         onSelect: (additionalAsset:[string,string,string])=>void;
@@ -10,8 +12,6 @@
 
     const { currentCharacter, onSelect }: Props = $props();
 
-    let assetFileExtensions:string[] = $state([])
-    let assetFilePath:string[] = $state([])
     let manifestItems:[string, string, string][] = $state([])
     let manifestOffset = $state(0)
     let manifestTotal = $state(0)
@@ -32,8 +32,6 @@
         manifestItems = page.items as [string, string, string][]
         manifestOffset = page.offset
         manifestTotal = page.total
-        assetFileExtensions = []
-        assetFilePath = []
     }
 
     let shownChaId: string | undefined
@@ -41,6 +39,7 @@
         const manifestId = currentCharacter.additionalAssetManifest?.id
         // Drop the previous character's page at once, not when the new one lands.
         if (shownChaId !== currentCharacter.chaId) {
+            manifestOffset = manifestTotal = 0
             shownChaId = currentCharacter.chaId
             manifestItems = []
         }
@@ -52,39 +51,42 @@
         }
     })
 
-    $effect.pre(() => {
-        if(currentCharacter.type ==='character'){
-            const assets = currentCharacter.additionalAssetManifest ? manifestItems : currentCharacter.additionalAssets
-            if(assets){
-                for(let i = 0; i < assets.length; i++){
-                    // console.log('check content type ...', currentCharacter.additionalAssets[i][0], currentCharacter.additionalAssets[i][1]);
-                    if(assets[i].length > 2 && assets[i][2]) {
-                        assetFileExtensions[i] = assets[i][2]
-                    } else {
-                        assetFileExtensions[i] = assets[i][1].split('.').pop()
-                    }
-                    getFileSrc(assets[i][1]).then((filePath) => {
-                        assetFilePath[i] = filePath
-                    })
-                }
-            }
+    $effect(() => {
+        if (!currentCharacter.additionalAssetManifest && manifestOffset >= total && manifestOffset > 0) {
+            manifestOffset = Math.max(0, Math.floor((total - 1) / manifestPageSize) * manifestPageSize)
         }
-    });
+    })
+
+    const total = $derived(currentCharacter.additionalAssetManifest ? manifestTotal : currentCharacter.additionalAssets?.length ?? 0)
+    const pageItems = $derived(currentCharacter.additionalAssetManifest ? manifestItems :
+        (currentCharacter.additionalAssets ?? []).slice(manifestOffset, manifestOffset + manifestPageSize))
+
+    function goTo(offset: number) {
+        if (currentCharacter.additionalAssetManifest) return loadManifestPage(offset)
+        manifestOffset = offset
+    }
 </script>
 {#if currentCharacter.type ==='character'}
     <button class="hover:text-primary bg-textcolor2 flex justify-center items-center w-16 h-16 m-1 rounded-md" onclick={async () => {
         if(currentCharacter.type === 'character'){
-            const da = await selectMultipleFile(['png', 'webp', 'mp4', 'mp3', 'gif'])
+            const owner = currentCharacter
+            const da = await selectFileByDom(['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mp3', 'gif', 'avif'], 'multiple')
             if(!da){
                 return
             }
             const appended: [string, string, string][] = []
             for(const f of da){
-                console.log(f)
-                const img = f.data
+                if (owner !== currentCharacter) return
                 const name = f.name
                 const extension = name.split('.').pop().toLowerCase()
-                const imgp = await saveAsset(img,'',extension)
+                let imgp: string
+                try {
+                    imgp = await saveAsset(new Uint8Array(await f.arrayBuffer()), '', extension)
+                } catch {
+                    notifyError(language.error + ': ' + name)
+                    continue
+                }
+                if (owner !== currentCharacter) return
                 if (currentCharacter.additionalAssetManifest) {
                     appended.push([name, imgp, extension])
                 } else {
@@ -94,45 +96,51 @@
             }
             if (currentCharacter.additionalAssetManifest && appended.length > 0) {
                 try {
-                    currentCharacter.additionalAssetManifest = await appendAssetManifestItems(
+                    owner.additionalAssetManifest = await appendAssetManifestItems(
                         currentCharacter.additionalAssetManifest,
                         appended,
                     )
+                    if (owner !== currentCharacter) return
                     await loadManifestPage(Math.floor((currentCharacter.additionalAssetManifest.count - 1) / manifestPageSize) * manifestPageSize)
                 } catch (error) {
+                    if (owner !== currentCharacter) return
                     if (!await recoverAssetManifestConflict(error, () => loadManifestPage(0))) throw error
                 }
+            } else if (!currentCharacter.additionalAssetManifest && total > 0) {
+                goTo(Math.floor((total - 1) / manifestPageSize) * manifestPageSize)
             }
         }
     }}>
         <PlusIcon />
     </button>
     {#if currentCharacter.additionalAssets || currentCharacter.additionalAssetManifest}
-        {#each (currentCharacter.additionalAssetManifest ? manifestItems : currentCharacter.additionalAssets ?? []) as additionalAsset, i}
-                <button onclick={()=>{
-                    onSelect(additionalAsset)
-                }}>
-                    {#if assetFilePath[i]}
-                        {#if assetFileExtensions[i] === 'mp4'}
+        {#each pageItems as additionalAsset}
+            {@const ext = (additionalAsset[2] || additionalAsset[1].split('.').pop()).toLowerCase()}
+            <button onclick={() => onSelect(additionalAsset)} title={additionalAsset[0]} class="w-16 h-16 m-1">
+                {#if ext === 'mp3' || ext === 'wav'}
+                    <div class="w-full h-full rounded-md bg-slate-500 flex flex-col justify-center items-center">
+                        <FileMusicIcon/>
+                        <div class="w-16 px-1 text-ellipsis whitespace-nowrap overflow-hidden">{additionalAsset[0]}</div>
+                    </div>
+                {:else}
+                    {#await getFileSrc(additionalAsset[1]) then src}
+                        {#if ext === 'mp4' || ext === 'webm'}
                             <!-- svelte-ignore a11y_media_has_caption -->
-                            <video class="w-16 h-16 m-1 rounded-md"><source src={assetFilePath[i]} type="video/mp4"></video>
-                        {:else if assetFileExtensions[i] === 'mp3'}
-                            <div class='w-16 h-16 m-1 rounded-md bg-slate-500 flex flex-col justify-center items-center'>
-                                <FileMusicIcon/>
-                                <div class='w-16 px-1 text-ellipsis whitespace-nowrap overflow-hidden'>{additionalAsset[0]}</div>
-                            </div>
-                            <!-- <audio controls class="w-16 h-16 m-1 rounded-md"><source src={assetPath} type="audio/mpeg"></audio> -->
+                            <video class="w-full h-full rounded-md" preload="metadata" {src}></video>
                         {:else}
-                        <img src={assetFilePath[i]} class="w-16 h-16 m-1 rounded-md" alt={additionalAsset[0]}/>
+                            <img {src} loading="lazy" decoding="async" class="w-full h-full rounded-md" alt={additionalAsset[0]}/>
                         {/if}
-                    {/if}
-                </button>
+                    {:catch}
+                        {additionalAsset[0]}
+                    {/await}
+                {/if}
+            </button>
         {/each}
-        {#if currentCharacter.additionalAssetManifest && manifestTotal > manifestPageSize}
+        {#if total > manifestPageSize}
             <div class="flex items-center gap-2 w-full">
-                <button disabled={manifestOffset === 0} onclick={() => loadManifestPage(Math.max(0, manifestOffset - manifestPageSize))}>←</button>
-                <span>{manifestOffset + 1}–{Math.min(manifestOffset + manifestItems.length, manifestTotal)} / {manifestTotal}</span>
-                <button disabled={manifestOffset + manifestPageSize >= manifestTotal} onclick={() => loadManifestPage(manifestOffset + manifestPageSize)}>→</button>
+                <button disabled={manifestOffset === 0} onclick={() => goTo(Math.max(0, manifestOffset - manifestPageSize))}>←</button>
+                <span>{manifestOffset + 1}–{Math.min(manifestOffset + pageItems.length, total)} / {total}</span>
+                <button disabled={manifestOffset + manifestPageSize >= total} onclick={() => goTo(manifestOffset + manifestPageSize)}>→</button>
             </div>
         {/if}
     {/if}

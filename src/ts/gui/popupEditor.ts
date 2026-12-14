@@ -1,72 +1,25 @@
 import { getContext, setContext } from 'svelte'
-
-// Shared plumbing for opening the existing Monaco popup editor
-// (`popUpEditorStore` + <PopupEditor/> in App.svelte) from a field and
-// receiving the edited text back. TextAreaInput keeps its own copy of the
-// open/poll code; this module is used by the single-line inputs.
-
-export interface PopupEditorStoreLike {
-    open: boolean
-    value: string
-    mode: 'default'
-    language: string
-}
+import type { PopupEditorState } from './popupEditorState.svelte'
 
 export interface PopupEditorSessionOptions {
     value: string
     language?: string
     /** Called once with the edited text after the popup closes. */
     onClose: (value: string) => void
-    pollMs?: number
 }
-
-interface PendingSession {
-    finish: () => void
-    cancel: () => void
-}
-
-let pending: PendingSession | null = null
 
 /**
  * Open the popup editor on `store` and call `onClose` with the edited value
  * once it closes. Returns a cancel function: after cancel, `onClose` is never
  * called (use it when the owning field is destroyed).
  */
-export function openPopupEditorSession(store: PopupEditorStoreLike, opts: PopupEditorSessionOptions): () => void {
-    // A previous session whose close has not been polled yet: hand it its
-    // value now, before this session overwrites the store.
-    if (pending) {
-        if (!store.open) pending.finish()
-        else pending.cancel()
-    }
-
-    let timer: ReturnType<typeof setInterval> | null = null
-    const stop = () => {
-        if (timer !== null) {
-            clearInterval(timer)
-            timer = null
-        }
-        if (pending === session) pending = null
-    }
-    const session: PendingSession = {
-        finish: () => {
-            if (timer === null) return
-            stop()
-            opts.onClose(store.value)
-        },
-        cancel: stop,
-    }
-
+export function openPopupEditorSession(store: PopupEditorState, opts: PopupEditorSessionOptions): () => void {
     store.value = opts.value ?? ''
     store.mode = 'default'
     store.language = opts.language ?? 'markdown'
     store.open = true
 
-    timer = setInterval(() => {
-        if (!store.open) session.finish()
-    }, opts.pollMs ?? 100)
-    pending = session
-    return session.cancel
+    return store.onDismiss(opts.onClose)
 }
 
 /**

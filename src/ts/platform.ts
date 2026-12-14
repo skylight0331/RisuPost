@@ -12,7 +12,7 @@ type BrowserNavigator = Navigator & {
 
 export type RisuEnvironmentLabel = "node" | "node(dev)"
 
-const browserNavigator = navigator as BrowserNavigator
+const browserNavigator = (globalThis.navigator ?? { userAgent: "" }) as BrowserNavigator
 
 export const isNodeServer: boolean = !!(globalThis as typeof globalThis & { __NODE__?: boolean }).__NODE__
 export const supportsPatchSync: boolean = !!(globalThis as typeof globalThis & { __PATCH_SYNC__?: boolean }).__PATCH_SYNC__
@@ -128,7 +128,7 @@ export async function getDetailedOSLabel(): Promise<string> {
     return joinOSLabel(osName, browserVersion ?? getUserAgentOSVersion(osName))
 }
 
-export const isInStandaloneMode =
+export const isInStandaloneMode = typeof window !== "undefined" && (
     window.matchMedia("(display-mode: standalone)").matches ||
     !!browserNavigator.standalone ||
-    document.referrer.includes("android-app://");
+    document.referrer.includes("android-app://"));

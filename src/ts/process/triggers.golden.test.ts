@@ -1071,3 +1071,20 @@ describe('G10 runTrigger golden', () => {
         expect(missing).toEqual([])
     })
 })
+
+test('request serialization is lazy and accounts for module hooks', async () => {
+    const char = makeChar({ triggerscript: [trig([], { type: 'output' })] })
+    h.db = makeDb(char)
+    h.moduleTriggers = []
+    const requestData = vi.fn(() => '[]')
+    const run = () => runTrigger(char as any, 'request', { chat: char.chats[0] as any, displayMode: true, requestData })
+    expect(await run()).toBeNull()
+    expect(requestData).not.toHaveBeenCalled()
+    h.moduleTriggers = [trig([], { type: 'request' })]
+    try {
+        expect(await run()).toMatchObject({ displayData: '[]' })
+        expect(requestData).toHaveBeenCalledTimes(1)
+    } finally {
+        h.moduleTriggers = []
+    }
+})

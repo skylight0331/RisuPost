@@ -130,7 +130,7 @@
     } = $props();
 
     let chatBody: HTMLDivElement;
-    let hashes: Set<number> = new Set();
+    let autoScrollTimer: ReturnType<typeof setTimeout> | undefined;
     type ChatInstance = {
         updateStreamingDisplay?: (state: {
             isOptimizedStreamingMessage: boolean
@@ -145,34 +145,40 @@
             totalPages: number
         }) => void
     }
-    let mountInstances: Map<number, ChatInstance> = new Map();
-
-    //Non-cryptographic hash function to generate a unique hash for each message
-    function rollHash(hash:number, str:string):number {
-        for (let i = 0, len = str.length; i < len; i++) {
-            let chr = str.charCodeAt(i);
-            hash = (hash << 5) - hash + chr;
-            hash |= 0; // Convert to 32bit integer
-        }
-        return hash;
+    // Stable per-index rows. Compare fields directly without hashing message
+    // text or allocating a key string for every row on every streamed chunk.
+    type Row = {
+        element: HTMLDivElement
+        inst: ChatInstance
+        key: string
+        text: string
+        id: string | undefined
+        role: Message['role']
+        comment: Message['isComment']
+        disabled: Message['disabled']
+        large: boolean
+        reload: number
+        swipe: number
+        swipeCount: number
+        seen: number
+        mode: StreamingDisplayOptimizationMode
+        active: boolean
+        reroll: boolean
     }
-    // The message text leads every message's hash. Every update (each
-    // streamed chunk too) hashes all loaded messages, and a message can be
-    // tens of KB, so the rolling state after the text is kept per index and
-    // reused while the text is the same string. Same value as the former one-pass hash over
-    // the whole key: the rolling hash just continues over the suffix.
-    const dataHashMemo = new Map<number, { data: string, state: number }>();
-    function messageHash(i: number, data: string, suffix: string): number {
-        let memo = dataHashMemo.get(i);
-        if (!memo || memo.data !== data) {
-            memo = { data, state: rollHash(0, data) };
-            dataHashMemo.set(i, memo);
-        }
-        let hash = rollHash(memo.state, suffix);
-        if(hash == 0){
-            hash = 1; // Ensure hash is not zero
-        }
-        return hash;
+    const rows = new Map<number, Row>()
+    let pass = 0
+    const byKey = new Map<string, HTMLDivElement>()
+    let serial = 0
+    const charImage = $derived(getCharImage(currentCharacter.image, 'css'))
+    const userImage = $derived(getCharImage(userIcon, 'css'))
+    const simpleChar = $derived(createSimpleCharacter(currentCharacter))
+
+    function releaseRow(row: Row) {
+        unmount(row.inst)
+        if (byKey.get(row.key) === row.element) byKey.delete(row.key)
+        anchorKeeper?.unobserve(row.element)
+        offscreenSkipper?.unobserve(row.element)
+        row.element.remove()
     }
 
     const rerollTargetState = (message: Message, isRerollTarget: boolean) => isRerollTarget ? {
@@ -194,11 +200,9 @@
             return
         }
 
-        let nextHash = 0;
-        let currentHashes: Set<number> = new Set();
-        const charImage = getCharImage(currentCharacter.image, 'css')
-        const userImage = getCharImage(userIcon, 'css')
-        const simpleChar = createSimpleCharacter(currentCharacter);
+        let previous: HTMLDivElement | null = null
+        pass++
+        let visibleCount = 0
         let loadStart = messages.length - 1
         let loadEnd = messages.length - loadPages
         const currentChat = currentCharacter.chats?.[currentCharacter.chatPage]
@@ -236,7 +240,7 @@
         // A whole chat mounting at once (opened, switched to): messages beyond
         // the first text budget, counted from the newest, land outside the
         // visible part. A chat within the budget starts with nothing skipped.
-        const freshRender = hashes.size === 0 || getCurrentChatRoomId() !== previousChatRoomId;
+        const freshRender = rows.size === 0 || getCurrentChatRoomId() !== previousChatRoomId;
         let charsFromNewest = 0;
         // Older messages of a staged render land above what is on screen:
         // only the range this batch reveals, not a message re-mounted in the
@@ -280,17 +284,19 @@
             const reloadPointer = reloadPointerMap[i] ?? 0;
             const isRerollTarget = i === lastRealCharIdx;
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
-            const hashMessageData = activeStreamingMessage ? '' : message.data;
-            const hashSuffix = (message.chatId ?? '') + i.toString() + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (message.swipeId ?? 0).toString() + (message.swipes?.length ?? 0).toString();
-            const currentHash = messageHash(i, typeof hashMessageData === 'string' ? hashMessageData : String(hashMessageData), hashSuffix);
-            currentHashes.add(currentHash);
-            if(!hashes.has(currentHash)){
-                const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`;
-                // The same message's container being replaced (a message before
-                // it was removed, so its index and hash changed).
-                const replaces = freshRender ? null : chatBody.querySelector(`[${MESSAGE_KEY_ATTR}="${CSS.escape(messageKey)}"]`);
+            visibleCount++
+            const swipe = message.swipeId ?? 0
+            const swipeCount = message.swipes?.length ?? 0
+            const row = rows.get(i)
+            if (!row || freshRender || row.id !== message.chatId || row.role !== message.role ||
+                row.comment !== message.isComment || row.large !== messageLargePortrait ||
+                row.disabled !== message.disabled || row.reload !== reloadPointer ||
+                row.swipe !== swipe || row.swipeCount !== swipeCount || row.active !== activeStreamingMessage ||
+                (!activeStreamingMessage && row.text !== message.data)) {
+                const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`
+                const replaces = freshRender ? null : byKey.get(messageKey) ?? null
                 const b = document.createElement('div');
-                b.setAttribute('x-hashed', currentHash.toString());
+                b.setAttribute('x-hashed', String(++serial));
                 b.classList.add('chat-message-container');
                 b.setAttribute(MESSAGE_KEY_ATTR, messageKey);
                 const inst = mount(ChatRoot, {
@@ -317,70 +323,54 @@
                     },
 
                 })
-                mountInstances.set(currentHash, inst);
-                const nextElement = nextHash === 0 ? null : chatBody.querySelector(`[x-hashed="${nextHash}"]`);
-                if(nextElement){
-                    chatBody.insertBefore(b, nextElement?.nextSibling);
-                }
-                else{
-                    chatBody.prepend(b);
-                }
+                chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild)
+                previous = b
+                byKey.set(messageKey, b)
+                rows.set(i, { element: b, inst, key: messageKey, text: message.data,
+                    id: message.chatId, role: message.role, comment: message.isComment, disabled: message.disabled,
+                    large: messageLargePortrait, reload: reloadPointer, swipe, swipeCount, seen: pass,
+                    mode: performanceMode, active: activeStreamingMessage, reroll: isRerollTarget })
                 anchorKeeper?.observe(b);
                 const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
                 offscreenSkipper?.observe(b, mountedFar, replaces);
+                if (row) releaseRow(row)
             }
             else{
-                const inst = mountInstances.get(currentHash)
-                inst?.updateStreamingDisplay?.({
-                    isOptimizedStreamingMessage: activeStreamingMessage,
-                    streamingOptimizationMode: performanceMode,
-                    rawStreamingText: message.data,
-                })
-                // A message that stopped being the reroll target must also drop its
-                // swipe-delete control: onDeleteSwipe acts on the current last message.
-                inst?.updateRerollTarget?.(rerollTargetState(message, isRerollTarget))
+                previous = row.element
+                row.seen = pass
+                if (row.text !== message.data || row.mode !== performanceMode) {
+                    row.text = message.data
+                    row.mode = performanceMode
+                    row.inst.updateStreamingDisplay?.({
+                        isOptimizedStreamingMessage: activeStreamingMessage,
+                        streamingOptimizationMode: performanceMode,
+                        rawStreamingText: message.data,
+                    })
+                }
+                if (row.reroll || isRerollTarget) {
+                    row.reroll = isRerollTarget
+                    row.inst.updateRerollTarget?.(rerollTargetState(message, isRerollTarget))
+                }
             }
-            nextHash = currentHash;
-
         }
-
-        //@ts-expect-error Set<T> requires type arg, and Set.difference needs 'esnext' lib (polyfilled by Core-js)
-        const toRemove:Set = hashes.difference(currentHashes);
-        toRemove.forEach((hash) => {
-            const inst = mountInstances.get(hash);
-            if(inst){
-                unmount(inst);
-                mountInstances.delete(hash);
+        if (visibleCount < rows.size) {
+            for (const [index, row] of rows) {
+                if (row.seen === pass) continue
+                releaseRow(row)
+                rows.delete(index)
             }
-            const element = chatBody.querySelector(`[x-hashed="${hash}"]`);
-            if(element){
-                anchorKeeper?.unobserve(element);
-                offscreenSkipper?.unobserve(element);
-                chatBody.removeChild(element);
-            }
-        });
-
-        hashes = currentHashes;
-        // The newest message grows while a reply streams and is what "go to
-        // the new message" measures: never skipped.
-        offscreenSkipper?.setNewest(chatBody.firstElementChild);
-        // Indices past the end (messages removed) keep no text alive.
-        for (const k of dataHashMemo.keys()) if (k >= messages.length) dataHashMemo.delete(k);
+        }
+        offscreenSkipper?.setNewest(chatBody.firstElementChild)
     };
 
     onDestroy(() => {
-        console.log('Unmounting Chats');
-        cancelReveal();
-        anchorKeeper?.destroy();
-        anchorKeeper = null;
-        offscreenSkipper?.destroy();
-        offscreenSkipper = null;
-        hashes.clear();
-        dataHashMemo.clear();
-        mountInstances.forEach((inst) => {
-            unmount(inst);
-        });
-        mountInstances.clear();
+        clearTimeout(autoScrollTimer)
+        cancelReveal()
+        anchorKeeper?.destroy()
+        offscreenSkipper?.destroy()
+        for (const row of rows.values()) unmount(row.inst)
+        rows.clear()
+        byKey.clear()
     })
 
     function checkIfAtBottom() {
@@ -434,12 +424,13 @@
         untrack(() => anchorKeeper?.afterMutation({ sameChat: isSameChat }));
 
         // Only auto-scroll if it's the same chat and new messages were added
+        if (!isSameChat || messages.length !== previousLength) clearTimeout(autoScrollTimer)
         if(isSameChat && messages.length > previousLength){
             const lastMsg = messages[messages.length - 1];
             if(lastMsg && lastMsg.role === 'char' && DBState.db.autoScrollToNewMessage){
                 if(wasAtBottom || DBState.db.alwaysScrollToNewMessage){
-                    setTimeout(() => {
-                        scrollLatestIntoChatScreen();
+                    autoScrollTimer = setTimeout(() => {
+                        if (getCurrentChatRoomId() === currentChatRoomId) scrollLatestIntoChatScreen();
                     }, 700);
                 } else {
                     hasNewUnreadMessage = true;

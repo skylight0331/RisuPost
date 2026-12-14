@@ -34,6 +34,7 @@
     let error = $state<string | null>(null)
     let searched = $state(false)
 
+    let resultList = $state<HTMLDivElement>()
     let controller: AbortController | null = null
     let inputEl = $state<HTMLInputElement | null>(null)
 
@@ -42,7 +43,9 @@
     // The previous query is selected so typing replaces it.
     $effect(() => {
         if (!visible) return
-        const raf = requestAnimationFrame(() => requestAnimationFrame(() => { inputEl?.focus(); inputEl?.select() }))
+        let raf = requestAnimationFrame(() => {
+            raf = requestAnimationFrame(() => { inputEl?.focus(); inputEl?.select() })
+        })
         return () => cancelAnimationFrame(raf)
     })
 
@@ -83,9 +86,18 @@
     // Debounced search on every input / option change.
     $effect(() => {
         void query; void includeArchived; void includeTrash
-        if (!visible) return
+        results = []
+        nextCursor = null
+        error = null
+        searched = false
+        loading = visible && !!query.trim()
+        if (!visible || !query.trim()) return
         const timer = setTimeout(() => run(false), DEBOUNCE_MS)
-        return () => clearTimeout(timer)
+        return () => {
+            clearTimeout(timer)
+            controller?.abort()
+            controller = null
+        }
     })
 
     function close() {
@@ -129,7 +141,12 @@
                     bind:this={inputEl}
                     bind:value={query}
                     onkeydown={(e) => {
+                        if (e.isComposing || e.keyCode === 229) return
                         if (e.key === 'Enter' && results[0]) pick(results[0])
+                        if (e.key === 'ArrowDown' && results.length) {
+                            e.preventDefault()
+                            resultList?.querySelector('button')?.focus()
+                        }
                     }}
                 />
             </div>
@@ -139,7 +156,7 @@
                 <span class="text-textcolor2 text-xs ml-auto hidden sm:inline">{text.hint}</span>
             </div>
 
-            <div class="flex flex-col gap-1 overflow-y-auto min-h-0 -mx-1 px-1">
+            <div bind:this={resultList} class="flex flex-col gap-1 overflow-y-auto min-h-0 -mx-1 px-1">
                 {#if error}
                     <div class="text-draculared text-sm py-6 text-center">{text.failed}: {error}</div>
                 {:else if loading && results.length === 0}
@@ -153,6 +170,13 @@
                         class="w-full text-left rounded-md border border-darkborderc/50 p-2 hover:bg-selected transition-colors"
                         class:opacity-70={r.archived}
                         onclick={() => pick(r)}
+                        onkeydown={(e) => {
+                            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+                            e.preventDefault()
+                            const adjacent = e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling
+                            if (adjacent instanceof HTMLButtonElement) adjacent.focus()
+                            else if (e.key === "ArrowUp") inputEl?.focus()
+                        }}
                     >
                         <div class="flex items-center gap-2 text-xs text-textcolor2 min-w-0">
                             <span class="font-semibold text-textcolor truncate">{r.characterName || '—'}</span>

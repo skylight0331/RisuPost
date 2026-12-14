@@ -9,12 +9,15 @@ import { globalFetch } from "./globalApi.svelte";
 import { getModelInfo, LLMTokenizer, type LLMModel } from "./model/modellist";
 import { pluginV2 } from "./plugins/pluginRegistry";
 import { pinnedMainModel } from "./process/generationPin";
-import { LRUMap } from 'mnemonist';
+import type { RegistryTokenizer } from './preset/types'
+import { WeightedCache } from './weightedCache';
+import { isMobile } from './platform';
 import { makeHashedStorageKey, readPersistentJson, writePersistentJson } from "./storage/persistentKv";
 
-const MAX_CACHE_SIZE = 1500;
-
-const encodeCache = new LRUMap<string, number[] | Uint32Array | Int32Array>(MAX_CACHE_SIZE);
+const encodeCache = new WeightedCache<number[] | Uint32Array | Int32Array>(
+    (isMobile ? 8 : 24) * 1024 * 1024, 1500,
+    tokens => Array.isArray(tokens) ? tokens.length * 8 : tokens.byteLength,
+)
 
 function getHash(
     data: string,
@@ -177,7 +180,7 @@ export async function encode(data:string, modelId?:string):Promise<(number[]|Uin
             result = await tikJS(data);
         }
     }
-    if(db.useTokenizerCaching){
+    if(cacheKey && db.useTokenizerCaching){
         encodeCache.set(cacheKey, result);
     }
 
@@ -362,6 +365,10 @@ export async function tokenizeAccurate(data:string | null | undefined, consistan
 }
 
 
+// Bound presets only need the count, not the full token array. Keep this
+// cache separate from classic model ids, including model rotation.
+const presetCounts = new WeightedCache<number>(2 * 1024 * 1024, 1500, () => 8)
+
 export class ChatTokenizer {
 
     private chatAdditionalTokens:number
@@ -370,17 +377,28 @@ export class ChatTokenizer {
 
     // `modelId`: the classic model the counted prompt is sent to; defaults to
     // the global db.aiModel inside encode.
-    constructor(chatAdditionalTokens:number, useName:'name'|'noName', modelId?:string){
+    constructor(chatAdditionalTokens:number, useName:'name'|'noName', modelId?:string,
+        private presetTokenizer?: RegistryTokenizer, private presetVision?: boolean){
         this.chatAdditionalTokens = chatAdditionalTokens
         this.useName = useName
         this.modelId = modelId
     }
+    private async count(text: string) {
+        if (!this.presetTokenizer) return (await encode(text, this.modelId)).length
+        const key = getDatabase().useTokenizerCaching ? this.presetTokenizer + ':' + text : ''
+        const cached = key ? presetCounts.get(key) : undefined
+        if (cached !== undefined) return cached
+        const count = (await encodeWithTokenizer(text, this.presetTokenizer)).length
+        if (key && getDatabase().useTokenizerCaching) presetCounts.set(key, count)
+        return count
+    }
+
     async tokenizeChat(data:OpenAIChat, args:{
         countThoughts?:boolean,
     } = {}) {
-        let encoded = (await encode(data.content, this.modelId)).length + this.chatAdditionalTokens
+        let encoded = (await this.count(data.content)) + this.chatAdditionalTokens
         if(data.name && this.useName ==='name'){
-            encoded += (await encode(data.name, this.modelId)).length + 1
+            encoded += (await this.count(data.name)) + 1
         }
         if(data.multimodals && data.multimodals.length > 0){
             for(const multimodal of data.multimodals){
@@ -389,7 +407,7 @@ export class ChatTokenizer {
         }
         if(data.thoughts && data.thoughts.length > 0 && args.countThoughts){
             for(const thought of data.thoughts){
-                encoded += (await encode(thought, this.modelId)).length + 1
+                encoded += (await this.count(thought)) + 1
             }
         }
         return encoded
@@ -404,7 +422,7 @@ export class ChatTokenizer {
 
     tokenizeMultiModal(data:MultiModal){
         const db = getDatabase()
-        if(!supportsInlayImage()){
+        if(!(this.presetVision ?? supportsInlayImage())){
             return this.chatAdditionalTokens
         }
         if(db.gptVisionQuality === 'low'){
@@ -415,23 +433,12 @@ export class ChatTokenizer {
         let height = data.height ?? 0
         let width = data.width ?? 0
 
-        if(height === width){
-            if(height > 768){
-                height = 768
-                width = 768
-            }
-        }
-        else if(height > width){
-            if(width > 768){
-                width = 768
-                height = height * (768 / width)
-            }
-        }
-        else{
-            if(height > 768){
-                height = 768
-                width = width * (768 / height)
-            }
+        // Preserve the aspect ratio before clamping the shorter side.
+        const short = Math.min(width, height)
+        if (short > 768) {
+            const scale = 768 / short
+            height *= scale
+            width *= scale
         }
 
         const chunkSize = Math.ceil(width / 512) * Math.ceil(height / 512)

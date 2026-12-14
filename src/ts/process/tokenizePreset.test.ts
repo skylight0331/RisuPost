@@ -19,3 +19,15 @@ describe('tokenizePreset', () => {
         expect(await tokenizePreset([{ type: 'plain', text: 'abcd', role: 'system', type2: 'normal' } as any])).toBe(4)
     })
 })
+
+test('preview captures later edits separately and stops cancelled counts', async () => {
+    const { presetTexts, countPresetTexts } = await import('./prompt')
+    const items = [{ type: 'memory' as const, innerFormat: 'abc' }, { type: 'persona' as const, innerFormat: 'de' }]
+    const snapshot = presetTexts(items)
+    items[1].innerFormat = 'updated'
+    expect(await countPresetTexts(snapshot, true)).toBe(5)
+    expect(await countPresetTexts(presetTexts(items), true)).toBe(10)
+    const ctrl = new AbortController()
+    ctrl.abort()
+    expect(await countPresetTexts(snapshot, false, ctrl.signal)).toBe(0)
+})

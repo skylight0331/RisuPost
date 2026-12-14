@@ -11,7 +11,8 @@ import { endGeneration, isChatGenerating } from "./process/generationState"
 import { shownChatGenKey } from "./process/generationPin"
 import { RISU_SIDEBAR_DRAG_TYPE } from "./dragTypes"
 import { openSettings, SettingsRoute, SystemTab } from "./routing"
-import { deselectCharacter } from "./characters"
+import { neighborIndex } from "./characterNavigation"
+import { changeChar, deselectCharacter } from "./characters"
 import { globalSearchOpen } from "src/lib/Search/globalSearch"
 import { installMultiFingerTap } from "./gui/multiFingerTap"
 
@@ -100,40 +101,11 @@ export function initHotkey(){
                     updateTextThemeAndCSS()
                     break
                 }
-                case 'prevChar':{
-                    const sorted = database.characters.map((v, i) => {
-                        return {name: v.name, i}
-                    }).sort((a, b) => a.name.localeCompare(b.name))
-                    const currentIndex = sorted.findIndex(v => v.i === get(selectedCharID))
-                    if(currentIndex <= 0){
-                        return
-                    }
-                    selectedCharID.set(sorted[currentIndex - 1].i)
-                    try {
-                        const char = database.characters[sorted[currentIndex - 1].i]
-                        if (char?.chaId) {
-                            localStorage.setItem('risu-last-active-character', char.chaId)
-                        }
-                    } catch {}
-                    break
-                }
-                case 'nextChar':{
-                    const sorted = database.characters.map((v, i) => {
-                        return {name: v.name, i}
-                    }).sort((a, b) => a.name.localeCompare(b.name))
-                    const currentIndex = sorted.findIndex(v => v.i === get(selectedCharID))
-                    if(currentIndex >= sorted.length - 1){
-                        return
-                    }
-                    // currentIndex === -1 (nothing selected) intentionally falls through
-                    // to sorted[0], matching the previous behaviour.
-                    selectedCharID.set(sorted[currentIndex + 1].i)
-                    try {
-                        const char = database.characters[sorted[currentIndex + 1].i]
-                        if (char?.chaId) {
-                            localStorage.setItem('risu-last-active-character', char.chaId)
-                        }
-                    } catch {}
+                case 'prevChar':
+                case 'nextChar': {
+                    const index = neighborIndex(database.characters, database.nodeOnlyHiddenCharacterIds ?? [],
+                        get(selectedCharID), hotkey.action === 'nextChar' ? 1 : -1)
+                    if (index >= 0) changeChar(index)
                     break
                 }
                 case 'quickMenu':{

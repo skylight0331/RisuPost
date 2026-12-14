@@ -65,7 +65,7 @@ vi.stubGlobal("fetch", async (url: string) => {
     };
 });
 
-import { encode, encodeWithTokenizer, strongBan } from "./tokenizer";
+import { ChatTokenizer, encode, encodeWithTokenizer, strongBan } from "./tokenizer";
 
 const sample = "안녕하세요, 오늘은 날씨가 정말 좋네요. 你好，世界。こんにちは。Hello, world!";
 const ids = async (tokens: Promise<ArrayLike<number>>) => Array.from(await tokens);
@@ -143,3 +143,25 @@ describe("gemma tokenizer", () => {
         expect(await ids(encodeWithTokenizer("Hello world", "gemma"))).toEqual([9259, 1902]);
     });
 });
+
+it('uses distinct preset vocabularies for content, names, and thoughts', async () => {
+    const chat = { role: 'user' as const, content: sample, name: 'guest', thoughts: ['hello'] }
+    database.useTokenizerCaching = true
+    try {
+        for (const vocab of ['llama3', 'llama', 'llama3'] as const) {
+            const tokenizer = new ChatTokenizer(3, 'name', 'openrouter', vocab)
+            const lengths = await Promise.all([sample, 'guest', 'hello'].map(t => encodeWithTokenizer(t, vocab)))
+            expect(await tokenizer.tokenizeChat(chat, { countThoughts: true })).toBe(
+                lengths.reduce((sum, ids) => sum + ids.length, 5))
+        }
+    } finally {
+        database.useTokenizerCaching = false
+    }
+})
+
+it('scales both image dimensions for vision presets', () => {
+    const tokenizer = new ChatTokenizer(0, 'noName', undefined, undefined, true)
+    for (const [width, height] of [[2048, 1024], [1024, 2048]]) {
+        expect(tokenizer.tokenizeMultiModal({ width, height } as any)).toBe(85 + 2 * 3 * 2)
+    }
+})

@@ -1,7 +1,6 @@
 import { get, writable } from "svelte/store"
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import { toast } from "svelte-sonner"
-import { sleep } from "./sleep"
 import { language } from "../lang"
 import { getDatabase } from "./storage/databaseAccess.svelte"
 import { nodeOnlyVer } from "./appVersion"
@@ -148,13 +147,20 @@ export function alertError(msg: unknown) {
     })
 }
 
+// Capture the answer at dismissal, even if another dialog opens in the same task.
+function waitForAnswer(): Promise<string> {
+    if (get(alertStoreImported).type === 'none') return Promise.resolve(get(alertStoreImported).msg)
+    return new Promise(resolve => {
+        const unsubscribe = alertStoreImported.subscribe(value => {
+            if (value.type !== 'none') return
+            unsubscribe()
+            resolve(value.msg)
+        })
+    })
+}
+
 export async function waitAlert(){
-    while(true){
-        if (get(alertStoreImported).type === 'none'){
-            break
-        }
-        await sleep(10)
-    }
+    await waitForAnswer()
 }
 
 export function alertNormal(msg:string){
@@ -177,9 +183,7 @@ export async function alertAddCharacter() {
         'type': 'addchar',
         'msg': language.addCharacter
     })
-    await waitAlert()
-
-    return get(alertStoreImported).msg
+    return waitForAnswer()
 }
 
 export async function alertSelect(msg:string[], display?:string){
@@ -189,9 +193,7 @@ export async function alertSelect(msg:string[], display?:string){
         'msg': message
     })
 
-    await waitAlert()
-
-    return get(alertStoreImported).msg
+    return waitForAnswer()
 }
 
 export async function alertErrorWait(msg:string){
@@ -293,9 +295,7 @@ export async function alertSelectChar(){
         'msg': ''
     })
 
-    await waitAlert()
-
-    return get(alertStoreImported).msg
+    return waitForAnswer()
 }
 
 export async function alertConfirm(msg:string){
@@ -305,9 +305,7 @@ export async function alertConfirm(msg:string){
         'msg': msg
     })
 
-    await waitAlert()
-
-    return get(alertStoreImported).msg === 'yes'
+    return (await waitForAnswer()) === 'yes'
 }
 
 /**
@@ -335,9 +333,7 @@ export async function alertConfirmMulti(prompt:string, actions:(string | AlertAc
         'actions': normalized,
     })
 
-    await waitAlert()
-
-    const raw = get(alertStoreImported).msg
+    const raw = (await waitForAnswer())
     const n = parseInt(raw)
     return isNaN(n) ? -1 : n
 }
@@ -349,9 +345,7 @@ export async function alertPluginConfirm(msg:string){
         'msg': msg
     })
 
-    await waitAlert()
-
-    return get(alertStoreImported).msg === 'yes'
+    return (await waitForAnswer()) === 'yes'
 }
 
 export async function alertCardExport(type:string = '', exportChar?: character){
@@ -363,9 +357,7 @@ export async function alertCardExport(type:string = '', exportChar?: character){
         exportChar,
     })
 
-    await waitAlert()
-
-    return JSON.parse(get(alertStoreImported).msg) as {
+    return JSON.parse((await waitForAnswer())) as {
         type: string,
         type2: string,
     }
@@ -383,9 +375,7 @@ export async function alertTOS(){
         'msg': 'tos'
     })
 
-    await waitAlert()
-
-    if(get(alertStoreImported).msg === RISU_TOS_ACCEPT_RESULT){
+    if((await waitForAnswer()) === RISU_TOS_ACCEPT_RESULT){
         try {
             localStorage.setItem(RISU_TOS_STORAGE_KEY, RISU_TOS_REVISION)
         } catch {}
@@ -405,9 +395,7 @@ export async function alertInput(msg:string, datalist?:[string, string][], defau
         'defaultValue': defaultValue ?? ''
     })
 
-    await waitAlert()
-
-    return get(alertStoreImported).msg
+    return waitForAnswer()
 }
 
 export async function alertModuleSelect(){
@@ -417,14 +405,7 @@ export async function alertModuleSelect(){
         'msg': ''
     })
 
-    while(true){
-        if (get(alertStoreImported).type === 'none'){
-            break
-        }
-        await sleep(20)
-    }
-
-    return get(alertStoreImported).msg
+    return waitForAnswer()
 }
 
 export function alertRequestData(info:AlertGenerationInfoStoreData){

@@ -66,24 +66,13 @@
                 }
                 onchange()
             }}
-            onkeydown={async (e) => {
+            onkeydown={(e) => {
                 if(
                     (e.ctrlKey || e.shiftKey || e.altKey)
                     && hotkeyMatches((DBState.db.hotkeys ?? []).find(hk => hk.action === 'popupEditor'), e)
                 ){
                     e.preventDefault()
-                    popUpEditorStore.value = value
-                    popUpEditorStore.mode = 'default'
-                    popUpEditorStore.language = popupLanguage
-                    popUpEditorStore.open = true
-
-                    //lazy wait
-                    while(popUpEditorStore.open){
-                        await sleep(100)
-                    }
-
-                    value = popUpEditorStore.value
-                    onInput()
+                    openPopupEditor()
                 }
             }}
 
@@ -99,23 +88,13 @@
         class="w-full h-full bg-transparent focus-within:outline-hidden resize-none absolute top-0 left-0 z-50 overflow-y-auto px-4 py-2 wrap-break-word whitespace-pre-wrap"
         contenteditable="true"
         bind:textContent={value}
-        onkeydown={async (e) => {
+        onkeydown={(e) => {
             if(
                 (e.ctrlKey || e.shiftKey || e.altKey)
                 && hotkeyMatches((DBState.db.hotkeys ?? []).find(hk => hk.action === 'popupEditor'), e)
             ){
                 e.preventDefault()
-                popUpEditorStore.value = value
-                popUpEditorStore.mode = 'default'
-                popUpEditorStore.language = popupLanguage
-                popUpEditorStore.open = true
-
-                while(popUpEditorStore.open){
-                    await sleep(100)
-                }
-
-                value = popUpEditorStore.value
-                onInput()
+                openPopupEditor()
                 return
             }
             handleKeyDown(e)
@@ -168,13 +147,13 @@
 <script lang="ts">
     import { textAreaSize, textAreaTextSize } from 'src/ts/gui/guisize'
     import { highlighter, getNewHighlightId, removeHighlight, AllCBS } from 'src/ts/gui/highlight'
-    import { sleep } from 'src/ts/util';
+    import { openPopupEditorSession, getPopupEditorButtonScope } from 'src/ts/gui/popupEditor'
     import { onDestroy, onMount } from 'svelte';
   import { DBState, disableHighlight, popUpEditorStore } from 'src/ts/stores.svelte';
   import { isMobile } from 'src/ts/platform'
     import { hotkeyMatches } from 'src/ts/hotkey';
     import { Maximize2, CopyIcon, CheckIcon, RefreshCwIcon } from '@lucide/svelte'
-    import { alertConfirm } from 'src/ts/alert'
+    import { alertConfirm, notifyWarning } from 'src/ts/alert'
     import { isSecureContext } from 'src/ts/secureContext'
     import { language } from 'src/lang'
     interface Props {
@@ -218,7 +197,8 @@
     const showActionBar = $derived(actionBar ?? DBState.db.showInputActionBar ?? true)
     let copied = $state(false)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
-    let popupCheckInterval: ReturnType<typeof setInterval> | null = null
+    let cancelPopup: (() => void) | null = null
+    const popupScope = getPopupEditorButtonScope()
     let selectingAutoComplete = $state(0)
     // TODO: Review if highlight prop can change dynamically - if so, this needs to be reactive
     // svelte-ignore state_referenced_locally
@@ -317,24 +297,23 @@
         autocompleteContents = []
     }
 
-    // Open the Monaco popup editor for this field, mirroring the contextmenu/hotkey path.
     const openPopupEditor = () => {
-        popUpEditorStore.value = value
-        popUpEditorStore.mode = 'default'
-        popUpEditorStore.language = popupLanguage
-        popUpEditorStore.open = true
-
-        if (popupCheckInterval) clearInterval(popupCheckInterval)
-        popupCheckInterval = setInterval(() => {
-            if(!popUpEditorStore.open){
-                value = popUpEditorStore.value
-                onInput()
-                if (popupCheckInterval) {
-                    clearInterval(popupCheckInterval)
-                    popupCheckInterval = null
+        if (popUpEditorStore.open) return
+        const openedValue = value
+        const openedScope = popupScope?.scopeKey?.()
+        cancelPopup = openPopupEditorSession(popUpEditorStore, {
+            value,
+            language: popupLanguage,
+            onClose: edited => {
+                cancelPopup = null
+                if (value !== openedValue || popupScope?.scopeKey?.() !== openedScope) {
+                    notifyWarning(language.popupEditorTargetChanged)
+                    return
                 }
-            }
-        }, 100)
+                value = edited
+                onInput()
+            },
+        })
     }
 
     const copyValue = async () => {
@@ -375,7 +354,7 @@
     onDestroy(() => {
         if (hlTimer) clearTimeout(hlTimer)
         if (copiedTimer) clearTimeout(copiedTimer)
-        if (popupCheckInterval) clearInterval(popupCheckInterval)
+        cancelPopup?.()
         removeHighlight(highlightId)
     })
 

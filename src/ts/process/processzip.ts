@@ -14,7 +14,12 @@ const MAX_CONCURRENT_ASSET_SAVES = 10;
 
 export async function processZip(dataArray: Uint8Array): Promise<string> {
     const unzipped = await new Promise<fflate.Unzipped>((resolve, reject) => {
-        fflate.unzip(dataArray, (err, data) => {
+        let found = false
+        fflate.unzip(dataArray, { filter(entry) {
+            if (found || !/\.(jpg|jpeg|png)$/i.test(entry.name)) return false
+            found = true
+            return true
+        } }, (err, data) => {
             if (err) reject(err);
             else resolve(data);
         });
@@ -23,7 +28,7 @@ export async function processZip(dataArray: Uint8Array): Promise<string> {
     const imageFile = Object.keys(unzipped).find(fileName => /\.(jpg|jpeg|png)$/i.test(fileName));
     if (imageFile) {
         const imageData = unzipped[imageFile];
-        const blob = new Blob([asBuffer(imageData)], { type: 'image/png' });
+        const blob = new Blob([asBuffer(imageData)], { type: /\.png$/i.test(imageFile) ? 'image/png' : 'image/jpeg' });
         const base64 = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => {
@@ -49,16 +54,18 @@ async function encodeCanvasJpeg(img: Uint8Array): Promise<Uint8Array | null> {
     const imgBlob = new Blob([asBuffer(img)], {type: 'image/jpeg'})
     const imgURL = URL.createObjectURL(imgBlob)
     const imgElement = document.createElement('img')
-    imgElement.src = imgURL
-    await imgElement.decode()
-    canvas.width = imgElement.width
-    canvas.height = imgElement.height
-    ctx.drawImage(imgElement, 0, 0)
-    const blob = await (new Promise((res:BlobCallback, rej) => {
-        canvas.toBlob(res, 'image/jpeg')
-    }))
-    const buf = await blob.arrayBuffer()
-    return new Uint8Array(buf)
+    try {
+        imgElement.src = imgURL
+        await imgElement.decode()
+        canvas.width = imgElement.width
+        canvas.height = imgElement.height
+        ctx.drawImage(imgElement, 0, 0)
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg'))
+        return blob ? new Uint8Array(await blob.arrayBuffer()) : null
+    } finally {
+        URL.revokeObjectURL(imgURL)
+        canvas.width = canvas.height = 0
+    }
 }
 
 /** Zip entry name as CharXWriter writes it: unsafe characters replaced, duplicates numbered. */

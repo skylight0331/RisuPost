@@ -3,11 +3,11 @@ import { selectedCharID } from 'src/ts/stores.svelte';
 import { get } from 'svelte/store';
 import { sendChat } from '../index.svelte';
 import { chatGenKey, endGeneration, generationStates } from '../generationState';
-import { notifyInfo } from 'src/ts/alert';
+import { notifyInfo, notifyError } from 'src/ts/alert';
 import { language } from 'src/lang';
 import { downloadFile } from 'src/ts/globalApi.svelte';
 import { HypaProcesser } from '../memory/hypamemory';
-import { BufferToText as BufferToText, selectMultipleFile } from 'src/ts/util';
+import { BufferToText as BufferToText, selectFileByDom } from 'src/ts/util';
 import { postInlayAsset } from './inlays';
 
 type sendFileArg = {
@@ -221,7 +221,7 @@ export async function postChatFile(query:string|{
     name:string,
     data:Uint8Array
 }):Promise<postFileResult[]>{
-    const files = typeof(query) === 'string' ? (await selectMultipleFile([
+    const files = typeof(query) === 'string' ? (await selectFileByDom([
         //image format
         'jpg',
         'jpeg',
@@ -239,25 +239,31 @@ export async function postChatFile(query:string|{
         //video format
         'mp4',
         'webm',
-        'mpeg',
-        'avi',
+        'mkv',
 
         //other format
         'po',
         // 'pdf',
         'txt'
-    ])) : [query]
+    ], 'multiple')) : [query]
 
     if(!files){
-        return null
+        return []
     }
 
     const xquery = typeof(query) === 'string' ? query : ''
     const results: postFileResult[] = []
 
-    for(const file of files){
-        const extention = file.name.split('.').at(-1)
-        console.log(extention)
+    // Read and release one attachment at a time, even for a large selection.
+    for (const picked of files) {
+        let file: { name: string, data: Uint8Array }
+        try {
+            file = 'data' in picked ? picked : { name: picked.name, data: new Uint8Array(await picked.arrayBuffer()) }
+        } catch {
+            notifyError(language.error + ': ' + picked.name)
+            continue
+        }
+        const extention = file.name.split('.').at(-1)?.toLowerCase()
 
         switch(extention){
             case 'po':{
@@ -310,9 +316,11 @@ export async function postChatFile(query:string|{
             //video format
             case 'mp4':
             case 'webm':
-            case 'mpeg':
-            case 'avi':{
-                const postData = await postInlayAsset(file)
+            case 'mkv':{
+                const postData = await postInlayAsset(file).catch(() => {
+                    notifyError(language.error + ': ' + file.name)
+                    return null
+                })
                 if(!postData){
                     continue
                 }

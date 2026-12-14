@@ -1049,6 +1049,7 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     triggerId?: string
     displayMode?: boolean
     displayData?: string
+    requestData?: () => string
     tempVars?: Record<string, string>
     // 0.9.0 R3: the send this trigger runs for (its lane hold). Commands the
     // trigger runs (command / v2Command effects, nested runtrigger) then act
@@ -1080,6 +1081,13 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     // "the current chat" names no chat in particular while two replies
     // generate and the screen draws (a display trigger) or a button is pressed.
     }).concat(withChatScope(run.char, arg.chat, () => getModuleTriggers()))
+    // Requests can carry megabytes of inline images. Materialize JSON only
+    // when a matching trigger (including global script hooks) can see it.
+    if (mode === 'request' && arg.requestData) {
+        if (!triggers.some(t => t.type === 'request' || t.effect[0]?.type === 'triggerlua' || t.effect[0]?.type === 'triggercode')) return null
+        arg.displayData = arg.requestData()
+        delete arg.requestData
+    }
     const db = getDatabase()
     run.defaultVariables = parseKeyValue(run.char.defaultVariables).concat(parseKeyValue(db.templateDefaultVariables))
     // Writes go to the character and chat this trigger runs for, found by id:

@@ -59,3 +59,18 @@ describe('alertTOS', () => {
         expect(get(alertStore).type).toBe('none')
     })
 })
+
+test('captures dismissal before a subsequent dialog opens without polling', async () => {
+    const { alertModuleSelect, waitAlert } = await import('./alert')
+    await waitAlert()
+    vi.useFakeTimers()
+    try {
+        const pending = alertModuleSelect()
+        expect(vi.getTimerCount()).toBe(0)
+        alertStore.set({ type: 'none', msg: 'selected' })
+        alertStore.set({ type: 'normal', msg: 'another dialog' })
+        expect(await pending).toBe('selected')
+    } finally {
+        vi.useRealTimers()
+    }
+})

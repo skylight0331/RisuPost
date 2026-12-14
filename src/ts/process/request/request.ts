@@ -216,7 +216,6 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
 
     for(let fallbackIndex=0;fallbackIndex<fallBackModels.length;fallbackIndex++){
         let trys = 0
-        arg.formated = safeStructuredClone(originalFormated)
 
         if(fallbackIndex !== 0 && !fallBackModels[fallbackIndex]){
             continue
@@ -231,6 +230,8 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
                 }
             }
     
+            // Each retry runs the hooks once on the original, unescaped prompt.
+            arg.formated = safeStructuredClone(originalFormated)
             if(pluginV2.replacerbeforeRequest.size > 0){
                 // Awaited plugin code: Stop must not wait for it (raceAbort),
                 // and a chat write it makes must not wait for this reply.
@@ -251,7 +252,7 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
             try{
                 const currentChar = getCurrentCharacter()
                 if(currentChar){
-                    const perf = performance.now()
+                    let serialized: string | undefined
                     const d = await runTrigger(currentChar, 'request', {
                         chat: getCurrentChat(),
                         // 0.9.0 R3: the send this request is for (none for
@@ -259,15 +260,14 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
                         // force release.
                         owner: arg.laneHold,
                         displayMode: true,
-                        displayData: JSON.stringify(arg.formated)
+                        requestData: () => serialized = JSON.stringify(arg.formated)
                     })
         
-                    const got = JSON.parse(d.displayData)
-                    if(!got || !Array.isArray(got)){
-                        throw new Error('Invalid return')
+                    if (d && d.displayData !== serialized) {
+                        const got = JSON.parse(d.displayData)
+                        if (!Array.isArray(got)) throw new Error('Invalid return')
+                        arg.formated = got
                     }
-                    arg.formated = got
-                    console.log('Trigger time', performance.now() - perf)
                 }
             }
             catch(e){
@@ -395,9 +395,6 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
                     const from = rotationModel
                     rotationModel = next.model
                     trys = 0
-                    // The next model gets the prompt as the send built it (the
-                    // request hooks run again on it, not on their own output).
-                    arg.formated = safeStructuredClone(originalFormated)
                     try { rotation?.onSwitch?.(from, next.model, next.index) } catch(e){ console.error(e) }
                     try {
                         notifyInfo(language.modelRotation.switched

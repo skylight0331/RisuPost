@@ -411,3 +411,20 @@ describe('plugin call wiring (providerCallWiring.ts, as v3.svelte.ts uses it)', 
         expect(attemptStatusOf(c1.signal)?.lastStatus).toBeUndefined()
     })
 })
+
+test('a same-model retry starts with the original prompt before plugin hooks', async () => {
+    const seen: string[] = []
+    const hook = async (messages: any[]) => {
+        seen.push(messages[0].content)
+        messages[0].content += ' changed'
+        return messages
+    }
+    h.script = { main: [500, 200] }
+    pluginV2.replacerbeforeRequest.add(hook)
+    try {
+        expect((await requestChatData(arg(), 'model')).type).toBe('success')
+        expect(seen).toEqual(['hi', 'hi'])
+    } finally {
+        pluginV2.replacerbeforeRequest.delete(hook)
+    }
+})

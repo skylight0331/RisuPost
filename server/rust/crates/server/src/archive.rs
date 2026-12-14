@@ -309,34 +309,60 @@ pub fn inlay_refs_in(s: &str, mut f: impl FnMut(&str)) {
     }
 }
 
-/// inlayRefs: counts per id in chat messages.
+/// Count message bodies once, including references kept only by alternate
+/// swipes or script variables. Shared by active chats and new archive rows.
+pub fn visit_chat_inlays(chat: &Value, mut visit: impl FnMut(&str)) -> usize {
+    let mut scan = |text: &str| {
+        if text.contains("{{inlay") {
+            inlay_refs_in(text, &mut visit);
+        }
+    };
+    if let Some(vars) = chat.get("scriptstate").as_obj() {
+        for value in vars.values().filter_map(Value::as_str) {
+            scan(value);
+        }
+    }
+    let mut count = 0;
+    if let Some(messages) = chat.get("message").as_arr() {
+        for msg in messages.iter() {
+            let current = msg.get("data").as_str();
+            if let Some(text) = current {
+                count += 1;
+                scan(text);
+            }
+            if let Some(swipes) = msg.get("swipes").as_arr() {
+                for text in swipes.iter().filter_map(Value::as_str) {
+                    if Some(text) != current {
+                        scan(text);
+                    }
+                }
+            }
+        }
+    }
+    count
+}
+
 pub fn chat_inlay_ref_counts(chats: &Value) -> Obj {
     let mut counts = Obj::new();
     for chat in chats.as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
-        for m in chat.get("message").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
-            if let Some(d) = m.get("data").as_str() {
-                inlay_refs_in(d, |id| {
-                    let n = counts.get(id).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    counts.insert(id, Value::Num(n + 1.0));
-                });
-            }
-        }
+        visit_chat_inlays(chat, |id| {
+            let n = counts.get(id).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            counts.insert(id, Value::Num(n + 1.0));
+        });
     }
     counts
 }
 
 /// collectInlayRefsDeep → sorted (UTF-16 order).
 pub fn deep_inlay_refs(v: &Value) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut unique = std::collections::HashSet::new();
     let mut stack = vec![v];
     while let Some(x) = stack.pop() {
         match x {
             Value::Str(s) => {
                 if s.contains("{{inlay") {
                     inlay_refs_in(s, |id| {
-                        if !out.iter().any(|o| o == id) {
-                            out.push(id.to_string())
-                        }
+                        if !unique.contains(id) { unique.insert(id.to_string()); }
                     });
                 }
             }
@@ -345,6 +371,7 @@ pub fn deep_inlay_refs(v: &Value) -> Vec<String> {
             _ => {}
         }
     }
+    let mut out: Vec<String> = unique.into_iter().collect();
     out.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     out
 }
@@ -399,6 +426,14 @@ pub fn store_row(kv: &Kv, cha: &str, full: &Value) -> Result<Value, (u16, &'stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn includes_swipes_and_variables() {
+        let chat = crate::jsjson::parse(br#"{"scriptstate":{"img":"{{inlay::a}}"},"message":[{"data":"{{inlay::b}}","swipes":["{{inlay::b}}","{{inlayed::c}}"]}]}"#).unwrap();
+        let mut ids = Vec::new();
+        assert_eq!(visit_chat_inlays(&chat, |id| ids.push(id.to_string())), 1);
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(deep_inlay_refs(&chat), ["a", "b", "c"]);
+    }
     #[test]
     fn inlay_refs() {
         let mut got = Vec::new();

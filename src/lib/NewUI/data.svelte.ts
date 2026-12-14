@@ -53,7 +53,7 @@ export function buildCharacterTree(): ListEntry[] {
         }
     }
     const resolve = (id: string): CharEntry | ArchivedEntry | null => {
-        if (hidden.has(id)) return null
+        if (id === '§playground' || id === '§temp' || hidden.has(id)) return null
         const index = idObject[id] ?? -1
         if (index !== -1) {
             const c = db.characters[index]

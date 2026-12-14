@@ -4,7 +4,7 @@
     // through the input element itself (sets .value, then fires input and
     // change), so both `bind:value` callers and `value` + `onchange` callers
     // receive it the same way as typing.
-    import { onDestroy } from 'svelte'
+    import { onDestroy, tick } from 'svelte'
     import { Maximize2 } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { popUpEditorStore } from 'src/ts/stores.svelte'
@@ -50,8 +50,10 @@
         cancel = openPopupEditorSession(popUpEditorStore, {
             value: openedValue,
             language: 'markdown',
-            onClose: (edited) => {
+            onClose: async (edited) => {
                 cancel = null
+                // Let pending bind:value and bind:this updates settle before dispatching input.
+                await tick()
                 const input = destroyed ? undefined : getInput()
                 // The field is gone (item deleted, screen closed) or now shows
                 // something else (another character, or the value changed

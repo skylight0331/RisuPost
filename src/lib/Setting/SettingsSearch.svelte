@@ -14,10 +14,13 @@
     let { open = $bindable(false) }: Props = $props();
 
     let query = $state('');
+    let active = $state(0);
+    let list = $state<HTMLDivElement>();
+    const uid = $props.id();
 
     // Reset the query whenever the palette reopens.
     $effect(() => {
-        if (open) query = '';
+        if (open) { query = ''; active = 0; }
     });
 
     // Same context shape SettingRenderer uses — conditions need live db +
@@ -28,7 +31,7 @@
         subModelInfo: getModelInfo(DBState.db.subModel),
     });
 
-    let results: SettingSearchResult[] = $derived(searchSettings(query, ctx));
+    let results: SettingSearchResult[] = $derived(open ? searchSettings(query, ctx) : []);
 
     function select(result: SettingSearchResult) {
         open = false;
@@ -36,9 +39,14 @@
     }
 
     function onInputKeydown(e: KeyboardEvent) {
-        if (e.key === 'Enter' && results.length > 0) {
+        if (!results.length || e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') {
             e.preventDefault();
-            select(results[0]);
+            select(results[active] ?? results[0]);
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            active = (active + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
+            list?.querySelectorAll('button')[active]?.scrollIntoView({ block: 'nearest' });
         }
     }
 </script>
@@ -50,6 +58,11 @@
         <input
             class="bg-transparent text-textcolor outline-hidden min-w-0 grow"
             placeholder={language.searchSettingsPlaceholder}
+            role="combobox"
+            aria-controls={uid}
+            aria-expanded={results.length > 0}
+            aria-activedescendant={results[active] ? uid + '-' + active : undefined}
+            oninput={() => { active = 0; if (list) list.scrollTop = 0 }}
             bind:value={query}
             onkeydown={onInputKeydown}
             autofocus
@@ -57,14 +70,18 @@
     </div>
 
     <!-- Fixed-height results pane so the dialog doesn't resize while typing -->
-    <div class="flex flex-col overflow-y-auto h-[50vh] mt-2 pr-1">
+    <div bind:this={list} id={uid} role="listbox" class="flex flex-col overflow-y-auto h-[50vh] mt-2 pr-1">
         {#if !query.trim()}
             <span class="text-textcolor2 text-sm px-1 py-2">{language.searchSettingsHint}</span>
         {:else if results.length === 0}
             <span class="text-textcolor2 text-sm px-1 py-2">{language.searchSettingsNoResults}</span>
         {:else}
-            {#each results as result (result.key)}
+            {#each results as result, i (result.key)}
                 <button
+                    id={uid + '-' + i}
+                    role="option"
+                    aria-selected={active === i}
+                    class:bg-selected={active === i}
                     class="flex flex-col items-start text-left px-2 py-2 rounded-md hover:bg-selected shrink-0"
                     onclick={() => select(result)}
                 >

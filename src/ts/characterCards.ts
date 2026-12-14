@@ -1,3 +1,4 @@
+import { cardFileName } from './cardFileName'
 import { alertCardExport, alertConfirm, alertError, alertInput, alertStore, alertWait, notifySuccess, notifyError } from "./alert"
 import { defaultSdDataFunc, type character, setDatabase, type customscript, type loreSettings, type loreBook, type triggerscript, importPreset, getDatabase, setDatabaseLite, appVer, newChatModelDefaults } from "./storage/database.svelte"
 import { checkNullish, decryptBuffer, isKnownUri, selectFileByDom, sleep } from "./util"
@@ -1235,7 +1236,13 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
 }
 
 async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'|'charxJpeg', arg:CardExportArg, viaServer:boolean) {
-    char = await hydrateCharacterAssets(safeStructuredClone(char))
+    // Card formats never include the chat history. Avoid copying it even
+    // when exporting a character with a lazy asset manifest.
+    char = safeStructuredClone({ ...char, chats: [] })
+    if (!Array.isArray(char.additionalAssets) && char.additionalAssetManifest) {
+        char.additionalAssets = await loadAssetManifestItems(char.additionalAssetManifest) as [string, string, string][]
+        delete char.additionalAssetManifest
+    }
     let img = await readCardExportImage(char.image)
     const spec:'v2'|'v3' = arg.spec ?? 'v2' //backward compatibility
     const onProgress = arg.onProgress ?? ((msg:string, pct:number) => {
@@ -1249,14 +1256,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
     try{
         char.image = ''
         img = type === 'png' ? (await reencodeImage(img)) : img
-        const nameExt = {
-            'png': ['Image File', 'png'],
-            'json': ['JSON File', 'json'],
-            'charx': ['CharX File', 'charx'],
-            'charxJpeg': ['CharX Embeded Jpeg', 'jpeg']
-        }
-        const ext = nameExt[type]
-        const fileName = arg.fileName ?? `${ext[0]}.${ext[1]}`
+        const fileName = arg.fileName ?? cardFileName(char.name, type === 'charxJpeg' ? 'jpeg' : type)
         let writer:CardWriter
         // The server writers can also take a stored asset by key (no read here).
         let serverZip:ServerCharXWriter|null = null
@@ -1273,13 +1273,9 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
         else{
             const localWriter = arg.writer ?? (new LocalWriter())
             if(!arg.writer && type !== 'json'){
-                if(arg.fileName && arg.fileName.lastIndexOf('.') > 0){
-                    const dot = arg.fileName.lastIndexOf('.')
-                    await (localWriter as LocalWriter).init(arg.fileName.slice(0, dot), [arg.fileName.slice(dot + 1)])
-                }
-                else{
-                    await (localWriter as LocalWriter).init(ext[0], [ext[1]])
-                }
+                const dot = fileName.lastIndexOf('.')
+                const ext = type === 'charxJpeg' ? 'jpeg' : type
+                await (localWriter as LocalWriter).init(dot > 0 ? fileName.slice(0, dot) : fileName, [dot > 0 ? fileName.slice(dot + 1) : ext])
             }
             writer = (type === 'charx' || type === 'charxJpeg') ? (new CharXWriter(localWriter)) : type === 'json' ? (new BlankWriter()) : (new PngChunk.streamWriter(img, localWriter))
         }
@@ -1305,7 +1301,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                     onProgress('Loading... (Adding Emotions)', i / card.data.extensions.risuai.emotions.length * 100)
                     const key = card.data.extensions.risuai.emotions[i][1]
                     const rData = await readImage(key)
-                    const compressed = Buffer.from(await compressImage(rData))
+                    const compressed = await compressImage(rData)
                     assetIndex++
                     card.data.extensions.risuai.emotions[i][1] = `__asset:${assetIndex}`
                     await writeBase64("chara-ext-asset_:" + assetIndex, compressed)
@@ -1318,7 +1314,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                     onProgress('Loading... (Adding Additional Assets)', i / card.data.extensions.risuai.additionalAssets.length * 100)
                     const key = card.data.extensions.risuai.additionalAssets[i][1]
                     const rData = await readImage(key)
-                    const compressed = Buffer.from(await compressImage(rData))
+                    const compressed = await compressImage(rData)
                     assetIndex++
                     card.data.extensions.risuai.additionalAssets[i][1] = `__asset:${assetIndex}`
                     await writeBase64("chara-ext-asset_:" + assetIndex, compressed)
@@ -1343,7 +1339,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                 }
             }
             if(type === 'json'){
-                await downloadFile(`${char.name.replace(/[<>:"/\\|?*\.\,]/g, "")}_export.json`, Buffer.from(JSON.stringify(card, null, 4), 'utf-8'))
+                await downloadFile(fileName, Buffer.from(JSON.stringify(card, null, 4), 'utf-8'))
                 notifySuccess(language.successExport)
                 return
             }
@@ -1390,7 +1386,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                             await serverPng.writeAssetBase64("chara-ext-asset_:" + assetIndex, refKey)
                         }
                         else{
-                            await writeBase64("chara-ext-asset_:" + assetIndex, Buffer.from(await compressImage(rData)))
+                            await writeBase64("chara-ext-asset_:" + assetIndex, await compressImage(rData))
                         }
                     }
                     else if(type === 'json'){
@@ -1513,7 +1509,7 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                 }
             }
             if(type === 'json'){
-                await downloadFile(`${char.name.replace(/[<>:"/\\|?*\.\,]/g, "")}_export.json`, Buffer.from(JSON.stringify(card, null, 4), 'utf-8'))
+                await downloadFile(fileName, Buffer.from(JSON.stringify(card, null, 4), 'utf-8'))
                 notifySuccess(language.successExport)
                 return
             }

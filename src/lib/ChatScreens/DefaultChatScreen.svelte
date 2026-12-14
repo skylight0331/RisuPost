@@ -77,7 +77,7 @@ import { isMobile } from 'src/ts/platform'
     let lastBlockedSendToastAt = 0
     const BLOCKED_SEND_STOP_OFFER_MS = 180_000
     let toggleStickers:boolean = $state(false)
-    let fileInput:string[] = $state([])
+
     let showNewMessageButton = $state(false)
     let showScrollNav = $state(false)
     let scrollNavTimer: ReturnType<typeof setTimeout> | null = null
@@ -99,6 +99,28 @@ import { isMobile } from 'src/ts/platform'
     let draftChaId = $derived(currentCharacter?.chaId ?? '')
     let draftChatId = $derived(currentChatSlot?.id ?? '')
     let draftLoading = $state(false)
+
+    // A picker or paste can finish after switching chats. Keep only inlay IDs
+    // here, never the file buffers. The map lives as long as this composer.
+    const attachmentDrafts = $state<Record<string, string[]>>({})
+    const attachmentKey = $derived(JSON.stringify([draftChaId, draftChatId]))
+    const fileInput = $derived(attachmentDrafts[attachmentKey] ?? [])
+
+    function applyAttachments(key: string, results: Awaited<ReturnType<typeof postChatFile>>) {
+        for (const res of results ?? []) {
+            if (res?.type === 'asset') {
+                attachmentDrafts[key] ??= []
+                attachmentDrafts[key].push(res.data)
+            } else if (res?.type === 'text') {
+                if (key !== attachmentKey) {
+                    notifyWarning(language.postFile + ' · ' + language.error + ' · ' + res.name)
+                    continue
+                }
+                messageInput += `{{file::${res.name}::${res.data}}}`
+            }
+        }
+        if (key === attachmentKey) updateInputSizeAll()
+    }
 
     function persistDraftNow() {
         flushChatDraft(draftChaId, draftChatId, { m: messageInput, t: messageInputTranslate })
@@ -488,7 +510,9 @@ import { isMobile } from 'src/ts/platform'
         const toggles = snapshotPromptToggles()
         const draftOwner = { chaId: draftChaId, chatId: draftChatId }
         let input = messageInput
-        for(const file of fileInput){
+        const sentKey = attachmentKey
+        const sentFiles = fileInput.slice()
+        for(const file of sentFiles){
             input += `{{inlayed::${file}}}`
         }
         // Clears the composer only while it still shows this chat.
@@ -496,7 +520,14 @@ import { isMobile } from 'src/ts/platform'
             if(draftChaId === draftOwner.chaId && draftChatId === draftOwner.chatId){
                 messageInput = ''
                 messageInputTranslate = ''
-                fileInput = []
+            }
+            const pending = attachmentDrafts[sentKey]
+            if (pending) {
+                for (const id of sentFiles) {
+                    const i = pending.indexOf(id)
+                    if (i !== -1) pending.splice(i, 1)
+                }
+                if (!pending.length) delete attachmentDrafts[sentKey]
             }
             removeChatDraft(draftOwner.chaId, draftOwner.chatId)
         }
@@ -1261,17 +1292,8 @@ import { isMobile } from 'src/ts/platform'
                                 <CameraIcon /><span>{language.screenshot}</span>
                             </ShDropdownMenuItem>
                             <ShDropdownMenuItem onSelect={async () => {
-                                const results = await postChatFile(messageInput)
-                                if(!results) return
-                                for(const res of results){
-                                    if(res?.type === 'asset'){
-                                        fileInput.push(res.data)
-                                    }
-                                    if(res?.type === 'text'){
-                                        messageInput += `{{file::${res.name}::${res.data}}}`
-                                    }
-                                }
-                                updateInputSizeAll()
+                                const key = attachmentKey
+                                applyAttachments(key, await postChatFile(messageInput))
                             }}>
                                 <ImagePlusIcon /><span>{language.postFile}</span>
                             </ShDropdownMenuItem>
@@ -1351,26 +1373,11 @@ import { isMobile } from 'src/ts/platform'
                                 }
                                 const file = item.getAsFile()
                                 if(file){
-                                    const reader = new FileReader()
-                                    reader.onload = async (e) => {
-                                        const buf = e.target?.result as ArrayBuffer
-                                        const uint8 = new Uint8Array(buf)
-                                        const results = await postChatFile({
-                                            name: file.name,
-                                            data: uint8
-                                        })
-                                        if(!results) return
-                                        for(const res of results){
-                                            if(res?.type === 'asset'){
-                                                fileInput.push(res.data)
-                                            }
-                                            if(res?.type === 'text'){
-                                                messageInput += `{{file::${res.name}::${res.data}}}`
-                                            }
-                                        }
-                                        updateInputSizeAll()
-                                    }
-                                    reader.readAsArrayBuffer(file)
+                                    const key = attachmentKey
+                                    void file.arrayBuffer().then(data => postChatFile({
+                                        name: file.name, data: new Uint8Array(data)
+                                    })).then(results => applyAttachments(key, results))
+                                      .catch(() => notifyError(language.error + ': ' + file.name))
                                 }
                             }
                         }

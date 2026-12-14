@@ -83,7 +83,6 @@ const INLAY_INFO_PREFIX = 'inlay_info/'
 // ── Memory LRU cache ──
 type LRUEntry = {
     asset: InlayAsset
-    lastAccessed: number
     size: number
 }
 const inlayLRUCache = new Map<string, LRUEntry>()
@@ -131,7 +130,6 @@ function lruGet(id: string): InlayAsset | null {
     if (!entry) return null
     // Refresh Map insertion order for O(1) LRU eviction.
     inlayLRUCache.delete(id)
-    entry.lastAccessed = Date.now()
     inlayLRUCache.set(id, entry)
     return entry.asset
 }
@@ -143,7 +141,9 @@ function lruSet(id: string, asset: InlayAsset): void {
         totalLRUSize -= existing.size
         inlayLRUCache.delete(id)
     }
-    inlayLRUCache.set(id, { asset, lastAccessed: Date.now(), size })
+    // An oversized video must not evict every smaller attachment.
+    if (size > INLAY_CACHE_LIMIT) return
+    inlayLRUCache.set(id, { asset, size })
     totalLRUSize += size
     // Evict oldest entries in O(1) using Map insertion order.
     while (totalLRUSize > INLAY_CACHE_LIMIT && inlayLRUCache.size > 0) {
@@ -174,6 +174,7 @@ export function __resetInlayStorageForTest(): void {
 // ── NodeInlayStorage ──
 
 class NodeInlayStorage {
+    private pending = new Map<string, Promise<InlayAsset | null>>()
     private nodeStorage = new NodeStorage()
 
     private serverKey(id: string): string {
@@ -219,6 +220,7 @@ class NodeInlayStorage {
     async setItem(id: string, asset: InlayAsset): Promise<void> {
         const bytes = await this.serializeAsset(asset)
         await this.nodeStorage.setItem(this.serverKey(id), bytes)
+        this.pending.delete(id)
         lruSet(id, toCoreInlayAsset(asset))
     }
 
@@ -227,21 +229,27 @@ class NodeInlayStorage {
         const cached = lruGet(id)
         if (cached) return cached as unknown as T
 
-        // 2. Fetch from server
-        try {
+        const pending = this.pending.get(id)
+        if (pending) return pending as Promise<T | null>
+
+        // Share one read and decode. A write or deletion invalidates this read.
+        const read = Promise.resolve().then(async () => {
             const buf = await this.nodeStorage.getItem(this.serverKey(id))
             if (!buf || buf.length === 0) return null
             const asset = this.deserializeAsset(buf)
-            lruSet(id, toCoreInlayAsset(asset))
-            return asset as unknown as T
-        } catch {
-            return null
-        }
+            if (this.pending.get(id) === read) lruSet(id, toCoreInlayAsset(asset))
+            return asset
+        }).catch(() => null).finally(() => {
+            if (this.pending.get(id) === read) this.pending.delete(id)
+        })
+        this.pending.set(id, read)
+        return read as Promise<T | null>
     }
 
     async removeItem(id: string): Promise<void> {
         try {
             await this.nodeStorage.removeItem(this.serverKey(id))
+            this.pending.delete(id)
             lruDelete(id)
         } catch {
             // ignore if not found
@@ -419,10 +427,10 @@ function getSafeCharacterName(name: unknown, fallbackId: string, index: number):
 // ── Public API ──
 
 export async function postInlayAsset(img: { name: string, data: Uint8Array }) {
-    const extention = img.name.split('.').at(-1)
-    const imgObj = new Image()
+    const extention = img.name.split('.').at(-1)?.toLowerCase()
 
     if (inlayImageExts.includes(extention)) {
+        const imgObj = new Image()
         const blobUrl = URL.createObjectURL(new Blob([asBuffer(img.data)], { type: `image/${extention}` }))
         imgObj.src = blobUrl
         try {
@@ -450,32 +458,34 @@ export async function postInlayAsset(img: { name: string, data: Uint8Array }) {
 }
 
 export async function writeInlayImage(imgObj: HTMLImageElement, arg: { name?: string, ext?: string, id?: string } = {}) {
-    let drawHeight = 0
-    let drawWidth = 0
+    if (!imgObj.complete) {
+        await new Promise<void>((resolve, reject) => {
+            imgObj.onerror = () => reject(new Error('Image decode failed'))
+            imgObj.onload = () => resolve()
+        }).finally(() => { imgObj.onload = imgObj.onerror = null })
+    }
+    const width = imgObj.naturalWidth || imgObj.width
+    const height = imgObj.naturalHeight || imgObj.height
+    if (!width || !height) throw new Error('Image has no dimensions')
+    const scale = Math.min(1, Math.sqrt(1024 * 1024 / (width * height)))
+    const drawWidth = Math.max(1, Math.floor(width * scale))
+    const drawHeight = Math.max(1, Math.floor(height * scale))
     const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    await new Promise((resolve) => {
-        imgObj.onload = () => {
-            drawHeight = imgObj.height
-            drawWidth = imgObj.width
-            const maxPixels = 1024 * 1024
-            const currentPixels = drawHeight * drawWidth
-            if (currentPixels > maxPixels) {
-                const scaleFactor = Math.sqrt(maxPixels / currentPixels)
-                drawWidth = Math.floor(drawWidth * scaleFactor)
-                drawHeight = Math.floor(drawHeight * scaleFactor)
-            }
-            canvas.width = drawWidth
-            canvas.height = drawHeight
-            ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
-            resolve(null)
-        }
-    })
-    const db = getDatabase()
-    const [mimeType, ext, quality]: [string, string, number?] = db.inlayImageLossless
+    const [mimeType, ext, quality]: [string, string, number?] = getDatabase().inlayImageLossless
         ? ['image/png', 'png', undefined]
         : ['image/webp', 'webp', 0.85]
-    const imageBlob = await new Promise<Blob>(resolve => canvas.toBlob(resolve, mimeType, quality))
+    let imageBlob: Blob
+    try {
+        canvas.width = drawWidth
+        canvas.height = drawHeight
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('Canvas unavailable')
+        ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
+        imageBlob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+            blob => blob ? resolve(blob) : reject(new Error('Image encode failed')), mimeType, quality))
+    } finally {
+        canvas.width = canvas.height = 0
+    }
     const imgid = arg.id ?? v4()
     await setInlayAsset(imgid, { name: arg.name ?? imgid, data: imageBlob, ext, height: drawHeight, width: drawWidth, type: 'image' })
     return `${imgid}`
@@ -515,6 +525,13 @@ export async function getInlayAsset(id: string) {
         await getInlayInfoStorage().setItem(id, buildInlayExplorerInfo(toCoreInlayAsset(img)))
     }
     return { ...toCoreInlayAsset(img), data }
+}
+
+// Metadata is optional and only needed by plugins, not normal rendering.
+export async function getInlayAssetForPlugin(id: string) {
+    const [asset, meta] = await Promise.all([getInlayAsset(id), getInlayMeta(id).catch(() => null)])
+    if (!asset || !meta || !(meta.createdAt > 0)) return asset
+    return { ...asset, created: meta.createdAt }
 }
 
 // Returns with Blob
@@ -730,19 +747,25 @@ export function scanLocalInlayReferences(): InlayScanResult {
     const refCounts: Record<string, number> = Object.create(null)
     let totalMessages = 0
 
+    function scan(text: unknown) {
+        if (typeof text !== 'string' || !text.includes('{{inlay')) return
+        INLAY_REF_REGEX.lastIndex = 0
+        let match: RegExpExecArray | null
+        while ((match = INLAY_REF_REGEX.exec(text)) !== null) {
+            const id = match[1]
+            refCounts[id] = (refCounts[id] ?? 0) + 1
+        }
+    }
     for (const char of characters) {
         if (!Array.isArray(char?.chats)) continue
         for (const chat of char.chats) {
+            if (chat?.scriptstate) for (const value of Object.values(chat.scriptstate)) scan(value)
             if (!Array.isArray(chat?.message)) continue
             for (const msg of chat.message) {
-                if (typeof msg?.data !== 'string') continue
-                totalMessages++
-                // Reset regex state and create fresh instance to avoid lastIndex issues
-                const regex = new RegExp(INLAY_REF_REGEX.source, 'g')
-                let m: RegExpExecArray | null
-                while ((m = regex.exec(msg.data)) !== null) {
-                    const id = m[1]
-                    refCounts[id] = (refCounts[id] ?? 0) + 1
+                if (typeof msg?.data === 'string') totalMessages++
+                scan(msg?.data)
+                if (Array.isArray(msg?.swipes)) {
+                    for (const swipe of msg.swipes) if (swipe !== msg.data) scan(swipe)
                 }
             }
         }
@@ -771,10 +794,11 @@ export async function reencodeImage(img: Uint8Array) {
         canvas.height = drawHeight
         const ctx = canvas.getContext('2d')
         ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
-        const b64 = canvas.toDataURL('image/png').split(',')[1]
-        const b = Buffer.from(b64, 'base64')
-        return b
+        const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+        if (!png) throw new Error('PNG encoding failed')
+        return new Uint8Array(await png.arrayBuffer())
     } finally {
+        canvas.width = canvas.height = 0
         URL.revokeObjectURL(blobUrl)
     }
 }

@@ -426,19 +426,17 @@ export function checkCharOrder() {
     for (let i = 0; i < db.characters.length; i++) {
         const char = db.characters[i]
         const charId = char.chaId
-        if (!char.trashTime) {
-            charIdSet.add(charId)
-        }
+        if (!charId || charId === '§temp' || charId === '§playground' || char.trashTime) continue
+        charIdSet.add(charId)
         if (!ordered.has(charId)) {
-            if (charId !== '§temp' && charId !== '§playground' && !char.trashTime) {
-                db.characterOrder.push(charId)
-            }
+            db.characterOrder.push(charId)
+            ordered.add(charId)
         }
     }
     // Deactivated characters are not in db.characters but keep their place
     // (and folder) in the order list so the sidebar can render them dimmed.
     for (const stub of db.nodeOnlyArchivedCharacters ?? []) {
-        if (!stub?.chaId) continue
+        if (!stub?.chaId || stub.chaId === '§playground' || stub.chaId === '§temp') continue
         // Trashed stubs (deactivated + trashedAt) leave the order like trashed characters.
         if (stub.trashedAt) continue
         charIdSet.add(stub.chaId)

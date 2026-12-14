@@ -4,7 +4,7 @@
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import PromptDataItem from "src/lib/UI/PromptDataItem.svelte";
-    import { tokenizePreset, type PromptItem } from "src/ts/process/prompt";
+    import { presetTexts, countPresetTexts } from "src/ts/process/prompt";
     import { templateCheck } from "src/ts/process/templates/templateCheck";
     
     import { DBState } from 'src/ts/stores.svelte';
@@ -31,7 +31,6 @@
     let draggedIndex = $state(-1)
     let dragOverIndex = $state(-1)
     let openedItemIndices = $state(new Set<number>())
-    executeTokenize(DBState.db.promptTemplate)
   interface Props {
     onGoBack?: () => void;
     mode?: 'independent'|'inline';
@@ -40,17 +39,32 @@
 
   let { onGoBack = () => {}, mode = 'independent', subMenu = $bindable(0) }: Props = $props();
 
-    async function executeTokenize(prest: PromptItem[]){
-        tokens = await tokenizePreset(prest, true)
-        extokens = await tokenizePreset(prest, false)
-    }
+    $effect(() => {
+        const db = DBState.db
+        const texts = presetTexts(db.promptTemplate)
+        void db.aiModel
+        void db.customTokenizer
+        void db.currentPluginProvider
+        void db.googleClaudeTokenizing
+        const ctrl = new AbortController()
+        const timer = setTimeout(async () => {
+            try {
+                const fixed = await countPresetTexts(texts, true, ctrl.signal)
+                const exact = await countPresetTexts(texts, false, ctrl.signal)
+                if (ctrl.signal.aborted) return
+                tokens = fixed
+                extokens = exact
+            } catch (error) {
+                if (!ctrl.signal.aborted) console.warn('Prompt token preview failed', error)
+            }
+        }, 180)
+        return () => { clearTimeout(timer); ctrl.abort() }
+    })
 
     $effect.pre(() => {
     warns = templateCheck(DBState.db)
   });
-  $effect.pre(() => {
-    executeTokenize(DBState.db.promptTemplate)
-  });
+
 
   function getDisplayTemplate() {
     return (DBState.db.promptTemplate ?? []).map((item, i) => ({

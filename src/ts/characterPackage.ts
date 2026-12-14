@@ -477,7 +477,7 @@ export async function exportCharacterPackage(
         if (options.includeCharacter) {
             progress(language.characterPackageProgressCharacter)
             const virtualWriter = new VirtualWriter()
-            const charClone = safeStructuredClone(char) as character
+            const charClone = { ...char, chats: [] } as character
             charClone.image = charClone.image || ''
             if (!charClone.image) {
                 const res = await fetch('/none.webp')

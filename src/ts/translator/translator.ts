@@ -13,7 +13,7 @@ import type { OpenAIChat } from "../process/index.svelte"
 import { isShownChatGenerating } from "../process/generationPin"
 import { applyMarkdownToNode, risuChatParser, type simpleCharacterArgument } from "../parser/parser.svelte"
 import { selectedCharID } from "../stores.svelte"
-import { clearPersistentPrefix, listPersistentKeys, makeHashedStorageKey, readPersistentJson, writePersistentJson } from "../storage/persistentKv"
+import { clearPersistentPrefix, listPersistentKeys, readPersistentJsonMany, makeHashedStorageKey, readPersistentJson, writePersistentJson } from "../storage/persistentKv"
 import { getModuleRegexScripts } from "../process/modules"
 import { withShownScope } from "../process/generationPin"
 import { getNodetextToSentence, sleep } from "../util"
@@ -21,20 +21,25 @@ import { processScriptFull } from "../process/scripts"
 import { playNotificationSound } from '../notificationSound'
 import { maskUntranslatable, type MaskedTranslationSource } from "./translationMask"
 
-let cache={
-    origin: [''],
-    trans: ['']
+import { WeightedCache } from '../weightedCache'
+
+const textCache = (mb: number) => new WeightedCache<string>(mb * 1024 * 1024, 1500, value => value.length * 2)
+const forward = textCache(2)
+const backward = textCache(2)
+const emptyReplies = new WeightedCache<boolean>(512 * 1024, 256, () => 1)
+function usable(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0
 }
 
 let bergamotTranslate: (text: string, from: string, to: string, html?: boolean) => Promise<string>|null = null
 
-const llmTranslateCache = new Map<string, string>()
+const llmTranslateCache = textCache(8)
 const llmTranslateCachePrefix = 'cache/llm-translate/'
 
 async function getPersistentLLMCache(text: string): Promise<string | null> {
     const storageKey = await makeHashedStorageKey(llmTranslateCachePrefix, text)
     const payload = await readPersistentJson<{ key: string, value: string }>(storageKey)
-    if (!payload || payload.key !== text) {
+    if (!payload || payload.key !== text || !usable(payload.value)) {
         return null
     }
     llmTranslateCache.set(text, payload.value)
@@ -57,23 +62,18 @@ export function getCurrentTranslatorPreset(): TranslatorPreset {
 
 export async function translate(text:string, reverse:boolean) {
     let db = getDatabase()
-    if(!reverse){
-        const ind = cache.origin.indexOf(text)
-        if(ind !== -1){
-            return cache.trans[ind]
-        }
+    if (!text) return text
+    const target = db.aiModel.startsWith('novellist') ? 'ja' : 'en'
+    if (db.translatorType !== 'llm') {
+        const key = JSON.stringify([db.translator, target, db.translatorType, text])
+        const hit = (reverse ? backward : forward).get(key)
+        if (hit !== undefined) return hit
     }
-    else{
-        const ind = cache.trans.indexOf(text)
-        if(ind !== -1){
-            return cache.origin[ind]
-        }
-    }
-
-    return runTranslator(text, reverse, db.translator,db.aiModel.startsWith('novellist') ? 'ja' : 'en')
+    return runTranslator(text, reverse, db.translator, target)
 }
 
 export async function runTranslator(text:string, reverse:boolean, from:string,target:string, exarg?:{translatorNote?:string}) {
+    const engine = getDatabase().translatorType
     const arg = {
 
         from: reverse ? from : target,
@@ -128,9 +128,12 @@ export async function runTranslator(text:string, reverse:boolean, from:string,ta
 
     const result = fullResult.join("\n").trim()
 
-    cache.origin.push(reverse ? result : text)
-        
-    cache.trans.push(reverse ? text : result)
+    if (engine !== 'llm' && !exarg?.translatorNote && usable(result)) {
+        const original = reverse ? result : text
+        const translated = reverse ? text : result
+        forward.set(JSON.stringify([from, target, engine, original]), translated)
+        backward.set(JSON.stringify([from, target, engine, translated]), original)
+    }
 
 
     return result
@@ -541,6 +544,7 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
             arg.onCacheState?.(true)
             return cacheMatch
         }
+        if (emptyReplies.get(text)) return originalText
     }
     // The cache is looked up (above) with the masked text, so it must be stored
     // under the same key. `text` gets mutated below for the request; storing under
@@ -558,7 +562,6 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
     const charIndex = get(selectedCharID)
     const currentChar = db.characters[charIndex]
     let translatorNote = ""
-    console.log(arg.translatorNote)
     if(arg.translatorNote){
         translatorNote = arg.translatorNote
     }
@@ -567,7 +570,6 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
     } else {
         translatorNote = ""
     }
-    console.log(translatorNote)
 
     let formated:OpenAIChat[] = []
     const preset = getCurrentTranslatorPreset()
@@ -608,6 +610,11 @@ async function translateLLM(text:string, arg:{to:string, from:string, regenerate
     const result = rq.result.replace(/<style-data style-index="(\d+)" ?\/?>/g, (match, p1) => {
         return styleDecodes[parseInt(p1)] ?? ''
     }).replace(/<\/style-data>/g, '')
+    if (!usable(result)) {
+        emptyReplies.set(cacheKey, true)
+        return await lookupLLMCache(originalText, masked) ?? originalText
+    }
+    emptyReplies.delete(cacheKey)
     llmTranslateCache.set(cacheKey, result)
     void setPersistentLLMCache(cacheKey, result)
     arg.onCacheState?.(false)
@@ -629,12 +636,26 @@ async function lookupLLMCache(original: string, masked: MaskedTranslationSource)
 }
 
 export async function clearLLMCache(): Promise<void> {
+    emptyReplies.clear()
     llmTranslateCache.clear()
     await clearPersistentPrefix(llmTranslateCachePrefix)
 }
 
 export async function getLLMCache(text:string):Promise<string | null>{
     return lookupLLMCache(text, maskUntranslatable(text))
+}
+
+// Bulk reads avoid a round trip per entry. Scans do not displace hot chat translations.
+async function* storedTranslations() {
+    const keys = await listPersistentKeys(llmTranslateCachePrefix)
+    for (let i = 0; i < keys.length; i += 100) {
+        const batch = keys.slice(i, i + 100)
+        const rows = await readPersistentJsonMany<{ key: string, value: string }>(batch)
+        for (const key of batch) {
+            const row = rows.get(key)
+            if (typeof row?.key === 'string' && usable(row.value)) yield row
+        }
+    }
 }
 
 export async function searchLLMCache(partialKey:string):Promise<{key: string, value: string}[]>{
@@ -644,16 +665,10 @@ export async function searchLLMCache(partialKey:string):Promise<{key: string, va
             results.push({key, value})
         }
     }
-    const storageKeys = await listPersistentKeys(llmTranslateCachePrefix)
-    for (const storageKey of storageKeys) {
-        const payload = await readPersistentJson<{ key: string, value: string }>(storageKey)
-        if (!payload || !payload.key.includes(partialKey)) {
-            continue
-        }
-        if (results.some((entry) => entry.key === payload.key)) {
-            continue
-        }
-        llmTranslateCache.set(payload.key, payload.value)
+    const seen = new Set(results.map(row => row.key))
+    for await (const payload of storedTranslations()) {
+        if (!payload.key.includes(partialKey) || seen.has(payload.key)) continue
+        seen.add(payload.key)
         results.push(payload)
     }
     return results
@@ -665,21 +680,18 @@ export async function setLLMCache(key:string, value:string):Promise<void>{
     const masked = maskUntranslatable(key)
     key = masked.source
     value = masked.remask(value)
-    llmTranslateCache.set(key, value)
+    if (usable(value)) llmTranslateCache.set(key, value)
+    else llmTranslateCache.delete(key)
     await setPersistentLLMCache(key, value)
 }
 
 export async function exportLLMCacheAsJSON():Promise<Record<string, string>>{
-    const result:Record<string, string> = {}
+    const result:Record<string, string> = Object.create(null)
     for(const [key, value] of llmTranslateCache){
         result[key] = value
     }
-    const storageKeys = await listPersistentKeys(llmTranslateCachePrefix)
-    for (const storageKey of storageKeys) {
-        const payload = await readPersistentJson<{ key: string, value: string }>(storageKey)
-        if (payload && !(payload.key in result)) {
-            result[payload.key] = payload.value
-        }
+    for await (const payload of storedTranslations()) {
+        if (!Object.prototype.hasOwnProperty.call(result, payload.key)) result[payload.key] = payload.value
     }
     return result
 }
@@ -689,6 +701,7 @@ export async function importLLMCacheFromJSON(data:Record<string, string>):Promis
     let failed = 0
     for(const [key, value] of Object.entries(data)){
         try {
+            if (!usable(value)) { failed++; continue }
             await setPersistentLLMCache(key, value)
             llmTranslateCache.set(key, value)
             count++

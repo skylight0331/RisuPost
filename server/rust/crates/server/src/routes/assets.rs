@@ -531,17 +531,7 @@ impl RefCounts {
 }
 
 fn count_chat(refs: &mut RefCounts, chat: &Value) -> f64 {
-    let mut n = 0.0;
-    let Some(msgs) = chat.get("message").as_arr() else { return 0.0 };
-    for m in msgs.iter() {
-        if let Some(d) = m.get("data").as_str() {
-            n += 1.0;
-            if d.contains("{{inlay") {
-                archive::inlay_refs_in(d, |id| refs.add(id, 1.0));
-            }
-        }
-    }
-    n
+    archive::visit_chat_inlays(chat, |id| refs.add(id, 1.0)) as f64
 }
 
 /// `listArchiveMetas` (throws like Node on malformed keys/rows).
@@ -571,7 +561,8 @@ async fn inlay_references(State(s): State<AppState>, req: Request) -> Resp {
             ctx.ensure_chat_store(st).map_err(|e| e.to_string())?;
             let mut refs = RefCounts { order: Vec::new(), counts: HashMap::new() };
             let (mut total, mut chats) = (0.0, 0.0);
-            let store = st.chat_store.as_ref().cloned().unwrap_or_default();
+            let empty = HashMap::new();
+            let store = st.chat_store.as_ref().unwrap_or(&empty);
             // fullChatStore order ≈ the view's character/chat order.
             let mut done: std::collections::HashSet<&str> = std::collections::HashSet::new();
             let view_order: Vec<(String, Vec<String>)> = st
@@ -627,6 +618,15 @@ async fn inlay_references(State(s): State<AppState>, req: Request) -> Resp {
                     Value::Arr(a) => a.iter().enumerate().map(|(i, v)| (i.to_string(), v.clone())).collect(),
                     _ => Vec::new(),
                 };
+                // Older archives indexed only the visible message. The deep
+                // index also retains references in alternate replies.
+                if let Some(all) = meta.get("inlayRefsAll").as_arr() {
+                    for id in all.iter().filter_map(Value::as_str) {
+                        if r.get(id).as_f64().unwrap_or(0.0) <= 0.0 {
+                            refs.add(id, 1.0);
+                        }
+                    }
+                }
                 for (id, c) in entries {
                     if let Some(n) = c.as_f64().filter(|n| *n > 0.0) {
                         refs.add(&id, n);

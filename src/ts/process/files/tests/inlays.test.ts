@@ -4,6 +4,8 @@ import type { InlayAsset } from '../inlays'
 import {
     getInlayAsset,
     getInlayAssetBlob,
+    getInlayAssetForPlugin,
+    scanLocalInlayReferences,
     getCharacterChatIndex,
     listInlayAssets,
     listInlayExplorerItems,
@@ -445,7 +447,7 @@ describe('postInlayAsset', () => {
     test('returns null for any unsupported extension', async () => {
         await fc.assert(
             fc.asyncProperty(
-                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext as any)),
+                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext.split('.').at(-1).toLowerCase() as any)),
                 async (ext) => {
                     nodeStorageMap.clear()
                     inlayMetaMap.clear()
@@ -678,4 +680,47 @@ describe('set -> remove -> get', () => {
             }),
         )
     }, blobPropertyTestTimeout)
+})
+
+test('shares simultaneous attachment reads and retries missing entries', async () => {
+    const read = vi.spyOn(nodeStorageMap, 'get')
+    try {
+        const results = await Promise.all(Array.from({ length: 12 }, () => getInlayAsset('shared')))
+        expect(results.every(value => value === null)).toBe(true)
+        expect(read).toHaveBeenCalledTimes(1)
+        nodeStorageMap.set('inlay/shared', Buffer.from(JSON.stringify({
+            type: 'signature', ext: 'txt', name: 'shared', data: 'content',
+        })))
+        const loaded = await Promise.all(Array.from({ length: 12 }, () => getInlayAsset('shared')))
+        expect(loaded.every(value => value?.data === 'content')).toBe(true)
+        expect(read.mock.calls.filter(([key]) => key === 'inlay/shared')).toHaveLength(2)
+    } finally {
+        read.mockRestore()
+    }
+})
+
+test('references include alternate swipes and script variables without doubling current text', () => {
+    getDatabaseMock.mockReturnValue({ characters: [{ chats: [{
+        scriptstate: { img: '{{inlay::a}}', num: 12 },
+        message: [{ data: '{{inlay::b}}', swipes: ['{{inlay::b}}', '{{inlayed::c}}'] }],
+    }] }] })
+    expect(scanLocalInlayReferences()).toMatchObject({ totalMessages: 1, refCounts: { a: 1, b: 1, c: 1 } })
+})
+
+test('plugin read exposes only creation time from the owner metadata', async () => {
+    await setInlayAsset('x', { data: 'sig', type: 'signature', ext: 'txt', name: 'x' })
+    inlayMetaMap.set('x', { createdAt: 123, charId: 'private' })
+    expect(await getInlayAssetForPlugin('x')).toMatchObject({ created: 123, data: 'sig' })
+    expect(await getInlayAssetForPlugin('x')).not.toHaveProperty('charId')
+    expect(await getInlayAsset('x')).not.toHaveProperty('created')
+})
+
+test('a corrupt image rejects instead of leaving the attachment batch waiting', async () => {
+    const img = new Image()
+    Object.defineProperty(img, 'complete', { value: false })
+    const pending = writeInlayImage(img)
+    img.dispatchEvent(new Event('error'))
+    await expect(pending).rejects.toThrow('decode')
+    expect(img.onerror).toBeNull()
+    expect(nodeStorageMap.size).toBe(0)
 })

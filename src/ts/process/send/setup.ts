@@ -290,7 +290,6 @@ export async function sendResolveTarget(ctx: SendContext): Promise<boolean | und
 
 export function sendPrepareChat(ctx: SendContext): void {
     let chatAdditonalTokens = ctx.arg.chatAdditonalTokens ?? ctx.caculatedChatTokens
-    ctx.tokenizer = new ChatTokenizer(chatAdditonalTokens, ctx.mainModel.startsWith('gpt') ? 'noName' : 'name', ctx.mainModel)
     ctx.currentChat = ctx.runCurrentChatFunction(ctx.target().chat)
     ctx.target().chat = ctx.currentChat
     ctx.maxContextTokens = DBState.db.maxContext
@@ -309,6 +308,11 @@ export function sendPrepareChat(ctx: SendContext): void {
     // Without this, a small global maxContext blocks large-context presets.
     {
         const mainBinding = resolveChatModelBinding(ctx.currentChat, 'model')
+        const preset = mainBinding.kind === 'modelPreset' ? mainBinding.preset : undefined
+        const tokenizer = preset?.tokenizerOverride || preset?.profileSnapshot?.recommendedTokenizer
+        const vision = preset ? presetSupportsVision(preset) : undefined
+        ctx.tokenizer = new ChatTokenizer(chatAdditonalTokens, ctx.mainModel.startsWith('gpt') ? 'noName' : 'name',
+            ctx.mainModel, tokenizer, vision)
         if (mainBinding.kind === 'modelPreset') {
             const contextBudget = resolveModelPresetContextBudget(
                 mainBinding.preset,
@@ -323,7 +327,7 @@ export function sendPrepareChat(ctx: SendContext): void {
             // first message fail with a false "too much token" error.
             const presetOut = resolvePresetMaxOutputTokens(mainBinding.preset)
             if (presetOut !== undefined) ctx.maxResponseTokens = presetOut
-            ctx.presetVisionCapable = presetSupportsVision(mainBinding.preset)
+            ctx.presetVisionCapable = !!vision
         }
     }
 }

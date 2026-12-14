@@ -34,7 +34,8 @@ function nodeObserve(node:HTMLElement){
                     const a = document.createElement('a')
                     a.href = URL.createObjectURL(new Blob([node.textContent ?? ''], {type: 'text/plain'}))
                     a.download = 'code.' + hlLang
-                    a.click()
+                    const url = a.href
+                    try { a.click() } finally { setTimeout(() => URL.revokeObjectURL(url), 60000) }
                 } },
             ], { label: hlLang, anchorEl: node })
         })
@@ -63,7 +64,7 @@ function nodeObserve(node:HTMLElement){
 }
 
 function observeNodeTree(node: Node) {
-    if(!(node instanceof Element)){
+    if(!(node instanceof Element) || !node.isConnected){
         return
     }
 
@@ -71,6 +72,7 @@ function observeNodeTree(node: Node) {
         nodeObserve(node)
     }
 
+    if (!node.firstElementChild) return
     node.querySelectorAll<HTMLElement>('[x-hl-lang], [risu-ctrl]').forEach((element) => {
         nodeObserve(element)
     })
@@ -94,7 +96,7 @@ export async function startObserveDom(){
     domObserver = new MutationObserver((mutations) => {
         mutations.forEach((mutation) => {
             if(mutation.type === 'attributes'){
-                if(mutation.target instanceof HTMLElement){
+                if(mutation.target instanceof HTMLElement && mutation.target.isConnected){
                     nodeObserve(mutation.target)
                 }
                 return

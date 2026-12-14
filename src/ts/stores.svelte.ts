@@ -1,3 +1,4 @@
+import { PopupEditorState } from './gui/popupEditorState.svelte'
 import { get, writable } from "svelte/store";
 import { safeSubscriber } from './safeSubscriber'
 import { untrack } from "svelte";
@@ -289,12 +290,7 @@ export const popupStore = $state({
     openId: 0,
 })
 
-export const popUpEditorStore = $state({
-    open: false,
-    value: '',
-    mode: 'default' as 'default',
-    language: 'markdown' as string
-})
+export const popUpEditorStore = new PopupEditorState()
 
 //Set might be more ideal, however since Svelte doesn't support reactive Sets, using array for now
 export const hotReloading = $state<string[]>([])

@@ -65,30 +65,28 @@ export interface PromptItemCache {
 
 }
 
-export async function tokenizePreset(prompts:PromptItem[] | null | undefined, consti:boolean = false){
+// Read every counted field synchronously so changes after the first async
+// tokenizer call also invalidate a settings preview.
+export function presetTexts(prompts: PromptItem[] | null | undefined): string[] {
+    const texts: string[] = []
+    for (const prompt of prompts ?? []) {
+        if (prompt.type === 'plain' || prompt.type === 'jailbreak') texts.push(prompt.text)
+        else if ('innerFormat' in prompt && prompt.innerFormat) texts.push(prompt.innerFormat)
+    }
+    return texts
+}
+
+export async function countPresetTexts(texts: string[], fixed: boolean, signal?: AbortSignal) {
     let total = 0
-    // No prompt template (the legacy prompt order): nothing to count.
-    for(const prompt of prompts ?? []){
-        switch(prompt.type){
-            case 'plain':
-            case 'jailbreak':{
-                total += await tokenizeAccurate(prompt.text, consti)
-                break
-            }
-            case 'persona':
-            case 'description':
-            case 'lorebook':
-            case 'postEverything':
-            case 'authornote':
-            case 'memory':{
-                if(prompt.innerFormat){
-                    total += await tokenizeAccurate(prompt.innerFormat, consti)
-                }
-                break
-            }
-        }
+    for (const text of texts) {
+        if (signal?.aborted) break
+        total += await tokenizeAccurate(text, fixed)
     }
     return total
+}
+
+export function tokenizePreset(prompts: PromptItem[] | null | undefined, consti = false) {
+    return countPresetTexts(presetTexts(prompts), consti)
 }
 
 function normalizeImportedPromptRole(role: unknown): PromptRole {

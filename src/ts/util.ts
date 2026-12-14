@@ -44,7 +44,8 @@ export async function selectSingleFile(ext:string[]){
     // selectFileByDom resolves [] when the picked file is filtered out by
     // extension — tell the user and return null so callers' cancel guards
     // handle it. Dynamic import: alert.ts statically imports this module.
-    const file = v?.[0]
+    if (!v) return null
+    const file = v[0]
     if(!file){
         const { notifyError } = await import('./alert')
         const { language } = await import('../lang')
@@ -57,7 +58,7 @@ export async function selectSingleFile(ext:string[]){
 export async function selectMultipleFile(ext:string[]){
     const v = await selectFileByDom(ext, 'multiple')
     let arr:{name:string, data:Uint8Array}[] = []
-    for(const file of v){
+    for(const file of v ?? []){
         arr.push({name: file.name,data:await readFileAsUint8Array(file)})
     }
     return arr
@@ -145,24 +146,25 @@ export function selectFileByDom(allowedExtensions:string[], multiple:'multiple'|
         }
 
     
-        fileInput.addEventListener('change', (event) => {
-            if (fileInput.files.length === 0) {
-                resolve([]);
-                return;
-            }
-    
-            const files = acceptAll ? Array.from(fileInput.files) :(Array.from(fileInput.files).filter(file => {
-                const fileExtension = file.name.split('.').pop().toLowerCase();
-                return !allowedExtensions || allowedExtensions.includes(fileExtension);
-            })) 
-    
+        const finish = (files: File[] | null) => {
             fileInput.remove()
-            resolve(files);
-        });
-    
-        document.body.appendChild(fileInput);
-        fileInput.click();
-        fileInput.style.display = 'none'; // Hide the file input element
+            resolve(files)
+        }
+        fileInput.addEventListener('cancel', () => finish(null), { once: true })
+        fileInput.addEventListener('change', () => {
+            const files = Array.from(fileInput.files ?? [])
+            if (!files.length) return finish(null)
+            finish(acceptAll ? files : files.filter(file =>
+                allowedExtensions.includes(file.name.split('.').pop().toLowerCase())))
+        }, { once: true })
+        fileInput.style.display = 'none'
+        document.body.appendChild(fileInput)
+        try {
+            fileInput.click()
+        } catch (error) {
+            fileInput.remove()
+            throw error
+        }
     });
 }
 

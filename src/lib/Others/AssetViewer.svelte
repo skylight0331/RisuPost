@@ -7,25 +7,39 @@
 
   let search = $state('')
   let zoomIndex = $state(-1) // index into the filtered list; -1 means grid view
-  let srcs = $state<string[]>([]) // resolved asset URL per source item index
+  const pageSize = 48
+  let page = $state(0)
+  let grid = $state<HTMLDivElement>()
   let track = $state<HTMLDivElement | null>(null) // the horizontal scroll-snap container
   let scrollRaf = 0 // rAF guard so the scroll handler runs at most once per frame
 
-  // Resolve asset URLs whenever the source items change. getFileSrc returns an
-  // /api/asset/ URL on NodeOnly, so the browser fetches lazily per thumbnail.
-  $effect(() => {
-    const items = assetViewerStore.items
-    srcs = new Array(items.length).fill('')
-    items.forEach((item, i) => {
-      getFileSrc(item.path).then((url) => { srcs[i] = url })
-    })
-  })
-
   const filtered = $derived.by(() => {
     const query = search.trim().toLowerCase()
-    const indexed = assetViewerStore.items.map((item, i) => ({ ...item, origIndex: i }))
-    return query ? indexed.filter((item) => item.name.toLowerCase().includes(query)) : indexed
+    const items = assetViewerStore.items
+    return query ? items.filter(item => item.name.toLowerCase().includes(query)) : items
   })
+  const pages = $derived(Math.ceil(filtered.length / pageSize))
+  const start = $derived(page * pageSize)
+  const thumbnails = $derived(filtered.slice(start, start + pageSize))
+  const firstSlide = $derived(Math.max(0, zoomIndex - 1))
+  const slides = $derived(filtered.slice(firstSlide, zoomIndex + 2))
+
+  function showPage(index: number) {
+    page = index
+    if (grid) grid.scrollTop = 0
+  }
+
+  $effect(() => {
+    void filtered
+    showPage(0)
+    zoomIndex = -1
+  })
+
+  function exitZoom() {
+    const target = Math.floor(zoomIndex / pageSize)
+    if (target !== page) showPage(target)
+    zoomIndex = -1
+  }
 
   const current = $derived(zoomIndex >= 0 ? (filtered[zoomIndex] ?? null) : null)
   const canPrev = $derived(zoomIndex > 0)
@@ -60,6 +74,7 @@
     const el = track
     if (!el) return
     untrack(() => { el.scrollLeft = zoomIndex * el.clientWidth })
+    return () => { cancelAnimationFrame(scrollRaf); scrollRaf = 0 }
   })
 
   // Arrows navigate the zoom view; Escape closes the zoom, then the whole viewer.
@@ -67,7 +82,7 @@
     if (!assetViewerStore.open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (zoomIndex >= 0) zoomIndex = -1
+        if (zoomIndex >= 0) exitZoom()
         else closeAssetViewer()
       } else if (zoomIndex >= 0 && e.key === 'ArrowLeft' && canPrev) go(-1)
       else if (zoomIndex >= 0 && e.key === 'ArrowRight' && canNext) go(1)
@@ -101,19 +116,21 @@
   </div>
 
   <!-- Thumbnail grid -->
-  <div class="flex-1 min-h-0 overflow-y-auto p-4">
+  <div bind:this={grid} class="flex-1 min-h-0 overflow-y-auto p-4">
     {#if filtered.length === 0}
       <div class="h-full flex items-center justify-center text-textcolor2 text-sm">{language.noData}</div>
     {:else}
       <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-3">
-        {#each filtered as item, i (item.origIndex)}
+        {#each thumbnails as item, i (item)}
           <button
             class="relative group aspect-square rounded-lg overflow-hidden bg-darkbg border border-darkborderc hover:border-borderc/70 transition-colors"
-            onclick={() => (zoomIndex = i)}
+            onclick={() => (zoomIndex = start + i)}
           >
-            {#if srcs[item.origIndex]}
-              <img alt={item.name} class="w-full h-full object-cover" src={srcs[item.origIndex]} loading="lazy" />
-            {/if}
+            {#await getFileSrc(item.path) then src}
+              <img alt={item.name} class="w-full h-full object-cover" src={src} loading="lazy" decoding="async" />
+            {:catch}
+              {item.name}
+            {/await}
             <div class="absolute inset-x-0 bottom-0 pt-6 pb-1.5 px-2 bg-gradient-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150">
               <p class="text-white text-[11px] truncate leading-tight">{item.name}</p>
             </div>
@@ -122,6 +139,13 @@
       </div>
     {/if}
   </div>
+  {#if pages > 1}
+    <div class="flex items-center justify-center gap-4 py-2 text-white">
+      <button class="p-2 disabled:opacity-30" disabled={!page} aria-label={String(page)} onclick={() => showPage(page - 1)}><ChevronLeft /></button>
+      <span aria-live="polite">{page + 1} / {pages}</span>
+      <button class="p-2 disabled:opacity-30" disabled={page + 1 >= pages} aria-label={String(page + 2)} onclick={() => showPage(page + 1)}><ChevronRight /></button>
+    </div>
+  {/if}
 </div>
 
 <!-- Fullscreen zoom -->
@@ -135,7 +159,7 @@
       </div>
       <button
         class="w-9 h-9 rounded-full border border-white/20 bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors shrink-0 pointer-events-auto"
-        onclick={() => (zoomIndex = -1)}
+        onclick={exitZoom}
         title={language.goback}
       >
         <X size={16} />
@@ -159,20 +183,24 @@
       onscroll={onTrackScroll}
       class="asset-zoom-track w-full h-full flex overflow-x-auto overflow-y-hidden snap-x snap-mandatory overscroll-x-contain"
     >
-      {#each filtered as item, i (item.origIndex)}
+      <div class="shrink-0" style:width={firstSlide * 100 + "%"}></div>
+      {#each slides as item (item)}
         <!-- snap-always (scroll-snap-stop: always) forbids the scroll from passing
              a snap point, so even a fast flick advances exactly one slide. -->
         <div class="snap-center snap-always shrink-0 w-full h-full flex items-center justify-center px-0 py-2 sm:px-16 sm:py-14">
-          {#if Math.abs(i - zoomIndex) <= 1 && srcs[item.origIndex]}
+          {#await getFileSrc(item.path) then src}
             <img
               alt={item.name}
               class="max-w-full max-h-full object-contain shadow-2xl sm:rounded select-none"
-              src={srcs[item.origIndex]}
+              src={src}
               draggable="false"
             />
-          {/if}
+          {:catch}
+            {item.name}
+          {/await}
         </div>
       {/each}
+      <div class="shrink-0" style:width={(filtered.length - firstSlide - slides.length) * 100 + "%"}></div>
     </div>
 
     {#if canNext}
