@@ -11,20 +11,20 @@
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
     import { closePostPanel } from 'src/ts/postTools/panel'
     import { isShown } from 'src/ts/postTools/model'
-    import { trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
-    import { kindName, locateSources, memoryKinds, memoryTimeline, putCard, readBook, recentScenes,
+    import { sourceLinks } from 'src/ts/process/memory/sourceLinks.svelte'
+    import { activeMessageRevision, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
+    import { kindName, memoryKinds, memoryTimeline, putCard, readBook, recentScenes,
         sourcesCurrent, cleanMemory, type MemoryCard, type MemoryKind, type MemoryState } from 'src/ts/process/memory/memoryBook'
     import { createMemoryPreset, getResolvedMemoryPreset, setChatMemoryPreset, syncMemoryMirror } from 'src/ts/process/memory/memoryPresets'
     import { ceilings, recallBlock, recallLabel, recallMode, recallModes, type RecallMode } from 'src/ts/process/memory/recallProfiles'
     import { recallReceipts } from 'src/ts/process/memory/recallTrace'
 
-    let { char, chat, ko, turn }: { char: character, chat: Chat, ko: boolean, turn?: number } = $props()
+    let { char, chat, ko, turn, visible }: { char: character, chat: Chat, ko: boolean, turn?: number, visible: boolean } = $props()
     const t = (a: string, b: string) => ko ? a : b
     const preset = $derived(getResolvedMemoryPreset(DBState.db, char, chat))
     const inherited = $derived(getResolvedMemoryPreset(DBState.db, char, { memoryPresetId: 'default' }))
     const mode = $derived(recallMode(preset))
     const book = $derived(readBook(chat.postMemory))
-    const found = $derived(locateSources(chat.message, book.cards, book.excluded))
     const timeline = $derived(memoryTimeline(book.cards))
     let sourceNumber = $state<number | undefined>()
     let replacing = $state('')
@@ -48,14 +48,20 @@
     let working = $state(false)
     let reviewed = $state.raw<ReviewBatch>()
     let proposals = $state<MemoryCard[]>([])
-    const proposedLinks = $derived(locateSources(chat.message, proposals, book.excluded))
+    const readLinks = sourceLinks(() => {
+        if (!visible || view !== 'cards' || chat.isStreaming) return
+        // Track only the source list during an edit, not every keystroke in a note.
+        const cards = editing ? [{ sources: editing.sources.slice() }] : [...book.cards, ...proposals]
+        return { rows: chat.message, cards, excluded: book.excluded, revision: activeMessageRevision.value }
+    })
+    const found = $derived(readLinks())
     const filtered = $derived.by(() => {
         const needle = query.trim().toLocaleLowerCase()
         return book.cards.filter(c => {
             if (filter === 'archived' ? c.state !== 'archived' : c.state === 'archived') return false
             if (filter === 'previous' && !timeline.previous.has(c.id)) return false
             if (filter !== 'previous' && filter !== 'archived' && timeline.previous.has(c.id)) return false
-            if (filter === 'pending' && sourcesCurrent(c, found)) return false
+            if (filter === 'pending' && (!found || sourcesCurrent(c, found))) return false
             if (!['pending', 'all', 'archived', 'previous'].includes(filter) && c.kind !== filter) return false
             return !needle || [c.title, c.text, ...c.keywords].some(k => k.toLocaleLowerCase().includes(needle))
         }).sort((a,b) => Number(b.state === 'pinned') - Number(a.state === 'pinned') || b.updated - a.updated)
@@ -271,17 +277,19 @@
                 </div>
             {/if}
             {#if editing.sources.length}
-                {@const links = locateSources(chat.message, [editing], book.excluded)}
+                {@const links = found}
                 <div class="rp-hint rp-stack">
                     <span>{t('연결한 원문이 바뀌거나 사라지면 회상을 멈춥니다.', 'Recall pauses when a source changes or disappears.')}</span>
                     {#each editing.sources as s}
-                        {@const link = links.get(s.id)}
-                        {#if link}
+                        {@const link = links?.get(s.id)}
+                        {#if !links}
+                            <span class="rp-muted">{t('출처 확인 중…', 'Checking sources…')}</span>
+                        {:else if link && chat.message[link.at]?.chatId === s.id}
                             <span>#{link.at + 1} · {cleanMemory(chat.message[link.at].data).slice(0, 160)}</span>
                         {:else}<span>{t('출처를 사용할 수 없습니다.', 'Source unavailable.')}</span>{/if}
                     {/each}
                     <div class="rp-row">
-                        {#if !sourcesCurrent(editing, links) && editing.sources.every(s => links.has(s.id))}
+                        {#if links && !sourcesCurrent(editing, links) && editing.sources.every(s => links.has(s.id))}
                             <button type="button" onclick={() => editing.sources = editing.sources.map(s => ({ id: s.id, hash: links.get(s.id).hash }))}>{t('확인한 원문에 다시 연결', 'Relink reviewed sources')}</button>
                         {/if}
                         <button type="button" onclick={() => editing.sources = []}>{t('출처 연결 해제', 'Detach sources')}</button>
@@ -317,8 +325,12 @@
                     {#if proposals.length}<span class="rp-muted">{t('남은 후보를 저장하거나 제외하면 위치를 기록할 수 있습니다.', 'Save or dismiss suggestions before marking your place.')}</span>{/if}
                 </div>
             {/if}
+            {#if !found && (proposals.length || book.cards.length)}
+                <p class="rp-muted" role="status">{chat.isStreaming ? t('응답이 끝나면 출처를 확인합니다.', 'Sources will be checked after the reply.') :
+                    t('연결한 원문을 확인하고 있어요.', 'Checking sources…')}</p>
+            {/if}
             {#each (working ? [] : proposals) as c (c.id)}
-                {@const valid = sourcesCurrent(c, proposedLinks)}
+                {@const valid = found && sourcesCurrent(c, found)}
                 {@const related = c.title && [...timeline.current.values()].find(v => v.kind === c.kind && v.title.toLowerCase() === c.title.toLowerCase())}
                 <div class="rp-rule">
                     <h4>{t('후보', 'Suggestion')} · {c.title}</h4><p>{c.text}</p>
@@ -359,7 +371,7 @@
                                         <span class="rp-muted">{v.state === 'archived' ? t('보관함', 'Archived') : timeline.previous.has(v.id) ? t('이전', 'Earlier') : t('현재', 'Current')}</span>
                                         <p class="rp-copy">{v.text}</p>
                                         {#each v.sources as s}
-                                            {@const link = found.get(s.id)}
+                                            {@const link = found?.get(s.id)}
                                             {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}</button>{/if}
                                         {/each}
                                     </div>
@@ -367,10 +379,10 @@
                             </details>
                         {/if}
                         {#if timeline.previous.has(c.id)}<p class="rp-muted">{t('다음 기록으로 대체되어 회상하지 않습니다.', 'A later version supersedes this note.')}</p>{/if}
-                        {#if !sourcesCurrent(c, found)}<p class="rp-error">{t('원문 변경 또는 제외 · 회상 일시 중지', 'Source changed or excluded · not recalled')}</p>{/if}
+                        {#if found && !sourcesCurrent(c, found)}<p class="rp-error">{t('원문 변경 또는 제외 · 회상 일시 중지', 'Source changed or excluded · not recalled')}</p>{/if}
                         <div class="rp-row">
                             {#each c.sources as s}
-                                {@const link = found.get(s.id)}
+                                {@const link = found?.get(s.id)}
                                 {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}<CornerUpRightIcon size={14} /></button>{/if}
                             {/each}
                             <span class="spacer"></span>
@@ -388,11 +400,13 @@
                         </div>
                     </article>
                 {:else}
+                    {#if filter !== 'pending' || found}
                     <div class="rp-empty rp-stack">
                         <BookOpenIcon size={30} />
                         <h3>{book.cards.length ? t('조건에 맞는 기억이 없습니다.', 'No matching notes.') : t('어떤 이야기를 남길까요?', 'What should stay in the story?')}</h3>
                         <p class="rp-muted">{t('메시지 메뉴에서 원문을 연결하거나 인물, 약속, 장면을 직접 기록하세요.', 'Link a message from its menu, or add a person, promise or scene.')}</p>
                     </div>
+                    {/if}
                 {/each}
                 {#if filtered.length > limit}<button class="rp-link" onclick={() => limit += 30}>{t('더 보기', 'More')}</button>{/if}
             </div>

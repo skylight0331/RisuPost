@@ -24,7 +24,7 @@ import { isHydrating, saveChatToServer, chatToStub, classifyChat, convertStubsTo
 import { ConflictError, type PersistWarning } from "./nodeStorage";
 import { supportsPatchSync } from "../platform";
 import { language } from "src/lang";
-import { chunkedTouch, deepTouch } from "../gui/deepTouch.svelte";
+import { chatTouch, chunkedTouch, deepTouch } from "../gui/deepTouch.svelte";
 import { deselectCharacter } from "../characterBasics";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./rebaseMerge";
 import { bootIdBaseline, bootRootBaseline, idChangesSince, rootChangesSince } from "./bootSaveCheck";
@@ -98,6 +98,10 @@ let trackChatForSaveImpl: (chaId: string, chatId: string) => void = () => {}
 let patchSyncBaseline: Database | null = null
 // Read by the asset manifest edits in globalApi.svelte.ts (live binding).
 export let activeSavePatcher: RisuSavePatcher | null = null
+
+// Reuse the active chat's deep observation for read-only source previews.
+// The save effect only publishes this symbol and never reads it.
+export const activeMessageRevision = $state({ value: Symbol() })
 
 // Save calls made before saveDb() has its loop running (the app is still
 // starting: a plugin's first run, a link import, a click right after the home
@@ -552,9 +556,9 @@ function startChangeTracking(run: SaveLoopRun) {
         let didInitPluginsEffect = false
         let didInitGeneralEffect = false
         let trackedActiveChatKey = ''
-        const touchMessages = chunkedTouch(() => {
+        const touchActive = chatTouch(() => {
             const char = DBState?.db?.characters?.[selIdState]
-            return char?.chats?.[char.chatPage]?.message
+            return char?.chats?.[char.chatPage]
         })
         const touchModules = chunkedTouch(() => DBState.db.modules, 4)
         const touchPlugins = chunkedTouch(() => DBState.db.plugins, 4)
@@ -713,12 +717,7 @@ function startChangeTracking(run: SaveLoopRun) {
         $effect(() => {
             const activeChar = DBState?.db?.characters?.[selIdState]
             const activeChat = activeChar?.chats?.[activeChar?.chatPage]
-            if (activeChat) {
-                for (const key of Object.keys(activeChat)) {
-                    if (key !== 'message') deepTouch(activeChat[key])
-                }
-                touchMessages()
-            }
+            if (activeChat) activeMessageRevision.value = touchActive()
 
             const activeChaId = activeChar?.chaId ?? ''
             const activeChatId = activeChat?.id ?? ''

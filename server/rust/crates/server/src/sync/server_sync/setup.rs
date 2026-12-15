@@ -31,6 +31,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         peer_event: tokio::sync::watch::channel(crate::auth::now_ms() as u64).0,
         ui_event: tokio::sync::watch::channel(crate::auth::now_ms() as u64).0,
         pass_wake: Arc::new(tokio::sync::Notify::new()),
+        standby_wake: Arc::new(tokio::sync::Notify::new()),
         weak: Mutex::new(Weak::new()),
     });
     *sync.weak.lock_or_recover() = Arc::downgrade(&sync);
@@ -126,22 +127,27 @@ pub(super) fn start(sync: &Arc<Sync>) {
             s.sync_all().await;
         }
     });
-    // While this device waits on the home or sync screen for the other one
-    // to get there: one small request per look. Back off when nothing is in
-    // standby or the screen is not visible so idle devices don't wake every 2s.
+    // Entering standby must interrupt the long idle sleep. A blocked or
+    // buffered /watch cannot delay a handoff past the UI's 12 s deadline.
+    // Do not issue an immediate follow-up pass on every standby response.
     let weak = Arc::downgrade(sync);
+    let wake = sync.standby_wake.clone();
     tokio::spawn(async move {
-        let idle_poll = poll.max(30_000);
-        let mut active = false;
+        let idle_poll = Duration::from_millis(poll.max(30_000));
         loop {
-            tokio::time::sleep(Duration::from_millis(if active { poll } else { idle_poll })).await;
             let Some(s) = weak.upgrade() else { break };
-            let waiting = {
-                let v = s.vol.lock_or_recover();
-                v.status.iter().any(|(id, st)| !v.watching.contains_key(id) && st.get("state").as_str() == Some("standby"))
-            };
-            active = waiting && s.can_exchange();
-            if active {
+            let active = s.poll_standby();
+            drop(s);
+            if !active {
+                tokio::select! {
+                    _ = wake.notified() => {}
+                    _ = tokio::time::sleep(idle_poll) => {}
+                }
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(poll)).await;
+            let Some(s) = weak.upgrade() else { break };
+            if s.poll_standby() {
                 let f = s.sync_all();
                 drop(s);
                 f.await;

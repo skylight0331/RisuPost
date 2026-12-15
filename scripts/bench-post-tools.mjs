@@ -25,22 +25,28 @@ const character = {
         fmIndex: -1, hypaV3Data: { summaries: [] } }], lastInteraction: 1800000000000,
 }
 const db = { characters: [character], botPresets: [], botPresetsId: 0, modules: [], enabledModules: [],
-    personas: [], pluginCustomStorage: {}, language: 'ko', didFirstSetup: true,
+    username: 'private-persona-9217', personas: [], pluginCustomStorage: {}, language: 'ko', didFirstSetup: true,
     aiModel: 'echo_model', subModel: 'echo_model', echoDelay: 0, chatLoadInitialPages: 40, chatLoadAdditionalPages: 20, streamingDisplayOptimizationMode: 'off', usePlainFetch: true, zoomsize: 100,
     echoMessage: JSON.stringify({answer: '화면 크기를 110%로 제안합니다.', changes: [{ action: 'setting', field: 'zoomsize', value: 110 }], draft: '서쪽 문으로 갈게.'}),
     sdProvider: 'webui', webUiUrl: 'http://127.0.0.1:' + (port + 2),
 }
-const artCalls = []
+const artCalls = [], completionCalls = []
 const imageServer = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:' + port)
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return }
-    if (req.method !== 'POST' || req.url !== '/sdapi/v1/txt2img') { res.writeHead(400).end(); return }
+    if (req.method !== 'POST' || !['/v1/completions', '/sdapi/v1/txt2img'].includes(req.url)) { res.writeHead(400).end(); return }
     let body = ''
+    req.setEncoding('utf8')
     for await (const chunk of req) body += chunk
-    artCalls.push(JSON.parse(body))
     res.setHeader('Content-Type', 'application/json')
+    if (req.url === '/v1/completions') {
+        completionCalls.push(JSON.parse(body))
+        res.end(JSON.stringify({ choices: [{ text: JSON.stringify({ answer: '자료 범위 확인 완료' }) }] }))
+        return
+    }
+    artCalls.push(JSON.parse(body))
     res.end(JSON.stringify({images: ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=']}))
 })
 let server, browser, page
@@ -260,6 +266,47 @@ try {
     await check('되돌렸습니다')
     assert.equal(await page.evaluate(current+'.zoomsize'),100)
     console.log('Assistant: offline help, model proposal, guarded apply and undo OK')
+
+    // A real legacy completion request, captured on loopback. Both Jinja
+    // substitutions and stop strings could otherwise expose the active names.
+    const completion = {
+        subModel: 'ooba', aiModel: 'ooba', textgenWebUIBlockingURL: db.webUiUrl,
+        instructChatTemplate: 'jinja', localStopStrings: ['private-sentinel {{char}} {{user}}'],
+        JinjaTemplate: '{{ risu_char }}|{{ risu_user }}|{% for message in messages %}{{ message.content }}{% endfor %}',
+        reverseProxyOobaArgs: {},
+    }
+    await page.evaluate('Object.assign(' + current + ',' + JSON.stringify(completion) + '), true')
+    await fill('textarea', '기기 간 동기화는 어떻게 해?')
+    await press('document.querySelector(".rp-tools [aria-label=\\"질문 보내기\\"]")')
+    await check('자료 범위 확인 완료')
+    assert.equal(completionCalls.length, 1)
+    assert.match(completionCalls[0].prompt, /^Assistant\|User\|/)
+    assert.match(completionCalls[0].prompt, /기기 간 동기화는 어떻게 해/)
+    assert.ok(completionCalls[0].stop.includes('User:'))
+    const sent = JSON.stringify(completionCalls)
+    for (const secret of [db.username, character.name, source, character.desc, 'private-sentinel']) {
+        assert.equal(sent.includes(secret), false, 'guide-only prompt contains private source ' + secret)
+    }
+    console.log('Assistant: guides-only legacy completion kept both names, text and custom stops private')
+    const create = {
+        answer: '도서관 사서를 제안합니다.',
+        changes: [{ action: 'newCharacter', name: '도서관 사서', desc: 'Books', firstMessage: '어서 와.' }],
+    }
+    await page.evaluate('Object.assign(' + current + ',' + JSON.stringify({
+        subModel: 'echo_model', aiModel: 'echo_model', echoMessage: JSON.stringify(create),
+    }) + '), true')
+    await fill('textarea', '사서 캐릭터 만들어 줘')
+    await press('document.querySelector(".rp-tools [aria-label=\\"질문 보내기\\"]")')
+    await check('수정안 검토')
+    await button('1건 적용')
+    await check('저장했습니다')
+    assert.equal(await page.evaluate(current+'.characters[1]?.name'), '도서관 사서')
+    const createdId = await page.evaluate(current+'.characters[1].chaId')
+    await button('되돌리기')
+    await check('되돌렸습니다')
+    assert.equal(await page.evaluate(current+'.characters.length'), 1)
+    assert.equal(await page.evaluate(current+'.characterOrder.includes('+JSON.stringify(createdId)+')'), false)
+    console.log('Assistant: character creation and undo after save OK')
     await button('PostMemory')
     await check('이 대화의 기억')
     await shot('memory')
@@ -287,6 +334,8 @@ try {
     await check('여기까지 확인')
     await button('여기까지 확인')
     await check('정리한 위치를 저장했습니다')
+    assert.equal(await page.evaluate(current+'.characters.length'), 1)
+    assert.equal(await page.evaluate(current+'.characterOrder.includes('+JSON.stringify(createdId)+')'), false)
     assert.equal(await page.evaluate(room+'.postMemory.reviewed.id'), 'mid-23')
     await button('회상 연습')
     await fill('input[aria-label="회상 질문"]', '열쇠')
@@ -340,6 +389,8 @@ try {
     await sleep(900)
     await openChat()
     await ready('!!document.querySelector(".post-inline-art img")?.naturalWidth')
+    assert.equal(await page.evaluate(current+'.characters.length'), 1)
+    assert.equal(await page.evaluate(current+'.characterOrder.includes('+JSON.stringify(createdId)+')'), false)
     assert.equal(await page.evaluate(room+'.postMemory.reviewed.id'), 'mid-23')
     assert.equal(await page.evaluate(room+'.postMemory.cards[0].title'), '열쇠')
     assert.equal(await page.evaluate(room+'.postArt.items[0].seed'), 314159)

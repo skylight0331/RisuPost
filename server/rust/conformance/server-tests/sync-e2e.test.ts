@@ -369,6 +369,131 @@ it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('transfers on
     }
 }, 120_000)
 
+describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('handoff with a blocked watch', () => {
+    for (const mode of ['rejected', 'buffered']) it('falls back from a ' + mode + ' long poll with unchanged data', async () => {
+        const root = mkdtempSync(path.join(tmpdir(), 'risupost-watch-'))
+        const discovery = await freePort()
+        const home = new Device('home', mkdtempSync(path.join(root, 'home-')), await freePort(), discovery)
+        const phone = new Device('phone', mkdtempSync(path.join(root, 'phone-')), await freePort(), discovery,
+            { POCKETRISU_SYNC_QUESTION_POLL_MS: '300' })
+        const port = await freePort()
+        let watches = 0
+        let polls = 0
+        const replyKeys: string[][] = []
+        const proxy = createServer((req, res) => {
+            if (req.url?.startsWith('/api/sync/watch/')) {
+                watches++
+                if (mode === 'rejected') res.writeHead(404).end()
+                return // buffered connections receive neither headers nor body
+            }
+            const target = request({ hostname: '127.0.0.1', port: home.port, path: req.url, method: req.method,
+                headers: req.headers }, reply => {
+                if (req.url === '/api/sync/version?revision=1') {
+                    polls++
+                    const bytes: Buffer[] = []
+                    reply.on('data', chunk => bytes.push(chunk))
+                    reply.on('end', () => {
+                        try { replyKeys.push(Object.keys(JSON.parse(Buffer.concat(bytes).toString())).sort()) }
+                        catch { replyKeys.push(['invalid']) }
+                    })
+                }
+                res.writeHead(reply.statusCode!, reply.headers)
+                reply.pipe(res)
+            })
+            req.on('error', () => target.destroy())
+            res.on('close', () => target.destroy())
+            target.on('error', () => res.destroy())
+            req.pipe(target)
+        })
+        const status = async (d: Device) => (await d.json('/api/sync/status')).body
+        const activate = async (d: Device) => (await d.json('/api/sync/pause',
+            {paused: false, activate: d.name, awaitSync: true})).body.activeDevice
+        const until = async (d: Device, test: (s: any) => boolean) => {
+            const end = Date.now() + 6000
+            do {
+                const s = await status(d)
+                if (test(s)) return s
+                await new Promise(r => setTimeout(r, 75))
+            } while (Date.now() < end)
+            throw Error('no handoff progress with ' + mode + ' watch')
+        }
+        try {
+            await new Promise<void>((ok, fail) => proxy.once('error',fail).listen(port, '127.0.0.1', ok))
+            await Promise.all([home.start(), phone.start()])
+            await Promise.all([home.login(), phone.login()])
+            await home.writeDb(seedDb())
+            const pair = await phone.json('/api/sync/peers', {url:'http://127.0.0.1:' + port, password:PASSWORD, firstSync:'adopt-remote'})
+            expect(pair.status).toBe(200)
+            await phone.run()
+            // The outgoing peer's versions are settled. An inbound activation
+            // still needs a receipt, even if no chat data has changed.
+            await phone.present('other')
+            const toHome = await activate(home)
+            // Only the outgoing device can contact the other end. Neither
+            // a manual run nor an on-screen status request may be necessary.
+            await until(home, s => s.inbound?.some((peer: any) => peer.standby))
+            const standby = await status(phone)
+            expect(standby.activeDevice.counter).toBe(toHome.counter)
+            expect(standby.peers[0].state).toBe('standby')
+            expect((await status(home)).handoffReady).toBe(false)
+            await phone.present('home')
+            await until(home, s => s.handoffReady && s.activeDevice.counter === toHome.counter)
+
+            // The receiver must poll again when /watch is unavailable. The
+            // periodic sync interval is one hour and no manual pass follows.
+            await home.present('other')
+            const toPhone = await activate(phone)
+            await until(phone, s => s.peers[0].state === 'standby')
+            await new Promise(r => setTimeout(r, 500))
+            expect((await status(phone)).handoffReady).toBe(false)
+            await home.present('home')
+            const ready = await until(phone, s => s.handoffReady && s.activeDevice.counter === toPhone.counter)
+            expect(ready.peers[0].state).toBe('idle')
+            expect(watches).toBeGreaterThan(0)
+
+            // An intermediate server can be settled and ready even though
+            // the original writer behind it still has an open chat. A watch
+            // outage at the receiver must not strand this receipt either.
+            const writer = new Device('writer', mkdtempSync(path.join(root, 'writer-')), await freePort(), discovery)
+            try {
+                await writer.start()
+                await writer.login()
+                const link = await writer.json('/api/sync/peers', { url: home.url, password: PASSWORD, firstSync: 'adopt-remote' })
+                expect(link.status).toBe(200)
+                const owned = (await writer.json('/api/sync/pause', { paused: false, activate: writer.name })).body.activeDevice
+                await until(home, s => s.activeDevice?.id === owned.id)
+                await phone.run()
+                await until(phone, s => s.activeDevice?.id === owned.id)
+                await writer.present('other')
+                const relayed = await activate(phone)
+                expect(relayed.from).toBe(owned.id)
+                await until(writer, s => s.activeDevice?.counter === relayed.counter)
+                await new Promise(r => setTimeout(r, 550))
+                expect((await status(phone)).handoffReady).toBe(false)
+                const at = Date.now()
+                const data = await writer.readDb()
+                data.risuPostDevices = { [owned.id]: { chaId: 'alice', chatId: 'a1', at, name: 'Writer' } }
+                await writer.writeDb(data)
+                await writer.present('hidden', undefined, { flushed: true })
+                await until(home, s => s.handoffReady && s.activeDevice.counter === relayed.counter)
+                const done = await until(phone, s => s.handoffReady && s.activeDevice.counter === relayed.counter)
+                expect(done.devices[owned.id]?.at).toBe(at)
+                expect(polls).toBeGreaterThan(0)
+                expect(polls).toBeLessThan(12)
+                expect(replyKeys.length).toBeGreaterThan(0)
+                for (const keys of replyKeys) expect(keys).toEqual(['protocol', 'watchRevision'])
+            } finally {
+                await writer.stop()
+            }
+        } finally {
+            proxy.close()
+            proxy.closeAllConnections()
+            await Promise.all([home.stop(), phone.stop()])
+            rmSync(root, {recursive:true,force:true,maxRetries:5,retryDelay:200})
+        }
+    }, 60_000)
+})
+
 // Requires the v1 extensions at both ends. The original protocol 6
 // compatibility cases below also run against older packaged servers.
 describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('confirmed handoff', () => {
@@ -946,6 +1071,7 @@ describe('two servers', () => {
     it('refuses sync requests without a paired token', async () => {
         const response = await fetch(`${home.url}/api/sync/index`)
         expect(response.status).toBe(401)
+        expect((await fetch(`${home.url}/api/sync/version?revision=1`)).status).toBe(401)
     })
 
     it('keeps a history of passes and counts the devices that paired here', async () => {

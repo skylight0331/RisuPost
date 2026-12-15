@@ -17,7 +17,7 @@ import type { MCPTool, RPCToolCallContent } from "../mcp/mcplib";
 import { NovelAIBadWordIds, stringlizeNAIChat } from "../models/nai";
 import { OobaParams } from "../prompt";
 import { getStopStrings, stringlizeAINChat, unstringlizeAIN, unstringlizeChat } from "../stringlize";
-import { applyChatTemplate } from "../templates/chatTemplate";
+import { applyChatTemplate, type PromptSpeakers } from "../templates/chatTemplate";
 import { runTransformers } from "../transformers";
 import { runTrigger } from "../triggers";
 import { requestClaude } from './anthropic';
@@ -61,6 +61,8 @@ interface requestDataArgument{
     bias: {[key:number]:number}
     biasString?: [string,number][]
     currentChar?: character
+    /** Tool requests supply neutral names and suppress chat-specific stops. */
+    promptSpeakers?: PromptSpeakers
     temperature?: number
     maxTokens?:number
     PresensePenalty?: number
@@ -1332,6 +1334,11 @@ async function executeModelPresetTool(
 }
 
 
+function localCompletionStops(arg: RequestDataArgumentExtended) {
+    if (arg.promptSpeakers) return getStopStrings(false, arg.promptSpeakers.user)
+    return getDatabase().localStopStrings?.map(v => risuChatParser(v.replace(/\\n/g, "\n"))) ?? getStopStrings(false)
+}
+
 async function requestNovelAI(arg:RequestDataArgumentExtended):Promise<requestDataResponse>{
     const formated = arg.formated
     const db = getDatabase()
@@ -1339,8 +1346,8 @@ async function requestNovelAI(arg:RequestDataArgumentExtended):Promise<requestDa
     const temperature = arg.temperature
     const maxTokens = arg.maxTokens
     const biasString = arg.biasString
-    const currentChar = getCurrentCharacter()
-    const prompt = stringlizeNAIChat(formated, currentChar?.name ?? '', arg.continue)
+    const characterName = arg.promptSpeakers?.char ?? getCurrentCharacter()?.name ?? ''
+    const prompt = stringlizeNAIChat(formated, characterName, arg.continue, arg.promptSpeakers?.user)
     const abortSignal = arg.abortSignal
     let logit_bias_exp:{
         sequence: number[], bias: number, ensure_sequence_finish: false, generate_once: true
@@ -1438,7 +1445,7 @@ async function requestNovelAI(arg:RequestDataArgumentExtended):Promise<requestDa
     }
     return {
         type: "success",
-        result: unstringlizeChat(da.data.output, formated, currentChar?.name ?? '')
+        result: unstringlizeChat(da.data.output, formated, characterName, arg.promptSpeakers?.user)
     }
 }
 
@@ -1447,19 +1454,14 @@ async function requestOobaLegacy(arg:RequestDataArgumentExtended):Promise<reques
     const db = getDatabase()
     const aiModel = arg.aiModel
     const maxTokens = arg.maxTokens
-    const currentChar = getCurrentCharacter()
+    const characterName = arg.promptSpeakers?.char ?? getCurrentCharacter()?.name ?? ''
     const useStreaming = arg.useStreaming
     const abortSignal = arg.abortSignal
     let streamUrl = db.textgenWebUIStreamURL.replace(/\/api.*/, "/api/v1/stream")
     let blockingUrl = db.textgenWebUIBlockingURL.replace(/\/api.*/, "/api/v1/generate")
     let bodyTemplate:{[key:string]:any} = {}
-    const prompt = applyChatTemplate(formated)
-    let stopStrings = getStopStrings(false)
-    if(db.localStopStrings){
-        stopStrings = db.localStopStrings.map((v) => {
-            return risuChatParser(v.replace(/\\n/g, "\n"))
-        })
-    }
+    const prompt = applyChatTemplate(formated, { speakers: arg.promptSpeakers })
+    const stopStrings = localCompletionStops(arg)
 
     bodyTemplate = {
         'max_new_tokens': db.maxResponse,
@@ -1564,7 +1566,7 @@ async function requestOobaLegacy(arg:RequestDataArgumentExtended):Promise<reques
 
             return {
                 type: 'success',
-                result: unstringlizeChat(result, formated, currentChar?.name ?? '')
+                result: unstringlizeChat(result, formated, characterName, arg.promptSpeakers?.user)
             }
         } catch (error) {                    
             return {
@@ -1587,13 +1589,8 @@ async function requestOoba(arg:RequestDataArgumentExtended):Promise<requestDataR
     const aiModel = arg.aiModel
     const maxTokens = arg.maxTokens
     const temperature = arg.temperature
-    const prompt = applyChatTemplate(formated)
-    let stopStrings = getStopStrings(false)
-    if(db.localStopStrings){
-        stopStrings = db.localStopStrings.map((v) => {
-            return risuChatParser(v.replace(/\\n/g, "\n"))
-        })
-    }
+    const prompt = applyChatTemplate(formated, { speakers: arg.promptSpeakers })
+    const stopStrings = localCompletionStops(arg)
     let bodyTemplate:Record<string, any> = {
         'prompt': prompt,
         presence_penalty: arg.PresensePenalty || (db.PresensePenalty / 100),
@@ -1811,7 +1808,7 @@ async function requestKobold(arg:RequestDataArgumentExtended):Promise<requestDat
     const maxTokens = arg.maxTokens
     const abortSignal = arg.abortSignal
 
-    const prompt = applyChatTemplate(formated)
+    const prompt = applyChatTemplate(formated, { speakers: arg.promptSpeakers })
     const url = new URL(db.koboldURL)
     if(url.pathname.length < 3){
         url.pathname = 'api/v1/generate'
@@ -1879,7 +1876,7 @@ async function requestNovelList(arg:RequestDataArgumentExtended):Promise<request
     const maxTokens = arg.maxTokens
     const temperature = arg.temperature
     const biasString = arg.biasString
-    const currentChar = getCurrentCharacter()
+    const characterName = arg.promptSpeakers?.char ?? getCurrentCharacter()?.name ?? ''
     const aiModel = arg.aiModel
     const auth_key = db.novellistAPI;
     const api_server_url = 'https://api.tringpt.com/';
@@ -1896,7 +1893,7 @@ async function requestNovelList(arg:RequestDataArgumentExtended):Promise<request
     };
     
     const send_body = {
-        text: stringlizeAINChat(formated, currentChar?.name ?? '', arg.continue),
+        text: stringlizeAINChat(formated, characterName, arg.continue, arg.promptSpeakers?.user),
         length: maxTokens,
         temperature: temperature,
         top_p: db.ainconfig.top_p,
@@ -1949,7 +1946,7 @@ async function requestNovelList(arg:RequestDataArgumentExtended):Promise<request
     }
 
     const result = response.data.data[0];
-    const unstr = unstringlizeAIN(result, formated, currentChar?.name ?? '')
+    const unstr = unstringlizeAIN(result, formated, characterName, arg.promptSpeakers?.user)
     return {
         'type': 'multiline',
         'result': unstr
@@ -2164,7 +2161,7 @@ async function requestHorde(arg:RequestDataArgumentExtended):Promise<requestData
     const formated = arg.formated
     const db = getDatabase()
     const aiModel = arg.aiModel
-    const currentChar = getCurrentCharacter()
+    const characterName = arg.promptSpeakers?.char ?? getCurrentCharacter()?.name ?? ''
     const abortSignal = arg.abortSignal
 
     if(arg.previewBody){
@@ -2176,7 +2173,7 @@ async function requestHorde(arg:RequestDataArgumentExtended):Promise<requestData
         }
     }
 
-    const prompt = applyChatTemplate(formated)
+    const prompt = applyChatTemplate(formated, { speakers: arg.promptSpeakers })
 
     const realModel = aiModel.split(":::")[1]
 
@@ -2275,7 +2272,7 @@ async function requestHorde(arg:RequestDataArgumentExtended):Promise<requestData
             if(generations && generations.length > 0){
                 return {
                     type: "success",
-                    result: unstringlizeChat(generations[0].text ?? '', formated, currentChar?.name ?? '')
+                    result: unstringlizeChat(generations[0].text ?? '', formated, characterName, arg.promptSpeakers?.user)
                 }
             }
             return {
@@ -2291,11 +2288,11 @@ async function requestWebLLM(arg:RequestDataArgumentExtended):Promise<requestDat
     const formated = arg.formated
     const db = getDatabase()
     const aiModel = arg.aiModel
-    const currentChar = getCurrentCharacter()
+    const characterName = arg.promptSpeakers?.char ?? getCurrentCharacter()?.name ?? ''
     const maxTokens = arg.maxTokens
     const temperature = arg.temperature
     const realModel = aiModel.split(":::")[1]
-    const prompt = applyChatTemplate(formated)
+    const prompt = applyChatTemplate(formated, { speakers: arg.promptSpeakers })
 
     if(arg.previewBody){
         return {
@@ -2315,7 +2312,7 @@ async function requestWebLLM(arg:RequestDataArgumentExtended):Promise<requestDat
     } as any)
     return {
         type: 'success',
-        result: unstringlizeChat((v.generated_text as string) ?? '', formated, currentChar?.name ?? '')
+        result: unstringlizeChat((v.generated_text as string) ?? '', formated, characterName, arg.promptSpeakers?.user)
     }
 }
 

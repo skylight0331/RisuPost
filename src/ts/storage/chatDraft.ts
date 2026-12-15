@@ -149,6 +149,19 @@ async function persistRemove(key: string): Promise<void> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingKey = ''
 
+/** A gallery scan must see every draft write, including a slow unmount
+ * or a late file picker. A changed snapshot must not drive deletion. */
+export async function scanWithSavedDrafts<T>(scan: () => Promise<T>): Promise<T> {
+    if (!await checkpointChatDraft() || saveTimer || unsaved.size) throw Error('Draft save not confirmed')
+    const saved = writeChain
+    const start = revision
+    await saved
+    if (saved !== writeChain || start !== revision || unsaved.size) throw Error('Draft changed before scan')
+    const result = await scan()
+    if (saved !== writeChain || start !== revision || unsaved.size) throw Error('Draft changed during scan')
+    return result
+}
+
 function cancelPending(key?: string) {
     if (key && pendingKey !== key) return
     if (saveTimer) {

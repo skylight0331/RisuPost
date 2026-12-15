@@ -139,6 +139,14 @@ impl Remote {
         v.get("revision").as_f64().map(|n| n as u64).ok_or_else(|| SyncError::new("No watch revision"))
     }
 
+    pub(super) async fn revision(&self) -> Result<u64, SyncError> {
+        let v = self.call("/api/sync/version?revision=1", reqwest::Method::GET, Body::None, Duration::from_secs(4)).await?;
+        if v.get("protocol").as_f64() != Some(PROTOCOL as f64) {
+            return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
+        }
+        v.get("watchRevision").as_f64().map(|n| n as u64).ok_or_else(|| SyncError::new("No watch revision"))
+    }
+
     pub(super) async fn version(&self, timeout: Duration) -> Result<VersionAnswer, SyncError> {
         let sent_at = now_ms();
         let a = self.call("/api/sync/version", reqwest::Method::GET, Body::None, timeout).await?;

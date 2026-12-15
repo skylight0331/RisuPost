@@ -74,6 +74,20 @@ describe('encrypted offline copy', () => {
         await expect(packChatCopy(bot,chat)).rejects.toThrow()
     })
 
+    test('assigns independent ids to older messages without a source id on each import', async () => {
+        const chat = sample()
+        chat.message.push({role, data:'older'}, {role, data:'oldest'})
+        const copy = await packChatCopy(bot, chat)
+        const bytes = await copy.file.arrayBuffer()
+        const a = await openChatCopy(bytes, copy.code)
+        const b = await openChatCopy(bytes, copy.code)
+        const ids = [...a.chat.message, ...b.chat.message].map(m => m.chatId)
+        expect(ids.every(Boolean)).toBe(true)
+        expect(new Set(ids).size).toBe(ids.length)
+        expect(a.chat.bookmarks).toEqual([a.chat.message[0].chatId])
+        expect(b.chat.bookmarks).toEqual([b.chat.message[0].chatId])
+    })
+
     test('crosses multiple UTF-8 chunks and carries no draft by default', async () => {
         const chat = sample()
         chat.message.push(...Array.from({length:3000}, (_,i)=>({role, data:'여러 문장.\n'.repeat(50)+i,chatId:'other'+i})))

@@ -31,7 +31,7 @@ vi.mock('../globalApi.svelte', () => ({
 }))
 
 const {
-    checkpointChatDraft, registerDraftCheckpoint, appendDraftFiles, afterSend,
+    checkpointChatDraft, registerDraftCheckpoint, scanWithSavedDrafts, appendDraftFiles, afterSend,
     loadChatDraft,
     flushChatDraft,
     removeChatDraft,
@@ -51,6 +51,27 @@ beforeEach(() => {
 // between cases.
 
 describe('chatDraft write ordering', () => {
+    test('unused-file scans wait for draft attachments, and abort on changes or a failed save', async () => {
+        const key = chatDraftKey('gallery', 'one')
+        mockState.setItemDelay = 15
+        const saving = flushChatDraft('gallery', 'one', { m: '', t: '', files: ['art'] })
+        expect(await scanWithSavedDrafts(async () => new TextDecoder().decode(mockStore.get(key))))
+            .toContain('{{inlay::art}}')
+        expect(await saving).toBe(true)
+        await expect(scanWithSavedDrafts(async () => {
+            await appendDraftFiles('gallery', 'one', ['new'])
+            return []
+        })).rejects.toThrow('Draft changed')
+        mockState.setItemThrowsAfterStore = true
+        const scan = vi.fn(async () => [])
+        expect(await flushChatDraft('gallery', 'one', { m: '', t: '', files: ['changed'] })).toBe(false)
+        await expect(scanWithSavedDrafts(scan)).rejects.toThrow('not confirmed')
+        expect(scan).not.toHaveBeenCalled()
+        mockState.setItemThrowsAfterStore = false
+        await scanWithSavedDrafts(scan)
+        expect(scan).toHaveBeenCalledOnce()
+    })
+
     test('a handoff waits for the current draft and can retry after a lost response', async () => {
         const detach = registerDraftCheckpoint(() => flushChatDraft('handoff', 'c1', { m: 'unsent', t: '' }))
         try {

@@ -146,6 +146,13 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
     };
     let did = device.get("deviceId").as_str().unwrap_or("").to_string();
     let revision = *s.peer_event.borrow();
+    // A peer whose network drops long polls can read the same counter on
+    // the normal version URL. No DB scan or conversation data in this reply.
+    if req.uri().query() == Some("revision=1") {
+        let mut response = json_resp(200, jsobj! {"protocol" => PROTOCOL as f64, "watchRevision" => revision as f64});
+        response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        return response;
+    }
     let (paused, dv, mode, last_used, active) = s
         .blocking(|s| {
             let paused = s.updating() || s.paused_since().is_some();

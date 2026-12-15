@@ -24,12 +24,14 @@ export const templateEffect = {
     ],
 } as {[key:string]:TemplateEffect[]}
 
+export type PromptSpeakers = Readonly<{ char: string, user: string }>
+
 export const applyChatTemplate = (messages:OpenAIChat[], arg:{
     type?: string
     custom?: string
+    speakers?: PromptSpeakers
 } = {}) => {
     const db = getDatabase()
-    const currentChar = getCurrentCharacter()
     const type = arg.type ?? db.instructChatTemplate
     if(!type){
         throw new Error('Template type is not set')
@@ -94,8 +96,8 @@ export const applyChatTemplate = (messages:OpenAIChat[], arg:{
     return template.render({
         "messages": formatedMessages,
         "add_generation_prompt": true,
-        "risu_char": currentChar.name,
-        "risu_user": getUserName(),
+        "risu_char": arg.speakers?.char ?? getCurrentCharacter()?.name ?? '',
+        "risu_user": arg.speakers?.user ?? getUserName(),
         "eos_token": "",
         "bos_token": "",
     })

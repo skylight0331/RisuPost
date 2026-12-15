@@ -1,7 +1,7 @@
 import { v4 } from 'uuid'
 import { yieldTask } from '../gui/yieldTask'
 import { readBook } from '../process/memory/memoryBook'
-import { reissueMessageIds } from '../chatClone'
+import { remapChatReferences } from '../chatClone'
 import type { Chat, Message } from '../storage/databaseTypes'
 
 /**
@@ -44,14 +44,19 @@ function pickDraft(value?: Draft): Draft | undefined {
 
 // No request logs, API keys, prompt snapshots, JS state, disabled plugins,
 // module activation or generation settings, even if present in an input file.
-function pickTurn(row: Message, ids: Set<string>): Message {
+// Export keeps the ids and checks uniqueness in a set. Import assigns
+// fresh ids as we parse, including legacy messages without a source id.
+function pickTurn(row: Message, ids: Set<string> | Map<string, string>): Message {
     check(row && (row.role === 'char' || row.role === 'user'))
     const clean: Message = { role: row.role, data: text(row.data) }
-    if (row.chatId) {
-        const id = text(row.chatId, 512)
-        check(!ids.has(id))
-        ids.add(id)
-        clean.chatId = id
+    const source = row.chatId ? text(row.chatId, 512) : undefined
+    if (source) check(!ids.has(source))
+    if (ids instanceof Map) {
+        clean.chatId = v4()
+        if (source) ids.set(source, clean.chatId)
+    } else if (source) {
+        ids.add(source)
+        clean.chatId = source
     }
     if (Number.isFinite(row.time)) clean.time = row.time
     if (row.name) clean.name = text(row.name, 4096)
@@ -154,7 +159,7 @@ export async function openChatCopy(bytes: ArrayBuffer, code: string, signal?: Ab
     signal?.throwIfAborted()
     const decoder = new TextDecoder('utf-8', { fatal: true })
     const data = new Uint8Array(plain)
-    const ids = new Set<string>()
+    const ids = new Map<string, string>()
     let result: ChatCopy | undefined
     let start = performance.now()
     for (let pos = 0; pos < data.length;) {
@@ -178,6 +183,6 @@ export async function openChatCopy(bytes: ArrayBuffer, code: string, signal?: Ab
     check(result)
     result.chat.id = v4()
     result.chat.lastDate = Date.now()
-    reissueMessageIds(result.chat, ids)
+    remapChatReferences(result.chat, ids)
     return result
 }

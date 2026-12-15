@@ -158,6 +158,10 @@ struct Vol {
     watching: HashMap<String, (String, tokio::task::AbortHandle)>,
     /// Matching (owner, counter) only, never transferable to the next switch.
     received: Option<handoff::Ticket>,
+    /// A proxy can accept a watch and buffer it beyond the switch deadline.
+    /// Start time and whether this device requested the handoff. Only kept
+    /// in memory, reset by the next activation, never compared across clocks.
+    handoff_started: Option<(Instant, bool)>,
     draft: Option<draft::Draft>,
     /// peer id -> versions when files were last exchanged while waiting for the screens
     files_settled: HashMap<String, String>,
@@ -197,6 +201,7 @@ pub struct Sync {
     peer_event: tokio::sync::watch::Sender<u64>,
     ui_event: tokio::sync::watch::Sender<u64>,
     pass_wake: Arc<tokio::sync::Notify>,
+    standby_wake: Arc<tokio::sync::Notify>,
     weak: Mutex<Weak<Sync>>,
 }
 
@@ -353,11 +358,13 @@ impl Sync {
         {
             let mut v = self.vol.lock_or_recover();
             v.received = None;
+            v.handoff_started = next.has("from").then(|| (Instant::now(), id == self.device_id));
             v.activate_draft(&self.device_id, &next);
         }
         self.notify_peers();
         self.notify_ui();
         self.pass_wake.notify_one();
+        if next.has("from") { self.standby_wake.notify_one(); }
         next
     }
 

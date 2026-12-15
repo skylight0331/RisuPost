@@ -37,7 +37,9 @@ export async function askStudio(char: character | undefined, chat: Chat | undefi
     signal: AbortSignal, maxTokens = 1600, slot: 'submodel' | 'model' = 'submodel') {
     if (signal.aborted || !isShown(char, chat)) throw new DOMException('Cancelled', 'AbortError')
     const response = await withShownScope(() => requestChatDataMain({
-        formated, currentChar: char, bias: {}, temperature: .25, maxTokens, tools: [],
+        // Only the approved rows may carry names. Even custom Jinja/legacy
+        // completions must not infer them from the active chat or persona.
+        formated, promptSpeakers: { user: 'User', char: 'Assistant' }, bias: {}, temperature: .25, maxTokens, tools: [],
         useStreaming: false, noMultiGen: true, extractJson: '',
     }, slot, signal))
     if (signal.aborted || !isShown(char, chat)) throw new DOMException('Cancelled', 'AbortError')

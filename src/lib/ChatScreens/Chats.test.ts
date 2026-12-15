@@ -19,6 +19,25 @@ vi.mock('src/ts/gui/scrollAnchor', () => ({
 }))
 vi.mock('src/ts/gui/offscreenMessages', () => ({ createOffscreenSkipper: () => null }))
 
+test('a capture mounts every message in a disjoint batch above the initial character budget', async () => {
+    const target = document.createElement('div')
+    const messages = Array.from({ length: 24 }, (_, i) => ({ chatId: String(i), role: 'char', data: 'x'.repeat(4100) }))
+    const currentCharacter = { chats: [{}], chatPage: 0 }
+    const props = { messages, currentCharacter, loadPages: 12, staged: false, range: { start: 0, end: 12 } }
+    const app = mount(Chats, { target, props: props as any })
+    try {
+        for (const start of [0, 12, 0]) {
+            props.range = { start, end: start + 12 }
+            ReloadChatPointer.set({})
+            await tick()
+            expect(Array.from(target.querySelectorAll('.chat-message-container'), el => el.getAttribute('data-msg-key')))
+                .toEqual(messages.slice(start, start + 12).map(m => 'id:' + m.chatId).reverse())
+        }
+    } finally {
+        await unmount(app)
+    }
+})
+
 test('streaming reuses 500 mounted rows and updates only the last, then handles edits and deletions', async () => {
     const target = document.createElement('div')
     const messages = Array.from({ length: 500 }, (_, i) => ({ chatId: String(i), role: 'char', data: 'Aa' }))

@@ -77,6 +77,21 @@ impl Sync {
         self.availability().1
     }
 
+    pub(super) fn poll_standby(&self) -> bool {
+        let waiting = {
+            let v = self.vol.lock_or_recover();
+            let switching = v.handoff_started.filter(|(at, _)| at.elapsed() < Duration::from_secs(15));
+            // A relay can already be idle when the previous writer is busy.
+            // Poll briefly until the recipient sees its receipt, even when
+            // the relay itself never entered standby or its watch is stuck.
+            let awaiting = matches!(switching, Some((_, true))) && v.received.is_none();
+            awaiting || v.status.iter().any(|(id, st)| {
+                st.get("state").as_str() == Some("standby") && (switching.is_some() || !v.watching.contains_key(id))
+            })
+        };
+        waiting && self.can_exchange() && !self.updating()
+    }
+
     pub(super) fn notify_peers(&self) {
         self.peer_event.send_modify(|v| *v += 1);
     }
@@ -98,18 +113,44 @@ impl Sync {
         let pid = id.to_owned();
         let other = remote.clone();
         let task = tokio::spawn(async move {
+            // Probe once with a non-matching revision. A working watch
+            // responds immediately. This also detects a proxy that accepts
+            // the request and never sends a response, before a user switches.
+            #[derive(Clone, Copy)]
+            enum Mode { Probe, Watch, Poll(Instant) }
+            let mut mode = Mode::Probe;
             loop {
                 let start = Instant::now();
-                let Ok(next) = other.watch(last).await else { break };
+                let update = match mode {
+                    Mode::Probe => tokio::time::timeout(Duration::from_secs(3), other.watch(u64::MAX))
+                        .await.ok().and_then(Result::ok),
+                    // A cached reply must not cause a spin.
+                    Mode::Watch => other.watch(last).await.ok()
+                        .filter(|&n| n != last || start.elapsed() >= Duration::from_secs(1)),
+                    Mode::Poll(_) => match other.revision().await {
+                        Ok(n) => Some(n),
+                        Err(_) => break, // unreachable or unpaired, return to the normal reconnect interval
+                    },
+                };
+                if let Some(next) = update {
+                    if next != last {
+                        last = next;
+                        let Some(s) = weak.upgrade() else { return };
+                        s.pass_wake.notify_one();
+                    }
+                    if let Mode::Poll(retry) = mode {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        if Instant::now() >= retry { mode = Mode::Probe; }
+                    } else {
+                        mode = Mode::Watch;
+                    }
+                } else {
+                    // The blocked device may be the only one that can open
+                    // a connection. Poll even before it learns of a switch.
+                    mode = Mode::Poll(Instant::now() + Duration::from_secs(60));
+                }
                 let Some(s) = weak.upgrade() else { return };
                 if s.updating() { break; }
-                if next != last {
-                    last = next;
-                    s.pass_wake.notify_one();
-                } else if start.elapsed() < Duration::from_secs(1) {
-                    // A proxy returning a cached reply must not cause a spin.
-                    break;
-                }
                 let key = pid.clone();
                 let current = s.blocking(move |s| s.get_peers().get(&key).clone()).await;
                 if current.get("token").as_str() != Some(&other.token) || current.get("url").as_str() != Some(&other.url) { break; }
@@ -120,6 +161,7 @@ impl Sync {
                 if v.watching.get(&pid).is_some_and(|(_, t)| t.id() == tokio::task::id()) {
                     v.watching.remove(&pid);
                     v.verified.remove(&pid);
+                    s.standby_wake.notify_one();
                 }
             }
         });
@@ -146,18 +188,27 @@ impl Sync {
         true
     }
 
+    /// A data version can be settled before the previous writer has flushed.
+    /// Track only the peers that still have a receipt to exchange.
+    pub(super) fn pending_ticket(&self, id: &str, answer: &VersionAnswer) -> Option<Ticket> {
+        let key = ticket(&answer.active)?;
+        let source = key.2 == self.device_id;
+        let receiver = key.0 == self.device_id;
+        let ready = self.received(&answer.active);
+        if (ready && (receiver || answer.received)) || (source && answer.received)
+            || (!source && !ready && key.2 != id && !answer.received) { return None; }
+        Some(key)
+    }
+
     /// Called only for a settled pass, never for standby, conflicts still
     /// awaiting a choice, a network error or an unverified older protocol.
     pub(super) async fn confirm_pass(&self, id: &str, other: &Remote, answer: &VersionAnswer) {
-        let active = &answer.active;
-        let Some(key) = ticket(active) else { return };
         if !answer.can_sync || !self.can_exchange() || self.updating() { return; }
+        let active = &answer.active;
+        let Some(key) = self.pending_ticket(id, answer) else { return };
         let source = key.2 == self.device_id;
         let receiver = key.0 == self.device_id;
         let ready = self.received(active);
-        // In the steady state an ordinary version probe is enough.
-        if (ready && (receiver || answer.received)) || (source && answer.received)
-            || (!source && !ready && key.2 != id && !answer.received) { return; }
         let Some(settled) = ({
             let v = self.vol.lock_or_recover();
             if v.questions.contains_key(id) || v.inbound_questions.contains_key(id) { return; }

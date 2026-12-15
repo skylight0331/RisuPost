@@ -1,8 +1,53 @@
 import { describe, expect, test } from 'vitest'
 import { flushSync } from 'svelte'
-import { chunkedTouch, deepTouch } from './deepTouch.svelte'
+import { chatTouch, chunkedTouch, deepTouch } from './deepTouch.svelte'
 
 describe('chunked autosave dependencies', () => {
+    test('a streamed word leaves notebook and gallery metadata untouched, but both remain save dependencies', () => {
+        let reads = 0
+        function sample() {
+            return {
+                message: [{ chatId: '1', data: 'Hello', swipes: ['Hello'] }],
+                postMemory: { cards: [{ title: 'initial', get extra() { reads++; return '' } }] },
+                postArt: { items: [{ attached: true }] }
+            }
+        }
+        const chat = $state({ active: sample() })
+        const log: symbol[] = []
+        const stop = $effect.root(() => {
+            const touch = chatTouch(() => chat.active)
+            $effect(() => { log.push(touch()) })
+        })
+        flushSync()
+        expect(reads).toBeGreaterThan(0)
+        reads = 0
+        chat.active.message[0].data += ' again'
+        flushSync()
+        chat.active.message[0].swipes.push('Hello again')
+        flushSync()
+        expect(reads).toBe(0)
+        expect(new Set(log).size).toBe(3)
+        chat.active.postMemory.cards[0].title = 'updated'
+        flushSync()
+        chat.active.postArt.items[0].attached = false
+        flushSync()
+        Object.assign(chat.active, { newMetadata: { nested: true } })
+        flushSync()
+        delete (chat.active as any).newMetadata
+        flushSync()
+        expect(log).toHaveLength(7)
+        expect(log.slice(3).every(n => n === log[2])).toBe(true)
+        const old = chat.active
+        chat.active = sample()
+        flushSync()
+        expect(log[7]).not.toBe(log[2])
+        old.postMemory.cards[0].title = 'old'
+        old.message[0].data = 'old'
+        flushSync()
+        expect(log).toHaveLength(8)
+        stop()
+    })
+
     test('tracks deep updates, structural edits, boundary crossings and chat switches', () => {
         const make = (n: number) => Array.from({ length: n }, (_, i) => ({ data: String(i), nested: { rows: [i] } }))
         const state = $state({ rows: make(130) })

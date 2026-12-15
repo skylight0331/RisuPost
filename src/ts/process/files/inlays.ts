@@ -716,14 +716,15 @@ const INLAY_REF_REGEX = /\{\{(?:inlay|inlayed|inlayeddata)::(.+?)\}\}/g
  * The browser only holds bodies for chats it has opened (lazy loading leaves
  * the rest as placeholders with `message: []`), and deactivated characters'
  * chats are not in the browser at all — so the authoritative scan runs on the
- * server (fullChatStore + archive index). The local scan is merged in for
+ * server (fullChatStore, archive index and drafts). The local scan is merged in for
  * chats edited in this tab that the server may not have received yet.
  * Rejects when the server scan fails: callers must then treat the result as
  * unknown, never as "nothing is referenced".
  */
 export async function scanInlayReferences(): Promise<InlayScanResult> {
     const storage = forageStorage.realStorage as NodeStorage
-    const server = await storage.fetchInlayReferences()
+    const { scanWithSavedDrafts } = await import('../../storage/chatDraft')
+    const server = await scanWithSavedDrafts(() => storage.fetchInlayReferences())
     const local = scanLocalInlayReferences()
     // Null-prototype map so an id like "constructor" still counts as referenced.
     const refCounts: Record<string, number> = Object.assign(Object.create(null), server.refCounts)

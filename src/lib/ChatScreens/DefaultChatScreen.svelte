@@ -1243,11 +1243,11 @@ import { isMobile } from 'src/ts/platform'
         captureProgress = 0
         exportingChat.set(true)
         try {
-            const { captureChat } = await import('./captureChat')
+            const { captureChat, captureEnd } = await import('./captureChat')
             async function* visibleBatches() {
-                for (let start = 0; start < Math.max(total, 1); start += 12) {
+                for (let start = 0; start < Math.max(total, 1);) {
                     check()
-                    const end = Math.min(start + 12, total)
+                    const end = captureEnd(currentChat, start, total)
                     captureRange = { start, end }
                     await tick()
                     const releaseRows = Array.from(scroller.querySelectorAll('[data-risu-row]'), el => revealMessage(el, { around: 0, belowPx: 0 }))
@@ -1266,9 +1266,10 @@ import { isMobile } from 'src/ts/platform'
                             captureProgress = i + 2
                         }
                     } finally { releaseRows.forEach(fn => fn()) }
+                    start = end || 1 // empty chat still exports its greeting
                 }
             }
-            const result = await captureChat(visibleBatches())
+            const result = await captureChat(visibleBatches(), signal)
             check()
             await downloadFile('chat-' + v4() + '.' + result.ext, result.file)
             notifySuccess(language.screenshotSaved)
@@ -1785,6 +1786,7 @@ import { isMobile } from 'src/ts/platform'
                 userIcon={userIcon}
                 userIconPortrait={userIconPortrait}
                 bind:hasNewUnreadMessage={showNewMessageButton}
+                staged={!captureController}
                 bind:staging={chatsStaging}
             />
 

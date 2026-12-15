@@ -19,7 +19,21 @@ function encode(canvas: HTMLCanvasElement) {
     })
 }
 
-export async function captureChat(rows: AsyncIterable<HTMLElement>): Promise<{ file: Blob, ext: string }> {
+// A single large reply can exceed the whole budget. Always make progress
+// and let the page tiler split it into as many PNGs as needed.
+export function captureEnd(rows: readonly { data: string }[], start: number, total: number) {
+    let chars = 0
+    let end = start
+    while (end < Math.min(start + 12, total)) {
+        const length = rows[end]?.data?.length || 0
+        if (end > start && chars + length > 60_000) break
+        chars += length
+        end++
+    }
+    return end
+}
+
+export async function captureChat(rows: AsyncIterable<HTMLElement>, signal?: AbortSignal): Promise<{ file: Blob, ext: string }> {
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('Canvas unavailable')
@@ -83,6 +97,7 @@ export async function captureChat(rows: AsyncIterable<HTMLElement>): Promise<{ f
             // Move whole messages to the next page whenever they fit.
             if (y && y + rowHeight > canvas.height) await finishPage()
             for (let offset = 0; offset < rowHeight;) {
+                signal?.throwIfAborted()
                 const h = Math.min(rowHeight - offset, canvas.height - y)
                 if (y === 0) {
                     ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -94,6 +109,7 @@ export async function captureChat(rows: AsyncIterable<HTMLElement>): Promise<{ f
                     style: { height: height + 'px', transform: 'translateY(-' + offset / scale + 'px)' },
                     pixelRatio: 1, fontEmbedCSS: css, skipFonts: !css,
                 })
+                signal?.throwIfAborted()
                 ctx.drawImage(tile, 0, y)
                 tile.width = tile.height = 0
                 offset += h

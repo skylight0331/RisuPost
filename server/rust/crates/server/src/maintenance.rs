@@ -658,16 +658,14 @@ fn inlay_rows(save: &std::path::Path) -> Vec<InlayRow> {
         .collect()
 }
 
-fn draft_refs(kv: &Kv, exclude: &HashSet<String>, out: &mut HashSet<String>) {
-    for key in kv.list(Some("drafts/")).unwrap_or_default() {
-        let cha = key["drafts/".len()..].split('/').next().unwrap_or("");
-        if exclude.contains(cha) {
-            continue;
+/// The gallery and garbage collector must agree about unsent attachments.
+pub(crate) fn visit_draft_inlays(kv: &Kv, exclude: &HashSet<String>, mut visit: impl FnMut(&str)) -> Result<(), String> {
+    kv.visit_drafts(|cha, raw| {
+        if !exclude.contains(cha) {
+            archive::inlay_refs_in(&String::from_utf8_lossy(raw), &mut visit);
         }
-        if let Ok(Some(raw)) = kv.get(&key) {
-            collect_inlay_refs(&Value::str(&String::from_utf8_lossy(&raw)), out);
-        }
-    }
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn inlay_keep_set(ctx: &DbCtx, st: &mut DbState, keep_db: &Value, exclude: &HashSet<String>, stubs: &[Value]) -> Result<HashSet<String>, String> {
@@ -686,7 +684,9 @@ fn inlay_keep_set(ctx: &DbCtx, st: &mut DbState, keep_db: &Value, exclude: &Hash
     }
     let metas = list_archive_metas(&ctx.kv)?;
     add_archive_keep_refs(&metas, stubs, &|c, at| has_archive_payload(&ctx.kv, c, at), exclude, &mut HashSet::new(), Some(&mut keep))?;
-    draft_refs(&ctx.kv, exclude, &mut keep);
+    visit_draft_inlays(&ctx.kv, exclude, |id| {
+        keep.insert(id.to_string());
+    })?;
     Ok(keep)
 }
 
@@ -1536,6 +1536,23 @@ mod tests {
         let mut v: Vec<String> = s.iter().cloned().collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn draft_inlays_cover_unsent_files_and_legacy_text_without_other_keys() {
+        let kv = Kv::open_in_memory(4).unwrap();
+        kv.set("drafts/a/one", br#"{"m":"","t":"{{inlay::translated}}","refs":["{{inlay::attachment}}"]}"#).unwrap();
+        kv.set_text("drafts/b/c", br#"{"m":"draft {{inlayed::older}}"}"#).unwrap();
+        kv.set("drafts-old/b/c", b"{{inlay::not-a-draft}}").unwrap();
+        let scan = |skip: &[&str]| {
+            let mut seen = Vec::new();
+            visit_draft_inlays(&kv, &set(skip), |id| seen.push(id.to_owned())).unwrap();
+            seen
+        };
+        assert_eq!(scan(&[]), vec!["translated", "attachment", "older"]);
+        assert_eq!(scan(&["a"]), vec!["older"]);
+        kv.lock().execute_batch("DROP TABLE kv").unwrap();
+        assert!(visit_draft_inlays(&kv, &HashSet::new(), |_| {}).is_err());
     }
 
     #[test]

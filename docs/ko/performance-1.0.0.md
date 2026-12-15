@@ -24,6 +24,10 @@
 
 너비 390 CSS 픽셀, 메시지 1만 개, 모듈 60개로 별도 실행했습니다. 앞부분으로 이동할 때 76 ms, 5,000번 인덱스로 이동할 때 83 ms가 걸렸습니다. 앞뒤로 14회 넘기는 동안 기준 메시지의 위치 변화는 매회 0 px였고, 최근 대화로 돌아가 마지막 메시지를 확인했습니다. 이 수치는 텍스트로 만든 한 실행의 관찰 결과입니다. 기기 성능이나 실제 이미지가 늦게 로드되는 상황에 따라 달라질 수 있습니다.
 
+## 긴 메시지 캡처
+
+첫 인사말과 메시지 25개가 있는 채팅을 사용했습니다. 각 메시지에는 한국어와 영어가 섞인 문장을 54번 반복했습니다. 메시지 12개를 합치면 화면에 처음 표시하는 3만 자를 초과합니다. 같은 조건에서 베타(`f152593f`)는 90초 안에 파일을 만들지 못했습니다. 수정 후에는 중간에 취소해도 파일이 남지 않았고 원래 화면으로 돌아왔습니다. 다시 실행했을 때 PNG 5개가 담긴 ZIP(10,533,800바이트)을 내려받아 압축을 풀고 이미지 크기를 확인했습니다.
+
 ## PostMemory 검색
 
 메시지 1만 개와 기억 카드 2,000개에서 ‘정원사’라는 별명으로 인물 카드와 23번 인덱스의 원문을 찾는 테스트입니다. 0.11.1에는 같은 카드 기능이 없어 **1.0 내에서 검색 인덱스 도입 전후**를 비교했습니다. 총 3회씩 실행하고 각 실행에서 첫 회상과 이후 7회 회상의 중앙값을 분리했습니다.
@@ -52,6 +56,17 @@
 
 전송량은 다른 테스트로 확인했습니다. 메시지 2,048개를 담은 채팅의 최초 전송과, 같은 채팅에서 중간 메시지 수정·끝에 1개 추가·기억 메타데이터 변경을 함께 한 뒤의 가져오기를 비교했습니다. 해당 HTTP 응답 본문은 약 496 kB에서 8.3 kB로 줄었습니다. 반대로 중간 수정과 77개 추가를 함께 보낸 요청 본문은 약 29.5 kB였습니다. 이후 1,723개로 줄인 상태도 양쪽에서 비교했습니다. 이 숫자는 해당 사례의 전송 본문 크기입니다. 모든 API 통신이나 에셋, HTTP 헤더를 합한 수치는 아닙니다.
 
+## 암호화 파일로 이어가기
+
+20만 개의 메시지에 각각 32자씩 넣은 15,289,211바이트 파일로 확인했습니다. 베타(`f152593f`)에서는 메시지를 다 읽은 뒤 새 ID를 한꺼번에 발급했습니다. 정식판에서는 읽은 묶음마다 ID를 발급합니다. Node.js 24에서 변경 전과 후 각각 새 프로세스로 세 번 실행했습니다. 같은 PC에서 Android 소프트웨어 에뮬레이터를 실행하고 있었습니다.
+
+| 파일을 메모리에 올린 뒤의 가져오기 | 베타 | 정식판 후보 |
+| --- | ---: | ---: |
+| 복호화 시작부터 사본 생성까지 걸린 시간의 중앙값 | 495.6 ms | 418.8 ms |
+| 실행별 가장 긴 타이머 간격의 중앙값 | 200.1 ms | 24.3 ms |
+
+매회 모든 메시지의 본문, 새 ID의 유일성, 첫 발화의 정리 위치와 마지막 발화의 북마크를 대조했습니다. 타이머 간격은 작업 중 다른 이벤트를 처리할 기회를 가늠하는 지표입니다. 파일 선택, 디스크 읽기, 새 채팅을 화면에 표시하거나 저장하는 시간은 제외했습니다.
+
 ## 재현
 
 저장소 루트에서 별도의 테스트 빌드와 빈 포트를 사용합니다. 아래 명령은 Windows PowerShell 예시입니다. `RISUPOST_BENCH_SERVER`는 측정할 릴리스 서버 경로입니다. 두 버전을 비교할 때는 각 버전의 UI와 서버를 짝지으세요. 테스트 훅을 켜서 만든 UI를 배포하지 마세요.
@@ -64,7 +79,9 @@ $env:RISUPOST_BENCH_SERVER='server/rust/target/release/risupost-server.exe'
 node scripts/bench-history.mjs --app .bench-ui --plugins 8 --plugin-kib 3072 --runs 5 --save
 node scripts/bench-history.mjs --app .bench-ui --phone --window --msgs 10000 --modules 60
 node scripts/bench-history.mjs --app .bench-ui --capture --cancel --msgs 61 --modules 2 --runs 1
+node scripts/bench-history.mjs --app .bench-ui --capture --cancel --msgs 25 --modules 2 --runs 1 --repeat 54
 node scripts/bench-postmemory.mjs 10000 2000 7
+node scripts/bench-offline-chat.mjs 200000 32
 node server/rust/conformance/bench-sync-onechat.mjs --bins candidate=server/rust/target/release/risupost-server.exe,base=path/to/0.11.1/risupost-server.exe --rounds 5 --live 5 --port 7621
 ```
 

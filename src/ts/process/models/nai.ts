@@ -2,7 +2,7 @@ import { getDatabase } from "src/ts/storage/database.svelte"
 import { getUserName } from "src/ts/util"
 import type { OpenAIChat } from "../index.svelte"
 
-export function stringlizeNAIChat(formated:OpenAIChat[], char:string, continued: boolean){
+export function stringlizeNAIChat(formated:OpenAIChat[], char:string, continued: boolean, userName?: string){
     const db = getDatabase()
     let seperator = db.NAIsettings.seperator.replaceAll("\\n","\n") || '\n'
     let starter = db.NAIsettings.starter.replaceAll("\\n","\n") || '⁂'
@@ -31,7 +31,7 @@ export function stringlizeNAIChat(formated:OpenAIChat[], char:string, continued:
                 res += '> '
             }
             if(db.NAIappendName){
-                res += getUserName() + ": "
+                res += (userName ?? getUserName()) + ": "
             }
             res += form.content
             resultString.push(res)
@@ -46,7 +46,6 @@ export function stringlizeNAIChat(formated:OpenAIChat[], char:string, continued:
     if(!continued){
         res += `${seperator}${char}:`
     }
-    console.log(res)
     return res
 }
 

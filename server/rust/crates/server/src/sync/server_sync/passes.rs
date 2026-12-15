@@ -145,6 +145,7 @@ impl Sync {
                     vol.settled.remove(&id);
                     vol.status.insert(id.clone(), merged(&before, jsobj! {"state" => "standby", "screens" => screens.clone(), "lastError" => Value::Null}));
                     drop(vol);
+                    self.standby_wake.notify_one();
                     self.clear_progress(&id);
                     return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => jsobj! {"pulled" => 0.0, "pushed" => 0.0}}));
                 }
@@ -258,17 +259,20 @@ impl Sync {
         if asking {
             self.publish_question(&remote, id, Some(answer.question.clone())).await;
         }
-        let settled_now = {
+        let (screen, available) = self.availability();
+        let blocked = !available || !answer.can_sync;
+        let waiting_for_save = blocked && self.pending_ticket(id, &answer).is_some();
+        let (settled_now, standby) = {
             let mut vol = self.vol.lock_or_recover();
-            if vol.settled.get(id) == Some(&versions) && decision.is_none() {
+            let settled = vol.settled.get(id) == Some(&versions) && decision.is_none();
+            let standby = settled && waiting_for_save && !vol.questions.contains_key(id) && !vol.inbound_questions.contains_key(id);
+            if settled && !standby {
                 let state = if vol.questions.contains_key(id) { "waiting" } else { "idle" };
                 vol.status.insert(id.to_string(), merged(before, jsobj! {"state" => state, "lastError" => Value::Null}));
-                true
-            } else {
-                false
             }
+            (settled, standby)
         };
-        if settled_now {
+        if settled_now && !standby {
             self.tell_standby(&remote, id, None).await;
             self.confirm_pass(id, &remote, &answer).await;
             return Ok(None);
@@ -284,11 +288,10 @@ impl Sync {
         // Automatic: data changes only while both devices' screens are all on
         // the home or sync screen; until then only files go across.
         let auto = !first_sync.truthy() && !asking;
-        let (screen, available) = self.availability();
         let here = if available { "ready" } else { screen };
         let there = if answer.can_sync { "ready" } else { answer.screen };
-        if auto && (!available || !answer.can_sync) {
-            let files_due = self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
+        if standby || (auto && blocked) {
+            let files_due = !settled_now && self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
             let mut files = blobs::Counts::default();
             let screens = jsobj! {"here" => here, "there" => there};
             if files_due {
@@ -304,6 +307,7 @@ impl Sync {
                 }
             }
             self.vol.lock_or_recover().status.insert(id.to_string(), merged(before, jsobj! {"state" => "standby", "screens" => screens.clone(), "lastError" => Value::Null}));
+            self.standby_wake.notify_one();
             self.tell_standby(&remote, id, Some((here, there))).await;
             return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => files.to_value()}));
         }

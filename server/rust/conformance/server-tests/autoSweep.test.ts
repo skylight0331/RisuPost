@@ -189,6 +189,22 @@ afterEach(async () => {
     await rmRetry(tmpDir)
 })
 
+describe('/api/inlays/references', () => {
+    it('protects draft-only attachments until the draft itself is removed', async () => {
+        await seedReferencedDb()
+        const key = 'drafts/c-draft/one'
+        const counts = async () => {
+            const res = await fetch(base + '/api/inlays/references', { headers: authHeaders() })
+            expect(res.status).toBe(200)
+            return (await res.json()).refCounts
+        }
+        await writeKey(key, JSON.stringify({ m: '', t: '', refs: ['{{inlay::unsent-file}}'] }))
+        expect((await counts())['unsent-file']).toBe(1)
+        expect((await removeKey(key)).status).toBe(200)
+        expect((await counts())['unsent-file']).toBeUndefined()
+    })
+})
+
 describe('/api/db/assets/auto-sweep', () => {
     it('deletes orphan assets older than 7 days and preserves recent candidates', async () => {
         await seedReferencedDb()

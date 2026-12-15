@@ -89,7 +89,7 @@
                             {#await import('./MemoryNotebook.svelte')}
                                 <p class="rp-muted" role="status">{ko ? '기억 여는 중…' : 'Opening memories…'}</p>
                             {:then m}
-                                <m.default {char} {chat} {ko} turn={initial.tab === 'memory' ? initial.turn : undefined} />
+                                <m.default {char} {chat} {ko} visible={tab === 'memory'} turn={initial.tab === 'memory' ? initial.turn : undefined} />
                             {:catch}<p role="alert">{error}</p>{/await}
                         </RenderBoundary>
                     </section>

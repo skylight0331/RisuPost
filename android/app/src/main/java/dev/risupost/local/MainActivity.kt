@@ -39,6 +39,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -54,9 +55,6 @@ class MainActivity : Activity() {
         private const val TAG = "PocketRisu"
         /** The web UI's page background (dark theme), also behind the status bar. */
         private val APP_BACKGROUND = Color.rgb(0x1b, 0x17, 0x18)
-        /** More renderer losses than this within [RECOVERY_WINDOW_MS] and the app stops retrying. */
-        private const val MAX_RECOVERIES = 3
-        private const val RECOVERY_WINDOW_MS = 60_000L
         /** A page that does not answer a trivial script this long after the app returns is treated as hung. */
         private const val PAGE_PROBE_MS = 15_000L
         /** A page (re)loaded this recently is still starting up; the probe skips it. */
@@ -108,7 +106,8 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var shellScript: ScriptHandler? = null
     private var loadedToken: String? = null
-    private lateinit var statusPane: LinearLayout
+    private lateinit var statusPane: ScrollView
+    private val korean get() = resources.configuration.locales[0].language == "ko"
     private lateinit var status: TextView
     private lateinit var retry: Button
     private var loadedPort = 0
@@ -126,8 +125,7 @@ class MainActivity : Activity() {
         render()
     }
     private val ui = Handler(Looper.getMainLooper())
-    /** Uptimes of recent renderer losses, for [MAX_RECOVERIES]. */
-    private val recoveries = ArrayDeque<Long>()
+    private val recovery = RendererRecovery()
     /** Gave up after repeated losses; only the retry button makes a new WebView. */
     private var gaveUp = false
     private var started = false
@@ -164,18 +162,25 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            val space = (20 * resources.displayMetrics.density).toInt()
+            setPadding(space, space, space, space)
+            setLineSpacing(0f, 1.2f)
         }
         retry = Button(this).apply {
-            text = "다시 시도"
+            text = if (korean) "다시 시도" else "Try again"
+            isAllCaps = false
             visibility = View.GONE
             setOnClickListener { retryAfterFailure() }
         }
-        statusPane = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(retry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // The retry action must fit in landscape and at large system font sizes.
+        statusPane = ScrollView(this).apply {
+            isFillViewport = true
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(retry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            })
         }
         root = FrameLayout(this).apply {
             // Shows behind the (transparent) status bar and in the padding below.
@@ -221,6 +226,8 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
+                    if (view !== webView || destroyed) return
+                    if (url != null && isLocal(Uri.parse(url))) recovery.pageLoaded()
                     view.evaluateJavascript(Downloads.HOOK_JS, null)
                 }
 
@@ -320,16 +327,17 @@ class MainActivity : Activity() {
      */
     private fun onRenderGone(view: WebView, why: String) {
         // An earlier WebView reporting late is already detached.
-        if (view !== webView) return
-        Log.w(TAG, "WebView renderer $why; making a new WebView")
-        val now = SystemClock.uptimeMillis()
-        recoveries.addLast(now)
-        while (recoveries.isNotEmpty() && now - recoveries.first() > RECOVERY_WINDOW_MS) recoveries.removeFirst()
+        if (view !== webView || destroyed || gaveUp) return
+        Log.w(TAG, "WebView renderer $why")
+        val retryNow = recovery.canRetry(SystemClock.uptimeMillis())
         discardWebView()
         webView = createWebView()
-        if (recoveries.size > MAX_RECOVERIES) {
-            Log.e(TAG, "WebView renderer lost ${recoveries.size} times in ${RECOVERY_WINDOW_MS / 1000} s; waiting for the user to retry")
-            showFailure("화면을 다시 불러오지 못했습니다.")
+        if (!retryNow) {
+            Log.e(TAG, "Repeated WebView renderer losses. Waiting for manual retry.")
+            showFailure(if (korean)
+                "화면이 여러 번 종료됐어요.\n\n다른 앱을 닫고 다시 시도하세요. 계속되면 Android System WebView 또는 Chrome을 업데이트하세요."
+            else
+                "The screen closed repeatedly.\n\nClose other apps and try again. If this continues, update Android System WebView or Chrome.")
             return
         }
         if (started) render() else showStatus("Reloading…")
@@ -369,7 +377,7 @@ class MainActivity : Activity() {
 
     private fun retryAfterFailure() {
         gaveUp = false
-        recoveries.clear()
+        recovery.reset()
         discardWebView()
         webView = createWebView()
         // FAILED or stopped: start it again (a start in progress is left alone).

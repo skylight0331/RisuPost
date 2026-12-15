@@ -633,6 +633,7 @@ async fn inlay_references(State(s): State<AppState>, req: Request) -> Resp {
                     }
                 }
             }
+            crate::maintenance::visit_draft_inlays(&ctx.kv, &Default::default(), |id| refs.add(id, 1.0))?;
             Ok(crate::jsobj! {
                 "scannedAt" => crate::auth::now_ms() as f64,
                 "totalMessages" => total,

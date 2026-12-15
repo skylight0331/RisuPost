@@ -9,6 +9,8 @@ import { args, median, packr, RISUSAVE_MAGIC, startServer, shellLogin, writeDb, 
 const { opt, flag } = args()
 const count = Number(opt('msgs', 5000))
 const modules = Number(opt('modules', 40))
+const repeat = Number(opt('repeat', 8))
+if (!Number.isSafeInteger(repeat) || repeat < 1 || repeat > 4096 || repeat * count > 2_000_000) throw Error('Invalid --repeat or fixture too large')
 const runs = Number(opt('runs', 5))
 const pluginCount = Number(opt('plugins', 0))
 const pluginKiB = Number(opt('plugin-kib', 512))
@@ -51,7 +53,7 @@ const list = Array.from({length: modules}, (_, n) => ({
 }))
 const messages = Array.from({length: count}, (_, i) => ({
     chatId: 'mid-' + i, role: i % 2 ? 'char' : 'user', time: 1700000000000 + i,
-    data: '마을 광장 뒤편에서 모닥불이 타오르고 있었다. On the long way home we passed a hill. '.repeat(8)
+    data: '마을 광장 뒤편에서 모닥불이 타오르고 있었다. On the long way home we passed a hill. '.repeat(repeat)
         + i + (i % 4 === 0 ? ' {{char}}' : '') + (i === count - 1 ? marker : ''),
 }))
 const character = {

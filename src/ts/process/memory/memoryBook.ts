@@ -64,7 +64,7 @@ export function locateSources(messages: Message[], cards: MemoryCard[], excluded
     return complete(scanSources(messages, cards, excluded))
 }
 
-export function* scanSources(messages: Message[], cards: MemoryCard[], excluded: string[] = []) {
+export function* scanSources(messages: Message[], cards: Pick<MemoryCard, 'sources'>[], excluded: string[] = []) {
     const wanted = new Set<string>()
     for (let i = 0; i < cards.length; i++) {
         if (i && i % 128 === 0) yield

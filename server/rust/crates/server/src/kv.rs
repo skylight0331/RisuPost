@@ -425,6 +425,22 @@ impl Kv {
         }
     }
 
+    /// Drafts are raw TEXT/BLOB rows. Scan a single SQLite snapshot without
+    /// collecting every draft in RAM. The visitor must not re-enter this KV.
+    pub(crate) fn visit_drafts(&self, mut visit: impl FnMut(&str, &[u8])) -> KvResult<()> {
+        let conn = self.lock();
+        let (lo, hi) = prefix_range("drafts/").expect("ASCII draft prefix");
+        let mut stmt = conn.prepare_cached("SELECT key, value FROM kv WHERE key >= ? AND key < ? ORDER BY key")?;
+        let mut rows = stmt.query(params![lo, hi])?;
+        while let Some(row) = rows.next()? {
+            let key = row.get_ref(0)?.as_str()?;
+            let value = row.get_ref(1)?.as_bytes()?;
+            let owner = key["drafts/".len()..].split('/').next().unwrap_or("");
+            visit(owner, value);
+        }
+        Ok(())
+    }
+
     pub fn list_with_sizes(&self, prefix: &str) -> KvResult<Vec<(String, i64)>> {
         let conn = self.lock();
         let map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0)));

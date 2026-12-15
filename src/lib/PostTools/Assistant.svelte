@@ -4,7 +4,7 @@
         CheckIcon, ChevronRightIcon, SlidersHorizontalIcon, SquareIcon, CopyIcon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
-    import { flushSaves, requiresFullEncoderReload, trackCharacterForSave, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
+    import { flushSaves, trackCharacterForSave, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
     import { isAnyGenerating, preparingGenerations } from 'src/ts/process/generationState'
     import { createBlankChar } from 'src/ts/characterBasics'
     import { getModelInfo } from 'src/ts/model/modellist'
@@ -227,12 +227,9 @@
         if (!undo) plan = undefined
         try {
             for (const op of ops) {
-                if (op.addedCharacter) {
-                    if (undo) requiresFullEncoderReload.state = true
-                    else {
-                        trackCharacterForSave(op.addedCharacter.chaId)
-                        trackChatForSave(op.addedCharacter.chaId, op.addedCharacter.chats[0].id)
-                    }
+                if (op.addedCharacter && !undo) {
+                    trackCharacterForSave(op.addedCharacter.chaId)
+                    trackChatForSave(op.addedCharacter.chaId, op.addedCharacter.chats[0].id)
                 }
             }
             if (char?.chaId) trackCharacterForSave(char.chaId)

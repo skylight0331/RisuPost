@@ -27,7 +27,14 @@ export function reissueMessageIds(chat: Chat, sourceMessageIds: Iterable<string 
     }
     const source = new Set<string>()
     for (const id of sourceMessageIds) if (id) source.add(id)
+    return remapChatReferences(chat, idMap, source)
+}
 
+/** An importer can assign new ids in the same yielding pass that decodes
+ * each message. For a complete copy the map also contains all source ids.
+ * A truncated branch supplies the full original id set separately. */
+export function remapChatReferences(chat: Chat, idMap: ReadonlyMap<string, string>,
+    source: Pick<ReadonlySet<string>, 'has'> = idMap): Chat {
     if (chat.hypaV3Data?.summaries) {
         const before = chat.hypaV3Data.summaries.length
         chat.hypaV3Data.summaries = chat.hypaV3Data.summaries.flatMap(summary => {

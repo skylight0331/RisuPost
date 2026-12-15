@@ -16,6 +16,29 @@
     <!-- The Google Fonts display faces (Tilt Prism, Yellowtail) are linked from src/main.ts after the first frame. -->
     <!-- <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'none'; require-trusted-types-for 'script'; trusted-types plugin-policy;"> -->
     <title>RisuPost</title>
+    <!-- Keep first paint and startup recovery independent of CSS layers and ES modules. -->
+    <style>
+      #preloading {
+        position: fixed; inset: 0; top: 0; left: 0; bottom: 0; right: 0; z-index: 50;
+        background: var(--risu-theme-darkbg, #1b1718); color: var(--risu-theme-textcolor, #fff9fa);
+        display: flex; align-items: center; justify-content: center;
+        font: 15px/1.6 system-ui, sans-serif; text-align: center; overflow: auto;
+      }
+      #preloading > div { max-width: 22rem; margin: auto; padding: 24px; }
+      #preloading img { display: block; margin: 0 auto 8px; border-radius: 14px; }
+      #preloading strong { font-size: 21px; letter-spacing: -.4px; }
+      #preloading p { margin: 8px auto 0; opacity: .85; overflow-wrap: anywhere; }
+      #preloading button { min-height: 44px; margin-top: 18px; padding: 8px 20px; cursor: pointer;
+        border: 1px solid currentColor; border-radius: 12px; font: inherit; color: inherit; background: transparent; }
+      #preloading [hidden] { display: none; }
+      #startup-progress::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 9px;
+        vertical-align: -1px; border: 2px solid; border-right-color: transparent; border-radius: 50%; }
+      @media (prefers-reduced-motion: no-preference) {
+        #startup-progress::before { animation: rp-starting 1s linear infinite; }
+      }
+      @keyframes rp-starting { to { transform: rotate(1turn); } }
+    </style>
+    <noscript><style>#preloading { display: none; }</style></noscript>
   </head>
 
   <body>
@@ -27,17 +50,39 @@
         </div>
       </noscript>
     </div>
-    <!-- Loading screen, will be removed when /src/main.ts is loaded -->
-    <div id="preloading" class="w-full h-full flex justify-center items-center text-textcolor text-xl flex-col absolute top-0 left-0 z-50" style="background-color: var(--risu-theme-darkbg, #1b1718)">
-      <div class="flex flex-row items-center">
-          <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-          </svg>
-          <span>Loading...</span>
+    <div id="preloading">
+      <div>
+        <img alt="" src="/logo_256.png" width="56" height="56" />
+        <strong>RisuPost</strong>
+        <p id="startup-progress" role="status">Loading…</p>
+        <p id="startup-help" hidden></p>
+        <button type="button" id="startup-retry" hidden>Reload</button>
       </div>
-      <span class="text-sm mt-2 text-textcolor2">Loading RisuPost...</span>
     </div>
+    <script>
+      (function () {
+        var ko = /^ko/i.test(navigator.language);
+        var status = document.getElementById('startup-progress');
+        if (ko) status.textContent = '불러오는 중…';
+        // A large installation may still finish. Never reload it automatically.
+        setTimeout(function () {
+          var root = document.getElementById('preloading');
+          if (!root || !root.contains(status)) return;
+          var help = document.getElementById('startup-help');
+          var retry = document.getElementById('startup-retry');
+          status.textContent = ko ? '시작이 늦어지고 있어요.' : 'Taking longer than usual…';
+          var platform = /Android/i.test(navigator.userAgent) ? 'Android System WebView, Chrome'
+            : /Windows/i.test(navigator.userAgent) ? 'Microsoft Edge WebView2, Chrome'
+            : /iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'iOS / iPadOS' : '';
+          help.textContent = ko
+            ? '조금 더 기다리거나 새로고침하세요. 계속 이 화면이면 ' + (platform ? '다음 항목의 업데이트를 확인하세요. ' + platform : '브라우저를 업데이트하세요.')
+            : 'Wait a little longer or reload. If this continues, check for updates to ' + (platform || 'your browser') + '.';
+          retry.textContent = ko ? '새로고침' : 'Reload';
+          retry.onclick = function () { window.location.reload(); };
+          help.hidden = retry.hidden = false;
+        }, 15000);
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

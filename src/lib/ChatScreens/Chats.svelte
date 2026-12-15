@@ -113,6 +113,7 @@
         range,
         userIconPortrait,
         hasNewUnreadMessage = $bindable(false),
+        staged = true,
         staging = $bindable(false)
     }:{
         messages: Message[]
@@ -127,6 +128,8 @@
         range?: import('src/ts/chatWindow').MessageRange
         userIconPortrait?: boolean
         hasNewUnreadMessage?: boolean
+        /** Capture supplies its own bounded batches. Mount those in a single pass. */
+        staged?: boolean
         /** A fresh render is still mounting older messages in batches. */
         staging?: boolean
     } = $props();
@@ -260,7 +263,9 @@
             // more pages were asked for (scrolled to the top, "load all"): mount the rest now
             cancelReveal();
         }
-        if (freshRender) {
+        if (!staged) {
+            cancelReveal();
+        } else if (freshRender) {
             cancelReveal();
             const first = untrack(() => revealBoundary(loadStart, floor, REVEAL_FIRST_CHARS));
             if (first > floor) {

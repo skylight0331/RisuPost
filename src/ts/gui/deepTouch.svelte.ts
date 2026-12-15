@@ -76,3 +76,25 @@ export function chunkedTouch<T>(read: () => readonly T[] | undefined, size = 64)
         for (const touch of blocks) touch()
     }
 }
+
+// A frame of streaming output should not traverse the notebook, artwork,
+// lore, variables and other large metadata. Keep both dependency sets live
+// and give consumers of message locations a cheap invalidation signal.
+export function chatTouch<T extends { message?: readonly unknown[] }>(read: () => T | undefined) {
+    const touchMessages = chunkedTouch(() => read()?.message)
+    const revision = $derived.by(() => {
+        touchMessages()
+        return Symbol()
+    })
+    const metadata = $derived.by(() => {
+        const chat = read()
+        if (chat) for (const key of Object.keys(chat)) {
+            if (key !== 'message') deepTouch(chat[key])
+        }
+        return Symbol()
+    })
+    return () => {
+        void metadata
+        return revision
+    }
+}
