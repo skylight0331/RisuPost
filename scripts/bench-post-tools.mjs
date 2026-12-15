@@ -11,6 +11,9 @@ const { opt, flag } = args()
 const port = Number(opt('port', 7212))
 const appRoot = path.resolve(opt('app', '.'))
 const shots = opt('shots', '')
+// Also cover the narrowest supported phone. A sticky status once covered
+// the gallery reference button after starring an image on this viewport.
+const smallPhone = flag('small')
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'risupost-tools-'))
 const source = '해가 기울 때 서쪽 문 앞에서 기다릴게.'
 const message = Array.from({length: 80}, (_, i) => ({
@@ -90,11 +93,11 @@ async function fill(selector, text) {
 }
 async function shot(name) {
     await sleep(350)
-    const overflow = await page.evaluate('Array.from(document.querySelectorAll(".rp-panel:not([hidden])")).some(p => p.scrollWidth > p.clientWidth + 2)')
+    const overflow = await page.evaluate('Array.from(document.querySelectorAll(".rp-panel:not([hidden]), .rp-panel:not([hidden]) .studio")).some(p => p.scrollWidth > p.clientWidth + 2)')
     if (overflow) errors.push('Horizontal overflow: ' + name)
     const clipped = await page.evaluate(`(() => {
         const a = document.querySelector('.rp-panel:not([hidden]) .assistant')
-        if (!a || innerHeight <= 620 || innerWidth < 360) return false
+        if (!a || innerHeight <= 520) return false
         const submit = a.querySelector('.composer .input button')
         const bar = a.querySelector('.modes')
         const bounds = a.closest('.rp-panel').getBoundingClientRect()
@@ -124,7 +127,7 @@ async function tools() {
     await check('무엇을 도와')
 }
 async function byFile() {
-    await viewport(390,840)
+    await viewport(...(smallPhone ? [320,568] : [390,840]))
     const composer = 'document.querySelector(".text-input-area")'
     const bot = current + '.characters[0]'
     const writing = async value => page.evaluate('(() => {const el=' + composer + ';el.value=' + JSON.stringify(value) + ';el.dispatchEvent(new Event("input",{bubbles:true}));})()')
@@ -345,7 +348,7 @@ try {
     await button('원문 찾기')
     await check('서쪽 문')
     await shot('sources')
-    await viewport(390,844)
+    await viewport(...(smallPhone ? [320,568] : [390,844]))
     await shot('phone-memory')
     await button('삽화')
     await check('어떤 순간')
@@ -418,6 +421,12 @@ try {
     await press('document.querySelector(".gallery button")')
     await button('즐겨찾기')
     await check('이 채팅에 저장했습니다')
+    const overlap = await page.evaluate(`(() => {
+        const studio = document.querySelector(".rp-panel:not([hidden]) .studio")
+        const notice = document.querySelector(".rp-panel:not([hidden]) .notice")
+        return !studio || !notice || studio.getBoundingClientRect().bottom > notice.getBoundingClientRect().top + 1
+    })()`)
+    assert.equal(overlap, false, 'Gallery save notice covers controls')
     await button('이 그림을 참조')
     await check('변화 강도')
     await fill('textarea', 'green, moon')

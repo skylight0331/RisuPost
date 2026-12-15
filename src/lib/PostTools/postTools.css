@@ -50,6 +50,8 @@
 }
 .rp-tools .rp-tabs button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent); color: var(--ink); font-weight: 600 }
 .rp-tools .rp-panel { flex: 1; min-height: 0; padding: 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable }
+/* Keep the save/stop notice in its own row. It must never cover gallery controls. */
+.rp-tools .rp-art-panel { display: flex; flex-direction: column; gap: 10px; overflow: hidden; scrollbar-gutter: auto }
 .rp-tools .rp-icon { padding: 6px; min-width: 36px; flex-shrink: 0; border: 0; border-radius: 50% }
 .rp-tools .rp-primary, .rp-tools .rp-primary:not(:disabled):hover { background: var(--accent); color: white; border-color: transparent; font-weight: 600 }
 .rp-tools .rp-primary:hover { filter: brightness(1.09) }

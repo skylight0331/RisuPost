@@ -37,6 +37,11 @@
     let sceneCount = $state(3)
     let boardOpen = $state(false)
     let boardElement = $state<HTMLElement>()
+    let workspace = $state<HTMLDivElement>()
+    // A newly opened picture or editor starts at its own first row.
+    $effect(() => {
+        if (workspace && mode) workspace.scrollTop = 0
+    })
     const canDrawBoard = $derived(canIllustrate(chat, scenes))
     const savedScenes = $derived(chat.postArt?.board?.scenes?.length ?? 0)
     let target = $state(0)
@@ -416,7 +421,7 @@
     }
 </script>
 
-<div class="rp-stack studio">
+<div class="rp-stack studio" bind:this={workspace}>
     <div class="rp-row rp-spread toolbar">
         {#if mode === 'create'}
             <button disabled={locked} onclick={settings} title={t('이미지 설정', 'Image settings')}>
@@ -592,10 +597,12 @@
                                         {pos < 0 ? t('원문 변경됨', 'Source changed') : t('메시지에 표시', 'Show on') + ' #' + (pos + 1)}
                                     </label>
                                 {/if}
-                                <button class="rp-icon" aria-label={t('위로 ', 'Move up ') + (i+1)} disabled={!i} onclick={() => move(i,-1)}><ArrowUpIcon size={15}/></button>
-                                <button class="rp-icon" aria-label={t('아래로 ', 'Move down ') + (i+1)} disabled={i===scenes.length-1} onclick={() => move(i,1)}><ArrowDownIcon size={15}/></button>
-                                <button class="rp-icon" aria-label={t('목록에서 빼기 ', 'Remove frame ') + (i + 1)}
-                                    onclick={() => scenes.splice(i, 1)}><Trash2Icon size={15}/></button>
+                                <div class="frame-actions">
+                                    <button class="rp-icon" aria-label={t('위로 ', 'Move up ') + (i+1)} disabled={!i} onclick={() => move(i,-1)}><ArrowUpIcon size={15}/></button>
+                                    <button class="rp-icon" aria-label={t('아래로 ', 'Move down ') + (i+1)} disabled={i===scenes.length-1} onclick={() => move(i,1)}><ArrowDownIcon size={15}/></button>
+                                    <button class="rp-icon" aria-label={t('목록에서 빼기 ', 'Remove frame ') + (i + 1)}
+                                        onclick={() => scenes.splice(i, 1)}><Trash2Icon size={15}/></button>
+                                </div>
                             </div>
                             <textarea rows="3" maxlength="4000" aria-label={t('장면 묘사 ', 'Frame prompt ') + (i + 1)} bind:value={frame.scene}></textarea>
                             <details><summary>{t('이미지 모델에 보낼 내용', 'Image prompt preview')}</summary>
@@ -688,18 +695,18 @@
             {#if remove}<button onclick={() => remove = false}>{t('취소', 'Cancel')}</button>{/if}
         </div>
     {/if}
-    {#if error || status || busy}
-    <div class="notice rp-stack">
-    {#if error}<p class="rp-error" role="alert">{error}</p>{/if}
-    {#if busy && expected > 1}<progress max={expected} value={processed} aria-label={t('저장한 삽화', 'Saved images')}></progress>{/if}
-    {#if status}<div class="rp-row"><p class="rp-muted" role="status">{status}</p>
-        {#if busy && !saving}<button onclick={() => busy.abort()}>{t('중지', 'Stop')}</button>{/if}
-    </div>{/if}
-    {#if busy}<p class="rp-muted">{t('창을 닫으면 결과를 받을 수 없습니다. 이미 접수된 요청은 제공자에서 계속될 수 있습니다.', 'Keep this window open for the result. Submitted requests may continue at the provider even if stopped.')}</p>{/if}
-    </div>
-    {/if}
     {#if chat.isStreaming}<p class="rp-muted">{t('답변이 끝나면 삽화를 만들 수 있습니다.', 'Wait for the reply to finish.')}</p>{/if}
 </div>
+{#if error || status || busy}
+    <div class="notice rp-stack">
+        {#if error}<p class="rp-error" role="alert">{error}</p>{/if}
+        {#if busy && expected > 1}<progress max={expected} value={processed} aria-label={t('저장한 삽화', 'Saved images')}></progress>{/if}
+        {#if status}<div class="rp-row"><p class="rp-muted" role="status">{status}</p>
+            {#if busy && !saving}<button onclick={() => busy.abort()}>{t('중지', 'Stop')}</button>{/if}
+        </div>{/if}
+        {#if busy}<p class="rp-muted">{t('창을 닫으면 결과를 받을 수 없습니다. 이미 접수된 요청은 제공자에서 계속될 수 있습니다.', 'Keep this window open for the result. Submitted requests may continue at the provider even if stopped.')}</p>{/if}
+    </div>
+{/if}
 
 <style>
     fieldset { min-inline-size: 0; border: 0; margin: 0; padding: 0 }
@@ -725,7 +732,11 @@
     .reference input { width: 100%; padding: 0 }
     .create-actions { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px }
     .tags { display: block; white-space: normal; overflow-wrap: anywhere; margin-block: 8px; color: var(--soft) }
-    .studio .notice { background: var(--base); padding: 10px 14px; gap: 6px; position: sticky; bottom: 0; z-index: 1; border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 4px 14px #0001 }
+    .studio { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-inline: -5px; padding: 3px 5px; scrollbar-width: thin }
+    .studio > * { flex-shrink: 0 }
+    .frame-actions { display: flex; gap: 4px; margin-inline-start: auto }
+    .notice { flex: none; max-height: 40%; overflow-y: auto; background: var(--base); padding: 10px 14px; gap: 6px; border: 1px solid var(--edge); border-radius: 12px }
+    .notice > * { flex-shrink: 0 }
     .notice progress { width: 100%; accent-color: var(--accent) }
     .request-preview { border-block: 1px solid var(--edge); padding-block: 5px }
     .studio .rp-muted, small { font-size: 13px }

@@ -452,7 +452,12 @@
     .feedback { max-height: min(14dvh, 6rem); overflow-y: auto; padding-block: 2px }
     .composer { border-top: 1px solid var(--edge); padding-top: 10px }
     .composer .sources { max-height: min(32dvh, 270px); overflow: auto }
-    @media (max-height: 620px) {
+    @media (min-height: 521px) and (max-height: 620px) {
+        .assistant .stream { min-height: 60px }
+        .assistant .composer { gap: 6px; padding-top: 6px }
+        .assistant .intro { padding-top: 0 }
+    }
+    @media (max-height: 520px) {
         .assistant { height: auto; min-height: 100% }
         .stream { flex: none; overflow: visible; min-height: 0 }
         .composer .sources { overflow: visible; max-height: none }

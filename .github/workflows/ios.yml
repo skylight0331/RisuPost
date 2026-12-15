@@ -138,9 +138,16 @@ jobs:
 
       - name: Generate the Xcode project (XcodeGen)
         run: |
-          brew install xcodegen
-          xcodegen --version
-          cd ios && xcodegen generate
+          # Use the same universal release on Intel and Apple Silicon. Intel
+          # Homebrew may otherwise spend minutes building the tool from source.
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL --retry 3 --max-time 120 -o "$archive" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $archive" | shasum -a 256 --check
+          ditto -x -k "$archive" "$RUNNER_TEMP/rp-tools"
+          generator="$RUNNER_TEMP/rp-tools/xcodegen/bin/xcodegen"
+          chmod +x "$generator"
+          "$generator" --version
+          cd ios && "$generator" generate
 
       - name: Pick and boot a simulator
         id: sim

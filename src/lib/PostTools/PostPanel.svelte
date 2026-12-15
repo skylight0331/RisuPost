@@ -95,7 +95,7 @@
                     </section>
                 {/if}
                 {#if visited.illustration && ready}
-                    <section hidden={tab !== 'illustration'} class="rp-panel">
+                    <section hidden={tab !== 'illustration'} class="rp-panel rp-art-panel">
                         <RenderBoundary where="dialog">
                             {#await import('./Illustrations.svelte')}
                                 <p class="rp-muted" role="status">{ko ? '삽화 여는 중…' : 'Opening illustrations…'}</p>
