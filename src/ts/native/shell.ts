@@ -6,7 +6,7 @@
 //    `webkit.messageHandlers.risupostIOS` for what only the page knows
 //    (loaded, generating). See ios/RisuPost/WebViewController.swift.
 // In a plain browser neither exists and callers keep their web behavior.
-import { workReporter } from './mobileWork'
+import { workReporter, setReplyRenewal } from './mobileWork'
 import { forageStorage } from "../globalApi.svelte"
 import { language } from "src/lang"
 import { alertConfirm, notifyError } from "../alert"
@@ -194,7 +194,7 @@ async function pollPageEvents() {
 export const reportMobileWork = workReporter((busy) => {
     try {
         if (androidBridge()) androidBridge()?.setBusy?.(busy)
-        else postToIOS({ type: 'busy', busy })
+        else if (!started || !busy) postToIOS({ type: 'busy', busy, generating: false })
     } catch { /* native view already closed */ }
 })
 
@@ -212,14 +212,21 @@ export function startAppShell() {
         void import('./backButton').then((m) => m.installShellBack()).catch(() => {})
         // Hidden and idle, the shell pauses this page's timers; never while generating.
         const bridge = androidBridge()
-        if (bridge?.setBusy) isAnyGenerating.subscribe(reportMobileWork)
+        if (bridge?.setBusy) isAnyGenerating.subscribe(busy => {
+            reportMobileWork(busy)
+            setReplyRenewal(busy ? () => bridge.setBusy?.(true) : undefined)
+        })
     } else if (kind === 'windows') {
         void pollPageEvents()
     } else if (kind === 'ios') {
         // Opened files and the like come through the server, as on Windows.
         void pollPageEvents()
         // While generating, the shell asks iOS for a little background time.
-        isAnyGenerating.subscribe(safeSubscriber('ios-busy', reportMobileWork))
+        isAnyGenerating.subscribe(safeSubscriber('ios-busy', busy => {
+            reportMobileWork(busy)
+            if (busy) postToIOS({ type: 'busy', busy, generating: true })
+            setReplyRenewal(busy ? () => postToIOS({ type: 'progress' }) : undefined)
+        }))
         postToIOS({ type: 'ready' })
     }
 }

@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mobilePluginBoot, workReporter } from './mobileWork'
+import { mobilePluginBoot, workReporter, setReplyRenewal, replyProgress } from './mobileWork'
 
 afterEach(() => {
+    setReplyRenewal()
     vi.useRealTimers()
     vi.unstubAllGlobals()
 })
@@ -39,4 +40,24 @@ it('releases native work on failure even without persistent storage', async () =
     const report = vi.fn()
     await expect(mobilePluginBoot(async () => { throw Error('failed') }, report)).rejects.toThrow('failed')
     expect(report.mock.calls).toEqual([[true], [false]])
+})
+
+it('only renews hidden replies on new progress, and stops after completion', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('document', { hidden: false })
+    const renew = vi.fn()
+    setReplyRenewal(renew)
+    vi.advanceTimersByTime(300000)
+    replyProgress()
+    expect(renew).not.toHaveBeenCalled()
+    vi.stubGlobal('document', { hidden: true })
+    vi.advanceTimersByTime(300000)
+    expect(renew).not.toHaveBeenCalled()
+    replyProgress()
+    replyProgress()
+    expect(renew).toHaveBeenCalledTimes(1)
+    setReplyRenewal()
+    vi.advanceTimersByTime(300000)
+    replyProgress()
+    expect(renew).toHaveBeenCalledTimes(1)
 })

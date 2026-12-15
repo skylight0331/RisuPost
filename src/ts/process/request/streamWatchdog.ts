@@ -1,3 +1,4 @@
+import { replyProgress } from '../../native/mobileWork'
 // Watchdogs for reply streams that stop arriving without ever ending.
 //
 // On Android a generation can be left loading forever when the app goes to
@@ -299,6 +300,7 @@ export function watchStream(source: ReadableStream<Uint8Array>, opts: StreamWatc
             chunks++
             bytes += r.value?.byteLength ?? 0
             resumeDeadline = null
+            if (r.value?.byteLength) replyProgress()
             controller.enqueue(r.value)
         },
         cancel(reason) {

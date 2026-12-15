@@ -9,8 +9,8 @@
     import { isChatIdGenerating } from "src/ts/process/generationState";
     import { changeChar } from "src/ts/characters";
     import { DBState, ReloadGUIPointer, selectedCharID, settingsOpen } from "src/ts/stores.svelte";
-    import { deviceSyncState, formatBytes, openQuestions, openSyncQuestion, refreshDeviceSync, setSyncPaused, standbyReason, syncApi, type SyncPeer, type SyncProgress } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { restThisDevice } from "src/ts/sync/screenRest.svelte";
+    import { deviceSyncState, formatBytes, openQuestions, openSyncQuestion, refreshDeviceSync, standbyReason, syncApi, type SyncPeer, type SyncProgress } from "src/ts/sync/deviceSyncStatus.svelte";
+    import { activateDevice } from "src/ts/sync/screenRest.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import ShInput from "src/lib/UI/GUI/ShInput.svelte";
     import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
@@ -349,7 +349,7 @@
                 {#snippet icon()}<InfoIcon />{/snippet}
                 <div class="font-semibold">{text.pausedTitle}</div>
                 <div>{text.pausedDesc} {text.pausedSince(new Date(paused.at).toLocaleString())}</div>
-                <ShButton size="sm" className="mt-2" onclick={() => setSyncPaused(false)}>{text.resume}</ShButton>
+                <ShButton size="sm" className="mt-2" onclick={() => activateDevice()}>{text.resume}</ShButton>
             </ShAlert>
         {/if}
         {#if openQuestions(deviceSyncState.status).length > 0}
@@ -408,7 +408,7 @@
             {#if restingInbound.length > 0}
                 <p class="text-sm text-textcolor2">{text.inboundPaused(restingInbound.join(', '))}</p>
             {/if}
-            {#if peers.length > 0 || inboundDevices > 0}
+            {#if peers.length > 0 || inboundDevices > 0 || deviceSyncState.status?.otherScreens}
                 <fieldset class="flex flex-col gap-2 text-sm" data-testid="sync-mode">
                     <legend class="mb-1 font-semibold">{text.mode}</legend>
                     <label class="flex items-start gap-2">
@@ -421,7 +421,7 @@
                     </label>
                 </fieldset>
                 {#if !paused}
-                    <ShButton variant="outline" className="self-start" onclick={() => restThisDevice()}>{text.pause}</ShButton>
+                    <ShButton variant="outline" className="self-start" onclick={() => activateDevice()}>{text.pause}</ShButton>
                     <p class="text-sm text-textcolor2 -mt-2">{text.pauseDesc}</p>
                 {/if}
             {/if}

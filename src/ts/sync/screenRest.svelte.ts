@@ -19,7 +19,7 @@ export const screenRest = $state({ resting: typeof window !== 'undefined' && isS
 export async function restThisScreen() {
     const { flushSaves, forageStorage } = await import('../globalApi.svelte')
     // What was typed so far reaches the server first.
-    await flushSaves().catch(() => false)
+    if (!await flushSaves().catch(() => false)) return
     try { sessionStorage.setItem(KEY, '1') } catch { /* then only until a reload */ }
     screenRest.resting = true
     window.dispatchEvent(new Event(SCREEN_REST_EVENT))
@@ -32,28 +32,48 @@ export async function restThisScreen() {
     } catch { /* the lock moves with the other screen's next action anyway */ }
 }
 
-/**
- * The home screen's "rest this device". Rests syncing; when another screen
- * uses this server right now, also offers to set this screen aside instead.
- */
-export async function restThisDevice() {
-    const { deviceSyncState, setSyncPaused } = await import('./deviceSyncStatus.svelte')
-    const others = deviceSyncState.status?.otherScreens ?? 0
-    if (others > 0) {
-        const [{ alertConfirmMulti }, { language }] = await Promise.all([import('../alert'), import('../../lang')])
-        const text = language.deviceSync
-        const choice = await alertConfirmMulti(text.pauseChoiceTitle, [text.pauseSyncOnly, text.pauseScreen], text.pauseChoiceDetail(others))
-        if (choice === 0) await setSyncPaused(true)
-        else if (choice === 1) await restThisScreen()
-        return
-    }
-    await setSyncPaused(true)
+const screenId = (() => {
+    const id = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)
+    try {
+        const key = 'risupost-activation-screen'
+        const stored = sessionStorage.getItem(key)
+        if (stored) return stored
+        sessionStorage.setItem(key, id)
+    } catch { /* unavailable */ }
+    return id
+})()
+
+let switching = false
+export async function followActivation(status: import('./deviceSyncStatus.svelte').SyncStatus) {
+    if (!status.activeDevice || switching || screenRest.resting) return
+    if (status.activeDevice.id === status.deviceId && status.activeScreen === screenId) return
+    const { isAnyGenerating } = await import('../process/generationState')
+    const { get } = await import('svelte/store')
+    // Never suspend a running reply. Recheck on the next status poll.
+    if (!get(isAnyGenerating) && !switching && !screenRest.resting) await restThisScreen()
 }
 
-export async function useThisScreenAgain() {
-    try { sessionStorage.removeItem(KEY) } catch { /* reload below still works */ }
-    const { forageStorage } = await import('../globalApi.svelte')
-    // Same as "keep using this tab": the reload boots holding the lock.
-    await forageStorage.claimWriterLock().catch(() => false)
-    location.reload()
+export async function activateDevice() {
+    if (switching) return
+    switching = true
+    try {
+        const { syncApi, refreshDeviceSync } = await import('./deviceSyncStatus.svelte')
+        const result = await syncApi('/api/sync/pause', { paused: false, activate: screenId })
+        if (!result.ok) throw Error('Activation failed')
+        if (screenRest.resting) {
+            const { forageStorage } = await import('../globalApi.svelte')
+            if (!await forageStorage.claimWriterLock()) throw Error('Writer lock unavailable')
+            try { sessionStorage.removeItem(KEY) } catch { /* unavailable */ }
+            location.reload()
+        } else {
+            await refreshDeviceSync()
+            const [{ notifyInfo }, { language }] = await Promise.all([import('../alert'), import('../../lang')])
+            notifyInfo(language.deviceSync.pauseDesc)
+        }
+    } catch (error) {
+        const { alertError } = await import('../alert')
+        alertError(String(error))
+    } finally {
+        switching = false
+    }
 }

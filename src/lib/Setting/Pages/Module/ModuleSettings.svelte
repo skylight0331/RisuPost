@@ -176,6 +176,7 @@
             {@const rmodule = DBState.db.modules[index]}
             {#if !rmodule.mcp}
                 <ShDropdownMenuItem onSelect={() => openEditor(index)}><SquarePen /><span>{language.edit}</span></ShDropdownMenuItem>
+                <ShDropdownMenuItem onSelect={() => { void import('src/ts/revisionPicker').then(m => m.applyRevision('module', index)) }}><SquarePen /><span>{DBState.db.language === 'ko' ? '연결 유지하고 모듈 업데이트' : 'Update module and keep links'}</span></ShDropdownMenuItem>
                 <ShDropdownMenuItem onSelect={() => exportModuleAt(index)}><Share2Icon /><span>{language.download}</span></ShDropdownMenuItem>
             {/if}
         {/snippet}

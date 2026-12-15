@@ -840,6 +840,20 @@ describe('two servers that ask before applying', () => {
         expect(await temperature(phone)).toBe(76)
     }, 60_000)
 
+    it('transfers active device both ways without pausing replication', async () => {
+        const phoneId = (await status(phone)).deviceId
+        const homeId = (await status(home)).deviceId
+        expect((await phone.json('/api/sync/pause', { paused: false, activate: 'screen-p' })).status).toBe(200)
+        await until(async () => (await status(home)).activeDevice?.id === phoneId, 'phone activation')
+        const first = await status(phone)
+        expect(first.activeScreen).toBe('screen-p')
+        expect((await home.json('/api/sync/pause', { paused: false, activate: 'screen-h' })).status).toBe(200)
+        await until(async () => (await status(phone)).activeDevice?.id === homeId, 'home activation', 25000)
+        expect((await status(phone)).activeDevice.counter).toBeGreaterThan(first.activeDevice.counter)
+        expect((await status(home)).paused).toBeNull()
+        expect((await status(phone)).paused).toBeNull()
+    }, 60000)
+
     it('a resting device neither gives nor takes, and is not an error to the other', async () => {
         expect((await home.json('/api/sync/pause', { paused: true })).body.paused).toBeTruthy()
         await setTemperature(phone, 77)

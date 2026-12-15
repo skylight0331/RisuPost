@@ -1,3 +1,4 @@
+import { replyProgress } from '../../native/mobileWork'
 import { forageStorage } from 'src/ts/globalApi.svelte'
 import { language } from 'src/lang'
 import { logStreamWatchdog, raceRead, type RaceReadResult, type VisibilitySource } from './streamWatchdog'
@@ -510,6 +511,7 @@ export function makeJobFetch(opts: JobFetchOptions): typeof fetch {
                         bytesDelivered += chunk.length
                         progressSinceAttach = true
                         lastProgressAt = Date.now()
+                        if (chunk.length) replyProgress()
                         controller.enqueue(chunk)
                         return
                     }

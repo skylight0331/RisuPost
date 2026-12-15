@@ -13,6 +13,8 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
     let (mode, last_used, paused, epoch, undo, peers, tokens) = s
         .blocking(|s| (s.sync_mode(), s.last_used_at(), s.paused_since(), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0), s.undo_state(), s.get_peers(), s.meta("tokens").filter(|t| t.is_obj()).unwrap_or_else(Value::new_obj)))
         .await;
+    s.probe_activation(&peers, false);
+    let (active, owner) = s.blocking(|s| (s.meta("activeDevice"), s.meta("activeScreen"))).await;
     let ask = mode == "ask";
     let screen_now = s.screen_state();
     let (devices, devices_epoch) = s.blocking(|s| (s.other_rows(), s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
@@ -71,6 +73,8 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
         "screen" => screen_now,
         "lastUsedAt" => last_used.map(Value::Num).unwrap_or(Value::Null),
         "paused" => match paused { Some(at) => jsobj! {"at" => at}, None => Value::Null },
+        "activeDevice" => active.unwrap_or(Value::Null),
+        "activeScreen" => owner.unwrap_or(Value::Null),
         "otherScreens" => other_screens as f64,
         "questions" => Value::from(questions),
         "progress" => vol.progress.clone().unwrap_or(Value::Null),
@@ -410,6 +414,13 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
             (s.paused_since(), s.get_peers())
         })
         .await;
+    if !paused {
+        if let Some(screen) = body.get("activate").as_str().filter(|v| !v.is_empty() && v.len() <= 128) {
+            let screen = screen.to_string();
+            s.blocking(move |s| s.activation(&Value::Null, Some(screen))).await;
+            s.probe_activation(&peers, true);
+        }
+    }
     // Let the devices this one syncs with show it as resting. Best effort.
     if let Some(o) = peers.as_obj() {
         for peer in o.values() {

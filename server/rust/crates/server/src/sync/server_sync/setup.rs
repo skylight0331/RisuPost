@@ -79,6 +79,9 @@ pub(super) fn start(sync: &Arc<Sync>) {
         loop {
             iv.tick().await;
             let Some(s) = weak.upgrade() else { break };
+            // A backgrounded hub has no UI polling. Still relay ownership.
+            let peers = s.blocking(|s| s.get_peers()).await;
+            s.probe_activation(&peers, false);
             let f = s.sync_all();
             drop(s);
             f.await;

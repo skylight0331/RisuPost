@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import UIKit
+import AVFoundation
 
 /// The Rust server inside this process (librisupost_ios.a, risupost_ios.h).
 /// Same role as Android's ServerService + NativeServer: start it, keep one
@@ -37,11 +38,82 @@ final class ServerHost {
     private let queue = DispatchQueue(label: "dev.risupost.ios.server", qos: .userInitiated)
     private var generationTask: UIBackgroundTaskIdentifier = .invalid
     private var prepared = false
+    private var player: AVAudioPlayer?
+    private var deadline: DispatchWorkItem?
+    private var generationActive = false
+
+    // Start before suspension. Never compete with another app for audio focus.
+    func protectGeneration() {
+        guard generationActive, player == nil else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            var wave = Data("RIFF".utf8)
+            func number<T: FixedWidthInteger>(_ value: T) {
+                var n = value.littleEndian
+                withUnsafeBytes(of: &n) { wave.append(contentsOf: $0) }
+            }
+            number(UInt32(16036))
+            wave.append(Data("WAVEfmt ".utf8))
+            number(UInt32(16)); number(UInt16(1)); number(UInt16(1))
+            number(UInt32(8000)); number(UInt32(16000))
+            number(UInt16(2)); number(UInt16(16))
+            wave.append(Data("data".utf8)); number(UInt32(16000))
+            wave.append(Data(count: 16000))
+            let loop = try AVAudioPlayer(data: wave)
+            loop.numberOfLoops = -1
+            try session.setCategory(.playback, options: [.mixWithOthers])
+            try session.setActive(true)
+            guard loop.play() else {
+                try? session.setActive(false)
+                return
+            }
+            player = loop
+            renewGeneration()
+        } catch {
+            Self.log("background audio unavailable: \(error)")
+        }
+    }
+
+    func renewGeneration() {
+        guard generationActive else { return }
+        guard let player = player else {
+            if UIApplication.shared.applicationState != .active { protectGeneration() }
+            return
+        }
+        if !player.isPlaying && !player.play() { stopAudio(); return }
+        deadline?.cancel()
+        let stop = DispatchWorkItem { [weak self] in self?.stopAudio() }
+        deadline = stop
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1200, execute: stop)
+    }
+
+    private func stopAudio() {
+        deadline?.cancel()
+        deadline = nil
+        guard let player = player else { return }
+        player.stop()
+        self.player = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         dataDir = support.appendingPathComponent("RisuPost", isDirectory: true).appendingPathComponent("data", isDirectory: true)
         payloadZip = Bundle.main.url(forResource: "payload", withExtension: "zip")
+        // Shared host lasts for the app lifetime. A phone call pauses the player;
+        // resume only if the original lease has not expired.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+            object: nil, queue: .main) { [weak self] note in
+            guard let self = self, self.player != nil, self.generationActive,
+                  UIApplication.shared.applicationState == .background,
+                  let kind = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  kind == AVAudioSession.InterruptionType.ended.rawValue,
+                  let flags = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
+                  AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume)
+            else { return }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            _ = self.player?.play()
+        }
     }
 
     var port: Int? {
@@ -174,11 +246,13 @@ final class ServerHost {
 
     // MARK: background / foreground
 
-    /// iOS suspends the whole app shortly after this, the server with it.
-    /// Pending saves go to disk now; a reply being generated gets the short
-    /// extra time iOS allows (beginBackgroundTask), never more.
     func enteredBackground(pageBusy: Bool) {
         risupost_ios_set_visible(false)
+        flushInBackground()
+        if pageBusy { holdForGeneration() }
+    }
+
+    private func flushInBackground() {
         let app = UIApplication.shared
         var flushTask: UIBackgroundTaskIdentifier = .invalid
         flushTask = app.beginBackgroundTask(withName: "RisuPost save") {
@@ -194,18 +268,25 @@ final class ServerHost {
                 }
             }
         }
-        if pageBusy { holdForGeneration() }
     }
 
     func enteredForeground() {
         risupost_ios_set_visible(true)
+        stopAudio()
         endGenerationHold()
     }
 
     /// The page reports it is generating (shell.ts → "busy").
-    func pageBusyChanged(_ busy: Bool) {
+    func pageBusyChanged(_ busy: Bool, generating: Bool = false) {
+        generationActive = busy && generating
+        if !generationActive { stopAudio() }
+        else if UIApplication.shared.applicationState != .active { protectGeneration() }
         guard UIApplication.shared.applicationState == .background else { return }
-        if busy { holdForGeneration() } else { endGenerationHold() }
+        if busy { holdForGeneration() }
+        else {
+            flushInBackground()
+            endGenerationHold()
+        }
     }
 
     private func holdForGeneration() {
@@ -213,10 +294,10 @@ final class ServerHost {
         generationTask = UIApplication.shared.beginBackgroundTask(withName: "RisuPost reply") { [weak self] in
             // Time is up: save what arrived; the reply continues when the app is back (jobRecovery).
             Self.log("background time for the reply ran out")
-            _ = risupost_ios_flush(2_000)
+            self?.queue.async { _ = risupost_ios_flush(2_000) }
             self?.endGenerationHold()
         }
-        Self.log("reply in progress: asked iOS for background time (remaining \(Int(UIApplication.shared.backgroundTimeRemaining)) s)")
+        Self.log("reply in progress: asked iOS for background time (remaining \(UIApplication.shared.backgroundTimeRemaining) s)")
     }
 
     private func endGenerationHold() {

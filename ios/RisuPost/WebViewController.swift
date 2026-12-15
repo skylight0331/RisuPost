@@ -117,6 +117,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     private func discardWebView() {
+        if pageBusy {
+            pageBusy = false
+            ServerHost.shared.pageBusyChanged(false)
+        }
         let old = webView!
         old.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandler)
         old.stopLoading()
@@ -189,18 +193,29 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// suspended (iOS may take its socket) is restarted on the same port.
     func appWillEnterForeground() {
         guard !gaveUp, ServerHost.shared.port != nil else { return }
+        let token = ServerHost.shared.shellToken
         ServerHost.shared.checkHealth { [weak self] ok in
-            guard let self = self, !ok else { return }
-            ServerHost.log("the server does not answer after returning; restarting it")
-            self.loadedPort = 0
-            ServerHost.shared.restart()
+            guard !ok else { return }
+            // A slow first wake is not evidence that the server died.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self = self, UIApplication.shared.applicationState != .background,
+                      ServerHost.shared.shellToken == token else { return }
+                ServerHost.shared.checkHealth { [weak self] healthy in
+                    guard let self = self, !healthy, !self.gaveUp,
+                          UIApplication.shared.applicationState != .background,
+                          ServerHost.shared.shellToken == token else { return }
+                    ServerHost.log("server failed both resume checks; restarting")
+                    self.loadedPort = 0
+                    ServerHost.shared.restart()
+                }
+            }
         }
     }
 
     // MARK: page messages
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame,
+        guard message.webView === webView, message.frameInfo.isMainFrame,
               message.frameInfo.securityOrigin.host == "127.0.0.1",
               message.frameInfo.securityOrigin.port == loadedPort,
               let body = message.body as? [String: Any],
@@ -212,10 +227,13 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             #if DEBUG
             runUITestHooks()
             #endif
+        case "progress":
+            if pageBusy { ServerHost.shared.renewGeneration() }
         case "busy":
             pageBusy = (body["busy"] as? Bool) ?? false
-            if pageBusy { Notifications.shared.askIfUndecided() }
-            ServerHost.shared.pageBusyChanged(pageBusy)
+            let generating = body["generating"] as? Bool ?? pageBusy
+            if pageBusy && generating { Notifications.shared.askIfUndecided() }
+            ServerHost.shared.pageBusyChanged(pageBusy, generating: generating)
         default:
             break
         }

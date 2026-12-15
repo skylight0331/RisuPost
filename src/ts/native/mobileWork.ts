@@ -46,3 +46,19 @@ export async function mobilePluginBoot(load: () => Promise<void>, report: (busy:
         report(false)
     }
 }
+
+// No timer while idle. Only fresh model bytes can renew a long reply's lease.
+let renew: (() => void) | undefined
+let nextRenewal = 0
+export function setReplyRenewal(callback?: () => void) {
+    renew = callback
+    nextRenewal = Date.now() + 300_000
+}
+
+export function replyProgress() {
+    if (!renew || Date.now() < nextRenewal) return
+    nextRenewal = Date.now() + 300_000
+    if (typeof document !== 'undefined' && document.hidden) {
+        try { renew() } catch { /* native view is closing */ }
+    }
+}

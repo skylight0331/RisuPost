@@ -26,6 +26,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         webController?.appWillEnterForeground()
     }
 
+    func sceneWillResignActive(_ scene: UIScene) {
+        ServerHost.shared.protectGeneration()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        ServerHost.shared.enteredForeground()
+    }
+
     func sceneDidEnterBackground(_ scene: UIScene) {
         ServerHost.shared.enteredBackground(pageBusy: webController?.pageBusy ?? false)
     }

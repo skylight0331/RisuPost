@@ -118,6 +118,9 @@ object AppUpdater {
             if (!UpdateManifest.urlAllowed(url, BuildConfig.UPDATE_TEST)) throw IOException("not a GitHub release address: ${URL(url).host}")
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            connection.setRequestProperty("Accept-Encoding", "identity")
             connection.connectTimeout = 20_000
             connection.readTimeout = 60_000
             // A generic name: nothing about the user or the device.
@@ -240,6 +243,38 @@ object AppUpdater {
         return JSONObject().put("status", "confirming").toString()
     }
 
+    // Installer UI launches from a background receiver may be suppressed.
+    // Keep the system confirmation until an activity can actually present it.
+    private var foreground = java.lang.ref.WeakReference<Activity>(null)
+    private var pendingConfirmation: Intent? = null
+    private var waitingPermission: UpdateManifest.Manifest? = null
+
+    fun paused(activity: Activity) {
+        if (foreground.get() === activity) foreground.clear()
+    }
+
+    fun resumed(activity: Activity, busy: Boolean) {
+        foreground = java.lang.ref.WeakReference(activity)
+        showConfirmation()
+        val requested = waitingPermission ?: return
+        waitingPermission = null
+        if (!busy && Build.VERSION.SDK_INT >= 26 && activity.packageManager.canRequestPackageInstalls() &&
+            synchronized(lock) { phase == Phase.AVAILABLE && offer === requested }) {
+            requestInstall(activity, false)
+        }
+    }
+
+    private fun showConfirmation() {
+        val activity = foreground.get() ?: return
+        val intent = pendingConfirmation ?: return
+        pendingConfirmation = null
+        try {
+            activity.startActivity(intent)
+        } catch (error: Exception) {
+            fail("INSTALL_FAILED", error.message ?: error.toString())
+        }
+    }
+
     private fun onConfirmed(activity: Activity, manifest: UpdateManifest.Manifest) {
         // Android 8+: this app must be allowed to install apps (once, in system settings).
         if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
@@ -250,13 +285,15 @@ object AppUpdater {
             }
             AlertDialog.Builder(activity)
                 .setTitle("설치 허용이 필요합니다")
-                .setMessage("RisuPost가 스스로 업데이트하려면 Android 설정에서 \"이 출처의 앱 설치 허용\"을 한 번 켜야 합니다. 켠 뒤 돌아와 \"지금 업데이트\"를 다시 누르세요.")
+                .setMessage("RisuPost가 스스로 업데이트하려면 Android 설정에서 \"이 출처의 앱 설치 허용\"을 한 번 켜야 합니다. 허용 후 돌아오면 업데이트를 다시 확인합니다.")
                 .setPositiveButton("설정 열기") { _, _ ->
                     try {
+                        waitingPermission = manifest
                         activity.startActivity(
                             Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
                         )
                     } catch (error: Exception) {
+                        waitingPermission = null
                         Log.w(TAG, "[Update] Cannot open the install permission settings", error)
                     }
                 }
@@ -311,9 +348,10 @@ object AppUpdater {
                 connection.disconnect()
             }
             synchronized(lock) { phase = Phase.VERIFYING }
-            if (part.length() != apk.size) {
+            val actualSize = part.length()
+            if (actualSize != apk.size) {
                 part.delete()
-                return fail("BAD_HASH", "size ${part.length()} instead of ${apk.size}")
+                return fail("BAD_HASH", "size $actualSize instead of ${apk.size}")
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
             if (sha != apk.sha256) {
@@ -399,17 +437,15 @@ object AppUpdater {
     fun onInstallStatus(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        pendingConfirmation = null
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 Log.i(TAG, "[Update] Android asks the user to confirm the install")
                 if (confirm == null) return fail("INSTALL_FAILED", "no confirmation screen")
-                try {
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (error: Exception) {
-                    fail("INSTALL_FAILED", error.message ?: error.toString())
-                }
+                pendingConfirmation = confirm
+                showConfirmation()
             }
             PackageInstaller.STATUS_SUCCESS -> Log.i(TAG, "[Update] Installed; Android restarts the app process")
             PackageInstaller.STATUS_FAILURE_ABORTED -> {

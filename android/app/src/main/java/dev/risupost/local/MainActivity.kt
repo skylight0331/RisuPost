@@ -385,6 +385,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        AppUpdater.paused(this)
         bridge.inFront = false
         resumed = false
         probeSerial++
@@ -459,6 +460,7 @@ class MainActivity : Activity() {
         super.onResume()
         bridge.inFront = true
         resumed = true
+        AppUpdater.resumed(this, pageBusy)
         resumeTimers()
         checkHealth()
     }

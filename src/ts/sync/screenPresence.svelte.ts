@@ -4,6 +4,7 @@
 // device sync settings page. Reported at once when the screen moves, then
 // every few seconds while visible; a hidden or closed page says so (and its
 // reports stop, so the server forgets it soon either way).
+import { screenRest, SCREEN_REST_EVENT } from './screenRest.svelte'
 import { get } from "svelte/store"
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import {
@@ -34,6 +35,7 @@ export function currentScreen(): ScreenKind {
     // A reply generating counts as busy wherever the screen is (0.7.2: the
     // user can go home meanwhile): no sync exchange, no silent reload.
     if (get(isAnyGenerating)) return 'other'
+    if (screenRest.resting) return 'home'
     if (get(settingsOpen)) return get(SettingsMenuIndex) === SettingsRoute.DeviceSync ? 'sync' : 'other'
     if (get(selectedCharID) >= 0) return 'other'
     if (overlays.some(store => get(store))) return 'other'
@@ -133,6 +135,7 @@ export function startScreenPresence() {
     }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
+    window.addEventListener(SCREEN_REST_EVENT, onBack)
     window.addEventListener('focus', onBack)
     window.addEventListener('pageshow', onBack)
     if (document.visibilityState !== 'hidden') void report(currentScreen())
@@ -146,6 +149,7 @@ function stop() {
     for (const unsubscribe of unsubscribers.splice(0)) unsubscribe()
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener(SCREEN_REST_EVENT, onBack)
     window.removeEventListener('focus', onBack)
     window.removeEventListener('pageshow', onBack)
 }

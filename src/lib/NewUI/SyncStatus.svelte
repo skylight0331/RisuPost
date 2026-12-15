@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onMount } from 'svelte'
     import { language } from 'src/lang'
-    import { deviceSyncState, openQuestions, openSyncQuestion, setSyncPaused, standbyReason, startDeviceSyncPolling, summarizeDeviceSync } from 'src/ts/sync/deviceSyncStatus.svelte'
-    import { restThisDevice } from 'src/ts/sync/screenRest.svelte'
+    import { deviceSyncState, openQuestions, openSyncQuestion, standbyReason, startDeviceSyncPolling, summarizeDeviceSync } from 'src/ts/sync/deviceSyncStatus.svelte'
+    import { activateDevice } from 'src/ts/sync/screenRest.svelte'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { makeAgoText } from 'src/ts/util'
 
@@ -50,12 +50,12 @@
         <div class="nu-section-head" style="gap:12px;flex-wrap:wrap" data-testid="home-sync-actions">
             {#if status.paused}
                 <span>{language.deviceSync.pausedTitle}</span>
-                <button class="nu-link" onclick={() => setSyncPaused(false)}>{language.deviceSync.resume}</button>
+                <button class="nu-link" onclick={() => activateDevice()}>{language.deviceSync.resume}</button>
             {:else}
                 {#if openQuestions(status).length > 0}
                     <button class="nu-link" onclick={() => openSyncQuestion()}>{language.deviceSync.questionBadge}</button>
                 {/if}
-                <button class="nu-link" onclick={() => restThisDevice()}>{language.deviceSync.pause}</button>
+                <button class="nu-link" onclick={() => activateDevice()}>{language.deviceSync.pause}</button>
             {/if}
         </div>
     {/if}

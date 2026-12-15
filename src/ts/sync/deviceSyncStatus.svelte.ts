@@ -19,6 +19,8 @@ export type SyncPeer = {
 
 export type SyncStatus = {
     deviceId?: string,
+    activeDevice?: { id: string, counter: number } | null,
+    activeScreen?: string | null,
     name: string,
     syncing?: boolean,
     peers: SyncPeer[],
@@ -143,6 +145,7 @@ export function refreshDeviceSync(): Promise<SyncStatus | null> {
             const status = result.data as SyncStatus
             status.peers = Array.isArray(status.peers) ? status.peers : []
             deviceSyncState.status = status
+            if (status.activeDevice) void import('./screenRest.svelte').then(m => m.followActivation(status)).catch(console.error)
             deviceSyncState.unreachable = false
             if (typeof status.dataEpoch === 'number') {
                 if (lastEpoch !== null && status.dataEpoch > lastEpoch) {
@@ -196,13 +199,6 @@ export const syncPrompt = $state<{ forced: string | null }>({ forced: null })
 
 export function openSyncQuestion(signature?: string) {
     syncPrompt.forced = signature ?? openQuestions(deviceSyncState.status)[0]?.signature ?? null
-}
-
-/** Rest (true) or resume (false) syncing on this device. */
-export async function setSyncPaused(paused: boolean): Promise<boolean> {
-    const result = await syncApi('/api/sync/pause', { paused }).catch(() => null)
-    await refreshDeviceSync()
-    return Boolean(result?.ok)
 }
 
 /** Questions waiting for this device's answer (not answered here yet). */

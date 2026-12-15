@@ -175,6 +175,10 @@ async fn question_in(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
         Ok(v) => v,
         Err(e) => return e,
     };
+    if body.has("activation") {
+        let active = s.blocking(move |s| s.activation(body.get("activation"), None)).await;
+        return json_resp(200, jsobj! {"ok" => true, "activation" => active});
+    }
     let mut vol = s.vol.lock_or_recover();
     if body.has("standby") {
         let st = body.get("standby");

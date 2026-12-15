@@ -877,6 +877,11 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         <Button size="md" onclick={async () => {
             const res = await exportChar($selectedCharID)
         }} className="mt-2">{language.exportCharacter}</Button>
+        {#if currentCharacter && !currentCharacter.coldstorage}
+            <Button size="md" className="mt-2" onclick={() => import('src/ts/revisionPicker').then(m => m.applyRevision('bot', $selectedCharID))}>
+                {DBState.db.language === 'ko' ? '대화 유지하고 봇 업데이트' : 'Update bot and keep chats'}
+            </Button>
+        {/if}
     {/if}
 
     <Button size="md" className="mt-2" disabled={converting} onclick={async () => {

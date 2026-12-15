@@ -125,6 +125,7 @@ pub fn meta_set(kv: &Kv, key: &str, v: &Value) {
 
 #[derive(Default)]
 struct Vol {
+    active_probe: Option<Instant>,
     status: HashMap<String, Value>,
     progress: Option<Value>,
     settled: HashMap<String, String>,
@@ -309,6 +310,54 @@ impl Sync {
     fn has_partners(&self) -> bool {
         self.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false)
             || self.meta("tokens").and_then(|t| t.as_obj().map(|o| !o.is_empty())).unwrap_or(false)
+    }
+
+    // A Lamport counter and device ID converge even on equal counters.
+    // Screen IDs are local only. Keep data sync running on resting peers.
+    fn activation(&self, incoming: &Value, local_screen: Option<String>) -> Value {
+        let _guard = self.meta_lock.lock_or_recover();
+        let old = self.meta("activeDevice").unwrap_or(Value::Null);
+        let rank = |v: &Value| {
+            let n = v.get("counter").as_f64().unwrap_or(0.0);
+            let id = v.get("id").as_str().unwrap_or("");
+            if n.fract() != 0.0 || !(1.0..=9007199254740990.0).contains(&n) || id.is_empty() || id.len() > 128 {
+                return (0u64, String::new());
+            }
+            (n as u64, id.to_string())
+        };
+        let (counter, id) = if let Some(screen) = local_screen {
+            self.set_meta("activeScreen", &Value::from(screen));
+            (rank(&old).0 + 1, self.device_id.clone())
+        } else {
+            if rank(incoming) <= rank(&old) { return old; }
+            rank(incoming)
+        };
+        let next = jsobj! {"counter" => counter as f64, "id" => id};
+        self.set_meta("activeDevice", &next);
+        next
+    }
+
+    fn probe_activation(&self, peers: &Value, force: bool) {
+        let mut vol = self.vol.lock_or_recover();
+        if !force && vol.active_probe.is_some_and(|t| t.elapsed().as_secs() < 10) { return; }
+        vol.active_probe = Some(Instant::now());
+        drop(vol);
+        if let Some(map) = peers.as_obj() {
+            for peer in map.values().cloned() {
+                let s = self.me();
+                tokio::spawn(async move {
+                    let active = s.blocking(|s| s.meta("activeDevice").unwrap_or(Value::Null)).await;
+                    for url in urls_of(&peer) {
+                        if let Ok(answer) = s.remote_for(&peer, &url).question(jsobj! {"activation" => active.clone()}).await {
+                            if answer.has("activation") {
+                                s.blocking(move |s| s.activation(answer.get("activation"), None)).await;
+                            }
+                            break;
+                        }
+                    }
+                });
+            }
+        }
     }
 
     fn paused_since(&self) -> Option<f64> {

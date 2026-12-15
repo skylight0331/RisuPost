@@ -16,7 +16,7 @@
         deviceSyncState, openQuestions, refreshDeviceSync, startDeviceSyncPolling, syncApi, syncPrompt,
         type SyncChoice, type SyncQuestion, type SyncQuestionItem, type SyncQuestionSide,
     } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { screenRest, useThisScreenAgain } from "src/ts/sync/screenRest.svelte";
+    import { screenRest, activateDevice } from "src/ts/sync/screenRest.svelte";
     import { LoaderCircleIcon, MoonIcon, TriangleAlertIcon } from "@lucide/svelte";
     import { makeAgoText } from "src/ts/util";
 
@@ -221,7 +221,7 @@
             <MoonIcon size={36} class="text-textcolor2" />
             <div class="text-lg font-semibold text-textcolor">{text.current.screenRestTitle}</div>
             <p class="text-sm text-textcolor2">{text.current.screenRestDesc}</p>
-            <ShButton onclick={() => useThisScreenAgain()}>{text.current.screenRestUse}</ShButton>
+            <ShButton onclick={() => activateDevice()}>{text.current.screenRestUse}</ShButton>
         </div>
     </div>
 {/if}
