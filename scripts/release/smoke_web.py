@@ -113,13 +113,23 @@ def check(exe: Path):
             request('/web/login', form('login', pw='no'), local, 401)
             api['risu-auth'] = json.loads(request('/api/test_auth',headers=h)[1])['token']
             assert request('/api/read', headers=api)[1] == b'saved in web edition'
-            request('/web/logout', b'', {**local,**h}, 303)
+            screen = {'x-session-id': 'test-screen'}
+            request('/api/session/claim', b'', {**api, **screen})
+            def role(headers):
+                return json.loads(request('/api/session/lock-status', headers={**headers, **screen})[1])['state']
+            assert role(api) == 'active'
+            other = cookie(request('/web/login', form('login'), local, 303))
+            request('/web/logout', b'', {**local, 'Cookie':other, 'x-session-id':'other-screen'}, 303)
+            assert role(api) == 'active', 'sign-out of a different tab released the writer'
+            request('/web/logout', b'', {**local,**h,**screen}, 303)
             request('/api/read', headers=api, expected=401)
             request('/api/test_auth', headers=h, expected=401)
             signed = request('/web/login', form('login'), remote, 303)
             remote_cookie = cookie(signed)
             assert remote_cookie.startswith('__Host-rp-web=') and '; Secure' in signed[0]['set-cookie']
-            request('/api/test_auth', headers={**remote,'Cookie': remote_cookie})
+            proxy_session = {**remote, 'Cookie':remote_cookie}
+            proxy_jwt = json.loads(request('/api/test_auth', headers=proxy_session)[1])['token']
+            assert role({**proxy_session, 'risu-auth':proxy_jwt}) != 'active', 'writer survived logout'
             request('/api/test_auth', headers={'Cookie': remote_cookie}, expected=401)
             print('Web host startup, access control, session revocation, exclusive lock, private proxy and restart persistence OK')
 

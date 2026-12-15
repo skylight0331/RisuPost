@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -25,7 +25,6 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       RISUPOST_BUNDLE_YUMI: "0"
       VITE_RISUPOST_TEST_HOOKS: "0"
-      SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,14 +33,10 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Set up the test host
+      - name: Set up the build host
         run: |
-          test -c /dev/kvm
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           rustup default stable
           rustup target add x86_64-linux-android
@@ -59,7 +54,7 @@ jobs:
           key: android-smoke-ndk-4.1.2-${{ hashFiles('pnpm-lock.yaml', 'server/rust/Cargo.lock', 'android/app/build.gradle.kts') }}
       - name: Build the app for the emulator
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "emulator" "$SYSTEM_IMAGE"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
           pnpm install --frozen-lockfile
           f=src/ts/plugins/bundled/provider-manager.plugin.txt
           [ -f "$f" ] || : > "$f"
@@ -69,17 +64,55 @@ jobs:
           fi
           python3 android/scripts/stage.py x86_64
           bash android/gradlew -p android --no-daemon --max-workers=3 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Pass the test pair to the emulator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-smoke-debug
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  # The emulator requires 5 GB free to start. Keep the NDK, Gradle and
+  # Rust build directories off its disk and make boot failures visible.
+  android:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-smoke-debug
+          path: apk
+      - name: Set up the emulator
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$SYSTEM_IMAGE"
       - name: Check WebView and reply alerts on Android 15
         run: |
           echo no | avdmanager create avd -n risupost-check -k "$SYSTEM_IMAGE" --device pixel_6
-          emulator -avd risupost-check -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/boot.log" 2>&1 &
+          df -h "$HOME"
+          emulator -accel-check
+          adb start-server
+          emulator -avd risupost-check -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 3072 -cores 2 > "$RUNNER_TEMP/boot.log" 2>&1 &
+          pid=$!
           export ANDROID_SERIAL=emulator-5554
-          trap 'adb emu kill || true' EXIT
+          trap 'rc=$?; if ((rc)); then tail -n 80 "$RUNNER_TEMP/boot.log"; timeout 10 adb logcat -b crash -d || true; fi; timeout 10 adb emu kill || true' EXIT
+          sleep 3
+          kill -0 "$pid"
           timeout 140 adb wait-for-device
           timeout 250 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
           adb shell wm dismiss-keyguard
           adb shell 'dumpsys webviewupdate | head -n 6'
-          adb install -g android/app/build/outputs/apk/debug/app-x86_64-debug.apk
-          adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb install -g apk/debug/app-x86_64-debug.apk
+          adb install apk/androidTest/debug/app-debug-androidTest.apk
           timeout 340 adb shell am instrument -w dev.risupost.local.test/dev.risupost.local.ReplyAlertsProbe | tee "$RUNNER_TEMP/result"
           grep -q 'result=PASS' "$RUNNER_TEMP/result"

@@ -72,16 +72,18 @@ async function report(screen: ScreenKind | 'hidden', flushed: boolean, resume = 
     const serial = lastSerial = Math.max(lastSerial + 1, Math.floor((performance.timeOrigin + performance.now()) * 1000))
     const keepalive = screen === 'hidden'
     try {
+        const auth = await headers()
+        if (!started) return
         const res = await fetch('/api/sync/presence', {
-            method: 'POST', headers: await headers(), body: JSON.stringify({ screen, serial, flushed, resume }), keepalive,
+            method: 'POST', headers: auth, body: JSON.stringify({ screen, serial, flushed, resume }), keepalive,
         })
         if (res.status === 404) {
             // No sync on this server.
-            stop()
+            stopScreenPresence()
             return
         }
         const data = await res.json().catch(() => null)
-        if (res.ok && typeof data?.dataEpoch === 'number') {
+        if (started && res.ok && typeof data?.dataEpoch === 'number') {
             dataEpoch.observe(data.dataEpoch)
             const { deviceSyncState, refreshDeviceSync } = await import("./deviceSyncStatus.svelte")
             // Data changed: the shared reader notices and fires the arrival event.
@@ -160,7 +162,7 @@ function onMove() {
     couldYield = canYieldScreen()
     if (!wasSafe && couldYield && !screenRest.resting) {
         void import('./deviceSyncStatus.svelte').then(({ deviceSyncState, refreshDeviceSync }) => {
-            if (deviceSyncState.status?.activeDevice) void refreshDeviceSync()
+            if (started && deviceSyncState.status?.activeDevice) void refreshDeviceSync()
         })
     }
     if (document.visibilityState === 'hidden') {
@@ -225,8 +227,12 @@ export function startScreenPresence() {
     schedule()
 }
 
-function stop() {
+/** After logout the session has already been revoked. Avoid sending
+ * visibilitychange/pagehide beacons with the discarded credentials. */
+export function stopScreenPresence() {
     started = false
+    sequence++
+    visibleReady = false
     if (timer) clearTimeout(timer)
     timer = null
     for (const unsubscribe of unsubscribers.splice(0)) unsubscribe()

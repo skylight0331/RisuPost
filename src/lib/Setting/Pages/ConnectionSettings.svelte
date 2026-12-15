@@ -4,7 +4,7 @@
     import { language } from 'src/lang'
     import { DBState } from 'src/ts/stores.svelte'
     import { appShellKind } from 'src/ts/native/shell'
-    import { deviceSyncState, refreshDeviceSync, syncApi, webSession } from 'src/ts/sync/deviceSyncStatus.svelte'
+    import { deviceSyncState, refreshDeviceSync, syncApi, stopDeviceSyncPolling, webSession } from 'src/ts/sync/deviceSyncStatus.svelte'
     import { preferredConnection, rememberConnection, phoneEndpoint, type ConnectionMode } from 'src/ts/sync/connectionMode'
     import { alertConfirm, notifyError } from 'src/ts/alert'
     import SettingPage from 'src/lib/UI/GUI/SettingPage.svelte'
@@ -44,11 +44,16 @@
             (ko ? '현재 브라우저에서 로그아웃할까요?' : 'Sign out of this browser?'))) return
         busy = true
         try {
-            const { checkpointScreen } = await import('src/ts/sync/screenPresence.svelte')
+            const { checkpointScreen, stopScreenPresence } = await import('src/ts/sync/screenPresence.svelte')
             if (!await checkpointScreen()) { notifyError(text.handoffUnsaved); return }
             const { suppressUnloadPrompt } = await import('src/preload')
-            const response = await fetch('/web/logout', {method:'POST', cache:'no-store'})
+            const { NodeStorage } = await import('src/ts/storage/nodeStorage')
+            const response = await fetch('/web/logout', {
+                method: 'POST', cache: 'no-store', headers: { 'x-session-id': NodeStorage.currentSessionId() },
+            })
             if (!response.ok || !response.redirected) throw Error()
+            stopScreenPresence()
+            stopDeviceSyncPolling()
             suppressUnloadPrompt()
             location.replace('/')
         } catch {

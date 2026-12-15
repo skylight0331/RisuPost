@@ -155,8 +155,18 @@ async fn gate(
         if path == "/web/logout" {
             if let Some(token) = session.filter(|_| signed_in) {
                 let store = host.state.clone();
-                let _ =
-                    tokio::task::spawn_blocking(move || store.auth.forget_session(&token)).await;
+                // The page saved its draft and waited for pending writes.
+                // Release only its own lock, never a newer writer's.
+                let screen = header_str(h, "x-session-id").unwrap_or_default().to_owned();
+                if tokio::task::spawn_blocking(move || {
+                    store.auth.forget_session(&token);
+                    store.session_lock.release(&screen);
+                })
+                .await
+                .is_err()
+                {
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
             }
             return redirect(&name, "", remote);
         }

@@ -59,7 +59,7 @@ try {
     await page.send('Runtime.enable')
     await page.send('Network.enable')
     page.on('Network.responseReceived',({response})=>{
-        if (response.status >= 400 && response.url.startsWith(local)) console.log(response.status, new URL(response.url).pathname)
+        if (response.status >= 400 && response.url.startsWith(local)) errors.push(response.status + ' ' + new URL(response.url).pathname)
     })
     page.on('Network.requestWillBeSent',({request})=>{
         if (request.url===local+'web/login') console.log('Login form', request.method, request.headers.Origin ?? 'no origin')
