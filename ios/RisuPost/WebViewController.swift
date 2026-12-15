@@ -516,14 +516,36 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
           return end
         }
         const pos = await checkScroll()
+        const fullHeight = window.visualViewport.height
         field.setAttribute('aria-label','Pinned composer test')
         window.webkit.messageHandlers.risupostIOS.postMessage({
           type:'composerVerified', result:'scroll', x:(pos.left+pos.width/2)/innerWidth, y:(pos.top+pos.height/2)/innerHeight
         })
         await until(() => document.activeElement === field, 'input did not focus')
-        await wait(1300)
+        // WKWebView reports the keyboard's final visual height before the
+        // layout guide and the web page have resized. On a cold simulator
+        // that window can be longer than the keyboard animation. Wait for
+        // both edges to agree, then repeat the original checks while scrolling.
+        let stable = 0, previous = '', last = null
+        for (let i = 0; i < 100; ++i) {
+          await wait(140)
+          const vv = window.visualViewport
+          const bottom = vv.height + vv.offsetTop
+          const layout = field.closest('.rp-thread').getBoundingClientRect().bottom
+          const state = [vv.height, vv.width, vv.offsetTop, innerHeight, layout].map(Math.round).join('/')
+          const aligned = document.activeElement === field && fullHeight - vv.height > 96 &&
+            Math.abs(layout - bottom) <= 2
+          stable = aligned ? (state === previous ? stable + 1 : 1) : 0
+          previous = state
+          last = { layout, fullHeight, height: vv.height, bottom, scale: vv.scale, innerHeight }
+          if (stable >= 4) break
+        }
+        if (stable < 4) throw Error('keyboard did not settle: ' + JSON.stringify(last))
         const focused = await checkScroll()
-        return 'focused ' + Math.round(focused.bottom) + '/' + innerHeight +
+        if (document.activeElement !== field || fullHeight - window.visualViewport.height <= 96) {
+          throw Error('keyboard or focus lost while scrolling')
+        }
+        return 'focused ' + Math.round(focused.bottom) + '/' + Math.round(window.visualViewport.height) +
           ', scale ' + window.visualViewport.scale + ', ' + getComputedStyle(field).fontSize + ', Send and assistant visible'
         """#
         webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
