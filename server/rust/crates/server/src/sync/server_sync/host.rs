@@ -341,6 +341,9 @@ impl SyncSide for ServerLocal {
         self.run(move |h| store::entities(h, &ids)).await
     }
     async fn apply(&self, change: Change) -> Result<ApplyResult, SyncError> {
+        if self.0.updating() {
+            return Err(SyncError::coded("Sync paused for update", "SYNC_PAUSED"));
+        }
         self.run(move |h| store::apply(h, change)).await
     }
     async fn set_base(&self, peer: &str, base: Base) -> Result<(), SyncError> {

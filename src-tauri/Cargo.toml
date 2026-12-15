@@ -1,6 +1,6 @@
 [package]
 name = "risupost-desktop"
-version = "0.10.3"
+version = "0.10.4-1"
 description = "Desktop shell that embeds the PocketRisu server"
 license = "GPL-3.0"
 edition = "2021"

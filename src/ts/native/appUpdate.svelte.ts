@@ -131,9 +131,11 @@ function followProgress(): void {
         const status = await refreshUpdateStatus()
         const phase = status?.phase
         if (phase === 'checking' || phase === 'confirming' || phase === 'downloading' || phase === 'verifying' || phase === 'installing') {
+            if (holding && Date.now() >= renewAfter) await holdSync(true)
             polling = setTimeout(tick, phase === 'checking' ? 1000 : 500)
         } else {
             appUpdate.manualCheck = false
+            if (holding && !preparing) await holdSync(false)
             // "Already running" no longer holds once it settled.
             if (appUpdate.blocked === 'working') appUpdate.blocked = null
         }
@@ -160,15 +162,20 @@ export async function checkForAppUpdate(force = false): Promise<UpdateStatus | n
     }
 }
 
-function syncing(): boolean {
+let preparing = false
+let holding = false
+let renewAfter = 0
+
+async function holdSync(hold: boolean): Promise<boolean> {
     try {
-        // Loaded lazily elsewhere; read its state only if it is loaded.
-        return syncingNow?.() ?? false
-    } catch {
-        return false
-    }
+        const { syncApi } = await import('../sync/deviceSyncStatus.svelte')
+        const result = await syncApi('/api/sync/update-hold', { hold })
+        if (!result.ok || !result.data?.ok) return false
+        holding = hold
+        renewAfter = Date.now() + 45_000
+        return true
+    } catch { return false }
 }
-let syncingNow: (() => boolean) | null = null
 
 export function openAppUpdateDialog(): void {
     appUpdate.blocked = null
@@ -181,8 +188,14 @@ export function closeAppUpdateDialog(): void {
     appUpdate.dialogOpen = false
 }
 
-/** "Update now": refused while a reply is generating or devices are syncing. */
+/** Serialize taps while saving and handing off to the native installer. */
 export async function startAppUpdate(): Promise<void> {
+    if (preparing) return
+    preparing = true
+    try { await prepareAppUpdate() } finally { preparing = false }
+}
+
+async function prepareAppUpdate(): Promise<void> {
     appUpdate.notice = ''
     if (appShellKind() === 'ios') {
         // Nothing is installed in the app: the shell opens the release page.
@@ -197,7 +210,7 @@ export async function startAppUpdate(): Promise<void> {
         return
     }
     const status = await refreshUpdateStatus()
-    const blocked = installBlockReason({ status, generating: get(isAnyGenerating), syncing: syncing() })
+    const blocked = installBlockReason({ status, generating: get(isAnyGenerating) })
     appUpdate.blocked = blocked
     if (blocked) return
     // Every change made on this screen must have reached the server before
@@ -215,6 +228,16 @@ export async function startAppUpdate(): Promise<void> {
         appUpdate.blocked = 'unsaved'
         return
     }
+    // The storage-format recovery screen has no loaded database or sync loop.
+    if (!get(newStorageFormatBlocking) && !(await holdSync(true))) {
+        appUpdate.blocked = 'syncing'
+        return
+    }
+    if (get(isAnyGenerating)) {
+        if (holding) await holdSync(false)
+        appUpdate.blocked = 'generating'
+        return
+    }
     try {
         let answer: unknown = null
         if (appShellKind() === 'android') {
@@ -223,7 +246,8 @@ export async function startAppUpdate(): Promise<void> {
             answer = await windowsCall('/api/app/update/install', {})
         }
         const state = (answer as { status?: string } | null)?.status
-        if (state === 'cancelled') appUpdate.notice = ''
+        if (state === 'generating') appUpdate.blocked = 'generating'
+        else if (state === 'cancelled') appUpdate.notice = ''
         else if (state === 'none') appUpdate.notice = language.appUpdate.nothingToInstall
         else if (state === 'busy') appUpdate.notice = language.appUpdate.alreadyRunning
         else if (!state) appUpdate.notice = language.appUpdate.shellNoAnswer
@@ -253,9 +277,6 @@ export function startAppUpdateWatch(): void {
     if (started || !appUpdateSupported()) return
     started = true
     appUpdate.auto = readSettings().auto
-    void import('../sync/deviceSyncStatus.svelte').then((m) => {
-        syncingNow = () => m.deviceSyncState.status?.syncing === true
-    }).catch(() => {})
     void refreshUpdateStatus()
     // Start-up: after the first screen settles; the shell skips a check it made minutes ago.
     setTimeout(() => { void autoCheck(0) }, AUTO_CHECK_FIRST_MS)

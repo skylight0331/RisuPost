@@ -6,6 +6,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct Remote {
+    pub(super) hold: tokio::sync::watch::Receiver<Option<Instant>>,
     pub(super) client: reqwest::Client,
     pub(super) url: String,
     pub(super) token: String,
@@ -40,6 +41,22 @@ pub(super) struct VersionAnswer {
 
 impl Remote {
     async fn call(&self, path: &str, method: reqwest::Method, body: Body, timeout: Duration) -> Result<Value, SyncError> {
+        let mut hold = self.hold.clone();
+        let paused = || SyncError::coded("Sync paused for update", "SYNC_PAUSED");
+        if hold.borrow_and_update().is_some_and(|until| until > Instant::now()) {
+            return Err(paused());
+        }
+        // Cancel pending reads, including a probe of an offline device.
+        // Already dispatched writes must finish at the transaction boundary.
+        let read = method == reqwest::Method::GET || matches!(path, "/api/sync/entities" | "/api/sync/blobs/read");
+        tokio::select! {
+            biased;
+            _ = hold.changed(), if read => Err(paused()),
+            result = self.send_request(path, method, body, timeout) => result,
+        }
+    }
+
+    async fn send_request(&self, path: &str, method: reqwest::Method, body: Body, timeout: Duration) -> Result<Value, SyncError> {
         let t = Instant::now();
         let mut req = self.client.request(method, format!("{}{path}", self.url)).timeout(timeout).header(TOKEN_HEADER, self.token.as_str());
         let mut sent = 0usize;
@@ -181,5 +198,34 @@ impl BlobSide for Remote {
         o.insert(kind.name(), Value::from(inner));
         let v = self.call("/api/sync/blobs/write", reqwest::Method::POST, Body::Packed(Value::from(o)), REQUEST_TIMEOUT).await?;
         Ok(v.get("written").as_f64().unwrap_or(0.0).max(0.0) as u64)
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn update_interrupts_outstanding_reads_and_releases() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (tx, hold) = tokio::sync::watch::channel(None);
+        let remote = Remote {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            token: String::new(),
+            hold,
+        };
+        let probe = remote.clone();
+        let pending = tokio::spawn(async move { probe.version(Duration::from_secs(30)).await });
+        let _connection = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        tx.send_replace(Some(Instant::now() + Duration::from_secs(120)));
+        let result = tokio::time::timeout(Duration::from_secs(2), pending).await.unwrap().unwrap();
+        assert_eq!(result.err().unwrap().code.as_deref(), Some("SYNC_PAUSED"));
+        assert_eq!(remote.index().await.err().unwrap().code.as_deref(), Some("SYNC_PAUSED"));
+        drop(listener);
+        for release in [None, Some(Instant::now())] {
+            tx.send_replace(release);
+            assert_ne!(remote.index().await.err().unwrap().code.as_deref(), Some("SYNC_PAUSED"));
+        }
     }
 }

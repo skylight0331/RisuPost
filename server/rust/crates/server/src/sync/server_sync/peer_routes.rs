@@ -55,7 +55,7 @@ pub(super) fn locked_refusal(s: &Sync) -> Result<(), Resp> {
 }
 
 fn paused_refusal(s: &Sync) -> Result<(), Resp> {
-    if s.paused_since().is_some() {
+    if s.updating() || s.paused_since().is_some() {
         return Err(json_resp(409, jsobj! {"error" => "This device is resting.", "code" => "SYNC_PAUSED"}));
     }
     Ok(())
@@ -137,7 +137,7 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
     let did = device.get("deviceId").as_str().unwrap_or("").to_string();
     let (paused, dv, mode, last_used) = s
         .blocking(|s| {
-            let paused = s.paused_since().is_some();
+            let paused = s.updating() || s.paused_since().is_some();
             (paused, s.data_version(), s.sync_mode(), if paused { None } else { s.last_used_at() })
         })
         .await;

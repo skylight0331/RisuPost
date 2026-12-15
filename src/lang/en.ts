@@ -3425,7 +3425,7 @@ export const languageEnglish = {
         installingAndroid: "Press \"Update\" on Android's install screen. When it is done the app closes; tap the \"Updated\" notification to open it again.",
         blocked: {
             generating: "A reply is being generated, so the update did not start. Try again when it is done.",
-            syncing: "Device sync is in progress, so the update did not start. Try again when it is done.",
+            syncing: "Could not pause sync for the update. Check the server connection and try again.",
             working: "An update check or download is already running.",
             nothing: "There is no newer version to install.",
             unsaved: "Some changes are not saved yet, so the update did not start. Try again in a moment.",

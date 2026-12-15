@@ -90,17 +90,16 @@ describe('shell status', () => {
 
 describe('when an install may start', () => {
     const status = parseUpdateStatus(base) as UpdateStatus
-    it('starts only with an offer, nothing running, no reply generating and no sync', () => {
-        expect(installBlockReason({ status, generating: false, syncing: false })).toBeNull()
-        expect(installBlockReason({ status, generating: true, syncing: false })).toBe('generating')
-        expect(installBlockReason({ status, generating: false, syncing: true })).toBe('syncing')
-        expect(installBlockReason({ status: null, generating: false, syncing: false })).toBe('nothing')
-        expect(installBlockReason({ status: { ...status, available: null }, generating: false, syncing: false })).toBe('nothing')
+    it('starts only with an offer, nothing running, no reply generating regardless of sync', () => {
+        expect(installBlockReason({ status, generating: false })).toBeNull()
+        expect(installBlockReason({ status, generating: true })).toBe('generating')
+        expect(installBlockReason({ status: null, generating: false })).toBe('nothing')
+        expect(installBlockReason({ status: { ...status, available: null }, generating: false })).toBe('nothing')
         for (const phase of ['checking', 'confirming', 'downloading', 'verifying', 'installing'] as const) {
-            expect(installBlockReason({ status: { ...status, phase }, generating: false, syncing: false }), phase).toBe('working')
+            expect(installBlockReason({ status: { ...status, phase }, generating: false }), phase).toBe('working')
         }
         // A failed attempt may be retried.
-        expect(installBlockReason({ status: { ...status, phase: 'failed' }, generating: false, syncing: false })).toBeNull()
+        expect(installBlockReason({ status: { ...status, phase: 'failed' }, generating: false })).toBeNull()
     })
 })
 

@@ -140,7 +140,9 @@ function main() {
 
     const slug = (a.repo || fs.readFileSync(path.join(repoRoot, 'release-repo.txt'), 'utf8')).trim()
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) fail(`bad repository ${slug}`)
-    const tag = `v${version}`
+    // Existing clients require SemVer. Keep this hotfix's public tag and filenames separate.
+    const publicVersion = version === '0.10.4-1' ? '0.10.3.1' : version
+    const tag = 'v' + publicVersion
     const download = (name) => `https://github.com/${slug}/releases/download/${tag}/${name}`
 
     const tauriConf = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src-tauri', 'tauri.conf.json'), 'utf8'))
@@ -175,14 +177,14 @@ function main() {
     const certs = [apkCertDigest(apkArm), apkCertDigest(apkX86)]
     if (certs[0] && certs[1] && certs[0] !== certs[1]) fail('the two APKs are signed with different certificates')
 
-    const out = path.resolve(a.out || path.join(repoRoot, 'release', `${version}-publish`))
+    const out = path.resolve(a.out || path.join(repoRoot, 'release', `${publicVersion}-publish`))
     if (fs.existsSync(out) && fs.readdirSync(out).length > 0) fail(`${out} is not empty`)
     fs.mkdirSync(out, { recursive: true })
 
     const names = {
-        win: `RisuPost_${version}_windows_x64-setup.exe`,
-        arm: `RisuPost_${version}_android_arm64.apk`,
-        x86: `RisuPost_${version}_android_x86_64-emulator.apk`,
+        win: `RisuPost_${publicVersion}_windows_x64-setup.exe`,
+        arm: `RisuPost_${publicVersion}_android_arm64.apk`,
+        x86: `RisuPost_${publicVersion}_android_x86_64-emulator.apk`,
     }
     fs.copyFileSync(win, path.join(out, names.win))
     fs.writeFileSync(path.join(out, `${names.win}.sig`), sig)
@@ -217,7 +219,7 @@ function main() {
     const quoted = (f) => `"${path.join(out, f)}"`
     const command = [
         `# One line (PowerShell or bash). gh creates the tag ${tag} on the default branch unless it exists; add --target <commit> to pin it.`,
-        `gh release create ${tag} --repo ${slug} --title "RisuPost ${version}" --notes-file ${quoted('release-notes.md')} --latest ${[...files, 'SHA256SUMS.txt'].map(quoted).join(' ')}`,
+        `gh release create ${tag} --repo ${slug} --title "RisuPost ${publicVersion}" --notes-file ${quoted('release-notes.md')} --latest ${[...files, 'SHA256SUMS.txt'].map(quoted).join(' ')}`,
         '',
         '# Check afterwards (both must answer with this version):',
         `curl -sL https://github.com/${slug}/releases/latest/download/latest.json`,

@@ -16,7 +16,7 @@ impl Sync {
     }
 
     pub(super) fn remote_for(&self, peer: &Value, url: &str) -> Remote {
-        Remote { client: self.client.clone(), url: url.to_string(), token: peer.get("token").as_str().unwrap_or("").to_string() }
+        Remote { hold: self.update_hold.subscribe(), client: self.client.clone(), url: url.to_string(), token: peer.get("token").as_str().unwrap_or("").to_string() }
     }
 
     async fn relocate(&self, peer: &Value) -> Option<Value> {
@@ -156,6 +156,7 @@ impl Sync {
         let before = self.vol.lock_or_recover().status.get(&id).cloned().unwrap_or_else(Value::new_obj);
         let started = now_ms();
         let mut reached = peer.clone();
+        if self.updating() { return Ok(None); }
         let result = self.sync_peer_inner(&id, &before, started, &mut reached).await;
         let out = match result {
             Ok(r) => Ok(r),
@@ -174,7 +175,7 @@ impl Sync {
                     return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => jsobj! {"pulled" => 0.0, "pushed" => 0.0}}));
                 }
                 if error.code.as_deref() == Some("SYNC_PAUSED") {
-                    let paused_here = self.blocking(|s| s.paused_since()).await.is_some();
+                    let paused_here = self.updating() || self.blocking(|s| s.paused_since()).await.is_some();
                     let mut vol = self.vol.lock_or_recover();
                     vol.settled.remove(&id);
                     let state = if paused_here { before.get("state").as_str().unwrap_or("idle").to_string() } else { "paused".into() };
@@ -332,7 +333,7 @@ impl Sync {
             on_progress: Box::new(move |phase, done, total| me2.set_progress(&pid, phase, done, total, None)),
             ask: asking,
             decision: decision.as_ref().map(|(d, _)| d.clone()),
-            stopped: Box::new(move || me3.paused_since().is_some()),
+            stopped: Box::new(move || me3.updating() || me3.paused_since().is_some()),
             auto: if auto { Some(self.change_margin()) } else { None },
             ready: if auto {
                 let me4 = self.me();
@@ -463,10 +464,11 @@ impl Sync {
         let fut: BoxFuture<'static, Value> = async move {
             let mut reports = Obj::new();
             let paused = me.blocking(|s| s.paused_since()).await.is_some();
-            if !paused && !me.locked() {
+            if !paused && !me.updating() && !me.locked() {
                 let peers = me.blocking(|s| s.get_peers()).await;
                 if let Some(o) = peers.as_obj() {
                     for (pid, peer) in o.iter() {
+                        if me.updating() { break; }
                         let r = me.sync_peer(peer.clone(), false).await;
                         reports.insert(pid.clone(), r.ok().flatten().unwrap_or(Value::Null));
                     }

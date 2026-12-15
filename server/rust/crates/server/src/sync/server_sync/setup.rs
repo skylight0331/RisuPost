@@ -18,6 +18,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         meta_lock: Mutex::new(()),
         cache: Mutex::new(DecodedCache::default()),
         lan,
+        update_hold: tokio::sync::watch::channel(None).0,
         running: Mutex::new(None),
         question_wake: Arc::new(tokio::sync::Notify::new()),
         weak: Mutex::new(Weak::new()),
@@ -50,6 +51,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/api/sync/answer", post(answer))
         .route("/api/sync/settings", post(settings))
         .route("/api/sync/presence", post(presence))
+        .route("/api/sync/update-hold", post(update_hold))
         .route("/api/sync/pause", post(pause))
         .route("/api/sync/lan", get(lan_get).post(lan_post))
         .route("/api/sync/undo", post(undo))

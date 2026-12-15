@@ -393,6 +393,21 @@ pub(super) async fn presence(Extension(r): Extension<SyncRef>, req: Request) -> 
     json_resp(200, jsobj! {"ok" => true, "screen" => now, "dataEpoch" => epoch, "devicesEpoch" => devices_epoch, "syncing" => syncing})
 }
 
+/// Never change the user's persistent pause, pairing or active device.
+pub(super) async fn update_hold(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let Some(hold) = body.get("hold").as_bool() else {
+        return json_resp(400, jsobj! {"error" => "hold must be boolean"});
+    };
+    s.update_hold.send_replace(hold.then(|| Instant::now() + Duration::from_secs(120)));
+    json_resp(200, jsobj! {"ok" => true})
+}
+
 pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());

@@ -171,6 +171,8 @@ pub struct Sync {
     meta_lock: Mutex<()>,
     cache: Mutex<DecodedCache>,
     lan: Arc<Lan>,
+    // Process-local only. Expiry recovers if the updating WebView disappears.
+    update_hold: tokio::sync::watch::Sender<Option<Instant>>,
     running: Mutex<Option<Shared<BoxFuture<'static, Value>>>>,
     question_wake: Arc<tokio::sync::Notify>,
     weak: Mutex<Weak<Sync>>,
@@ -358,6 +360,10 @@ impl Sync {
                 });
             }
         }
+    }
+
+    fn updating(&self) -> bool {
+        self.update_hold.borrow().is_some_and(|until| until > Instant::now())
     }
 
     fn paused_since(&self) -> Option<f64> {

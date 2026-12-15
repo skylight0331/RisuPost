@@ -142,13 +142,12 @@ export function progressPercent(progress: UpdateStatus['progress']): number | nu
 export type InstallBlock = 'generating' | 'syncing' | 'working' | 'nothing' | 'unsaved'
 
 /** Why an install must not start now, or null when it may. */
-export function installBlockReason(input: { status: UpdateStatus | null, generating: boolean, syncing: boolean }): InstallBlock | null {
+export function installBlockReason(input: { status: UpdateStatus | null, generating: boolean }): InstallBlock | null {
     const { status } = input
     if (!status?.available) return 'nothing'
     if (status.phase === 'checking' || status.phase === 'confirming' || status.phase === 'downloading'
         || status.phase === 'verifying' || status.phase === 'installing') return 'working'
     if (input.generating) return 'generating'
-    if (input.syncing) return 'syncing'
     return null
 }
 
