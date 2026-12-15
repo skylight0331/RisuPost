@@ -1,4 +1,5 @@
 <script lang="ts">
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { ArrowLeftIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { settingsOpen, SettingsMenuIndex } from 'src/ts/stores.svelte'
@@ -24,6 +25,8 @@
             <ArrowLeftIcon size={18} aria-hidden="true" />{language.newUi.back}
         </button>
         <div class="nu-topbar-title"><strong>{language.newUi.settings}</strong></div>
+        <span class="nu-spacer"></span>
+        <AssistantButton />
     </header>
     <div class="nu-embed">
         <RenderBoundary where="settings" autoRetry={2} resetKey={$SettingsMenuIndex}><Settings /></RenderBoundary>

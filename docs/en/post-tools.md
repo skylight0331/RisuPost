@@ -1,6 +1,6 @@
 # RisuPost assistant and chat tools
 
-Open the assistant from Home or the chat menu. In a chat, switch tabs to work with memories or illustrations. A message menu can also start a task at a particular turn. Save anything you want to keep before closing the panel.
+Open the assistant from Home, chat or settings. In the new layout, the Prompt shortcut sits between Home and Persona. In a chat, switch tabs to work with memories or illustrations. A message menu can also start a task at a particular turn. Save anything you want to keep before closing the panel.
 
 ## Offline search and performance
 
@@ -34,6 +34,16 @@ Connect an image provider in image settings. Enter a scene, or preview an excerp
 
 Save up to six scenes in a storyboard. Review each description before starting. Generation runs in order and may incur a separate charge for each image. If stopped, completed images stay in the gallery. Check unfinished scenes before resuming. Search the gallery, save an original or reuse the settings. Showing an image below a message leaves the message text untouched.
 
+## Cast, looks and references
+
+Select up to six characters for the current scene. Set their appearance, framing, lighting and panel layout. Multiple panels request a layout in one picture. The model decides how closely to follow it. Save up to 24 looks per chat or export the current look as a file. Check it for names and descriptions before sharing. Review the final prompt after tag replacements.
+
+Import a picture in the gallery or choose a saved illustration and select **Use as reference**. Supported SD WebUI and NovelAI requests send it to the provider, including storyboard requests. Check the strength and remove the reference when done. Closing the window clears the override.
+
+Choose one to four variants. Each costs one image request and increments the seed if set. All results go to the gallery, and only the first can be shown automatically under the message. Search by title, scene, style or seed and mark favorites.
+
+**Read embedded scene tags → Collect prompts** checks the last 12 messages up to the chosen turn for `{{image_prompt::…}}`, `{{asset_prompt::…}}` or `<illustration>…</illustration>`. Review and reorder these scenes before generating.
+
 ## Transfer by file
 
 When the devices cannot be online together, open the same previously synced bot on each device. Use **Transfer by file** in the chat menu. Include unsent text if needed, prepare the encrypted file and save it. Keep the key separately using **Copy key** or **Show QR** before closing. The key cannot be recovered. Anyone who has the file and the key can read the chat.
@@ -48,9 +58,17 @@ Both apps need version 1.0 or later and a direct pairing. Type in the composer, 
 
 Only typed text and translation (up to 64 KiB combined) can travel this way. Attachments stay local. Each server holds its transfer copy in memory for up to ten minutes. A new activation or a restart clears it. Accepted text becomes a normal local draft. For an indirect connection via another server, use **Transfer by file**.
 
+## Background reply alerts
+
+Allow notifications on your phone and enable **Background reply alerts** in the app. While the app is in the background, progress reflects the current phase and the amount received, when available. A non-streaming provider can go directly from waiting to done. Completion sounds follow system settings. Reply text previews are off by default. If the OS suspends the app, generation and notifications may pause. Reopen the app to check. Native alerts do not apply to web clients.
+
 ## Switching devices
 
-Back up both devices before pairing. On the host allow other devices to sync and set a password. On the other device, add the host address including its port. The address QR contains no password. For use away from home, connect via a private network such as Tailscale and add the extra address to the same pairing.
+For a single library, open **Settings → Device sync → Phone server** on the phone, choose a trusted private address and start sharing. Open the HTTPS address in a browser, verify the full SHA-256 fingerprint and enter the password shown on the phone. Sharing requires an explicit start. Existing pairings stay enabled until paused. [Web and iPhone setup](web.md)
+
+Edit on the screen marked active. On another screen, you can keep browsing in inactive mode. Its edits and drafts may not be saved or synced. Finish saving and generating on the original device, then activate the new screen before editing there.
+
+For separate copies, select **Two-device sync** in Device sync. Back up both devices before pairing. On the host allow other devices to sync and set a password. On the other device, add the host address including its port. The address QR contains no password. For use away from home, connect via a private network such as Tailscale and add the extra address to the same pairing.
 
 Choose **Hand off to another device** from the chat menu and open the conversation from Home on the receiving device. Wait for generation, editing, saving and sync to finish. Unsent text and attachment selections stay with the original server. Each app can keep its own drafts. A browser connected to the same phone server shares that server's data.
 

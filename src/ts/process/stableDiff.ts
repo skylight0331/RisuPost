@@ -1,3 +1,4 @@
+import { boundedNumber } from '../postTools/artDirection'
 import { get } from "svelte/store"
 import { getDatabase, type character } from "../storage/database.svelte"
 import { requestChatData } from "./request/request"
@@ -79,10 +80,17 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     const signal = options?.signal
     signal?.throwIfAborted()
     const seed = Number.isInteger(options?.seed) && options.seed >= 0 && options.seed <= 0xffffffff ? options.seed : undefined
+    const steps = boundedNumber(options?.steps, 1, 50, true)
+    const guidance = boundedNumber(options?.guidance, 0, 30)
+    const reference = options?.reference
+    // A per-request reference replaces all configured inputs, including the
+    // character portrait. Do not silently upload a second image.
+    if (reference && (!reference.png || !['webui', 'novelai'].includes(db.sdProvider))) return false
+    const strength = boundedNumber(reference?.strength, 0.05, 0.95) ?? 0.6
     if(db.sdProvider === 'webui'){
         const dimensions = applyImageOrientation(db.sdConfig.width, db.sdConfig.height, options?.orientation)
         const uri = new URL(db.webUiUrl)
-        uri.pathname = '/sdapi/v1/txt2img'
+        uri.pathname = reference ? '/sdapi/v1/img2img' : '/sdapi/v1/txt2img'
         try {
             const da = await globalFetch(uri.toString(), {
                 abortSignal: signal,
@@ -92,13 +100,14 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "width": dimensions.width,
                     "height": dimensions.height,
                     "seed": seed ?? -1,
-                    "steps": db.sdSteps,
-                    "cfg_scale": db.sdCFG,
+                    "steps": steps ?? db.sdSteps,
+                    "cfg_scale": guidance ?? db.sdCFG,
                     "prompt": genPrompt,
                     "negative_prompt": neg,
                     "sampler_name": db.sdConfig.sampler_name,
-                    "enable_hr": db.sdConfig.enable_hr,
-                    "denoising_strength": db.sdConfig.denoising_strength,
+                    "enable_hr": reference ? false : db.sdConfig.enable_hr,
+                    "denoising_strength": reference ? strength : db.sdConfig.denoising_strength,
+                    ...(reference ? { init_images: [reference.png], include_init_images: false } : {}),
                     "hr_scale": db.sdConfig.hr_scale,
                     "hr_upscaler": db.sdConfig.hr_upscaler
                 },
@@ -163,8 +172,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "width": dimensions.width,
                     "height": dimensions.height,
                     "sampler": db.NAIImgConfig.sampler,
-                    "steps": db.NAIImgConfig.steps,
-                    "scale": db.NAIImgConfig.scale,
+                    "steps": steps ?? db.NAIImgConfig.steps,
+                    "scale": guidance ?? db.NAIImgConfig.scale,
                     "negative_prompt": neg,
                     "sm": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') || db.NAIImgModel.includes('nai-diffusion-2') ? db.NAIImgConfig.sm : undefined,
                     "sm_dyn": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') ? db.NAIImgConfig.sm_dyn : undefined,
@@ -223,10 +232,10 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         if(db.NAIImgConfig.variety_plus) {
             if(db.NAIImgModel.includes('nai-diffusion-4-full') || db.NAIImgModel.includes('nai-diffusion-4-curated')
             || db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3')) {
-                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(db.NAIImgConfig.width * db.NAIImgConfig.height) * 0.01889;
+                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(dimensions.width * dimensions.height) * 0.01889;
             }
             if(db.NAIImgModel.includes('nai-diffusion-4-5-full') || db.NAIImgModel.includes('nai-diffusion-4-5-curated')) {
-                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(db.NAIImgConfig.width * db.NAIImgConfig.height) * 0.05766;
+                commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(dimensions.width * dimensions.height) * 0.05766;
             }
         }
 
@@ -234,7 +243,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         // V5 models do not support Vibe Transfer — never attach encodings
         // saved from V4/V4.5 use (the stored vibe_data itself is kept).
         const naiV5Model = db.NAIImgModel === 'nai-diffusion-5-full' || db.NAIImgModel === 'nai-diffusion-5-curated'
-        if(!naiV5Model && db.NAIImgConfig.reference_mode === 'vibe' && db.NAIImgConfig.vibe_data) {
+        if(!reference && !naiV5Model && db.NAIImgConfig.reference_mode === 'vibe' && db.NAIImgConfig.vibe_data) {
             const vibeData = db.NAIImgConfig.vibe_data;
             // Determine which model to use based on vibe_model_selection or fallback to current model
             const modelKey = db.NAIImgConfig.vibe_model_selection || 
@@ -273,7 +282,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             }
         }
 
-        if(db.NAIImgConfig.reference_mode === 'character' &&
+        if(!reference && db.NAIImgConfig.reference_mode === 'character' &&
             (db.NAIImgModel.includes('nai-diffusion-4-5-full') || db.NAIImgModel.includes('nai-diffusion-4-5-curated'))
         ) {
             let base64img = ''
@@ -341,7 +350,13 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             }
         }
 
-        if(db.NAII2I){
+        if (reference) {
+            reqlist = commonReq
+            reqlist.body.action = 'img2img'
+            reqlist.body.parameters.image = reference.png
+            reqlist.body.parameters.strength = strength
+            reqlist.body.parameters.noise = 0
+        } else if(db.NAII2I){
 
             let base64img = ''
             if(!db.NAIImgConfig.image || db.NAIImgConfig.image === ''){
@@ -413,7 +428,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             body: {
                 "prompt": genPrompt,
                 "model": "dall-e-3",
-                ...(options?.orientation ? { size: options.orientation === 'portrait' ? '1024x1792' : '1792x1024' } : {}),
+                ...(options?.orientation ? { size: options.orientation === 'square' ? '1024x1024' : options.orientation === 'portrait' ? '1024x1792' : '1792x1024' } : {}),
                 "response_format": "b64_json",
                 "style": "natural",
                 "quality": db.dallEQuality || 'standard'
@@ -454,7 +469,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'stability'){
         const formData = new FormData()
         const model = db.stabilityModel
-        if (options?.orientation) formData.append('aspect_ratio', options.orientation === 'portrait' ? '9:16' : '16:9')
+        if (options?.orientation) formData.append('aspect_ratio', options.orientation === 'square' ? '1:1' : options.orientation === 'portrait' ? '9:16' : '16:9')
         if (seed !== undefined) formData.append('seed', String(seed))
         formData.append('prompt', genPrompt)
         if(model !== 'core' && model !== 'ultra'){
@@ -705,7 +720,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'Imagen') {
         const model = db.ImagenModel
         const size = db.ImagenImageSize
-        const aspect = options?.orientation === 'landscape' ? '16:9' : options?.orientation === 'portrait' ? '9:16' : db.ImagenAspectRatio
+        const aspect = options?.orientation === 'square' ? '1:1' : options?.orientation === 'landscape' ? '16:9' : options?.orientation === 'portrait' ? '9:16' : db.ImagenAspectRatio
         const person = db.ImagenPersonGeneration
 
         let body:any = {
@@ -984,11 +999,14 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     return ''
 }
 
-export type ImageOrientation = 'landscape' | 'portrait'
+export type ImageOrientation = 'landscape' | 'portrait' | 'square'
 
 export interface ImageGenerationOptions {
     orientation?: ImageOrientation
     seed?: number
+    steps?: number
+    guidance?: number
+    reference?: { png: string; strength: number }
     signal?: AbortSignal
 }
 
@@ -1000,6 +1018,11 @@ export function applyImageOrientation(width: number, height: number, orientation
         return { height, width }
     }
 
+    // Do not silently increase the requested pixel budget for square art.
+    if (orientation === 'square') {
+        const edge = Math.max(64, Math.floor(Math.sqrt(width * height) / 64) * 64)
+        return { width: edge, height: edge }
+    }
     const longerEdge = Math.max(height, width)
     const shorterEdge = Math.min(height, width)
 

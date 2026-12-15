@@ -8,6 +8,7 @@
 // No static import of globalApi: globalApi reads isScreenResting().
 
 import { writable } from 'svelte/store'
+import { deviceRole } from './connectionMode'
 import type { SyncStatus } from './deviceSyncStatus.svelte'
 import type { DraftOffer } from './handoffDraft'
 
@@ -25,6 +26,8 @@ type Destination = { deviceId: string, chaId: string, chatId: string }
 type SwitchIssue = 'handoffOffline' | 'handoffWaiting' | 'handoffNewer' | 'handoffError' | 'handoffQuestion'
 export const screenRest = $state({
     resting: typeof window !== 'undefined' && isScreenResting(),
+    // Browsing an inactive copy never hands it a writer lock.
+    browsing: false,
     draft: '' as '' | 'sending' | 'offered' | 'failed',
     switching: false, issue: null as SwitchIssue | null,
     ticket: null as Ticket | null, target: null as Destination | null,
@@ -92,9 +95,21 @@ const screenId = (() => {
     return id
 })()
 
+export function currentRole(status: SyncStatus | null, unreachable = false) {
+    return deviceRole(status, screenId, screenRest.resting, unreachable)
+}
+
+export function browseInactive() {
+    if (!screenRest.resting || screenRest.switching) return
+    screenRest.browsing = true
+    screenRest.issue = null
+    screenRest.ticket = null
+    screenRest.target = null
+}
+
 export async function followActivation(status: SyncStatus) {
     if (!status.activeDevice || screenRest.switching || screenRest.resting) return
-    if (status.activeDevice.id === status.deviceId && status.activeScreen === screenId) return
+    if (currentRole(status) !== 'inactive') return
     // The next status wake retries after a generation, open editor or failed save.
     await restThisScreen(true)
 }
@@ -129,6 +144,14 @@ async function openHere(status: SyncStatus, useLocal = false) {
  * Retrying after a conflict keeps the same ticket and its completed work. */
 export async function activateDevice(target?: Destination, localOnly = false) {
     if (screenRest.switching) return
+    if (screenRest.browsing) {
+        const [{ canYieldScreen }, { alertConfirm, notifyWarning }, { language }] = await Promise.all([
+            import('./screenPresence.svelte'), import('../alert'), import('../../lang'),
+        ])
+        if (!canYieldScreen()) { notifyWarning(language.deviceSync.handoffUnsaved); return }
+        if (!await alertConfirm(language.deviceSync.discardPreview) || screenRest.switching) return
+        screenRest.browsing = false
+    }
     screenRest.switching = true
     screenRest.issue = null
     if (target) screenRest.target = target
@@ -140,6 +163,9 @@ export async function activateDevice(target?: Destination, localOnly = false) {
         if (!ticket || target || localOnly) {
             const result = await syncApi('/api/sync/pause', {
                 paused: false, activate: screenId, awaitSync: !localOnly, from: screenRest.target?.deviceId,
+                // Changing tabs on the very same server must not implicitly
+                // restart an intentionally paused second database.
+                keepPaused: !screenRest.target,
             })
             if (!result.ok) throw Error('Activation failed')
             ticket = result.data.activeDevice

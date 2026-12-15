@@ -372,6 +372,10 @@ where
         let (router, control) = crate::browser_server::attach(state.clone(), app);
         (router, Some(control))
     } else { (app, None) };
+    #[cfg(feature = "personal-web")]
+    let app = if let Some(origin) = cfg_for_bind.web_origin.as_deref() {
+        crate::web_host::protect(app, state.clone(), port, origin)
+    } else { app };
     let (sig_tx, mut sig_rx) = watch::channel(false);
     let serve = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move {
         shutdown.await;

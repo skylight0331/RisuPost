@@ -334,6 +334,9 @@ impl Sync {
     // Screen IDs are local only. Keep data sync running on resting peers.
     fn activation(&self, incoming: &Value, local_screen: Option<String>) -> Value {
         let _guard = self.meta_lock.lock_or_recover();
+        if local_screen.is_none() && self.paused_since().is_some() {
+            return Value::Null;
+        }
         let old = self.meta("activeDevice").unwrap_or(Value::Null);
         let rank = |v: &Value| {
             let n = v.get("counter").as_f64().unwrap_or(0.0);
@@ -379,7 +382,8 @@ impl Sync {
                 let peer = peer.clone();
                 let s = self.me();
                 tokio::spawn(async move {
-                    let active = s.blocking(|s| s.meta("activeDevice").unwrap_or(Value::Null)).await;
+                    let Some(active) = s.blocking(|s| s.paused_since().is_none()
+                        .then(|| s.meta("activeDevice").unwrap_or(Value::Null))).await else { return };
                     if let Ok(answer) = s.signal_peer(&peer, jsobj! {"activation" => active}).await {
                         if answer.has("activation") {
                             s.blocking(move |s| s.activation(answer.get("activation"), None)).await;

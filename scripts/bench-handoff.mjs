@@ -102,7 +102,12 @@ async function boot(d, width) {
 
 async function click(d, ref) {
     await ready(d, '!!(' + ref + ')')
-    const { x, y } = await d.page.evaluate('(() => {const e=' + ref + '; e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()')
+    const point = '(() => {const e=' + ref + '; if (!e || e.disabled) return null; e.scrollIntoView({block:"nearest",behavior:"instant"});const r=e.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2; return e.contains(document.elementFromPoint(x,y)) ? {x,y} : null})()'
+    await ready(d, '!!' + point)
+    // Wait for open/close transitions to settle before sending a real pointer.
+    await sleep(240)
+    await ready(d, '!!' + point)
+    const { x, y } = await d.page.evaluate(point)
     await d.page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
     for (const type of ['mousePressed','mouseReleased']) await d.page.send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x, y })
 }
@@ -191,6 +196,39 @@ try {
         await handOffDraft(home, phone, 'PC에서 추가한 문장', '휴대폰에서 보내는 편지')
         await ready(phone, '!!' + attachment + '?.naturalWidth')
         assert.equal(await phone.page.evaluate('document.querySelectorAll("[data-testid=draft-attachment] img").length'), 1)
+    }
+    if (process.argv.includes('--inactive')) {
+        await ready(home, '!!' + rest)
+        const recipient = await phone.status()
+        await click(home, rest + '.querySelector("button:last-child")')
+        const banner = 'document.querySelector("[data-testid=inactive-banner]")'
+        await ready(home, '!!' + banner + ' && !' + rest)
+        await home.page.evaluate(chat + '.note="임시 편집 내용"')
+        await snapshot(home, 'inactive')
+        await sleep(1200)
+        assert.equal(await home.page.evaluate('sessionStorage.getItem("risu-screen-resting")'), '1')
+        assert.notEqual(await phone.page.evaluate(chat + '.note'), '임시 편집 내용')
+        assert.deepEqual((await phone.status()).activeDevice, recipient.activeDevice)
+        await phone.page.evaluate('__risupostTest.golden().then(({stores})=>{stores.SettingsMenuIndex.set(30);stores.settingsOpen.set(true)})')
+        const pair = 'document.querySelector("[data-connection=pair]")'
+        const shared = 'document.querySelector("[data-connection=phone]")'
+        await ready(phone, pair + '?.getAttribute("aria-pressed")==="true" && !!document.querySelector(".connections [data-device-role=active]")')
+        await snapshot(phone, 'active')
+        await click(phone, shared)
+        await ready(phone, shared + '?.getAttribute("aria-pressed")==="true" && !!document.querySelector("#phone-host")')
+        await phone.page.evaluate('(() => {const e=document.querySelector("#phone-host");e.value="100.64.11.22";e.dispatchEvent(new Event("input",{bubbles:true}))})()')
+        await ready(phone, 'document.querySelector(".connect a").href === "https://100.64.11.22:6137/"')
+        await snapshot(phone, 'connect')
+        await click(phone, pair)
+        assert.ok(!(await phone.status()).paused)
+        await home.api('/api/sync/pause', {paused:true})
+        const changed = await home.api('/api/sync/pause',{paused:false, activate:'other-tab', awaitSync:true, keepPaused:true})
+        assert.ok(changed.paused)
+        assert.equal(changed.activeDevice.from, undefined)
+        const here = await home.status()
+        assert.equal(here.activeScreen, 'other-tab')
+        assert.ok(here.paused)
+        console.log('Inactive browsing, isolated edits, active badge, connection selector, address and pause preservation OK')
     }
     assert.deepEqual(errors, [])
 } catch (error) {

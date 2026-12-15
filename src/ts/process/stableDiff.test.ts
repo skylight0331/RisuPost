@@ -42,3 +42,34 @@ describe('illustration provider options', () => {
     expect(globalFetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('one-shot studio controls', () => {
+  test('applies a square without exceeding the original area, and only uploads references on explicit calls', async () => {
+    const config = { sdProvider: 'webui', sdSteps: 20, sdCFG: 8, webUiUrl: 'http://127.0.0.1:1234', sdConfig:{width:1024, height:640, enable_hr:true} }
+    vi.mocked(getDatabase).mockReturnValue(config as any)
+    vi.mocked(globalFetch).mockResolvedValue({ok:true, data:{images:['abc']},status:200,headers:{}})
+    await generateAIImage('city',{} as any,'cars','inlay',{orientation:'square',steps:17,guidance:2.4,reference:{png:'test',strength:.55}})
+    expect(globalFetch).toHaveBeenLastCalledWith('http://127.0.0.1:1234/sdapi/v1/img2img',expect.objectContaining({
+      body:expect.objectContaining({width:768,height:768,steps:17,cfg_scale:2.4,init_images:['test'],denoising_strength:.55,enable_hr:false})
+    }))
+    await generateAIImage('city',{} as any,'','inlay', {steps:150, guidance:-1})
+    const request = vi.mocked(globalFetch).mock.calls.at(-1)
+    expect(request[0]).toContain('/txt2img')
+    expect(request[1].body).toMatchObject({steps:20,cfg_scale:8,enable_hr:true})
+    expect(request[1].body).not.toHaveProperty('init_images')
+  })
+
+  test('NovelAI uses the chosen image alone and drops it on the next call', async () => {
+    const config = {sdProvider:'novelai', NAIImgUrl:'https://example.invalid/', NAIImgModel:'nai-diffusion-4-5-full',
+      NAIImgConfig:{ width:832,height:1216,steps:26,scale:6,reference_mode:'character' }}
+    vi.mocked(getDatabase).mockReturnValue(config as any)
+    vi.mocked(globalFetch).mockResolvedValue({ok:true,data:new Uint8Array(),status:200,headers:{}})
+    await generateAIImage('night',{} as any,'','inlay',{steps:19,guidance:5,reference:{png:'test',strength:.7}})
+    expect(vi.mocked(globalFetch).mock.calls.at(-1)[1].body).toMatchObject({
+      action:'img2img',parameters:{steps:19,scale:5,image:'test',strength:.7,director_reference_images:[]}
+    })
+    config.NAIImgConfig.reference_mode = 'none'
+    await generateAIImage('night',{} as any,'','inlay')
+    expect(vi.mocked(globalFetch).mock.calls.at(-1)[1].body).toMatchObject({action:'generate',parameters:{image:undefined,steps:26}})
+  })
+})

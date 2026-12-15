@@ -196,4 +196,40 @@ final class RisuPostUITests: XCTestCase {
             || app.buttons["Save to Files"].exists || app.cells["Save to Files"].exists || app.buttons["Close"].exists
         print("RISUPOST-UITEST share sheet detected: \(sheet)")
     }
+
+    /// The Debug build measures actual scroll and layout inside WKWebView.
+    /// Tap the real input via XCTest to exercise the software keyboard guide.
+    func test6PinnedComposerWithKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-RisuPostUITestComposer")
+        app.launch()
+        waitReady(app, "17-composer")
+        let scrolled = app.descendants(matching: .any)["risupost.scrolled"]
+        let error = app.descendants(matching: .any)["risupost.composerError"]
+        guard scrolled.waitForExistence(timeout: 45) else {
+            shot(app, "18-scroll-failed")
+            XCTFail(error.exists ? error.label : "no scroll result")
+            return
+        }
+        shot(app, "18-scrolled")
+        let point = scrolled.label.split(separator: " ").compactMap { Double($0) }
+        guard point.count == 2 else {
+            XCTFail("Missing composer position")
+            return
+        }
+        let web = app.webViews.firstMatch
+        web.coordinate(withNormalizedOffset: CGVector(dx: point[0], dy: point[1])).tap()
+        let keyboard = app.keyboards.firstMatch
+        let shown = keyboard.waitForExistence(timeout: 6)
+        let focused = app.descendants(matching: .any)["risupost.focused"]
+        let ok = focused.waitForExistence(timeout: 24)
+        shot(app, "19-scrolled-keyboard")
+        XCTAssertTrue(shown, "Simulator software keyboard did not open")
+        XCTAssertTrue(ok, error.exists ? error.label : "keyboard scroll did not finish")
+        if ok { print("RISUPOST-UITEST pinned composer \(focused.label)") }
+        if shown {
+            XCTAssertLessThanOrEqual(web.frame.maxY, keyboard.frame.minY + 2,
+                                     "WKWebView extended underneath the keyboard")
+        }
+    }
 }

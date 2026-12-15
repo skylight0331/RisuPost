@@ -224,8 +224,20 @@ impl Gate {
     async fn handle(&self, addr: SocketAddr, mut req: Request) -> Response {
         let h = req.headers();
         let origin = format!("https://{}", self.authority);
-        if header_str(h, "host") != Some(self.authority.as_str())
-            || header_str(h, "origin").is_some_and(|o| o != origin)
+        if header_str(h, "host") != Some(self.authority.as_str()) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // A link from the connection assistant is a cross-site navigation.
+        // Serve only the public password form, never authenticated content,
+        // without relaxing the checks for API, credential or asset requests.
+        if req.method() == Method::GET && req.uri().path() == "/"
+            && header_str(h, "sec-fetch-mode") == Some("navigate")
+            && header_str(h, "sec-fetch-dest") == Some("document")
+            && matches!(header_str(h, "sec-fetch-site"), Some("cross-site" | "same-site"))
+        {
+            return Html(LOGIN).into_response();
+        }
+        if header_str(h, "origin").is_some_and(|o| o != origin)
             || header_str(h, "sec-fetch-site").is_some_and(|s| !matches!(s, "none" | "same-origin"))
         {
             return StatusCode::FORBIDDEN.into_response();
@@ -439,6 +451,14 @@ mod tests {
                 .status(),
             403
         );
+        let linked = get("").header("sec-fetch-mode", "navigate")
+            .header("sec-fetch-dest", "document").header("sec-fetch-site", "cross-site")
+            .send().await.unwrap();
+        assert_eq!(linked.status(), 200);
+        assert_eq!(linked.text().await.unwrap(), LOGIN);
+        assert_eq!(get("api/test_auth").header("sec-fetch-site", "cross-site")
+            .header("sec-fetch-mode", "navigate").header("sec-fetch-dest", "document")
+            .send().await.unwrap().status(), 403);
         let auth: Value = serde_json::from_str(
             &get("api/test_auth")
                 .send()

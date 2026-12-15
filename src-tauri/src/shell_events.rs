@@ -98,12 +98,15 @@ impl risupost_server::app_shell::ShellHooks for Hooks {
     fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf> {
         pick_folder(&self.0, title, start)
     }
+    #[cfg(windows)]
     fn update_status(&self) -> Option<serde_json::Value> {
         Some(crate::updater::status(&self.0))
     }
+    #[cfg(windows)]
     fn update_check(&self, force: bool) -> Option<serde_json::Value> {
         Some(crate::updater::check(&self.0, force))
     }
+    #[cfg(windows)]
     fn update_install(&self) -> Option<serde_json::Value> {
         Some(crate::updater::install(&self.0))
     }

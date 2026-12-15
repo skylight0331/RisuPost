@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>AI chat and roleplay on PC and phone</strong><br />
-  Save on each device. Sync when connected.
+  Connect a model once. Pick up the same conversation on another screen.
 </p>
 
 <p align="center">
@@ -15,32 +15,41 @@
 
 <p align="center">
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">Download</a></b> ·
-  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.0.0">1.0.0 notes</a> ·
+  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.1.0">1.1.0 notes</a> ·
   <a href="docs/en/post-tools.md">Guide</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">Issues</a><br />
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
-You can close your laptop and keep reading on your phone. Each installation includes a Rust server and keeps its own data. Connect your own models to generate replies and illustrations. Remote providers receive the content you send and may charge for requests.
+**Open a character card, connect a model and start chatting.** Find settings with the assistant, keep important details in PostMemory, and turn a favorite scene into an illustration.
+
+Each installation includes a server and keeps its library on your device. You choose the models for replies and images. External providers process what you send them and may charge for requests.
 
 [Install](#install-and-start-a-chat) · [Sync](#switch-devices) · [Long chats](#long-chats-and-large-characters) · [Backups](#backups-and-updates) · [Build](#building-from-source)
 
-## A conversation in 1.0
+## New in 1.1
 
-> “Meet me outside before sunrise. It is a long climb. All 120 steps!”
+- **Take your chat with you.** Start the phone server and open its address in a desktop browser. A green indicator shows which screen is active. A warning helps you avoid editing an inactive copy.
+- **Reply from anywhere in the conversation.** The composer stays at the bottom as you scroll. The mobile app can show progress and play a completion sound in the background, subject to notification permissions and OS limits.
+- **Find settings as you go.** Open the [assistant](docs/en/post-tools.md) from Home, a chat or settings. Search locally for free, or review model suggestions before applying them. Find the Prompt shortcut between Home and Persona.
+- **Give recurring characters a consistent look.** Save cast and outfits, choose lighting and framing, and use reference images on supported providers. Compare up to four variants or queue up to six scenes in the [illustration workspace](docs/en/post-tools.md#cast-looks-and-references).
+- **Choose your screen.** Install the Linux desktop app or run [RisuPost Web](docs/en/web.md) on Windows or Linux. On iPhone you can use Safari without signing an IPA.
 
-Yesterday you made plans with Haram, the lighthouse keeper, on your PC. Today you open the same chat on your phone. Here are three things you can do from the chat menu.
+<details>
+<summary>See the assistant, PostMemory and illustrations</summary>
 
 <p align="center">
   <img src="assets/readme/assistant-en.png" width="32%" alt="Assistant proposing to show 20 messages instead of 40" />
   <img src="assets/readme/memory-en.png" width="32%" alt="PostMemory note about meeting at dawn with links to messages 6, 7 and 8" />
   <img src="assets/readme/storyboard-en.png" width="32%" alt="Storyboard with two scenes, a lighthouse and two cups of tea" />
-  <br /><sub>Tap an image to enlarge. Screens from the release build with a sample chat and a scripted Echo response.</sub>
+  <br /><sub>Tap to enlarge. Screens from 1.0 with a sample conversation and a scripted Echo response.</sub>
 </p>
 
-- **[AI assistant](docs/en/post-tools.md)** · Ask “Can I open chats with just the last 20 messages?” Compare the proposal with the current value and apply the changes you want. You can undo them while the panel stays open. **Search app** looks up settings and [CBS syntax](docs/en/bot-writing.md) locally.
-- **[PostMemory](docs/en/post-tools.md#postmemory)** · Link the plan to messages 6–8. Ask “What do I bring at dawn?” in **Try recall** to see the note and matching lines. You promised hot tea. Haram is bringing a telescope. If a linked message changes, recall pauses for that note. Add keywords to important clues, as local recall [can miss paraphrases](docs/ko/long-memory.md#같은-단서와-다른-표현으로-물었을-때).
-- **[Illustrate](docs/en/post-tools.md#illustrations)** · Add the lighthouse at dawn and the two cups of tea to a storyboard. Set a consistent look, review the prompts, then generate up to six images in order. Show them below the original messages or keep them in the gallery.
+- **[AI assistant](docs/en/post-tools.md)** searches settings and [CBS syntax](docs/en/bot-writing.md) locally. Choose the data a model can see. Review suggested changes and undo them before closing the panel.
+- **[PostMemory](docs/en/post-tools.md#postmemory)** links facts to the messages behind them. Pin details and preview recall before sending a reply. If a linked source changes, the memory is held for review.
+- **[Illustrations](docs/en/post-tools.md#illustrations)** start from a prompt or a conversation excerpt. Attach an image below a message while keeping the original text intact.
+
+</details>
 
 ## Install and start a chat
 
@@ -52,6 +61,8 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 | Android 7.0+, 64-bit ARM phones | `android_arm64.apk` |
 | Android x86_64 emulator | `android_x86_64-emulator.apk` |
 | iPhone or iPad, iOS 18+ | [Experimental unsigned IPA](ios/README.md). Requires personal signing. Tested in the simulator. |
+| Linux x86_64 | `linux_amd64.deb` for installation, or `linux_x86_64.AppImage` |
+| Personal web server | [Windows `web_windows_x64.zip` or Linux `web_linux_x64.tar.gz`](docs/en/web.md) |
 
 > [!WARNING]
 > Keep a separate backup of the original data when moving from another app. **Group chats are unsupported** and are removed from the imported data.
@@ -61,7 +72,7 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 3. **Create a character or drop in a card** in PNG or `.charx` format. You can also drop in `.risum` modules and `.risup` presets. Windows can open associated files with a double-click.
 4. **Send a message.** You can visit another chat or the home screen during generation. The floating card shows progress and a word count. Move it, collapse it, or use it to stop generation.
 
-New installations start with the **New UI**. Each device remembers your choice.
+New installations start with the **New UI**. Each device remembers your choice. On Linux, run `sudo apt install ./RisuPost_1.1.0_linux_amd64.deb` in your downloads folder or allow the AppImage to run as a program in its file properties.
 
 <details>
 <summary>See the home and chat screens on PC and phone</summary>
@@ -83,15 +94,23 @@ These New UI examples are in Korean. To switch to the classic layout, turn off *
 
 | What you want | How to do it |
 | --- | --- |
-| Keep a copy on each device | Use [Device sync](docs/en/post-tools.md#switching-devices) over trusted Wi-Fi or a private network such as Tailscale. |
-| Use a PC without installing the app | Start **Phone server** on the phone and open its address in Chrome on a trusted PC. Both screens use the phone’s data. [Setup in Korean](docs/ko/phone-server.md) |
+| Use one library on your phone (default) | Start **Phone server** on the phone and open its address in Chrome on a trusted PC. Both screens use the phone’s data. [Setup](docs/en/post-tools.md#switching-devices) |
+| Keep a copy on each device | Use [Two-device sync](docs/en/post-tools.md#switching-devices) over trusted Wi-Fi or a private network such as Tailscale. |
+| Use an iPhone without signing an app | [Share your desktop library or run a personal web server](docs/en/web.md), open it in Safari and add it to the Home Screen. |
 | Move a chat when the two devices cannot be online together | Use [Transfer by file](docs/en/post-tools.md#transfer-by-file). Import the encrypted `.risuchat` as a new chat on the same character. |
 
-**Pair once.** Back up each device first. Under **Settings → Device sync** on the PC, allow other devices to sync with it and set a password. On your phone, select **Add a device**, then search the network or enter the address and port. Review which data the first sync will keep.
+**One library.** On the phone, open **Settings → Device sync → Phone server**, choose an address and start the server. Open its HTTPS address on your computer, check the certificate fingerprint and enter the password. Edit on the active screen. Changes on an inactive screen may be lost.
+
+<details>
+<summary>Keep separate copies and sync devices</summary>
+
+**Pair once.** Back up each device first. Under **Settings → Device sync → Two-device sync** on the PC, allow other devices to sync with it and set a password. On your phone, select **Add a device**, then search the network or enter the address and port. Review which data the first sync will keep.
 
 **Move a conversation.** Finish edits and generation, then choose **Hand off to another device**. Once the first screen has saved and gone to rest, open the conversation from the other home screen. Drafts stay local by default. With [Hand off with draft](docs/en/post-tools.md#sharing-an-unsent-draft) a directly paired device has ten minutes to preview and append the text. Attachments stay behind.
 
 **Away from home.** Add a private network address to the same device and select **Check routes**. Sync requires a reachable, running peer. A sleeping PC or a suspended mobile app catches up after reconnecting. For a file transfer, send the key separately. Use sync or a backup for artwork and attachments.
+
+</details>
 
 ## Long chats and large characters
 
@@ -120,7 +139,7 @@ These tests used synthetic data. Eight plugins still took about 1.24 seconds to 
 > [!IMPORTANT]
 > Make a separate backup under **Settings → System → Backup** on each device before updating or pairing. On Windows, selecting **Delete the application data** during uninstall removes local chats. On Android, uninstalling the app or clearing its storage erases local data. Install updates over your existing copy.
 
-On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool.
+On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool. On Linux and web, back up your library and install the new package.
 
 <details>
 <summary>Installation warnings, signatures and recovery</summary>
@@ -136,7 +155,7 @@ On **Windows and Android 0.7.0 or later**, use the home screen update notice or 
 ## Building from source
 
 <details>
-<summary>Build the front end, Windows app and Android APK</summary>
+<summary>Front end · Windows · Linux · web · Android · iOS</summary>
 
 You need Node.js 22.12 or later, pnpm 10 and Rust (stable). The Windows app also needs the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/); the Android app needs the Android SDK and NDK, a JDK, `cargo-ndk` and the Rust Android targets (`rustup target add aarch64-linux-android x86_64-linux-android`).
 
@@ -156,6 +175,17 @@ pnpm dlx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```
 
 `tauri.bundle.conf.json` also produces the signed files for in-app updates, so it needs your own signing key in the `TAURI_SIGNING_PRIVATE_KEY` environment variable. The installer lands in `src-tauri/target/release/bundle/nsis/`.
+
+**Linux desktop and personal web server**
+
+Install the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/) and run these commands from the repository root. See the [Linux build and launch checks](.github/workflows/linux.yml).
+
+```sh
+node src-tauri/scripts/prepare-bundle.mjs
+pnpm dlx @tauri-apps/cli@2.13.1 build --ci --bundles deb,appimage -- --locked
+cargo build --locked --release --manifest-path server/rust/Cargo.toml -p risupost-server-bin --features personal-web --bin risupost-web
+python3 scripts/release/package_web.py --exe server/rust/target/release/risupost-web --out release/web
+```
 
 **Android app**
 

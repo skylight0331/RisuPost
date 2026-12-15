@@ -21,6 +21,7 @@
 // Usage:
 //   node scripts/release/prepare-release.mjs --version 0.7.0 --notes notes.md
 //     [--win <setup.exe>] [--sig <setup.exe.sig>] [--apk-arm64 <apk>] [--apk-x86_64 <apk>]
+//     [--linux <artifact directory>] [--web-windows <zip>]
 //     [--ios <artifact directory>] [--previous-apk <published ARM APK>]
 //     [--out <dir>] [--repo owner/name] [--allow-version-mismatch]
 //     [--desktop-zip src-tauri/bundle-root/app/dist.zip]
@@ -194,6 +195,19 @@ function main() {
     execFileSync(python, ['-B', path.join(repoRoot, 'scripts/release/verify_web.py'),
         version, apkArm, apkX86, ...(a['desktop-zip'] ? ['--desktop-zip', a['desktop-zip']] : [])], { stdio: 'inherit' })
 
+    const packages = new Map()
+    if (a.linux || a['web-windows']) {
+        execFileSync(python, ['-B', path.join(repoRoot, 'scripts/release/verify_packages.py'), version,
+            ...['linux', 'web-windows', 'desktop-zip'].flatMap(k => a[k] ? ['--' + k, a[k]] : [])], { stdio: 'inherit' })
+        if (a.linux) {
+            for (const suffix of ['linux_amd64.deb','linux_x86_64.AppImage','web_linux_x64.tar.gz']) {
+                const name = 'RisuPost_' + publicVersion + '_' + suffix
+                packages.set(name, path.join(a.linux, name))
+            }
+        }
+        if (a['web-windows']) packages.set('RisuPost_' + publicVersion + '_web_windows_x64.zip', a['web-windows'])
+    }
+
     const ios = []
     if (a.ios) {
         const ipa = `RisuPost-${publicVersion}-ios-unsigned-experimental.ipa`
@@ -238,7 +252,8 @@ function main() {
     fs.writeFileSync(path.join(out, 'release-notes.md'), notes + '\n')
 
     for (const name of ios) fs.copyFileSync(path.join(a.ios, name), path.join(out, name))
-    const files = [names.win, `${names.win}.sig`, names.arm, names.x86, 'latest.json', 'android.json', ...ios].sort()
+    for (const [name, file] of packages) fs.copyFileSync(file, path.join(out, name))
+    const files = [...packages.keys(), names.win, `${names.win}.sig`, names.arm, names.x86, 'latest.json', 'android.json', ...ios].sort()
     const sums = files.map((f) => `${sha256File(path.join(out, f))}  ${f}`).join('\n') + '\n'
     fs.writeFileSync(path.join(out, 'SHA256SUMS.txt'), sums)
 

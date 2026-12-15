@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#b42348">
+<meta name="referrer" content="same-origin">
+<link rel="icon" href="/logo_32.png">
+<link rel="apple-touch-icon" href="/logo_192.png">
+<link rel="manifest" href="/manifest.json">
+<title>RisuPost Web</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin:0; padding:24px; min-height:100vh; min-height:100dvh; display:grid; place-items:center;
+    font:16px/1.6 system-ui,sans-serif; background:#fff7f8; color:#301921; word-break:keep-all }
+  main { width:min(100%,400px); padding:clamp(20px,6vw,32px); background:white;
+    border:1px solid #b4234820; border-radius:24px; box-shadow:0 16px 64px #72213912 }
+  header { display:flex; align-items:center; gap:12px; font-size:21px; letter-spacing:-.6px }
+  img { border-radius:14px }
+  header span { color:#b42348; font-weight:650; font-size:15px }
+  h1 { font-size:24px; margin:24px 0 8px; letter-spacing:-.6px }
+  p { margin:0 0 18px; opacity:.85; font-size:14px }
+  label { display:block; margin-top:16px; font-size:14px; font-weight:600 }
+  input,button { display:block; width:100%; border-radius:12px; padding:12px 14px; font:inherit; color:inherit; border:1px solid #98657970; background:transparent }
+  input { margin-top:6px; font-size:16px }
+  input:focus-visible,button:focus-visible { outline:3px solid #e5719080; outline-offset:3px }
+  button { margin-top:24px; background:#b42348; color:white; font-weight:650; border:0; cursor:pointer }
+  small { display:block; margin-top:16px; opacity:.78; font-size:13px }
+  [role=alert] { font-size:14px; color:#ad293d; margin-top:12px }
+  [role=alert]:empty,body[data-mode=setup] .login,body[data-mode=login] .setup { display:none }
+  @media (prefers-color-scheme:dark) { body{background:#1b1718;color:#fff7f8} main{background:#261f22;border-color:#ffffff1f} header span,[role=alert]{color:#fc98ad} }
+</style>
+</head>
+<body data-mode="{{mode}}">
+<main>
+  <header><img alt="" width="46" height="46" src="/logo_192.png"><strong>RisuPost <span>Web</span></strong></header>
+  <div class="setup"><h1>첫 비밀번호 만들기</h1><p>채팅과 API 키를 보호할 비밀번호를 정하세요. 잊어버리면 이메일로 재설정할 수 없어요.</p><p lang="en">Create a private password of at least 12 characters. Save it safely. There is no email reset.</p></div>
+  <div class="login"><h1>채팅 이어가기</h1><p>이 서버에 설정한 비밀번호로 로그인하세요.<br><span lang="en">Sign in with your server password.</span></p></div>
+  <form method="post" action="/web/login">
+    <input type="hidden" name="mode" value="{{mode}}">
+    <label>비밀번호 · Password<input type="password" name="password" required maxlength="256" autocomplete="{{autocomplete}}" autofocus></label>
+    <label class="setup">비밀번호 확인 · Repeat password<input type="password" name="repeat" maxlength="256" autocomplete="new-password" {{repeat}}></label>
+    <div role="alert">{{message}}</div>
+    <button><span class="setup">만들고 시작하기 · Get started</span><span class="login">로그인 · Sign in</span></button>
+  </form>
+  <small>본인 기기에서만 사용하세요. 로그인은 7일간 유지돼요.<br><span lang="en">Private devices only. You stay signed in for 7 days.</span></small>
+</main>
+</body>
+</html>

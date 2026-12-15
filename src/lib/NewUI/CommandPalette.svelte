@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { openPostPanel } from 'src/ts/postTools/panel'
     import { onMount, tick } from 'svelte'
     import { SearchIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
@@ -52,6 +53,7 @@
         const hasChar = $selectedCharID >= 0
         const actions: Item[] = [
             { id: 'home', group: g.groupActions, label: g.home, run: () => { settingsOpen.set(false); deselectCharacter() } },
+            { id: 'assistant', group: g.groupActions, label: DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant', run: () => openPostPanel('assistant') },
             ...(hasChar ? [
                 { id: 'newchat', group: g.groupActions, label: g.newChat, run: () => createNewChat() },
                 { id: 'panel', group: g.groupActions, label: g.openPanel, run: () => { nuState.inspectorRequest++ } },

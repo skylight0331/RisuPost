@@ -125,14 +125,17 @@ mod imp {
         // Everything the 0.3 Node sidecar got through its environment, as fields.
         // The process environment still reaches `env` for the tuning knobs
         // (RISUPOST_LOG, POCKETRISU_*_MS ...), as it did for the sidecar.
-        let env: HashMap<String, String> = std::env::vars().collect();
+        let mut env: HashMap<String, String> = std::env::vars().collect();
+        // Only install the authenticated, shell-only control. The HTTPS
+        // listener is created on an explicitly chosen private IP on demand.
+        env.insert("RISUPOST_MOBILE_BROWSER".into(), "1".into());
         let mut cfg = Config::from_map(env, launch.data_dir.to_path_buf());
         cfg.port = launch.port;
         cfg.host = Some("127.0.0.1".into());
         cfg.app_root = app_root;
         cfg.shell_token = launch.shell_token.to_string();
         cfg.default_data_dir = Some(launch.default_dir.to_path_buf());
-        cfg.shell_platform = "windows".into();
+        cfg.shell_platform = std::env::consts::OS.into();
         // Not a PocketRisu release: no update channel, no cloudflared tunnel.
         cfg.update_check = false;
         cfg.tunnel_disabled = true;

@@ -180,9 +180,20 @@ impl Auth {
         let mut s = self.sessions.lock_or_recover();
         s.insert(token.clone(), now + 7 * 24 * 60 * 60 * 1000);
         s.retain(|_, exp| *exp >= now);
+        self.save_sessions(&s);
+        token
+    }
+
+    #[cfg(feature = "personal-web")]
+    pub(crate) fn forget_session(&self, token: &str) {
+        let mut sessions = self.sessions.lock_or_recover();
+        sessions.remove(token);
+        self.save_sessions(&sessions);
+    }
+
+    fn save_sessions(&self, s: &HashMap<String, i64>) {
         let list: Vec<serde_json::Value> = s.iter().map(|(k, v)| serde_json::json!([k, v])).collect();
         let _ = std::fs::write(&self.session_file, serde_json::to_vec(&list).unwrap_or_default());
-        token
     }
 
     pub fn shell_enabled(&self) -> bool {

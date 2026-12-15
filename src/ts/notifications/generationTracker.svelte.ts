@@ -24,6 +24,8 @@ import { UpstreamReplyReader, type UpstreamCounts } from './upstreamReply'
 import { awaitedProviderGenerations, isInAwaitedPluginHook } from '../process/generationState'
 import { language } from '../../lang'
 import * as stores from '../stores.svelte'
+import { mobileShell } from '../native/mobileWork'
+import { askReplyPermission, notifyMobileReply, replyAlerts, reportReplyProgress } from '../native/replyNotifications'
 
 /** How long a finished card stays before it leaves. */
 export const CARD_DONE_MS = 4500
@@ -103,6 +105,7 @@ function tick(): void {
             if (now - l.lastProgressAt > CARD_SILENT_MS) l.rec.phase = 'silent'
             else if (l.rec.phase === 'responding' && l.lastCharsAt && now - l.lastCharsAt > STALL_MS) l.rec.phase = 'stalled'
         }
+        reportReplyProgress(now, live.values(), stores.DBState?.db, live.size === 0)
         if (cardKey() !== publishedKey) publish()
         if (live.size === 0 && timer) {
             clearInterval(timer)
@@ -208,7 +211,9 @@ export interface GenerationStartInfo {
 /** sendChat began (before the prompt is built): the card says "preparing". */
 export function trackGenerationPrepare(info: Omit<GenerationStartInfo, 'model' | 'inputTokens'>): void {
     try {
-        if (!notificationState.settings.generationCard && !notificationState.settings.kinds.generation.record) return
+        const mobileNotice = mobileShell() && replyAlerts(stores.DBState?.db, true)
+        if (!notificationState.settings.generationCard && !notificationState.settings.kinds.generation.record && !mobileNotice) return
+        if (mobileNotice) askReplyPermission()
         void startTracker()
         const now = Date.now()
         live.set(info.generationId, {
@@ -229,6 +234,7 @@ export function trackGenerationPrepare(info: Omit<GenerationStartInfo, 'model' |
             lastProgressAt: now,
             counter: new ReplyCounter(),
         })
+        if (mobileNotice) reportReplyProgress(now, live.values(), stores.DBState.db, true)
         ensureTimer()
     } catch { /* never affects the generation */ }
 }
@@ -255,7 +261,8 @@ export function trackGenerationReceived(generationId: string): void {
 
 export function trackGenerationStart(info: GenerationStartInfo): void {
     try {
-        if (!notificationState.settings.generationCard && !notificationState.settings.kinds.generation.record) return
+        const mobileNotice = mobileShell() && replyAlerts(stores.DBState?.db, true)
+        if (!notificationState.settings.generationCard && !notificationState.settings.kinds.generation.record && !mobileNotice) return
         void startTracker()
         const now = Date.now()
         const prev = live.get(info.generationId)
@@ -282,6 +289,7 @@ export function trackGenerationStart(info: GenerationStartInfo): void {
             lastProgressAt: now,
             counter: new ReplyCounter(),
         })
+        if (mobileNotice) reportReplyProgress(now, live.values(), stores.DBState.db, true)
         ensureTimer()
     } catch { /* never affects the generation */ }
 }
@@ -337,6 +345,9 @@ function finish(l: Live, phase: Extract<GenerationPhase, 'done' | 'failed' | 'ab
     countText(l, true)
     l.rec.phase = phase
     l.rec.endedAt = now
+    reportReplyProgress(now, live.values(), stores.DBState?.db, true)
+    // Only the final, owned turn in sendFinish may signal success.
+    if (phase === 'failed') notifyMobileReply(l.rec, stores.DBState?.db)
     if (error) l.rec.error = error
     const settings = notificationState.settings
     l.expireAt = now + (phase === 'failed' ? CARD_FAILED_MS : phase === 'aborted' ? CARD_ABORTED_MS : CARD_DONE_MS)
@@ -487,6 +498,7 @@ export async function startTracker(): Promise<void> {
                     // chat moved away): not a reply, so no "done" notice.
                     if (l.rec.phase === 'preparing' && !l.abortSignal?.aborted && !l.alertError) {
                         live.delete(l.rec.id)
+                        reportReplyProgress(Date.now(), live.values(), stores.DBState?.db, true)
                         publish()
                         continue
                     }

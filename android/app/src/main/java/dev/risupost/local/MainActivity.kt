@@ -1,13 +1,11 @@
 package dev.risupost.local
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -51,7 +49,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_FILE = 1
-        private const val REQUEST_NOTIFICATIONS = AppBridge.REQUEST_NOTIFICATIONS
         private const val TAG = "PocketRisu"
         /** The web UI's page background (dark theme), also behind the status bar. */
         private val APP_BACKGROUND = Color.rgb(0x1b, 0x17, 0x18)
@@ -192,11 +189,6 @@ class MainActivity : Activity() {
         setContentView(root)
         setUpSystemBars(root)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-        }
         if (savedInstanceState == null) bridge.receive(intent)
     }
 
@@ -356,6 +348,7 @@ class MainActivity : Activity() {
         resumeTimers()
         pageReportsBusy = false
         pageBusy = false
+        ServerService.clearReplyProgress()
         // The old page's generation is gone with it; its locks must not
         // outlive it (the new page reports its own state when it loads).
         holdGenerationLocks(false)
@@ -711,6 +704,7 @@ class MainActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         ServerService.removeListener(onServerState)
         bridge.onBusy = null
+        ServerService.clearReplyProgress()
         try {
             webView.resumeTimers()
             timersPaused = false

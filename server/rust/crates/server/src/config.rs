@@ -40,6 +40,9 @@ pub struct Config {
     /// `RISUPOST_APP_ZIP` (path), `RISUPOST_APP_ZIP_OFFSET`, `RISUPOST_APP_ZIP_LENGTH`
     /// (a zip stored uncompressed inside a bigger file, e.g. an APK asset).
     pub app_zip: Option<AppZip>,
+    /// None on native builds and developer servers. Some("") is local only.
+    #[cfg(feature = "personal-web")]
+    pub web_origin: Option<String>,
 }
 
 /// A zip archive holding the SPA files: either a whole file (`offset` 0,
@@ -77,6 +80,8 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| data_dir.clone());
         Config {
+            #[cfg(feature = "personal-web")]
+            web_origin: None,
             port: parse_num(get("PORT")).unwrap_or(6001),
             host: get("POCKETRISU_HOST").cloned(),
             app_root,

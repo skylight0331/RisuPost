@@ -449,12 +449,17 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
     let Some(paused) = body.get("paused").as_bool() else {
         return json_resp(400, jsobj! {"error" => "paused must be true or false"});
     };
+    // An explicit pause survives screen changes on a shared phone host.
+    // With no external handoff, only the host's writer changes. Older
+    // clients still resume their peers with paused:false as before.
+    let keep_paused = !paused && body.get("keepPaused").as_bool() == Some(true)
+        && body.get("activate").as_str().is_some_and(|v| !v.is_empty() && v.len() <= 128);
     let (since, peers) = s
         .blocking(move |s| {
             if paused && s.paused_since().is_none() {
                 s.set_meta("paused", &jsobj! {"at" => now_ms()});
             }
-            if !paused {
+            if !paused && !keep_paused {
                 s.set_meta("paused", &Value::Null);
             }
             (s.paused_since(), s.get_peers())
@@ -466,15 +471,19 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
             let screen = screen.to_string();
             active = s.blocking(move |s| {
                 let mut request = Value::new_obj();
-                if body.get("awaitSync").as_bool() == Some(true) {
+                if since.is_none() && body.get("awaitSync").as_bool() == Some(true) {
                     if let Some(from) = s.previous_owner(body.get("from").as_str().map(str::to_owned)) {
                         request.set("from", Value::from(from));
                     }
                 }
                 s.activation(&request, Some(screen))
             }).await;
-            s.probe_activation(&peers, true);
+            if since.is_none() { s.probe_activation(&peers, true); }
         }
+    }
+    if keep_paused && since.is_some() {
+        s.notify_ui();
+        return json_resp(200, jsobj! {"ok" => true, "activeDevice" => active, "paused" => jsobj! {"at" => since.unwrap_or_default()}});
     }
     s.notify_peers();
     s.notify_ui();

@@ -5,12 +5,13 @@
     // (folders fold / unfold in place), then notifications and settings.
     // Names are tooltips and accessible names. No drag to reorder here; the
     // right-click menus are the character list's.
-    import { FolderIcon, FolderOpenIcon, HomeIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon, CodeIcon, ContactIcon, PackageIcon } from '@lucide/svelte'
+    import { FolderIcon, FolderOpenIcon, HomeIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID, settingsOpen, SettingsMenuIndex } from 'src/ts/stores.svelte'
     import { changeChar, deselectCharacter } from 'src/ts/characters'
     import { promptActivateCharacter } from 'src/ts/characterArchive'
-    import { openSettings, SettingsRoute, type SettingsRouteValue } from 'src/ts/routing'
+    import { settingsShortcuts as shortcuts } from './settingsShortcuts'
+    import { openSettings } from 'src/ts/routing'
     import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
     import { isMenuOwnedBy, toggleMenu } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { addMenuEntries } from 'src/ts/contextMenus/entries'
@@ -41,12 +42,6 @@
         void DBState.db.nodeOnlyHiddenCharacterIds
         return buildCharacterTree()
     })
-
-    const shortcuts: { route: SettingsRouteValue, label: () => string, icon: typeof ContactIcon }[] = [
-        { route: SettingsRoute.Persona, label: () => language.persona, icon: ContactIcon },
-        { route: SettingsRoute.Module, label: () => language.modules, icon: PackageIcon },
-        { route: SettingsRoute.Plugin, label: () => language.plugin, icon: CodeIcon },
-    ]
 
     function pick(e: CharEntry | ArchivedEntry) {
         if (e.type === 'char') changeChar(e.index)

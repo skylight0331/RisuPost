@@ -31,7 +31,7 @@
 }
 
 /* 채팅 입력창 배경 */
-.nodeonly-standard .sticky.pt-2.pb-2 {
+.nodeonly-standard + .rp-pinned {
   background-color: color-mix(
     in srgb,
     var(--risu-theme-bgcolor) 25%,

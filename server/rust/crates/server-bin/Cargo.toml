@@ -1,5 +1,6 @@
 [package]
 name = "risupost-server-bin"
+default-run = "risupost-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,11 +11,17 @@ description = "Standalone RisuPost server for development and conformance tests.
 name = "risupost-server"
 path = "src/main.rs"
 
+[[bin]]
+name = "risupost-web"
+path = "src/web.rs"
+required-features = ["personal-web"]
+
 [dependencies]
 risupost-server.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 log = "0.4"
 
 [features]
+personal-web = ["risupost-server/personal-web"]
 # See risupost-server's feature of the same name.
 doc-failpoints = ["risupost-server/doc-failpoints"]

@@ -43,6 +43,9 @@
     import ProtonImportDialog from './lib/Others/ProtonImportDialog.svelte';
     import BootBackupPrompt from './lib/Others/BootBackupPrompt.svelte';
     import FirstRunDialog from './lib/Others/FirstRunDialog.svelte';
+    import InactiveBanner from './lib/UI/InactiveBanner.svelte'
+    import { screenRest } from './ts/sync/screenRest.svelte'
+    let bannerHeight = $state(0)
     import DeviceSyncPrompts from './lib/Others/DeviceSyncPrompts.svelte';
     import PopupList from './lib/UI/PopupList.svelte';
     import LoadingOverlay from './lib/Others/LoadingOverlay.svelte';
@@ -136,9 +139,13 @@
 
 <svelte:window ondragover={onWindowDragOver} ondrop={onWindowDrop} />
 
+{#if $loadedStore && screenRest.browsing}
+    <div bind:offsetHeight={bannerHeight}><InactiveBanner /></div>
+{/if}
+
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={onAppDragOver} ondragstart={markAppInternalDrag} ondrop={onAppDrop} onclick={() => {
+<main style:height={screenRest.browsing ? 'calc(100% - ' + bannerHeight + 'px)' : undefined} class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={onAppDragOver} ondragstart={markAppInternalDrag} ondrop={onAppDrop} onclick={() => {
     if(keepingSessionAlive){
         return
     }

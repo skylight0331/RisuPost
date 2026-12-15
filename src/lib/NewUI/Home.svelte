@@ -1,6 +1,5 @@
 <script lang="ts">
-    import { openPostPanel } from 'src/ts/postTools/panel'
-    import { BotIcon } from '@lucide/svelte'
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { language } from 'src/lang'
     import { DBState, openCharacterManager } from 'src/ts/stores.svelte'
     import { changeChar, addCharacter } from 'src/ts/characters'
@@ -15,8 +14,8 @@
     import { buildCharacterMenu } from 'src/ts/contextMenus/actions.svelte'
     import { openCharacterEditor } from './data.svelte'
 
-    interface Props { compact?: boolean }
-    let { compact = false }: Props = $props()
+    interface Props { compact?: boolean; showAssistant?: boolean }
+    let { compact = false, showAssistant = true }: Props = $props()
 
     const recent = $derived.by(() => {
         void DBState.db.characters.length
@@ -53,7 +52,7 @@
         <section class="nu-section" aria-labelledby="nu-continue-h">
             <div class="flex justify-between items-center gap-2">
                 <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
-                <button class="nu-btn" onclick={() => openPostPanel('assistant')}><BotIcon size={16} />{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}</button>
+                {#if showAssistant}<AssistantButton />{/if}
             </div>
             <HomeContinueElsewhere />
             {#if first}

@@ -4,12 +4,14 @@
 // its UI in a window. Pages never use IPC; native requests go through the
 // server (shell_events.rs).
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod data_location;
 mod server_host;
 mod shell_events;
+#[cfg(windows)]
 mod updater;
+#[cfg(windows)]
 mod webview_watch;
 
 use std::fs;
@@ -81,7 +83,7 @@ fn main() {
     #[cfg(feature = "update-test")]
     isolate_test_build();
     let shell_token = random_token().expect("random token");
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -93,10 +95,13 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        // Used from Rust only (updater.rs); the window has no IPC permissions.
+        .plugin(tauri_plugin_notification::init());
+    // The signed updater channel contains only NSIS installers.
+    #[cfg(windows)]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updater::State::default())
+        .manage(updater::State::default());
+    let app = builder
         .manage(server_host::Host::default())
         .manage(shell_events::Channel::new(shell_token))
         .setup(|app| {
@@ -130,7 +135,8 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // and this window's pages on the server origin; never a URL.
     let shell_token = app.state::<shell_events::Channel>().token.clone();
     let shell_script = format!(
-        "if (location.origin === {origin}) window.__RISUPOST_SHELL__ = Object.freeze({{ token: {token} }});",
+        "if (location.origin === {origin}) window.__RISUPOST_SHELL__ = Object.freeze({{ token: {token}, platform: {platform} }});",
+        platform = serde_json::to_string(std::env::consts::OS)?,
         origin = serde_json::to_string(&origin)?,
         token = serde_json::to_string(&shell_token)?,
     );
@@ -177,6 +183,7 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build()?;
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(windows)]
         webview_watch::install(app, &window);
         window.on_window_event(|event| {
             if let tauri::WindowEvent::Focused(focused) = event {
@@ -216,6 +223,7 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         match server_host::start(&app, launch) {
             Ok(()) => {
                 let url: Url = format!("{origin}/").parse().expect("valid server url");
+                #[cfg(windows)]
                 webview_watch::set_page_url(url.clone());
                 let _ = window.navigate(url);
             }

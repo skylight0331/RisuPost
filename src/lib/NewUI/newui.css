@@ -458,6 +458,19 @@
   .nu-root .nu-topbar { padding: 0 var(--nu-s-1); }
 }
 
+/* Keep chat identity readable next to the tools on a narrow phone. */
+@media (max-width: 460px) {
+  .nu-root .nu-chat-topbar { gap: 3px; }
+  .nu-root .nu-chat-topbar.has-proxy .nu-avatar { display: none; }
+  .nu-root .nu-chat-topbar .nu-topbar-title { flex: 1; }
+  .nu-root .nu-chat-topbar .nu-spacer { display: none; }
+}
+@media (max-width: 385px) {
+  .nu-root .nu-chat-topbar .nu-avatar { display: none; }
+  .nu-root .nu-chat-topbar .nu-btn-icon { width: 38px; }
+  .nu-root .nu-topbar { gap: 3px; }
+}
+
 /* ── Character list: drag to reorder (CharacterList.svelte) ─────────────── */
 .nu-root .nu-row[data-dragging="true"] { opacity: 0.45; }
 .nu-root .nu-row[data-drop-into="true"] {

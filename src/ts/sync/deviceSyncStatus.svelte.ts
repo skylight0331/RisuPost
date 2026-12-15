@@ -91,6 +91,7 @@ export type SyncSummary = 'none' | 'synced' | 'syncing' | 'offline' | 'problem' 
 /** Fired on window when a sync changed this device's data after this page loaded. */
 export { SYNC_DATA_ARRIVED_EVENT } from './dataEpoch'
 
+export const webSession = $state({ personal: false })
 const POLL_MS = 10_000
 const QUESTION_POLL_MS = 3_000
 
@@ -113,6 +114,7 @@ export async function syncApi(path: string, body?: unknown, method = body === un
     if (path === '/api/sync/status') headers['x-risu-handoff-draft'] = '1'
     if (body !== undefined) headers['content-type'] = 'application/json'
     const res = await fetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
+    if (path === '/api/sync/status' && res.ok) webSession.personal = res.headers?.get?.('x-risupost-web') === '1'
     const data = await res.json().catch(() => ({}))
     return { ok: res.ok, status: res.status, data }
 }

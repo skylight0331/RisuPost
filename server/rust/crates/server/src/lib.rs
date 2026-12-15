@@ -46,6 +46,8 @@ pub mod risusave;
 pub mod routes;
 pub mod rpack; // 0.8.0 W4: .risum byte map (src/ts/rpack)
 mod browser_server;
+#[cfg(feature = "personal-web")]
+pub mod web_host;
 pub mod server;
 pub mod session_lock;
 pub mod shell_slot; // 0.9.0 R8: start/stop of the one server in a mobile shell (Android, iOS)

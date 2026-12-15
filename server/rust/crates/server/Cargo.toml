@@ -58,6 +58,7 @@ indexmap = "2"
 if-addrs = "0.13"
 
 [features]
+personal-web = []
 default = ["images"]
 # Thumbnails and /api/inlays/compress (without it those paths answer 500/skip).
 images = ["dep:image", "dep:webp"]

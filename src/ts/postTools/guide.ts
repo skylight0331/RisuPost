@@ -1,8 +1,8 @@
 // Only published user guides ship here. Keep development notes, local logs
 // and arbitrary Markdown in the checkout out of the assistant's context.
 const guides = import.meta.glob<string>([
-    '../../../docs/ko/{bot-writing,deactivate-characters,long-memory,migration,mobile-handoff,phone-server,plugin-storage,remote,post-tools}.md',
-    '../../../docs/en/{bot-writing,deactivate-characters,migration,plugin-storage,remote,post-tools}.md',
+    '../../../docs/ko/{bot-writing,deactivate-characters,long-memory,migration,mobile-handoff,phone-server,plugin-storage,remote,post-tools,web}.md',
+    '../../../docs/en/{bot-writing,deactivate-characters,migration,plugin-storage,remote,post-tools,web}.md',
 ], { query: '?raw', import: 'default' })
 
 import { languageEnglish } from '../../lang/en'

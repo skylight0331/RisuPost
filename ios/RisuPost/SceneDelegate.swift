@@ -23,6 +23,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         ServerHost.shared.enteredForeground()
+        Notifications.shared.hideProgress()
         webController?.appWillEnterForeground()
     }
 
@@ -36,5 +37,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         ServerHost.shared.enteredBackground(pageBusy: webController?.pageBusy ?? false)
+        Notifications.shared.showProgress()
     }
 }

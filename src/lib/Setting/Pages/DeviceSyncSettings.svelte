@@ -5,14 +5,12 @@
     import SyncAddress from "./SyncAddress.svelte";
     import SyncRoutes from "./SyncRoutes.svelte";
     import { language } from "src/lang";
-    import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import { requestImmediateSave, trackCharacterForSave } from "src/ts/globalApi.svelte";
     import { alertConfirm, notifyError, notifyWarning } from "src/ts/alert";
     import { isChatIdGenerating } from "src/ts/process/generationState";
     import { changeChar } from "src/ts/characters";
     import { DBState, ReloadGUIPointer, selectedCharID, settingsOpen } from "src/ts/stores.svelte";
     import { deviceSyncState, formatBytes, openQuestions, openSyncQuestion, refreshDeviceSync, standbyReason, syncApi, type SyncPeer, type SyncProgress } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { activateDevice } from "src/ts/sync/screenRest.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import ShInput from "src/lib/UI/GUI/ShInput.svelte";
     import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
@@ -344,7 +342,7 @@
     });
 </script>
 
-<SettingPage title={text.title}>
+
 <div class="flex flex-col gap-6">
     <p class="text-sm text-textcolor2">{text.desc}</p>
 
@@ -358,7 +356,6 @@
                 {#snippet icon()}<InfoIcon />{/snippet}
                 <div class="font-semibold">{text.pausedTitle}</div>
                 <div>{text.pausedDesc} {text.pausedSince(new Date(paused.at).toLocaleString())}</div>
-                <ShButton size="sm" className="mt-2" onclick={() => activateDevice()}>{text.resume}</ShButton>
             </ShAlert>
         {/if}
         {#if openQuestions(deviceSyncState.status).length > 0}
@@ -434,10 +431,6 @@
                         </label>
                     {/if}
                 </fieldset>
-                {#if !paused}
-                    <ShButton variant="outline" className="self-start" onclick={() => activateDevice()}>{text.pause}</ShButton>
-                    <p class="text-sm text-textcolor2 -mt-2">{text.pauseDesc}</p>
-                {/if}
             {/if}
             {#if undo?.available}
                 <ShButton variant="outline" onclick={runUndo} disabled={undoing} className="self-start">
@@ -594,4 +587,3 @@
         </section>
     {/if}
 </div>
-</SettingPage>

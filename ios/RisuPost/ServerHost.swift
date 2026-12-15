@@ -294,6 +294,7 @@ final class ServerHost {
         generationTask = UIApplication.shared.beginBackgroundTask(withName: "RisuPost reply") { [weak self] in
             // Time is up: save what arrived; the reply continues when the app is back (jobRecovery).
             Self.log("background time for the reply ran out")
+            Notifications.shared.hideProgress()
             self?.queue.async { _ = risupost_ios_flush(2_000) }
             self?.endGenerationHold()
         }

@@ -2,7 +2,7 @@
     import { CheckIcon, CopyIcon, QrCodeIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import ShButton from 'src/lib/UI/GUI/ShButton.svelte'
-    let { url, kind }: { url: string, kind: string } = $props()
+    let { url, kind, hint }: { url: string, kind: string, hint?: string } = $props()
     const text = language.deviceSync
     let qr = $state('')
     let pending = $state(false)
@@ -40,7 +40,7 @@
     {#if qr}
         <div class="flex flex-col items-center gap-2 pb-2">
             <img src={qr} alt={text.shareRoute} width={180} height={180} class="rounded-lg max-w-full h-auto" />
-            <span class="text-xs text-textcolor2">{text.shareRouteHint}</span>
+            <span class="text-xs text-textcolor2">{hint ?? text.shareRouteHint}</span>
         </div>
     {/if}
 </div>

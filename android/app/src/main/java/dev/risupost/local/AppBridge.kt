@@ -88,20 +88,44 @@ class AppBridge(private val activity: Activity, private val currentWebView: () -
         else @Suppress("DEPRECATION") Notification.Builder(activity)
         val notification = builder
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(title.ifBlank { "RisuPost" })
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentTitle(title.ifBlank { "RisuPost" }.take(80))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .apply {
+                if (Build.VERSION.SDK_INT < 26) {
+                    @Suppress("DEPRECATION")
+                    setDefaults(Notification.DEFAULT_SOUND)
+                }
+            }
+            .setContentText(body.take(360))
+            .setStyle(Notification.BigTextStyle().bigText(body.take(360)))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        manager.notify(NOTIFICATION_ID, notification)
+        try { manager.notify(NOTIFICATION_ID, notification) }
+        catch (_: SecurityException) { /* permission changed since the check */ }
+    }
+
+    /** Numeric progress from the generation tracker, never a chat or an API key. */
+    @JavascriptInterface
+    fun replyProgress(text: String, since: String, count: Int) {
+        val started = since.toLongOrNull() ?: return
+        val summary = text.take(120).replace('\n', ' ')
+        main.post {
+            if (onBusy == null) return@post
+            if (count <= 0) ServerService.clearReplyProgress()
+            else if (pageBusy) ServerService.updateReplyProgress(summary, started)
+        }
     }
 
     /** src/ts/native/shell.ts: true while a response is being generated. */
     @JavascriptInterface
     fun setBusy(busy: Boolean) {
         pageBusy = busy
-        main.post { onBusy?.invoke(busy) }
+        main.post {
+            if (!busy && onBusy != null) ServerService.clearReplyProgress()
+            onBusy?.invoke(busy)
+        }
     }
 
     @Volatile private var pageBusy = false

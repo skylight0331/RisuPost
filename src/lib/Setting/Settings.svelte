@@ -1,5 +1,7 @@
 <script lang="ts">
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { AccessibilityIcon, ActivityIcon, PackageIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon } from "@lucide/svelte";
+    import { uiMode } from '../NewUI/uiMode.svelte'
     import { language } from "src/lang";
     import { supportDialogOpen, supportEnabled } from "src/ts/support";
     import DisplaySettings from "./Pages/DisplaySettings.svelte";
@@ -28,8 +30,7 @@
     import HotkeySettings from "./Pages/HotkeySettings.svelte";
     import InlayImageGallery from "./Pages/InlayImageGallery.svelte";
     import RemoteAccessSettings from "./Pages/RemoteAccessSettings.svelte";
-    import BrowserServer from "./Pages/BrowserServer.svelte";
-    import DeviceSyncSettings from "./Pages/DeviceSyncSettings.svelte";
+    import ConnectionSettings from "./Pages/ConnectionSettings.svelte";
     import AppShellSettings from "./Pages/AppShellSettings.svelte";
     import SetupBundleSettings from "./Pages/SetupBundleSettings.svelte";
     import { LayersIcon } from "@lucide/svelte";
@@ -96,6 +97,9 @@
                 class:w-60={wide700.current && !$MobileGUI}
                 class:bg-darkbg={!$MobileGUI} class:bg-bgcolor={$MobileGUI}
             >
+                {#if uiMode.current === 'classic' && !$MobileGUI}
+                    <AssistantButton />
+                {/if}
                 <!-- Fake-input trigger: the actual search lives in a dialog
                      (SettingsSearch) so the result list never reflows the
                      sidebar. -->
@@ -197,7 +201,7 @@
                     <span>{language.language}</span>
                 </button>
                 {@render groupTitle(language.uiPolish.settingsGroupData)}
-                {#if !$isLite}
+                {#if !$isLite || phone}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 30}
                         class:text-textcolor2={$SettingsMenuIndex !== 30}
@@ -206,15 +210,6 @@
                     }}>
                         <RefreshCwIcon />
                         <span>{language.deviceSync.title}</span>
-                    </button>
-                {/if}
-                {#if phone}
-                    <button class="flex gap-2 items-center hover:text-textcolor"
-                        class:text-textcolor={$SettingsMenuIndex === 32}
-                        class:text-textcolor2={$SettingsMenuIndex !== 32}
-                        onclick={() => $SettingsMenuIndex = 32}>
-                        <MonitorSmartphoneIcon />
-                        <span>{DBState.db.language === 'ko' ? '휴대폰 서버' : 'Phone server'}</span>
                     </button>
                 {/if}
                 {#if appShellAvailable}
@@ -419,10 +414,8 @@
                             <InlayImageGallery/>
                         {:else if $SettingsMenuIndex === 21}
                             <RemoteAccessSettings/>
-                        {:else if $SettingsMenuIndex === 30}
-                            <DeviceSyncSettings/>
-                        {:else if $SettingsMenuIndex === 32 && phone}
-                            <BrowserServer/>
+                        {:else if $SettingsMenuIndex === 30 || ($SettingsMenuIndex === 32 && phone)}
+                            <ConnectionSettings legacyPhone={$SettingsMenuIndex === 32}/>
                         {:else if $SettingsMenuIndex === 31 && appShellAvailable}
                             <AppShellSettings/>
                         {:else if $SettingsMenuIndex === 22}

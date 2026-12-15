@@ -2,6 +2,7 @@
     import { language } from 'src/lang';
     import SettingPage from 'src/lib/UI/GUI/SettingPage.svelte';
     import { DBState } from 'src/ts/stores.svelte';
+    import { mobileShell } from 'src/ts/native/mobileWork';
     import NotificationToggle from './Display/NotificationToggle.svelte';
     import SoundGroup from './Sound/SoundGroup.svelte';
     import SoundSetting from './Sound/SoundSetting.svelte';
@@ -9,7 +10,7 @@
 </script>
 
 <SettingPage title={language.soundAndNotification}>
-    <SoundGroup title={language.groupBrowserNotification}>
+    <SoundGroup title={mobileShell() ? (DBState.db.language === 'ko' ? '휴대폰 알림' : 'Phone notifications') : language.groupBrowserNotification}>
         <NotificationToggle />
     </SoundGroup>
 

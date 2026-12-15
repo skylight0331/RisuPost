@@ -59,10 +59,13 @@ function hasShellToken(): boolean {
     return typeof (globalThis as { __RISUPOST_SHELL__?: { token?: unknown } }).__RISUPOST_SHELL__?.token === 'string'
 }
 
-export function appShellKind(): 'android' | 'windows' | 'ios' | null {
+export function appShellKind(): 'android' | 'windows' | 'linux' | 'ios' | null {
     if (androidBridge()) return 'android'
     if (iosBridge() && hasShellToken()) return 'ios'
-    if (hasShellToken()) return 'windows'
+    if (hasShellToken()) {
+        const platform = (globalThis as { __RISUPOST_SHELL__?: { platform?: unknown } }).__RISUPOST_SHELL__?.platform
+        return platform === 'linux' ? 'linux' : 'windows'
+    }
     return null
 }
 
@@ -223,7 +226,7 @@ export function startAppShell() {
             reportMobileWork(busy)
             setReplyRenewal(busy ? () => bridge.setBusy?.(true) : undefined)
         })
-    } else if (kind === 'windows') {
+    } else if (kind === 'windows' || kind === 'linux') {
         void pollPageEvents()
     } else if (kind === 'ios') {
         // Opened files and the like come through the server, as on Windows.

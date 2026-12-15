@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>PC와 폰을 오가는 AI 채팅·롤플레이</strong><br />
-  기기에 저장하고 연결되면 동기화합니다.
+  한 번 연결한 모델로, 폰에서 쓰던 대화를 PC에서도 그대로.
 </p>
 
 <p align="center">
@@ -15,32 +15,41 @@
 
 <p align="center">
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">내려받기</a></b> ·
-  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.0.0">1.0.0 변경점</a> ·
+  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.1.0">1.1.0 변경점</a> ·
   <a href="docs/ko/post-tools.md">사용법</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">문제 신고</a><br />
   <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>
 
-PC를 끄고 나와도 폰에 받아 둔 대화는 열립니다. RisuPost에는 기기마다 Rust 서버가 내장되어 있어 별도 서버 설치가 필요 없습니다. 답변과 삽화를 만들 때는 직접 연결한 모델을 사용합니다. 원격 제공자에는 선택한 내용이 전송되며 요금이 발생할 수 있습니다.
+**좋아하는 캐릭터와 대화를 시작하는 데 설정을 전부 배울 필요는 없습니다.** 모델을 연결하고 캐릭터 카드를 열면 준비가 끝납니다. 필요한 설정은 AI 도우미로 찾고, 오래 기억할 약속은 PostMemory에, 간직하고 싶은 장면은 삽화로 남기세요.
+
+앱 안에 서버가 들어 있어 대화는 내 기기에 저장됩니다. 답변과 그림은 직접 고른 모델이 만듭니다. 외부 서비스에 보낸 내용은 해당 서비스가 처리하며 요금이 발생할 수 있습니다.
 
 [설치](#설치와-첫-대화) · [기기 연결](#폰과-pc에서-이어-쓰기) · [긴 대화](#긴-대화와-무거운-봇) · [백업](#업데이트와-백업) · [빌드](#소스에서-빌드)
 
-## 1.0에서 달라진 대화
+## 1.1에서 더 편해진 것들
 
-> “해 뜨기 전에 등대 앞에서 만나요. 계단이 백스무 개라 조금 숨이 찰 거예요.”
+- **자리를 옮겨도 같은 대화.** [휴대폰 서버](docs/ko/phone-server.md)를 한 번 켜면 PC 브라우저로 폰에 있는 채팅을 엽니다. 활성 기기는 초록색으로 표시되고, 다른 화면은 편집 전에 알려 줍니다.
+- **읽던 곳에서 바로 답장.** 위로 스크롤해도 입력창이 아래에 남습니다. 모바일 앱은 백그라운드에서 수신량과 진행 단계를 알리고, 답변이 완성되면 소리로 알려 줍니다. 시스템 알림 권한과 앱 실행 상태에 따라 달라집니다.
+- **설정을 헤매는 시간 줄이기.** 홈·채팅·설정의 [AI 도우미](docs/ko/post-tools.md)에서 사용법을 무료로 검색하거나 모델이 제안한 변경을 확인하고 적용하세요. 왼쪽 홈과 페르소나 사이에서 **프롬프트**를 바로 열 수 있습니다.
+- **같은 인물, 다양한 장면.** [삽화](docs/ko/post-tools.md#같은-인물로-여러-시안-만들기)에 인물과 의상을 저장하고 구도·조명·참조 그림을 바꿔 보세요. 한 장면의 시안을 네 장까지 비교하거나 여섯 장면을 순서대로 그릴 수 있습니다.
+- **Linux와 브라우저에서도.** 데스크톱 앱은 Debian 패키지와 AppImage로, [개인용 웹 버전](docs/ko/web.md)은 Windows와 Linux용으로 제공합니다. iPhone은 서명 없이 Safari에서도 열 수 있습니다.
 
-PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채팅 메뉴에서 세 도구를 쓸 수 있습니다.
+<details>
+<summary>AI 도우미 · PostMemory · 삽화 화면과 사용법</summary>
 
 <p align="center">
   <img src="assets/readme/assistant-ko.png" width="32%" alt="AI 도우미에서 처음 보여 줄 메시지를 40개에서 20개로 바꾸는 수정안" />
   <img src="assets/readme/memory-ko.png" width="32%" alt="PostMemory의 새벽 약속과 출처 6, 7, 8번" />
   <img src="assets/readme/storyboard-ko.png" width="32%" alt="삽화 목록에 담은 등대 앞과 찻잔 두 장면" />
-  <br /><sub>화면을 누르면 확대됩니다. 정식판에 예시 대화와 Echo 모델의 수정안을 넣어 촬영했습니다.</sub>
+  <br /><sub>1.0 화면입니다. 이미지를 누르면 확대됩니다. 예시 대화와 Echo 모델을 사용했습니다.</sub>
 </p>
 
-- **[AI 도우미](docs/ko/post-tools.md)**에 “채팅을 열면 최근 대사 20개만 보여 줘”라고 부탁합니다. 현재 값과 제안을 비교해 원하는 변경만 적용합니다. 창을 닫기 전까지 되돌릴 수 있습니다. **앱에서 찾기**로 설정과 [CBS 문법](docs/ko/bot-writing.md)을 검색할 때는 모델을 부르지 않습니다.
-- **[PostMemory](docs/ko/long-memory.md)**에 약속을 적고 6~8번 대사를 연결합니다. **회상 연습**에 “등대에 뭘 가져가야 하지?”를 입력하면 여행자는 따뜻한 차를, 하람은 망원경을 챙긴다는 기억과 근거를 확인할 수 있습니다. 원문이 바뀌면 연결된 기억의 회상을 보류합니다. [비슷한 뜻을 다른 말로 물으면 놓칠 수 있어](docs/ko/long-memory.md#같은-단서와-다른-표현으로-물었을-때) 중요한 복선에는 검색어를 붙여 두세요.
-- **[삽화 만들기](docs/ko/post-tools.md#삽화-한-장-만들기)**에서 새벽 등대와 찻잔을 두 장면으로 담습니다. 외모와 화풍을 정하고 제공자에 보낼 문구를 확인하세요. 최대 여섯 장을 순서대로 만들어 원문 아래에 붙이거나 보관함에서 볼 수 있습니다.
+- **[AI 도우미](docs/ko/post-tools.md)**는 설정과 [CBS 문법](docs/ko/bot-writing.md)을 기기 안에서 찾습니다. 모델에 보낼 자료는 직접 고르고, 변경안은 항목별로 검토하고 창을 닫기 전까지 되돌릴 수 있습니다.
+- **[PostMemory](docs/ko/long-memory.md)**에 남긴 사실은 근거가 된 대사와 함께 확인할 수 있습니다. 중요한 기억을 고정하고 회상 연습으로 다음 대화에 쓰일 기억을 미리 살펴보세요. 연결한 원문이 달라지면 회상을 보류합니다.
+- **[삽화](docs/ko/post-tools.md#삽화-한-장-만들기)**는 직접 장면을 적거나 대화에서 묘사를 뽑은 뒤 생성합니다. 그림을 본문 아래에 붙여도 대사 원문은 유지됩니다.
+
+</details>
 
 ## 설치와 첫 대화
 
@@ -52,6 +61,8 @@ PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채
 | Android 7.0 이상, 64비트 ARM 폰 | `android_arm64.apk`로 끝나는 파일 |
 | Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk`로 끝나는 파일 |
 | iPhone·iPad, iOS 18 이상 | [개인 서명이 필요한 실험용 IPA](ios/README.md). 시뮬레이터에서 검증했습니다. |
+| Linux x86_64 | 설치는 `linux_amd64.deb`, 한 파일로 실행하려면 `linux_x86_64.AppImage` |
+| 개인용 웹 서버 | [Windows용 `web_windows_x64.zip` · Linux용 `web_linux_x64.tar.gz`](docs/ko/web.md) |
 
 > [!WARNING]
 > 다른 앱에서 옮길 때 원본 백업을 따로 보관하세요. **그룹 채팅은 지원하지 않으며** 불러온 데이터에서 해당 항목이 제외됩니다.
@@ -61,7 +72,7 @@ PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채
 3. **캐릭터를 엽니다.** 직접 만들거나 카드 PNG·`.charx`를 창에 끌어 놓습니다. `.risum` 모듈과 `.risup` 프리셋도 가져올 수 있습니다. Windows에서는 연결된 파일을 두 번 눌러도 됩니다.
 4. **첫 메시지를 보냅니다.** 답변 생성 중 홈이나 다른 채팅으로 이동해도 진행 카드에서 상태와 단어 수를 확인하고 멈출 수 있습니다. 카드를 끌어 옮기거나 접어 두세요.
 
-새 기기는 **New UI**로 시작합니다. 이전에 선택한 화면은 기기별로 유지됩니다.
+새 기기는 **New UI**로 시작합니다. 이전에 선택한 화면은 기기별로 유지됩니다. Linux에서는 내려받은 폴더에서 `sudo apt install ./RisuPost_1.1.0_linux_amd64.deb`로 설치하거나, AppImage 파일 속성에서 실행을 허용한 뒤 여세요.
 
 <details>
 <summary>PC와 폰에서 홈·채팅 화면 보기</summary>
@@ -83,15 +94,20 @@ PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채
 
 | 상황 | 방법 |
 | --- | --- |
-| 폰과 PC에서 따로 사용 | [기기 동기화](docs/ko/mobile-handoff.md). 집에서는 Wi-Fi, 밖에서는 Tailscale 같은 사설망으로 연결합니다. |
-| PC에 앱을 설치하기 어려울 때 | [휴대폰 서버](docs/ko/phone-server.md)를 켜고 신뢰하는 PC의 Chrome으로 엽니다. 화면 두 개가 폰에 있는 한 저장소를 씁니다. |
+| 휴대폰 한 곳에 저장 · 기본 | [휴대폰 서버](docs/ko/phone-server.md)를 켜고 신뢰하는 PC의 Chrome으로 엽니다. 화면 두 개가 폰에 있는 한 저장소를 씁니다. |
+| 폰과 PC에서 따로 사용 | [두 기기 동기화](docs/ko/mobile-handoff.md). 집에서는 Wi-Fi, 밖에서는 Tailscale 같은 사설망으로 연결합니다. |\n| iPhone에 서명 없이 접속 | [PC 앱으로 공유하거나 개인용 웹 서버 사용](docs/ko/web.md). Safari에서 열고 홈 화면에 추가합니다. |
 | 두 기기를 동시에 켜기 어려울 때 | [파일로 이어가기](docs/ko/mobile-handoff.md#두-기기를-동시에-켜기-어려울-때). 같은 봇에 암호화된 `.risuchat`을 새 대화로 가져옵니다. |
 
-**첫 연결** · 양쪽에서 먼저 백업하세요. PC의 **설정 → 기기 동기화**에서 다른 기기 접속을 허용하고 비밀번호를 정합니다. 폰의 **기기 추가**에서 같은 네트워크를 검색하거나 주소와 포트를 입력합니다. 처음 합칠 때 어느 쪽 데이터를 남길지 읽고 선택하세요.
+**한 곳에 저장** · 폰의 **설정 → 기기 동기화 → 휴대폰 서버**에서 주소를 선택하고 켭니다. PC에서 HTTPS 주소를 열고 인증서 지문을 확인한 뒤 비밀번호를 입력하세요. **활성 기기 · 이 화면** 표시가 있는 곳에서 편집하세요. 비활성 화면에서 수정한 내용은 저장되지 않을 수 있습니다.
+
+<details>
+<summary>각 기기에 저장하고 동기화하려면</summary>
+
+**첫 연결** · 양쪽에서 먼저 백업하세요. PC의 **설정 → 기기 동기화 → 두 기기 동기화**에서 다른 기기 접속을 허용하고 비밀번호를 정합니다. 폰의 **기기 추가**에서 같은 네트워크를 검색하거나 주소와 포트를 입력합니다. 처음 합칠 때 어느 쪽 데이터를 남길지 읽고 선택하세요.
 
 **대화 넘기기** · 답변과 편집이 끝나면 채팅 메뉴의 **다른 기기로 넘기기**를 누릅니다. 저장을 마치고 이전 화면이 쉬면 받을 기기의 홈에서 해당 대화를 엽니다. 일반 초안은 원래 기기에 남습니다. **초안과 함께 넘기기**를 선택하면 직접 연결한 기기에서 10분 안에 글만 확인해 기존 입력 뒤에 붙일 수 있습니다. 첨부는 제외됩니다.
 
-**집 밖에서** · 등록한 기기에 사설망 주소를 추가하고 **경로 확인**을 누릅니다. 연결 가능한 주소와 실행 중인 상대 서버가 필요합니다. 잠든 PC나 운영체제가 중단한 앱은 다시 연결된 뒤 따라잡습니다. 파일로 옮길 때는 열쇠를 따로 전달하세요. 삽화 원본과 첨부 파일은 동기화나 백업으로 옮깁니다.
+**집 밖에서** · 등록한 기기에 사설망 주소를 추가하고 **경로 확인**을 누릅니다. 연결 가능한 주소와 실행 중인 상대 서버가 필요합니다. 잠든 PC나 운영체제가 중단한 앱은 다시 연결된 뒤 따라잡습니다. 파일로 옮길 때는 열쇠를 따로 전달하세요. 삽화 원본과 첨부 파일은 동기화나 백업으로 옮깁니다.\n\n</details>
 
 ## 긴 대화와 무거운 봇
 
@@ -120,7 +136,7 @@ PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채
 > [!IMPORTANT]
 > 업데이트나 첫 동기화 전에 각 기기의 **설정 → 시스템 → 백업**에서 별도 사본을 보관하세요. Windows 제거 화면에서 **앱 데이터 삭제**를 선택하거나 Android에서 앱을 삭제·초기화하면 로컬 대화도 지워집니다. 업데이트할 때는 기존 설치 위에 설치하세요.
 
-**Windows·Android 0.7.0 이상**은 홈의 업데이트 알림이나 **설정 → 앱 → 지금 확인**을 사용합니다. 그보다 오래된 버전은 최신 설치 파일로 덮어 설치하세요. iOS는 같은 도구와 계정으로 새 IPA에 다시 서명해야 합니다.
+**Windows·Android 0.7.0 이상**은 홈의 업데이트 알림이나 **설정 → 앱 → 지금 확인**을 사용합니다. 그보다 오래된 버전은 최신 설치 파일로 덮어 설치하세요. iOS는 같은 도구와 계정으로 새 IPA에 다시 서명해야 합니다. Linux와 웹 버전은 백업 후 새 패키지로 업데이트합니다.
 
 <details>
 <summary>설치 경고, 앱 서명과 동기화 복구</summary>
@@ -136,7 +152,7 @@ PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채
 ## 소스에서 빌드
 
 <details>
-<summary>프런트엔드 · Windows · Android 빌드 방법</summary>
+<summary>프런트엔드 · Windows · Linux · 웹 · Android · iOS 빌드 방법</summary>
 
 Node.js 22.12 이상, pnpm 10과 Rust(stable)가 필요합니다. Windows 앱은 [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/), Android 앱은 Android SDK·NDK, JDK, `cargo-ndk`, Rust Android 타깃(`rustup target add aarch64-linux-android x86_64-linux-android`)이 더 필요합니다.
 
@@ -156,6 +172,17 @@ pnpm dlx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```
 
 `tauri.bundle.conf.json`은 앱 안 업데이트용 서명 파일도 만들기 때문에, 자기 서명 키를 `TAURI_SIGNING_PRIVATE_KEY` 환경 변수로 넣어야 합니다. 결과는 `src-tauri/target/release/bundle/nsis/`에 생깁니다.
+
+**Linux 앱과 개인용 웹 서버**
+
+[Tauri의 Linux 의존성](https://v2.tauri.app/start/prerequisites/)을 설치한 뒤 저장소 루트에서 실행합니다. [빌드와 실행 검사](.github/workflows/linux.yml)도 참고하세요.
+
+```sh
+node src-tauri/scripts/prepare-bundle.mjs
+pnpm dlx @tauri-apps/cli@2.13.1 build --ci --bundles deb,appimage -- --locked
+cargo build --locked --release --manifest-path server/rust/Cargo.toml -p risupost-server-bin --features personal-web --bin risupost-web
+python3 scripts/release/package_web.py --exe server/rust/target/release/risupost-web --out release/web
+```
 
 **Android 앱**
 

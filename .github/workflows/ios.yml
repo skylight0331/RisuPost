@@ -134,6 +134,7 @@ jobs:
         run: |
           udid="$(python3 ios/scripts/pick-simulator.py 18)"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$udid" || true
           xcrun simctl bootstatus "$udid" -b
 
@@ -155,7 +156,7 @@ jobs:
 
       # UI tests first: xcodebuild also brings the freshly booted simulator's
       # SpringBoard fully up, which `simctl launch` (smoke check) needs.
-      - name: UI tests (first launch, character, relaunch, opened files, download)
+      - name: UI tests (first launch, character, relaunch, opened files, download, keyboard)
         id: uitest
         if: inputs.ui_tests && steps.simbuild.outcome == 'success'
         continue-on-error: true

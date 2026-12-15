@@ -16,7 +16,7 @@
         deviceSyncState, openQuestions, refreshDeviceSync, startDeviceSyncPolling, syncApi, syncPrompt,
         type SyncChoice, type SyncQuestion, type SyncQuestionItem, type SyncQuestionSide,
     } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { screenRest, activateDevice } from "src/ts/sync/screenRest.svelte";
+    import { screenRest, activateDevice, browseInactive } from "src/ts/sync/screenRest.svelte";
     import { LoaderCircleIcon, MoonIcon, TriangleAlertIcon } from "@lucide/svelte";
     import { makeAgoText } from "src/ts/util";
 
@@ -217,7 +217,7 @@
     </ShDialog>
 {/if}
 
-{#if (screenRest.resting || screenRest.switching) && !question}
+{#if ((screenRest.resting && !screenRest.browsing) || screenRest.switching) && !question}
     <ShDialog open tier="top" size="sm" closable={false} closeOnEscape={false} closeOnOutsideClick={false}
         overlayClass="bg-bgcolor/90 backdrop-blur-sm" ariaLabel={text.current.screenRestTitle}>
         <div class="flex flex-col items-center gap-4 px-2 py-3 text-center" data-testid="screen-resting">
@@ -233,6 +233,9 @@
                 <p class="text-sm leading-relaxed text-textcolor2">
                     {screenRest.switching ? text.current.handoffDesc : screenRest.issue ? text.current[screenRest.issue] : text.current.screenRestDesc}
                 </p>
+                {#if !screenRest.switching}
+                    <p class="text-sm font-medium text-textcolor" role="alert">{text.current.inactiveWarning}</p>
+                {/if}
                 {#if !screenRest.switching && screenRest.draft}
                     <p class="text-sm text-textcolor">{screenRest.draft === 'sending' ? text.current.draftSending :
                         screenRest.draft === 'offered' ? text.current.draftOffered : text.current.draftFailed}</p>
@@ -256,6 +259,7 @@
                             <ShButton variant="ghost" onclick={() => {confirmLocal = true}}>{text.current.handoffLocal}</ShButton>
                         {/if}
                     {/if}
+                    <ShButton variant="outline" onclick={() => { confirmLocal = false; browseInactive() }}>{text.current.browseInactive}</ShButton>
                 </div>
             {/if}
         </div>

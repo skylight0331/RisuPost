@@ -404,6 +404,8 @@ export interface Database{
     autoTranslateCachedOnly:boolean
     lightningRealmImport:boolean
     notification: boolean
+    replyProgress?: boolean
+    replyPreview?: boolean
     customFlags: LLMFlags[]
     enableCustomFlags: boolean
     googleClaudeTokenizing: boolean

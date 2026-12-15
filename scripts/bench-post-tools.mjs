@@ -36,7 +36,7 @@ const imageServer = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return }
-    if (req.method !== 'POST' || !['/v1/completions', '/sdapi/v1/txt2img'].includes(req.url)) { res.writeHead(400).end(); return }
+    if (req.method !== 'POST' || !['/v1/completions', '/sdapi/v1/txt2img', '/sdapi/v1/img2img'].includes(req.url)) { res.writeHead(400).end(); return }
     let body = ''
     req.setEncoding('utf8')
     for await (const chunk of req) body += chunk
@@ -120,8 +120,7 @@ async function openChat() {
     await sleep(700)
 }
 async function tools() {
-    await press('document.querySelector(".plugin-compat-items-stretch button[aria-label=menu]")')
-    await press(textButton('AI 도우미','[role=menuitem]'))
+    await press('[...document.querySelectorAll("[data-post-assistant]")].find(el=>el.getClientRects().length)')
     await check('무엇을 도와')
 }
 async function byFile() {
@@ -352,7 +351,10 @@ try {
     await check('어떤 순간')
     await shot('phone-art')
     await fill('textarea','Rain over a glass greenhouse')
+    await button('화풍과 연출')
+    await shot('art-direction')
     await button('수채 동화')
+    await button('화풍과 연출')
     await fill('input[inputmode=numeric]', '314159')
     await button('한 장 생성')
     await check('원본 저장')
@@ -413,6 +415,25 @@ try {
     assert.deepEqual(await page.evaluate(room+'.postArt.items.map(i => i.source.id)'), ['mid-79','mid-77','mid-78'])
     assert.equal(await page.evaluate('!!'+room+'.postArt.board'),false)
     console.log('Storyboard: two reviewed frames restored and rendered in order.')
+    await press('document.querySelector(".gallery button")')
+    await button('즐겨찾기')
+    await check('이 채팅에 저장했습니다')
+    await button('이 그림을 참조')
+    await check('변화 강도')
+    await fill('textarea', 'green, moon')
+    await fill('input[inputmode=numeric]', '0')
+    await page.evaluate('(() => { const s = document.querySelector(".art-options label:last-child select"); s.selectedIndex = 1; s.dispatchEvent(new Event("change",{bubbles:true})) })()')
+    await check('시안 생성')
+    await shot('art-reference')
+    await button('시안 생성')
+    await ready(room + '.postArt.items.length === 5')
+    await check('보관함에 저장한 삽화')
+    assert.deepEqual(artCalls.slice(3).map(i=>i.seed), [0,1])
+    assert.ok(artCalls.slice(3).every(i=>i.init_images?.[0]?.startsWith('iVBOR') && i.denoising_strength === 0.6))
+    assert.equal(await page.evaluate(room+'.postArt.items.filter(i=>i.favorite).length'), 1)
+    assert.equal(await page.evaluate(room+'.postArt.items.filter(i=>i.attached && i.source.id === "mid-79").length'), 1)
+    assert.equal(await page.evaluate(room+'.message.at(-1).data'), source)
+    console.log('Gallery: favorite, explicit image reference, two distinct seeds and a single attached variant OK.')
     await press('document.querySelector(".rp-head button")')
     }
     await byFile()

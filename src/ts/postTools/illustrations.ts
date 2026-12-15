@@ -3,6 +3,9 @@ import type { ImageOrientation } from '../process/stableDiff'
 import { sourceOf, type Source } from '../process/memory/memoryBook'
 import { getImageType } from '../media/imageType'
 
+import { direction, directionPrompt, replaceTags, type Direction } from './artDirection'
+import type { ArtPreset } from './artStudio'
+
 export const illustrationStyles = [
     { key: 'free', ko: '직접 쓰기', en: 'Custom', tags: '' },
     { key: 'book', ko: '수채 동화', en: 'Watercolor', tags: 'storybook illustration, translucent watercolor washes, delicate ink outlines, textured cotton paper' },
@@ -10,6 +13,9 @@ export const illustrationStyles = [
     { key: 'cinema', ko: '시네마틱', en: 'Cinematic', tags: 'cinematic concept art, deliberate framing, volumetric light, atmospheric depth, film grain' },
     { key: 'ink', ko: '흑백 만화', en: 'Monochrome', tags: 'single manga panel, black and white brush ink, precise hatching, screentones, no speech bubbles' },
     { key: 'oil', ko: '유화', en: 'Oil painting', tags: 'painterly realism, tactile oil brushwork, rich warm shadows, luminous chiaroscuro' },
+    { key: 'pastel', ko: '색연필', en: 'Pencil', tags: 'colored pencil, layered hatching, soft grain on warm paper' },
+    { key: 'pixel', ko: '픽셀', en: 'Pixel', tags: 'pixel art, limited color palette, crisp pixel clusters, subtle dithering' },
+    { key: 'retro', ko: '레트로', en: 'Retro', tags: 'retro hand-painted animation cel, analog halation, soft film colors' },
 ] as const
 export const providers: Record<string,string> = {
     webui: 'SD WebUI', novelai: 'NovelAI', dalle: 'DALL·E', stability: 'Stability', fal: 'fal.ai',
@@ -17,20 +23,22 @@ export const providers: Record<string,string> = {
 }
 export function artSupport(provider: string) {
     return {
+        sampling: provider === 'webui' || provider === 'novelai',
+        reference: provider === 'webui' || provider === 'novelai',
         seed: ['webui', 'novelai', 'stability', 'fal', 'comfyui'].includes(provider),
         shape: ['webui', 'novelai', 'stability', 'fal', 'Imagen', 'dalle'].includes(provider),
         negative: ['webui', 'novelai', 'stability', 'comfyui', 'comfy'].includes(provider),
     }
 }
-export type IllustrationLook = {
+export type IllustrationLook = Direction & {
     style: string, cast: string, negative: string, extra: string, orientation?: ImageOrientation
 }
 export type Illustration = IllustrationLook & {
     /** Standard token, so deep archive/backup scans also find the original. */
     ref: string, at: number, provider: string, scene: string, width: number, height: number,
-    source?: Source, attached: boolean, seed?: number
+    source?: Source, attached: boolean, seed?: number, favorite?: boolean, caption?: string, usedReference?: boolean
 }
-export type ArtBook = { look?: IllustrationLook, items: Illustration[], board?: import('./storyboard').Storyboard }
+export type ArtBook = { presets?: ArtPreset[], look?: IllustrationLook, items: Illustration[], board?: import('./storyboard').Storyboard }
 
 export function artId(ref: string) {
     return typeof ref === 'string' ? /^\{\{inlay::([a-f0-9-]{36})\}\}$/i.exec(ref)?.[1] : undefined
@@ -38,14 +46,16 @@ export function artId(ref: string) {
 export function normalizeLook(value?: IllustrationLook): IllustrationLook {
     function part(text: unknown) { return typeof text === 'string' ? text.slice(0, 1600) : '' }
     return {
+        ...direction(value),
         style: illustrationStyles.some(s => s.key === value?.style) ? value.style : 'free',
         cast: part(value?.cast), negative: part(value?.negative), extra: part(value?.extra),
-        orientation: value?.orientation === 'landscape' || value?.orientation === 'portrait' ? value.orientation : undefined
+        orientation: value?.orientation === 'square' || value?.orientation === 'landscape' || value?.orientation === 'portrait' ? value.orientation : undefined
     }
 }
 export function artPrompt(scene: string, look: IllustrationLook) {
-    return [scene, look.cast, illustrationStyles.find(s => s.key === look.style)?.tags ?? '', look.extra]
+    const input = [scene, look.cast, ...directionPrompt(look), illustrationStyles.find(s => s.key === look.style)?.tags ?? '', look.extra]
         .map(s => s.trim()).filter(Boolean).join(', ')
+    return replaceTags(input, look.rules)
 }
 
 const byMessage = new WeakMap<Illustration[], Map<string, Illustration>>()
@@ -114,6 +124,11 @@ export async function decodeIllustration(data: string, signal: AbortSignal) {
         if (!response.ok || Number(response.headers.get('content-length')) > maxSize) throw new Error('Image download failed')
         bytes = new Uint8Array(await response.arrayBuffer())
     }
+    return decodeIllustrationBytes(bytes, signal)
+}
+
+export async function decodeIllustrationBytes(bytes: Uint8Array, signal: AbortSignal) {
+    const maxSize = 32 * 1024 * 1024
     signal.throwIfAborted()
     if (!bytes.length || bytes.length > maxSize) throw new Error('Invalid image size')
     const ext = imageExtension(bytes)

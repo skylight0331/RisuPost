@@ -1,4 +1,5 @@
 <script lang="ts">
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import './newui.css'
     import { onDestroy, onMount } from 'svelte'
     import { HomeIcon, PanelLeftIcon, SearchIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
@@ -94,6 +95,7 @@
                             <strong>{layout === 'phone' && nuState.mobileTab === 'characters' ? language.newUi.characters : 'RisuPost'}</strong>
                         </div>
                         <span class="nu-spacer"></span>
+                        <AssistantButton compact={layout === 'phone'} />
                         {#if layout === 'phone'}<PluginButtons variant="menu" />{/if}
                         <NotificationBell variant="newui" />
                         <button class="nu-btn nu-btn-icon" title={language.newUi.commandPalette} aria-label={language.newUi.commandPalette}
@@ -111,7 +113,7 @@
                         <CharacterList />
                     </div>
                 {:else}
-                    <Home compact={layout === 'phone'} />
+                    <Home compact={layout === 'phone'} showAssistant={layout === 'wide'} />
                 {/if}
                 {#if layout === 'phone'}
                     <nav class="nu-tabbar nu-chrome" aria-label={language.newUi.mainNavigation}>

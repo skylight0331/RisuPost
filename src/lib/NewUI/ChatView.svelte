@@ -1,4 +1,5 @@
 <script lang="ts">
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
@@ -92,6 +93,8 @@
                     <ArrowLeftIcon size={18} aria-hidden="true" />{language.newUi.backToChat}
                 </button>
                 <div class="nu-topbar-title"><strong>{language.newUi.editCharacter}</strong></div>
+                <span class="nu-spacer"></span>
+                <AssistantButton compact={layout === 'phone'} />
             </header>
             <div class="nu-embed-scroll">
                 <div class="nu-charedit" style="max-width:760px;margin:0 auto;padding:var(--nu-s-4)">
@@ -99,7 +102,7 @@
                 </div>
             </div>
         {:else}
-            <header class="nu-topbar nu-chrome">
+            <header class="nu-topbar nu-chrome nu-chat-topbar" class:has-proxy={yumi.active}>
                 {#if layout === 'phone'}
                     <button class="nu-btn nu-btn-icon" title={language.newUi.back} aria-label={language.newUi.back} onclick={() => deselectCharacter()}>
                         <ArrowLeftIcon size={18} />
@@ -120,6 +123,7 @@
                     </div>
                 {/if}
                 <span class="nu-spacer"></span>
+                <AssistantButton compact={layout === 'phone'} />
                 {#if layout !== 'wide'}<NotificationBell variant="newui" />{/if}
                 {#if yumi.active}
                     <button class="nu-btn nu-btn-icon" title={language.newUi.switchProxy} aria-label={language.newUi.switchProxy}

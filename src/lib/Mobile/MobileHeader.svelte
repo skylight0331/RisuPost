@@ -1,4 +1,5 @@
 <script lang="ts">
+    import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { ArrowLeft, MenuIcon } from "@lucide/svelte";
     import { language } from "src/lang";
     
@@ -46,5 +47,8 @@
         <span class="font-bold text-lg">RisuPost</span>
 
     {/if}
-    <div class="ml-auto shrink-0"><NotificationBell variant="mobile" /></div>
+    <div class="ml-auto shrink-0 flex items-center gap-1">
+        <AssistantButton compact />
+        <NotificationBell variant="mobile" />
+    </div>
 </div>

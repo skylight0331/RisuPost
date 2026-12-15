@@ -14,6 +14,8 @@ import { requestChatData } from "../request/request";
 import { collectStreamingText } from "../request/shared";
 import { LaneReleasedError } from "../generationPin";
 import { systemNoticeBody } from "../../notifications/generationTracker.svelte";
+import { mobileShell } from "../../native/mobileWork";
+import { notifyMobileReply, replyAlerts } from "../../native/replyNotifications";
 import { forageStorage } from "../../globalApi.svelte";
 import { get } from "svelte/store";
 import { HypaProcesser } from "../memory/hypamemory";
@@ -135,7 +137,7 @@ export async function sendResendOrNotify(ctx: SendContext): Promise<boolean | un
         })
     }
 
-    if(DBState.db.notification){
+    if(DBState.db.notification && !mobileShell()){
         // "model · done · N words", then the reply (0.6.3).
         const noticeText = systemNoticeBody(ctx.generationId, String(ctx.result ?? ''))
         // Not owned(): detached, and it only shows a notice (its text and the
@@ -180,7 +182,7 @@ export async function sendResendOrNotify(ctx: SendContext): Promise<boolean | un
             try {
                 const permission = await Notification.requestPermission()
                 if(permission === 'granted'){
-                    const noti = new Notification('Risuai', {
+                    const noti = new Notification('RisuPost', {
                         body: noticeText
                     })
                     noti.onclick = () => {
@@ -442,5 +444,13 @@ export function sendFinish(ctx: SendContext): boolean {
     }
 
     if (ctx.realChatId) clearPendingSend(ctx.realChatId)
+    if (mobileShell() && replyAlerts(DBState.db) && !ctx.abortSignal?.aborted) {
+        const endedAt = Date.now()
+        const reply = ctx.target().chat.message[lastMessageIndex]?.data ?? String(ctx.result ?? '')
+        notifyMobileReply({
+            phase: 'done', charName: ctx.currentChar?.name, receivedChars: reply.length, endedAt,
+            startedAt: endedAt - Math.max(0, performance.now() - ctx.responseStartedAt),
+        }, DBState.db, DBState.db.replyPreview ? reply : undefined)
+    }
     return true
 }

@@ -1,0 +1,119 @@
+# Manual, read-only build. Only the checked artifacts are promoted to a release.
+name: Linux desktop and web
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  linux:
+    name: Debian, AppImage and self-hosted web (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_RELEASE_LTO: "thin"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NODE_OPTIONS: --max-old-space-size=6144
+      RISUPOST_BUNDLE_YUMI: "0"
+      VITE_RISUPOST_TEST_HOOKS: "0"
+      NO_STRIP: "true"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2t64 pkg-config build-essential \
+            xdotool openbox dbus-x11 imagemagick fonts-noto-cjk xvfb xauth
+          rustup default stable
+          rustc -V
+          mkdir -p artifacts checks
+          echo "VERSION=$(python3 ios/scripts/app-version.py)" >> "$GITHUB_ENV"
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Set up pnpm
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - name: Cache dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.PNPM_STORE }}
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            ~/.cache/tauri
+            src-tauri/target/release/deps
+            src-tauri/target/release/.fingerprint
+            src-tauri/target/release/build
+          key: linux-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src-tauri/Cargo.lock', 'server/rust/Cargo.lock') }}-v1
+          restore-keys: linux-build-${{ runner.os }}-
+      - name: Build production web assets
+        run: |
+          pnpm install --frozen-lockfile
+          f=src/ts/plugins/bundled/provider-manager.plugin.txt
+          [ -f "$f" ] || : > "$f"
+          pnpm build
+          node src-tauri/scripts/prepare-bundle.mjs
+      - name: Build and test the private web server
+        run: |
+          export CARGO_TARGET_DIR="$PWD/src-tauri/target"
+          cargo build --locked --release --manifest-path server/rust/Cargo.toml -p risupost-server-bin --features personal-web --bin risupost-web
+          python3 scripts/release/package_web.py --exe "$CARGO_TARGET_DIR/release/risupost-web" --out artifacts
+          mkdir -p checks/web
+          tar -xzf artifacts/*_web_linux_x64.tar.gz -C checks/web --strip-components=1
+          python3 scripts/release/smoke_web.py checks/web/risupost-web
+      - name: Build Debian installer and AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          pnpm dlx @tauri-apps/cli@2.13.1 build --ci --bundles deb,appimage -- --locked
+          cp src-tauri/target/release/bundle/deb/*.deb "artifacts/RisuPost_${VERSION}_linux_amd64.deb"
+          cp src-tauri/target/release/bundle/appimage/*.AppImage "artifacts/RisuPost_${VERSION}_linux_x86_64.AppImage"
+      - name: Launch the installed Debian package
+        run: |
+          pkg="$(find artifacts -name '*.deb' -print -quit)"
+          test "$(dpkg-deb -f "$pkg" Version)" = "$VERSION"
+          test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
+          sudo apt-get install -y "./$pkg"
+          program="$(dpkg -L "$(dpkg-deb -f "$pkg" Package)" | grep -E '^/usr/bin/[^/]+$' | head -1)"
+          test -x "$program"
+          xvfb-run -a dbus-run-session -- python3 scripts/release/smoke_linux.py "$program" checks/debian.png "$VERSION"
+      - name: Launch the AppImage without FUSE
+        run: |
+          program="$(find artifacts -name '*.AppImage' -print -quit)"
+          chmod +x "$program"
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- python3 scripts/release/smoke_linux.py "$program" checks/appimage.png "$VERSION"
+      - name: Verify packaged files and record checksums
+        run: |
+          (cd artifacts && sha256sum *.deb *.AppImage *.tar.gz > SHA256SUMS.linux)
+          python3 scripts/release/verify_packages.py "$VERSION" --linux artifacts
+      - name: Save Linux release candidates
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RisuPost-linux-x64
+          path: artifacts/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Save test images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-launch-checks
+          path: checks/*.png
+          retention-days: 14
+          if-no-files-found: ignore

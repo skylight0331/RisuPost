@@ -105,19 +105,19 @@ export function nativeMenuReason(target: Element | null, selection: Selection | 
     return null
 }
 
-// Kept here (not in appContextMenu.ts, which reaches the app shell) so tests stay light.
-export type ShellKind = 'android' | 'windows' | 'ios' | null
+// Type-only so this action and its tests do not initialize the shell.
+export type ShellKind = ReturnType<typeof import('src/ts/native/shell').appShellKind>
 
 export type PolicyDecision = 'leave' | 'suppress' | 'link-menu'
 
 /**
  * What a right-click nothing else handled does.
  * - leave: the browser's own menu (text fields, selected text, pictures; and everything in a browser / on Android).
- * - suppress: no menu (the Windows app's WebView menu: back, reload, save page, print).
- * - link-menu: the app's link menu (Windows app; the WebView's "open in new window" makes a stray window there).
+ * - suppress: no menu (the desktop app's WebView menu: back, reload, save page, print).
+ * - link-menu: the app's link menu (desktop app; the WebView's "open in new window" makes a stray window there).
  */
 export function decideUnhandled(shell: ShellKind, target: Element | null, selection: Selection | null, pointerType: string, ctx: NativeReasonContext = {}): PolicyDecision {
-    if (shell !== 'windows') return 'leave'
+    if (shell !== 'windows' && shell !== 'linux') return 'leave'
     if (pointerType === 'touch') return 'leave'
     const reason = nativeMenuReason(target, selection, ctx)
     if (reason === 'link') return 'link-menu'

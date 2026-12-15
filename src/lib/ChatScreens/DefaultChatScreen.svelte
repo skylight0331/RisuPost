@@ -1,4 +1,7 @@
 <script lang="ts">
+    import AssistantButton from '../PostTools/AssistantButton.svelte'
+    import { uiMode } from '../NewUI/uiMode.svelte'
+    import { MobileGUI } from 'src/ts/stores.svelte'
     import { openPostPanel, registerPostComposer } from "src/ts/postTools/panel"
     import { deviceSyncState, connectedDeviceCount } from 'src/ts/sync/deviceSyncStatus.svelte'
     import { Dialog } from 'bits-ui'
@@ -39,6 +42,9 @@
     import { alertConfirm, alertConfirmMulti, alertError, notifySuccess, notifyError, notifyInfo, notifyWarning } from "../../ts/alert";
     import { playNotificationSound } from '../../ts/notificationSound'
 import { isMobile } from 'src/ts/platform'
+import { composerViewport } from 'src/ts/gui/composerViewport'
+import { mobileShell } from 'src/ts/native/mobileWork'
+import { replyAlerts } from 'src/ts/native/replyNotifications'
     import CreatorQuote from "./CreatorQuote.svelte";
     import { stopTTS } from "src/ts/process/tts";
     import MainMenu from '../UI/MainMenu.svelte';
@@ -82,6 +88,11 @@ import { isMobile } from 'src/ts/platform'
     let messageInput:string = $state('')
     let messageInputTranslate:string = $state('')
     let openMenu = $state(false)
+    // Keep the input out of WebKit's reverse scroller. Missing preferences
+    // default to pinned even while an older database finishes loading.
+    const pinned = $derived(DBState.db.fixedChatTextarea !== false)
+    let composerHeight = $state(0)
+    let frameHeight = $state(0)
     let viewport: HTMLElement | undefined = $state()
     let requested = $state.raw<ChatWindow>(latestWindow(getInitialChatLoadPages(DBState.db)))
     let captureRange = $state.raw<MessageRange | null>(null)
@@ -951,7 +962,8 @@ import { isMobile } from 'src/ts/platform'
         // Send concluded on THIS client (success, failure or abort alike) —
         // drop the resumable-send tombstone so no later boot re-runs it.
         clearPendingSend(genKey)
-        if(DBState.db.playMessage){
+        // The OS plays the background chime, respecting user sound settings.
+        if(DBState.db.playMessage && !(document.hidden && mobileShell() && replyAlerts(DBState.db))){
             playNotificationSound(DBState.db.messageSound, DBState.db.messageSoundVolume)
         }
         return generated
@@ -1150,7 +1162,7 @@ import { isMobile } from 'src/ts/platform'
             // stays inline already measured it above.
             const sh = isMultiline ? measureHeightAt("100%") : (inlineHeight ?? measureHeightAt(ref))
             // Cap the composer at ~60% of the viewport; beyond that it scrolls.
-            const maxH = Math.round(window.innerHeight * 0.6)
+            const maxH = Math.max(44, Math.round((frameHeight || window.innerHeight) * 0.55))
             const height = Math.min(sh, maxH) + "px"
             inputHeight = height
             inputEle.style.height = height
@@ -1292,11 +1304,12 @@ import { isMobile } from 'src/ts/platform'
 
 
 
-<div class="w-full h-full relative" style={customStyle}>
+<div class="w-full h-full relative rp-thread" style={customStyle} bind:clientHeight={frameHeight}
+    style:--composer-height={pinned && composerHeight ? composerHeight + 'px' : '56px'}>
     
     {#if DBState.db.nodeOnlyScrollButtonType !== 'off' && currentChat.length > 0}
         <div
-            class="absolute right-3 bottom-16 z-40 flex flex-col rounded-lg bg-bgcolor/70 backdrop-blur-sm border border-darkborderc border-opacity-30 shadow-lg overflow-hidden transition-opacity duration-300"
+            class="absolute right-3 rp-over-composer z-40 flex flex-col rounded-lg bg-bgcolor/70 backdrop-blur-sm border border-darkborderc border-opacity-30 shadow-lg overflow-hidden transition-opacity duration-300"
             class:opacity-0={!showScrollNav}
             class:pointer-events-none={!showScrollNav}
         >
@@ -1335,7 +1348,7 @@ import { isMobile } from 'src/ts/platform'
     {/if}
 
     {#if inHistory}
-        <button class="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-bgcolor/95 text-textcolor border border-darkborderc rounded-full py-2 px-4 z-40 shadow-lg whitespace-nowrap text-sm"
+        <button class="absolute rp-over-composer left-1/2 -translate-x-1/2 flex items-center gap-2 bg-bgcolor/95 text-textcolor border border-darkborderc rounded-full py-2 px-4 z-40 shadow-lg whitespace-nowrap text-sm"
             data-testid="history-latest" onclick={() => scrollToBottom(true)}>
             <span class="text-xs tabular-nums text-textcolor2">{range.start + 1}–{range.end} / {historyTotal}</span>
             <ArrowDown size={15} />{language.backToLatest}
@@ -1343,21 +1356,21 @@ import { isMobile } from 'src/ts/platform'
     {/if}
     {#if showNewMessageButton && !inHistory}
         {#if (DBState.db.newMessageButtonStyle === 'bottom-center' || !DBState.db.newMessageButtonStyle)}
-            <button class="absolute bottom-16 left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
+            <button class="absolute rp-over-composer left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'bottom-right'}
-            <button class="absolute bottom-20 right-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
+            <button class="absolute rp-over-composer right-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'bottom-left'}
-            <button class="absolute bottom-20 left-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
+            <button class="absolute rp-over-composer left-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
@@ -1407,10 +1420,8 @@ import { isMobile } from 'src/ts/platform'
         </div>
     {:else}
         {#snippet composerCluster()}
-            <div
-                    class="{DBState.db.fixedChatTextarea ? 'sticky pt-2 pb-2 right-0 bottom-0 bg-bgcolor' : 'mt-2 mb-2'} w-full"
-                    style="{DBState.db.fixedChatTextarea ? 'z-index:29;' : ''}"
-            >
+            <div data-composer data-pinned={pinned} bind:offsetHeight={composerHeight}
+                class="w-full shrink-0 {pinned ? 'rp-pinned bg-bgcolor py-2' : 'my-2'}">
               <div class="mx-auto w-full {composerWidthClass} px-2">
                 {#if incomingDraft && incomingDraft.chaId === draftChaId && incomingDraft.chatId === draftChatId && !screenRest.resting}
                     {#key incomingDraft.id}
@@ -1534,7 +1545,10 @@ import { isMobile } from 'src/ts/platform'
                     </button>
                 {/if}
 
-                <textarea class="text-input-area outline-hidden text-textcolor px-2 py-1.5 min-w-0 bg-transparent input-text text-base resize-none overflow-x-hidden max-w-full"
+                {#if uiMode.current === 'classic' && !$MobileGUI}
+                    <AssistantButton compact />
+                {/if}
+                <textarea use:composerViewport class="text-input-area outline-hidden text-textcolor px-2 py-1.5 min-w-0 bg-transparent input-text text-base resize-none overflow-x-hidden max-w-full"
                           class:flex-1={!multiline}
                           class:basis-full={multiline}
                           class:order-first={multiline}
@@ -1617,6 +1631,8 @@ import { isMobile } from 'src/ts/platform'
                 </div>
               </div>
             </div>
+        {/snippet}
+        {#snippet composerExtras()}
             {#if DBState.db.useAutoTranslateInput && DBState.db.translator !== '' && DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
                 <div class="flex items-center mt-2 mb-2">
                     <label for='messageInputTranslate' class="text-textcolor ml-4">
@@ -1706,11 +1722,8 @@ import { isMobile } from 'src/ts/platform'
             {/if}
         {/snippet}
 
-        <!-- overscroll-y-contain: without it, repeated overscroll at the chat's end chains the
-             gesture to the viewport; mobile Chrome then collapses its URL bar, the visual viewport
-             resizes, and the sticky composer inside this col-reverse scroller gets misanchored
-             (bar floats up with a gap below). PWA/standalone has no URL bar, hence unaffected. -->
-        <div bind:this={viewport} class="h-full w-full flex flex-col-reverse overflow-y-auto overscroll-y-contain relative default-chat-screen"
+        <div class="flex flex-col h-full min-h-0 w-full">
+        <div bind:this={viewport} class="min-h-0 flex-1 w-full flex flex-col-reverse overflow-y-auto overscroll-y-contain relative default-chat-screen"
             class:nodeonly-standard={DBState.db.theme === ''}
             class:no-chat-width-wide={DBState.db.theme === '' && DBState.db.nodeOnlyStandardChatWidth === 'wide'}
             class:no-chat-width-full={DBState.db.theme === '' && DBState.db.nodeOnlyStandardChatWidth === 'full'}
@@ -1729,7 +1742,8 @@ import { isMobile } from 'src/ts/platform'
                 showNewMessageButton = false;
             }
         }}>
-            {@render composerCluster()}
+            {#if !pinned}{@render composerCluster()}{/if}
+            {@render composerExtras()}
 
             {#if chatPanelStore.length > 0}
                 <div class="mx-4 my-2 flex flex-col gap-2">
@@ -1846,7 +1860,8 @@ import { isMobile } from 'src/ts/platform'
             {/if}
 
         </div>
-
+        {#if pinned}{@render composerCluster()}{/if}
+        </div>
     {/if}
 </div>
 
@@ -1890,6 +1905,18 @@ import { isMobile } from 'src/ts/platform'
     </div>
 {/if}
 <style>
+    .rp-thread .rp-pinned {
+        position: relative;
+        z-index: 29;
+        max-height: 78%;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding-bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
+    }
+    .rp-thread .rp-over-composer { bottom: calc(var(--composer-height) + .5rem); }
+    @media (pointer: coarse) {
+        .rp-thread :global(textarea.text-input-area) { font-size: max(16px, 1em); }
+    }
 
     .chat-process-stage-1{
         border-top: 0.4rem solid var(--risu-theme-primary);

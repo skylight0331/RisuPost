@@ -117,6 +117,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     private func discardWebView() {
+        Notifications.shared.updateProgress("", since: 0, count: 0)
         if pageBusy {
             pageBusy = false
             ServerHost.shared.pageBusyChanged(false)
@@ -227,12 +228,29 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             #if DEBUG
             runUITestHooks()
             #endif
+        #if DEBUG
+        case "composerVerified":
+            if ProcessInfo.processInfo.arguments.contains("-RisuPostUITestComposer"),
+               let x = body["x"] as? Double, let y = body["y"] as? Double {
+                downloadMarker.accessibilityLabel = "\(x) \(y)"
+                downloadMarker.accessibilityIdentifier = "risupost.scrolled"
+            }
+        #endif
+        case "replyPermission":
+            Notifications.shared.askIfUndecided()
+        case "replyProgress":
+            Notifications.shared.updateProgress(body["text"] as? String ?? "",
+                since: body["since"] as? Double ?? 0, count: body["count"] as? Int ?? 0)
+        case "replyFinished":
+            if let title = body["title"] as? String, let summary = body["body"] as? String {
+                Notifications.shared.show(title: String(title.prefix(80)), body: String(summary.prefix(360)))
+            }
         case "progress":
             if pageBusy { ServerHost.shared.renewGeneration() }
         case "busy":
             pageBusy = (body["busy"] as? Bool) ?? false
             let generating = body["generating"] as? Bool ?? pageBusy
-            if pageBusy && generating { Notifications.shared.askIfUndecided() }
+            if !pageBusy { Notifications.shared.updateProgress("", since: 0, count: 0) }
             ServerHost.shared.pageBusyChanged(pageBusy, generating: generating)
         default:
             break
@@ -425,6 +443,92 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     #if DEBUG
     private static var uiTestHooksRan = false
 
+    /// Run on the actual imported character. Keep all test code out of the IPA.
+    /// Long padding exercises overflow with even the shortest golden greeting.
+    private func testPinnedComposer() {
+        let js = #"""
+        const wait = ms => new Promise(r => setTimeout(r, ms))
+        const until = async (check, reason) => {
+          for (let i = 0; i < 100; ++i) {
+            const result = check()
+            if (result) return result
+            await wait(150)
+          }
+          throw Error(reason)
+        }
+        const input = () => document.querySelector('[data-composer][data-pinned=true] textarea.text-input-area')
+        if (!input()) {
+          await until(() => input() || document.querySelector('.nu-continue button, button[data-cha-id], .nu-tabbar button'), 'no home')
+          if (!input()) {
+            if (!document.querySelector('.nu-continue button, button[data-cha-id]')) {
+              document.querySelector('.nu-tabbar button:nth-child(2)')?.click()
+            }
+            const open = await until(() => document.querySelector('.nu-continue button, button[data-cha-id]:not([data-archived=true])'), 'no character')
+            open.click()
+          }
+        }
+        const field = await until(input, 'no pinned composer')
+        const box = document.querySelector('.default-chat-screen')
+        if (!box || box.contains(field)) throw Error('composer inside chat history')
+        const row = await until(() => box.querySelector('.risu-chat'), 'no greeting')
+        await wait(700)
+        const spacer = document.createElement('div')
+        spacer.style.height = '2800px'
+        spacer.setAttribute('aria-hidden', 'true')
+        row.appendChild(spacer)
+        await wait(500)
+        const verify = () => {
+          const t = field.getBoundingClientRect()
+          const c = field.closest('[data-composer]').getBoundingClientRect()
+          const f = field.closest('.rp-thread').getBoundingClientRect()
+          const vv = window.visualViewport
+          const bottom = vv ? vv.height + vv.offsetTop : innerHeight
+          if (!field.isConnected || t.width < 24 || t.height < 16 || t.top < (vv?.offsetTop || 0) ||
+              t.bottom > bottom + 2 || Math.abs(f.bottom - c.bottom) > 2 || box.getBoundingClientRect().bottom > c.top + 2) {
+            throw Error('composer clipped: ' + JSON.stringify({t,c,f,bottom,innerHeight}))
+          }
+          return t
+        }
+        const checkScroll = async () => {
+          box.scrollTop = 0
+          await wait(300)
+          const initial = verify()
+          const start = box.scrollTop
+          box.scrollTop = -Math.min(580, box.scrollHeight - box.clientHeight)
+          await wait(450)
+          const end = verify()
+          if (Math.abs(box.scrollTop - start) < 100 || Math.abs(initial.bottom - end.bottom) > 2) {
+            throw Error('scroll check: ' + JSON.stringify({start, end:box.scrollTop, before:initial.bottom, after:end.bottom, height:box.scrollHeight}))
+          }
+          return end
+        }
+        const pos = await checkScroll()
+        field.setAttribute('aria-label','Pinned composer test')
+        window.webkit.messageHandlers.risupostIOS.postMessage({
+          type:'composerVerified', result:'scroll', x:(pos.left+pos.width/2)/innerWidth, y:(pos.top+pos.height/2)/innerHeight
+        })
+        await until(() => document.activeElement === field, 'input did not focus')
+        await wait(1300)
+        const focused = await checkScroll()
+        return 'focused ' + Math.round(focused.bottom) + '/' + innerHeight
+        """#
+        webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let value):
+                self.downloadMarker.accessibilityIdentifier = "risupost.focused"
+                self.downloadMarker.accessibilityLabel = value as? String ?? "focused"
+                ServerHost.log("UI test pinned composer: \(String(describing: value))")
+            case .failure(let error):
+                let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
+                self.downloadMarker.accessibilityIdentifier = "risupost.composerError"
+                self.downloadMarker.accessibilityLabel = detail
+                ServerHost.log("UI test pinned composer failed: \(detail)")
+            }
+        }
+    }
+
+
     /// Debug builds only, driven by launch arguments from RisuPostUITests:
     ///  - `-RisuPostUITestOpenDir <folder>`: every file there is handed over as
     ///    if it had been opened with the app (same path as "Open in RisuPost").
@@ -441,6 +545,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             ServerHost.log("UI test: opening \(files.count) file(s) from \(dir.path)")
             IncomingFiles.shared.receive(files)
         }
+        if args.contains("-RisuPostUITestComposer") { testPinnedComposer() }
         if args.contains("-RisuPostUITestDownload") {
             let js = """
             (function(){

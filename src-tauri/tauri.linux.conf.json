@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "publisher": "RisuPost",
+    "category": "Productivity",
+    "shortDescription": "A private AI chat workspace",
+    "longDescription": "Manage characters, conversations, prompts, memories and illustrations on your own device.",
+    "resources": {
+      "bundle-root/app/": "app/"
+    },
+    "fileAssociations": [
+      { "ext": ["charx"], "name": "RisuPost Character", "role": "Editor", "mimeType": "application/x-risupost-charx" },
+      { "ext": ["risum"], "name": "RisuPost Module", "role": "Editor", "mimeType": "application/x-risupost-risum" },
+      { "ext": ["risup"], "name": "RisuPost Preset", "role": "Editor", "mimeType": "application/x-risupost-risup" }
+    ]
+  }
+}

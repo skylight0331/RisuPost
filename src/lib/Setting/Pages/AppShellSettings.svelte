@@ -2,6 +2,7 @@
     // Native app shell settings (src-tauri, android): data folder, notifications,
     // file types. The menu entry only shows when /api/app/info answers.
     import { onMount } from "svelte";
+    import { replyAlerts } from "src/ts/native/replyNotifications";
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
@@ -187,7 +188,7 @@
             <section class="flex flex-col gap-3">
                 <h3 class="font-semibold">{text.notifications}</h3>
                 <p class="text-sm text-textcolor2">{text.notificationsDesc}</p>
-                {#if !DBState.db.notification}
+                {#if !replyAlerts(DBState.db)}
                     <ShAlert variant="info">{text.notificationsOff}</ShAlert>
                 {/if}
                 {#if kind === 'android' && permission === 'denied'}
@@ -198,7 +199,9 @@
 
             <section class="flex flex-col gap-3">
                 <h3 class="font-semibold">{text.fileTypes}</h3>
-                <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : kind === 'ios' ? text.fileTypesDescIOS : text.fileTypesDescWindows}</p>
+                <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : kind === 'ios' ? text.fileTypesDescIOS :
+                    kind === 'linux' ? (DBState.db.language === 'ko' ? '파일 관리자에서 RisuPost로 열거나 앱으로 파일을 끌어오세요. Linux 업데이트는 릴리즈에서 새 패키지를 설치하세요.' :
+                    'Open with RisuPost from your file manager or drop files in the app. Install updates from the Linux release packages.') : text.fileTypesDescWindows}</p>
             </section>
         {/if}
     </div>

@@ -10,10 +10,23 @@ async function scrollWorkload() {
     const char = database.getShownCharacter()
     const n = char.chats[char.chatPage].message.length
     const container = document.querySelector('.default-chat-screen')
+    const composer = document.querySelector('[data-composer][data-pinned=true]')
+    const input = composer?.querySelector('.text-input-area')
+    if (!input || container.contains(input)) throw Error('Expected pinned composer outside the scroller')
+    const checkPin = () => {
+        const frame = container.closest('.rp-thread').getBoundingClientRect()
+        const c = composer.getBoundingClientRect()
+        const t = input.getBoundingClientRect()
+        if (Math.abs(frame.bottom - c.bottom) > 2 || t.top < c.top - 1 || t.bottom > c.bottom + 1 ||
+            c.bottom > innerHeight + 1 || t.width < 20 || container.getBoundingClientRect().bottom > c.top + 1) {
+            throw Error('Composer moved out of place: ' + JSON.stringify({frame, c, t, height: innerHeight}))
+        }
+    }
     const rows = () => Array.from(container.querySelectorAll('[data-risu-row]'))
     const idx = el => Number(el.dataset.risuRow)
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     const view = () => {
+        checkPin()
         const all = rows().map(idx)
         const consecutive = all.every((index, i) => all[0] - i === index)
         if (!consecutive || all.length > 96 || !all.length) throw Error('Invalid chat viewport ' + all.join(','))
@@ -60,7 +73,7 @@ async function scrollWorkload() {
     await wait(400)
     const latest = view()
     if (latest[1] !== n - 1 || document.querySelector('[data-testid="history-latest"]')) throw Error('No return to live view')
-    return {first, mid, drift, history, latest}
+    return {first, mid, drift, history, latest, pinned: true}
 }
 
 export async function testWindow(page) {
@@ -77,7 +90,7 @@ export async function testCapture(page, temp, cancelFirst) {
         await sleep(240)
     }
     async function begin() {
-        await click('document.querySelector(\'.default-chat-screen [aria-label="menu"]\')')
+        await click('document.querySelector(\'[data-composer] [aria-label="menu"]\')')
         await click('[...document.querySelectorAll(\'[role=menuitem]\')].find(b=>b.textContent.includes("스크린샷"))')
     }
     const tail = () => page.evaluate(`document.querySelector('[data-risu-row]')?.dataset.risuRow`)

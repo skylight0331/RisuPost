@@ -1,8 +1,9 @@
 <script lang="ts">
+    import ActiveDevice from "src/lib/UI/ActiveDevice.svelte"
     import { onMount } from 'svelte'
     import { language } from 'src/lang'
     import { deviceSyncState, openQuestions, openSyncQuestion, standbyReason, startDeviceSyncPolling, summarizeDeviceSync } from 'src/ts/sync/deviceSyncStatus.svelte'
-    import { activateDevice } from 'src/ts/sync/screenRest.svelte'
+    import { currentRole } from 'src/ts/sync/screenRest.svelte'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { makeAgoText } from 'src/ts/util'
 
@@ -34,6 +35,7 @@
     <button class="nu-btn nu-btn-sm nu-status" data-state={summary} title={language.newUi.syncOpen}
         onclick={() => summary === 'question' ? openSyncQuestion() : openSettings(SettingsRoute.DeviceSync)}>
         <span class="nu-status-dot" aria-hidden="true"></span>{label}
+        {#if currentRole(status, deviceSyncState.unreachable) === 'active'}<span aria-label={language.deviceSync.activeHere} title={language.deviceSync.activeHere}>✓</span>{/if}
     </button>
 {:else}
     <div class="nu-section-head" style="justify-content:space-between;flex-wrap:wrap">
@@ -46,17 +48,16 @@
         </button>
     </div>
     <!-- Resting and the question (server/node/sync); same as the classic home card. -->
-    {#if status && (summary !== 'none' || status.paused)}
+    {#if status && (summary !== 'none' || status.paused || status.activeDevice || status.otherScreens)}
         <div class="nu-section-head" style="gap:12px;flex-wrap:wrap" data-testid="home-sync-actions">
             {#if status.paused}
                 <span>{language.deviceSync.pausedTitle}</span>
-                <button class="nu-link" onclick={() => activateDevice()}>{language.deviceSync.resume}</button>
             {:else}
                 {#if openQuestions(status).length > 0}
                     <button class="nu-link" onclick={() => openSyncQuestion()}>{language.deviceSync.questionBadge}</button>
                 {/if}
-                <button class="nu-link" onclick={() => activateDevice()}>{language.deviceSync.pause}</button>
             {/if}
+            <ActiveDevice />
         </div>
     {/if}
 {/if}

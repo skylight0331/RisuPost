@@ -456,10 +456,28 @@ function createSaveLoopRun(): SaveLoopRun {
     }
 }
 
+let inactiveSnapshot: (() => string) | undefined
+
+/** A local recovery export only. Never replay an inactive tab's edits over
+ * the newly activated server. This uses the same blocks as the 423 dialog. */
+export async function downloadInactiveEdits() {
+    if (!inactiveSnapshot) return false
+    const json = inactiveSnapshot()
+    if (!json) return false
+    await downloadFile('RisuPost-inactive-' + Date.now() + '.json', json)
+    return true
+}
+
 async function runSaveDb() {
     const run = createSaveLoopRun()
 
     watchWriterRole(run)
+    inactiveSnapshot = () => {
+        if (!run.screenResting) return ''
+        const composer = document.querySelector<HTMLTextAreaElement>('.text-input-area')?.value
+        const translation = document.querySelector<HTMLTextAreaElement>('#messageInputTranslate')?.value
+        return buildUnsavedEditsJson(run, { composer, translation })
+    }
     // The patch baseline the server sent at boot. Inline: the old body awaited
     // init here directly, and only on the patch-sync path.
     if (supportsPatchSync) {
@@ -1001,7 +1019,7 @@ async function resolveSessionHandoff(run: SaveLoopRun, kind: 'tab' | 'return', r
 // with their loaded chats, and the root/preset/module blocks when those
 // were edited. Not the whole DB: that can exceed the JS string limit, and
 // chats that were never opened are only stubs here anyway.
-function buildUnsavedEditsJson(run: SaveLoopRun) {
+function buildUnsavedEditsJson(run: SaveLoopRun, draft?: {composer?: string, translation?: string}) {
     const db = getDatabase()
     const charIds = new Set([...run.changeTracker.character, ...run.changeTracker.chat.map(([chaId]) => chaId)])
     const characters = (db.characters ?? [])
@@ -1010,7 +1028,7 @@ function buildUnsavedEditsJson(run: SaveLoopRun) {
             ...character,
             chats: (character.chats ?? []).filter((chat) => chat && !chat._placeholder && !(chat as { _stub?: boolean })._stub),
         }))
-    const out: Record<string, unknown> = { savedAt: new Date().toISOString(), characters }
+    const out: Record<string, unknown> = { savedAt: new Date().toISOString(), characters, draft }
     if (run.changeTracker.root) {
         const { characters: _c, botPresets: _b, modules: _m, plugins: _p, pluginCustomStorage: _s, ...root } = db
         out.root = root

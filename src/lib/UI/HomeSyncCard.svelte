@@ -1,10 +1,10 @@
 <script lang="ts">
+    import ActiveDevice from "src/lib/UI/ActiveDevice.svelte"
     import { onMount } from "svelte";
     import { language } from "src/lang";
     import { openSettings, SettingsRoute } from "src/ts/routing";
     import { connectedDeviceCount, deviceSyncState, openQuestions, openSyncQuestion, refreshDeviceSync, standbyReason, summarizeDeviceSync } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { activateDevice } from "src/ts/sync/screenRest.svelte";
-    import { ChevronRightIcon, MoonIcon, PlayIcon, RefreshCwIcon } from "@lucide/svelte";
+    import { ChevronRightIcon, MoonIcon, RefreshCwIcon } from "@lucide/svelte";
     import HomeContinueElsewhere from "./HomeContinueElsewhere.svelte";
 
     const text = language.risuHome;
@@ -72,21 +72,16 @@
     <ChevronRightIcon size={18} class="shrink-0 text-textcolor2" />
   </button>
   <!-- Transfer editing while leaving replication enabled. -->
-  {#if summary.tone !== 'none' || status.paused}
+  {#if summary.tone !== 'none' || status.paused || status.activeDevice || status.otherScreens}
     <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs" data-testid="home-sync-actions">
       {#if status.paused}
         <span class="flex items-center gap-1 text-yellow-400"><MoonIcon size={12} />{language.deviceSync.pausedTitle}</span>
-        <button type="button" class="flex items-center gap-1 font-semibold text-link hover:underline" onclick={() => activateDevice()}>
-          <PlayIcon size={12} />{language.deviceSync.resume}
-        </button>
       {:else}
         {#if openQuestions(status).length > 0}
           <button type="button" class="font-semibold text-yellow-400 hover:underline" onclick={() => openSyncQuestion()}>{language.deviceSync.questionBadge}</button>
         {/if}
-        <button type="button" class="flex items-center gap-1 text-textcolor2 hover:text-textcolor" onclick={() => activateDevice()}>
-          <PlayIcon size={12} />{language.deviceSync.pause}
-        </button>
       {/if}
+      <ActiveDevice />
     </div>
   {/if}
 {/if}

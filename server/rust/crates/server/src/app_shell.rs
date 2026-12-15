@@ -522,7 +522,7 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
     let ctx = Arc::new(Ctx {
         bridge: bridge(&state.cfg.data_dir),
         current: resolve(&state.cfg.data_dir),
-        can_move: default.is_some() && state.cfg.shell_platform == "windows",
+        can_move: default.is_some() && matches!(state.cfg.shell_platform.as_str(), "windows" | "linux"),
         default,
         platform: state.cfg.shell_platform.clone(),
         win: cfg!(windows),

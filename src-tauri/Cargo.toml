@@ -1,7 +1,8 @@
 [package]
 name = "risupost-desktop"
-version = "1.0.0"
-description = "Desktop shell that embeds the PocketRisu server"
+version = "1.1.0"
+description = "RisuPost chat workspace with a local server"
+authors = ["RisuPost contributors"]
 license = "GPL-3.0"
 edition = "2021"
 publish = false
@@ -22,6 +23,8 @@ log = "0.4"
 # The server, run inside this process (src/server_host.rs). Path dependency, not
 # a workspace member: server/rust keeps its own lockfile and target/.
 risupost-server = { path = "../server/rust/crates/server", optional = true }
+
+[target.'cfg(windows)'.dependencies]
 # In-app update (src/updater.rs): GitHub Releases, minisign-signed NSIS
 # installer. Pinned to a minor version: src/updater.rs hands it a reqwest
 # client policy (configure_client), and reqwest must be the same version.
@@ -31,7 +34,6 @@ semver = "1"
 
 # The main window's WebView2 control (src/webview_watch.rs: ProcessFailed,
 # a ping script); the same versions wry uses.
-[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
 

@@ -61,6 +61,22 @@ class ServerService : Service() {
         @Volatile private var activeInstance: ServerService? = null
         @Volatile private var screenVisible = false
 
+        fun updateReplyProgress(text: String, since: Long) {
+            val service = activeInstance ?: return
+            val now = System.currentTimeMillis()
+            if (text.isBlank() || since !in (now - 86_400_000L)..(now + 5_000L)) return
+            service.progressText = text
+            service.progressStart = minOf(now, since)
+            if (!screenVisible) service.refreshNotification()
+        }
+
+        fun clearReplyProgress() {
+            val service = activeInstance ?: return
+            if (service.progressText == null) return
+            service.progressText = null
+            service.refreshNotification()
+        }
+
         fun addListener(listener: () -> Unit) { listeners.add(listener) }
         fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
@@ -72,6 +88,7 @@ class ServerService : Service() {
         fun setScreenVisible(visible: Boolean) {
             screenVisible = visible
             activeInstance?.updateMulticastLock()
+            activeInstance?.let { if (it.progressText != null) it.refreshNotification() }
         }
 
         private fun publish(next: State, error: String? = null) {
@@ -125,6 +142,7 @@ class ServerService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(refreshLater)
         if (activeInstance === this) activeInstance = null
         stopServer()
         releaseMulticast()
@@ -324,6 +342,27 @@ class ServerService : Service() {
         throw IllegalStateException("No free port in $FIRST_PORT..${FIRST_PORT + PORT_ATTEMPTS - 1}")
     }
 
+    // Reuse the service notification. The system clock keeps ticking even
+    // while WebView timers are throttled, without waking the phone each second.
+    private var progressText: String? = null
+    private var progressStart = 0L
+    private var lastNotification = 0L
+    private val refreshLater = Runnable { refreshNotification() }
+
+    private fun refreshNotification() {
+        main.removeCallbacks(refreshLater)
+        if (activeInstance !== this || foregroundRefused) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastNotification < 800L) {
+            main.postDelayed(refreshLater, 800L - (now - lastNotification))
+            return
+        }
+        lastNotification = now
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+        } catch (_: SecurityException) { /* permission revoked in the background */ }
+    }
+
     private fun buildNotification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
@@ -338,13 +377,22 @@ class ServerService : Service() {
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this)
+        val progress = if (!screenVisible) progressText else null
+        if (progress != null) {
+            builder.setWhen(progressStart).setUsesChronometer(true).setShowWhen(true)
+                .setProgress(0, 0, true)
+                .setStyle(Notification.BigTextStyle().bigText(progress))
+                .setCategory(Notification.CATEGORY_PROGRESS)
+        }
+        val korean = java.util.Locale.getDefault().language == "ko"
         return builder
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle("RisuPost")
-            .setContentText("The local server is running")
+            .setContentText(progress ?: if (korean) "로컬 서버 실행 중" else "The local server is running")
+            .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null, if (korean) "서버 종료" else "Stop server", stop).build())
             .build()
     }
 }
