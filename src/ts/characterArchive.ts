@@ -366,10 +366,11 @@ export async function deleteTrashedCharacter(chaId: string): Promise<boolean> {
  * Best effort at boot: a character that fails to archive stays legacy and is
  * retried next boot. The lists render both shapes.
  */
-export async function migrateLegacyTrash(): Promise<void> {
+export async function migrateLegacyTrash(allowed: () => boolean = () => true): Promise<void> {
     const db = DBState.db
     const ids = db.characters.filter((c) => c?.chaId && c.trashTime).map((c) => c.chaId)
     for (const chaId of ids) {
+        if (!allowed()) return
         const idx = db.characters.findIndex((c) => c?.chaId === chaId)
         if (idx === -1) continue
         const trashedAt = db.characters[idx].trashTime

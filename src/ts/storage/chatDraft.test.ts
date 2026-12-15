@@ -112,14 +112,51 @@ describe('chatDraft write ordering', () => {
 })
 
 describe('sweepOrphanDrafts', () => {
+    test('a library with no drafts does not scan the characters and chats', async () => {
+        const index = vi.fn(() => new Set<string>())
+        await sweepOrphanDrafts(index)
+        expect(index).not.toHaveBeenCalled()
+    })
+
+    test('the screen that gave up its lock cannot delete drafts after the lookup', async () => {
+        const orphan = chatDraftKey('other-device', 'c1')
+        mockStore.set(orphan, new Uint8Array([1]))
+        let active = true
+        const pending = sweepOrphanDrafts(new Set(), () => active)
+        active = false
+        await pending
+        expect(mockStore.has(orphan)).toBe(true)
+    })
+
+    test('stops further deletions if a handoff occurs while the sweep is running', async () => {
+        const first = chatDraftKey('gone', 'c1')
+        const second = chatDraftKey('gone', 'c2')
+        for (const key of [first, second]) mockStore.set(key, new Uint8Array([1]))
+        await sweepOrphanDrafts(new Set(), () => mockStore.has(first))
+        expect(mockStore.has(first)).toBe(false)
+        expect(mockStore.has(second)).toBe(true)
+    })
+
+    test('a new draft wins a race with a sweep using an out-of-date chat list', async () => {
+        const key = chatDraftKey('restored', 'c1')
+        mockStore.set(key, new Uint8Array([1]))
+        const pending = sweepOrphanDrafts(new Set())
+        await flushChatDraft('restored', 'c1', { m: 'new on this screen', t: '' })
+        await pending
+        expect(mockStore.has(key)).toBe(true)
+        expect((await loadChatDraft('restored', 'c1'))?.m).toBe('new on this screen')
+    })
+
     test('removes drafts whose chat is gone, keeps existing ones', async () => {
         flushChatDraft('keep', 'c1', { m: 'still here', t: '' })
         flushChatDraft('gone', 'c1', { m: 'orphan', t: '' })
+        flushChatDraft('gone', 'c2', { m: 'second', t: '' })
         await loadChatDraft('keep', 'c1') // drain the saves
         await sweepOrphanDrafts(new Set([chatDraftKey('keep', 'c1')]))
         await loadChatDraft('keep', 'c1') // drain the sweep removes
         expect(mockStore.has(chatDraftKey('keep', 'c1'))).toBe(true)
         expect(mockStore.has(chatDraftKey('gone', 'c1'))).toBe(false)
+        expect(mockStore.has(chatDraftKey('gone', 'c2'))).toBe(false)
     })
 })
 

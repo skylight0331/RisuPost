@@ -315,10 +315,9 @@ export async function loadData() {
             registerModelDynamic()
             saveDb()
             moduleUpdate()
-            // cleanChunks는 화면 진입 후 유휴 시간에 실행 (부트 블로킹 제거)
-            setTimeout(() => {
-                cleanChunks().catch(console.error)
-            }, 5_000)
+            // Resolve ownership after the first status poll. A second screen may
+            // have loaded the same data to browse or to request a handoff.
+            setTimeout(() => { void maintainLibrary().catch(console.error) }, 5_000)
             checkRisuUpdate()
             // Server-side model-job recovery (jobRecovery.ts): slot journaled
             // responses from disconnected generations back into their chats.
@@ -630,13 +629,33 @@ async function checkNewFormat(): Promise<void> {
     // boot, best effort — see characterArchive.migrateLegacyTrash.
     setDatabase(db);
     checkCharOrder();
-    if (db.characters.some((c) => c?.trashTime)) {
-        setTimeout(() => { void migrateLegacyTrash() }, 5000);
-    }
+}
 
-    // One-pass cleanup of composer drafts whose chat no longer exists (deleted
-    // chats/characters, trash purge, plugin/script removals). Replaces per-delete
-    // wiring: any orphan, however it was created, is swept here at boot.
+/** A delayed cleanup must not reclaim a released lock or use an old
+ * screen's copy of the chat list to decide which drafts can be deleted. */
+async function maintainLibrary() {
+    const [{ currentRole, screenRest }, { deviceSyncState }] = await Promise.all([
+        import('./sync/screenRest.svelte'), import('./sync/deviceSyncStatus.svelte'),
+    ])
+    const db = getDatabase()
+    const epoch = deviceSyncState.status?.dataEpoch
+    const allowed = () => {
+        if (screenRest.resting || screenRest.switching || document.hidden || db !== getDatabase()) return false
+        const { status, unreachable } = deviceSyncState
+        if (unreachable || !status || status.syncing || status.dataEpoch !== epoch) return false
+        const role = currentRole(status)
+        return role === 'active' || role === 'unassigned'
+    }
+    if (!allowed()) return
+    const lock = await forageStorage.getWriterLockState()
+    if ((lock !== 'active' && lock !== 'free') || !allowed()) return
+    await sweepOrphanDrafts(() => liveDraftKeys(db), allowed)
+    if (!allowed()) return
+    if (db.characters.some(c => c?.trashTime)) await migrateLegacyTrash(allowed)
+    if (allowed()) await cleanChunks(allowed)
+}
+
+function liveDraftKeys(db: ReturnType<typeof getDatabase>) {
     const validDraftKeys = new Set<string>();
     for (const char of db.characters) {
         if (!char?.chaId) continue;
@@ -649,13 +668,13 @@ async function checkNewFormat(): Promise<void> {
         if (!stub?.chaId) continue;
         for (const id of stub.chatIds ?? []) validDraftKeys.add(chatDraftKey(stub.chaId, id));
     }
-    void sweepOrphanDrafts(validDraftKeys);
+    return validDraftKeys;
 }
 
 /**
  * Purges chunks of data that are not needed.
  */
-async function cleanChunks() {
+async function cleanChunks(allowed: () => boolean) {
     const db = getDatabase()
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -664,11 +683,15 @@ async function cleanChunks() {
     const sessionId = await forageStorage.getSessionId()
     if (sessionId) headers['x-session-id'] = sessionId
 
+    if (!allowed()) return
     const response = await fetch('/api/db/assets/auto-sweep', {
         method: 'POST',
         headers,
         body: JSON.stringify({ assets: db.nodeOnlyAutoCleanAssets === true }),
     })
+    // A handoff can still win the race after the last local check.
+    // The server then refuses the background job. Do not claim or retry.
+    if (response.status === 423) return
     if (!response.ok) {
         let message = `auto-sweep failed: ${response.status}`
         try {

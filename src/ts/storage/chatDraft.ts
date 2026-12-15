@@ -265,15 +265,31 @@ export function removeChatDraft(chaId: string, chatId: string, sent?: ChatDraft)
 /**
  * Remove drafts whose chat no longer exists. One boot pass handles every way a
  * chat can disappear (chat/character deletion, trash purge, plugin/script
- * removal), so individual delete paths need no draft-cleanup wiring. `validKeys`
- * is the set of chatDraftKey() values for all currently existing chats.
+ * removal), so individual delete paths need no draft-cleanup wiring. On
+ * boot, build the chat index only if there are drafts, after the server
+ * responds. A keystroke or handoff invalidates outstanding removals.
  */
-export async function sweepOrphanDrafts(validKeys: Set<string>): Promise<void> {
+export async function sweepOrphanDrafts(
+    valid: ReadonlySet<string> | (() => ReadonlySet<string>),
+    allowed: () => boolean = () => true,
+): Promise<void> {
     try {
+        const start = revision
+        // An immediate checkpoint may replace the queued write without a
+        // new keystroke. Only this sweep's own queue entries may intervene.
+        let expected = writeChain
+        const current = () => start === revision && expected === writeChain && allowed()
+        if (!current()) return
+        await expected
+        if (!current()) return
         const keys = await forageStorage.keys(PREFIX)
+        if (!keys.length || !current()) return
+        const validKeys = typeof valid === 'function' ? valid() : valid
         for (const key of keys) {
             if (validKeys.has(key)) continue
-            enqueue(async () => {
+            if (!current()) return
+            const removal = enqueue(async () => {
+                if (!current()) return
                 await forageStorage.removeItem(key)
                 draftKeys?.delete(key)
                 maybeSaved.delete(key)
@@ -281,6 +297,8 @@ export async function sweepOrphanDrafts(validKeys: Set<string>): Promise<void> {
                 failedReads.delete(key)
                 if (confirmed?.key === key) confirmed = null
             })
+            expected = writeChain
+            if (!await removal) return
         }
     } catch {
         // best-effort: orphan drafts are harmless until the next sweep
