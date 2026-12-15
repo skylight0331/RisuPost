@@ -55,7 +55,7 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
     const focus = clean(last.content.slice(-1200))
     const focusKeys = words(focus)
     const historic = /처음|예전|그때|당시|첫날|original|first time|back then|以前|最初/i.test(focus)
-    for (const m of recent.reverse()) {
+    for (const m of [...recent].reverse()) {
         const weight = m === last ? 1 : m.role === 'user' ? .42 : .23
         for (const key of [...words(clean(m.content.slice(-720)))].slice(-20)) {
             if (!query.has(key) && query.size < 32) query.set(key, weight)
@@ -113,8 +113,9 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
     for (const hit of pool.slice(0, 48)) {
         const m = history[hit.at]
         const text = excerpt(clean(m.content), hit.keys, cap)
+        const core = text.replace(/^…|…$/g, '')
         const signature = text.toLowerCase().replace(/\s+/g, '')
-        if (!signature || seen.has(signature) || excluded.includes(text) || recent.some(r => r.content.includes(text))) continue
+        if (!signature || !core || seen.has(signature) || excluded.includes(core) || recent.some(r => r.content.includes(core))) continue
         seen.add(signature)
         options.push({ ...hit, role: m.role, text })
     }
@@ -147,7 +148,8 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
         if (item.at + 1 < cut && selected.length < limit && /[?？]/.test(item.text) &&
             eligible(next) && next.role !== item.role && !selected.some(r => r.at === item.at + 1)) {
             const text = excerpt(clean(next.content), [], cap)
-            if (text && !excluded.includes(text) && !recent.some(r => r.content.includes(text))) {
+            const core = text.replace(/^…|…$/g, '')
+            if (text && core && !excluded.includes(core) && !recent.some(r => r.content.includes(core))) {
                 selected.push({ at: item.at + 1, role: next.role, text, marked: false, score: item.score, keys: [] })
             }
         }

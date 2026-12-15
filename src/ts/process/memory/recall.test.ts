@@ -106,6 +106,15 @@ describe('evidence retrieval', () => {
         expect(recallMode(getResolvedMemoryPreset(db, {}, { memoryPresetId: 'local' }))).toBe('economy')
         expect(recallMode(getResolvedMemoryPreset(db, {}, { memoryPresetId: 'off' }))).toBeUndefined()
     })
+    it('deduplicates truncated excerpts already covered by summary', async () => {
+        const longTurn = 'A'.repeat(200) + ' silver compass hidden inside the oak desk ' + 'B'.repeat(200)
+        const history = [
+            { role: 'user', memo: 'm1', content: longTurn },
+            { role: 'assistant', memo: 'm2', content: 'Where is the silver compass hidden inside the oak desk?' }
+        ] as OpenAIChat[]
+        const rows = await rankEvidence(history, 1, {}, 2, () => true, longTurn)
+        expect(rows).toEqual([])
+    })
     it.each([
         ['google/gemini-4-neon', 'Neon'], ['gemini-4-carbon', 'Carbon'], ['gemini-4-argon', 'Argon'],
         ['gemini-3.8-flash-preview', '3.8 Flash'], ['openai/gpt-5.6-sol', 'GPT 5.6 Sol'],

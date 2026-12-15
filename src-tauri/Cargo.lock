@@ -3714,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-desktop"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "getrandom 0.3.4",
  "log",
@@ -3736,7 +3736,7 @@ dependencies = [
 
 [[package]]
 name = "risupost-server"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

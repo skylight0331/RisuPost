@@ -174,12 +174,19 @@ async fn start(
             tokio::select! {
                 Some(_) = clients.join_next(), if !clients.is_empty() => {}
                 result = listener.accept(), if clients.len() < 32 => {
-                    let Ok((socket, addr)) = result else { break };
+                    let (socket, addr) = match result {
+                        Ok(pair) => pair,
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    };
                     if !(cfg!(test) && addr.ip().is_loopback()) && !matches!(addr.ip(), std::net::IpAddr::V4(ip) if private(ip)) { continue; }
                     let gate = gate.clone();
                     let tls = tls.clone();
                     clients.spawn(async move {
                         let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(8), tls.accept(socket)).await else { return };
+                        let mut stop_rx = gate.stop.0.clone();
                         let service = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
                             let gate = gate.clone();
                             async move {
@@ -192,9 +199,13 @@ async fn start(
                                 Ok::<_, std::convert::Infallible>(response)
                             }
                         });
-                        let _ = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new())
+                        let conn = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new())
                             .header_read_timeout(Duration::from_secs(20))
-                            .serve_connection(TokioIo::new(stream), service).with_upgrades().await;
+                            .serve_connection(TokioIo::new(stream), service).with_upgrades();
+                        tokio::select! {
+                            _ = stop_rx.changed() => {}
+                            _ = conn => {}
+                        }
                     });
                 }
             }
@@ -284,15 +295,25 @@ impl Gate {
         req.extensions_mut().insert(self.stop.clone());
         req.extensions_mut().insert(ConnectInfo(addr));
         let mut res = self.app.clone().oneshot(req).await.unwrap();
-        if let Some(cookie) = res
+        let cookies: Vec<_> = res
             .headers()
-            .get("set-cookie")
-            .and_then(|v| v.to_str().ok())
-        {
-            if cookie.starts_with("risu-session=") {
-                if let Ok(value) = format!("{cookie}; Secure").parse() {
-                    res.headers_mut().insert("set-cookie", value);
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| {
+                if let Ok(s) = v.to_str() {
+                    if s.starts_with("risu-session=") && !s.to_ascii_lowercase().contains("; secure") {
+                        if let Ok(secured) = format!("{s}; Secure").parse() {
+                            return secured;
+                        }
+                    }
                 }
+                v.clone()
+            })
+            .collect();
+        if !cookies.is_empty() {
+            res.headers_mut().remove("set-cookie");
+            for value in cookies {
+                res.headers_mut().append("set-cookie", value);
             }
         }
         res

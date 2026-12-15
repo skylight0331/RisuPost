@@ -51,7 +51,7 @@ impl Remote {
         let read = method == reqwest::Method::GET || matches!(path, "/api/sync/entities" | "/api/sync/blobs/read");
         tokio::select! {
             biased;
-            _ = hold.changed(), if read => Err(paused()),
+            _ = hold.wait_for(|v| v.is_some_and(|until| until > Instant::now())), if read => Err(paused()),
             result = self.send_request(path, method, body, timeout) => result,
         }
     }

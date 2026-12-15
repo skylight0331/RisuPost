@@ -12,17 +12,28 @@
     let busy = $state(false)
     let failed = $state(false)
     let reveal = $state(false)
+    let copied = $state<'url' | 'password' | 'fingerprint' | null>(null)
+    let copyTimer: ReturnType<typeof setTimeout> | undefined
+    async function copy(kind: 'url' | 'password' | 'fingerprint', value: string) {
+        try {
+            await navigator.clipboard.writeText(value)
+            copied = kind
+            clearTimeout(copyTimer)
+            copyTimer = setTimeout(() => { copied = null }, 1500)
+        } catch { /* clipboard unavailable */ }
+    }
     async function request(action: 'status' | 'start' | 'stop') {
         if (busy) return
         busy = true
         failed = false
-        reveal = false
+        if (action !== 'status') reveal = false
         try {
             const res = await appApi('/api/browser-server', {action, address})
             if (!res.ok || !Array.isArray(res.data.addresses)) throw Error()
             addresses = res.data.addresses
             if (!addresses.includes(address)) address = addresses[0] ?? ''
             active = res.data.active
+            if (!active) reveal = false
         } catch { failed = true }
         finally { busy = false }
     }
@@ -30,7 +41,10 @@
         void request('status')
         const refresh = () => { if (!document.hidden) void request('status') }
         document.addEventListener('visibilitychange', refresh)
-        return () => document.removeEventListener('visibilitychange', refresh)
+        return () => {
+            clearTimeout(copyTimer)
+            document.removeEventListener('visibilitychange', refresh)
+        }
     })
 </script>
 
@@ -41,13 +55,30 @@
         <div class="rounded-xl border border-darkborderc p-4 flex flex-col gap-3">
             {#if active}
                 <strong>{ko ? '켜짐 · PC 주소창에 입력' : 'On · Enter in the PC address bar'}</strong>
-                <div class="text-lg break-all select-text font-mono">{active.url}</div>
+                <div class="flex items-center justify-between gap-2">
+                    <div class="text-lg break-all select-text font-mono">{active.url}</div>
+                    <ShButton variant="outline" onclick={() => active && copy('url', active.url)}>
+                        {copied === 'url' ? (ko ? '복사됨' : 'Copied') : (ko ? '복사' : 'Copy')}
+                    </ShButton>
+                </div>
                 <p>{ko ? '휴대폰이 직접 만든 인증서라 경고가 표시됩니다. Chrome의 인증서 세부 정보에서 SHA-256 지문이 아래와 일치하는지 확인하세요. 다르거나 확인할 수 없으면 접속하지 마세요.' : 'This phone uses a self-signed certificate. Check its SHA-256 fingerprint in Chrome’s certificate details. Stop if it differs or cannot be verified.'}</p>
-                <div class="break-all select-text font-mono text-xs">{active.fingerprint}</div>
+                <div class="flex items-center justify-between gap-2">
+                    <div class="break-all select-text font-mono text-xs">{active.fingerprint}</div>
+                    <ShButton variant="outline" onclick={() => active && copy('fingerprint', active.fingerprint)}>
+                        {copied === 'fingerprint' ? (ko ? '복사됨' : 'Copied') : (ko ? '복사' : 'Copy')}
+                    </ShButton>
+                </div>
                 <ShButton variant="outline" onclick={() => reveal = !reveal}>
                     {reveal ? (ko ? '비밀번호 숨기기' : 'Hide password') : (ko ? '접속 비밀번호 보기' : 'Show password')}
                 </ShButton>
-                {#if reveal}<div class="font-mono text-lg select-text break-all">{active.password}</div>{/if}
+                {#if reveal}
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="font-mono text-lg select-text break-all">{active.password}</div>
+                        <ShButton variant="outline" onclick={() => active && copy('password', active.password)}>
+                            {copied === 'password' ? (ko ? '복사됨' : 'Copied') : (ko ? '복사' : 'Copy')}
+                        </ShButton>
+                    </div>
+                {/if}
                 <ShButton disabled={busy} onclick={() => request('stop')}>{ko ? '서버 끄고 연결 종료' : 'Stop server and disconnect'}</ShButton>
             {:else}
                 <label for="phone-server-ip">{ko ? '접속에 사용할 휴대폰 주소' : 'Phone network address'}</label>

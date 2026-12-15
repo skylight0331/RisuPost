@@ -12,7 +12,7 @@ export async function applyRevision(kind: 'bot' | 'module', index: number) {
     const items = bot ? db.characters : db.modules
     const target = items[index]
     const valid = (i: number) => bot
-        ? !db.characters[i]?.trashTime && !(db.characters[i] as character).coldstorage
+        ? db.characters[i]?.type === 'character' && !db.characters[i]?.trashTime && !(db.characters[i] as character).coldstorage
         : !db.modules[i]?.mcp
     if (!target || !valid(index)) return
     const candidates = items.map((item, i) => ({ item, i })).filter(({ i }) => i !== index && valid(i))

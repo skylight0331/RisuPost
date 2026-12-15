@@ -50,7 +50,13 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
         ctx.chats = sp.chats
         if (mode) {
             const first = ctx.chats.find(c => c.memo !== 'supaMemory' && c.memo !== 'hypaMemory')
-            dropped = first ? original.indexOf(first) : 0
+            if (first) {
+                let idx = original.indexOf(first)
+                if (idx < 0 && first.memo) idx = original.findIndex(c => c.memo === first.memo && c.role === first.role)
+                dropped = Math.max(0, idx)
+            } else {
+                dropped = 0
+            }
         }
         ctx.currentTokens = sp.currentTokens
         ctx.currentChat.hypaV3Data = sp.memory ?? ctx.currentChat.hypaV3Data

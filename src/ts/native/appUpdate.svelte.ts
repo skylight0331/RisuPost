@@ -238,6 +238,7 @@ async function prepareAppUpdate(): Promise<void> {
         appUpdate.blocked = 'generating'
         return
     }
+    let running = false
     try {
         let answer: unknown = null
         if (appShellKind() === 'android') {
@@ -249,11 +250,13 @@ async function prepareAppUpdate(): Promise<void> {
         if (state === 'generating') appUpdate.blocked = 'generating'
         else if (state === 'cancelled') appUpdate.notice = ''
         else if (state === 'none') appUpdate.notice = language.appUpdate.nothingToInstall
-        else if (state === 'busy') appUpdate.notice = language.appUpdate.alreadyRunning
+        else if (state === 'busy') { appUpdate.notice = language.appUpdate.alreadyRunning; running = true }
         else if (!state) appUpdate.notice = language.appUpdate.shellNoAnswer
+        else running = true
     } catch {
         appUpdate.notice = language.appUpdate.shellNoAnswer
     }
+    if (!running && holding) await holdSync(false)
     followProgress()
 }
 
