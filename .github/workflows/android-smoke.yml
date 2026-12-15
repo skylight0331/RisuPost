@@ -98,7 +98,16 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$SYSTEM_IMAGE"
       - name: Check WebView and reply alerts on Android 15
         run: |
-          echo no | avdmanager create avd -n risupost-check -k "$SYSTEM_IMAGE" --device pixel_6
+          # The SDK tools and the emulator do not always use the same
+          # default AVD directory on Linux. Give both a private path.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/risupost-check.avd"
+          echo no | avdmanager create avd -n risupost-check -k "$SYSTEM_IMAGE" --device pixel_6 -p "$avd"
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/risupost-check.ini"
+          emulator -list-avds | grep -Fx risupost-check
           df -h "$HOME"
           emulator -accel-check
           adb start-server
