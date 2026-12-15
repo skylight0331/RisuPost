@@ -24,6 +24,12 @@
 
 너비 390 CSS 픽셀, 메시지 1만 개, 모듈 60개로 별도 실행했습니다. 앞부분으로 이동할 때 76 ms, 5,000번 인덱스로 이동할 때 83 ms가 걸렸습니다. 앞뒤로 14회 넘기는 동안 기준 메시지의 위치 변화는 매회 0 px였고, 최근 대화로 돌아가 마지막 메시지를 확인했습니다. 이 수치는 텍스트로 만든 한 실행의 관찰 결과입니다. 기기 성능이나 실제 이미지가 늦게 로드되는 상황에 따라 달라질 수 있습니다.
 
+### 메시지 1만 개와 플러그인을 함께 불러오면
+
+정식판 소스(`7a7e3d6e`)에 측정용 코드를 켜고 같은 너비에서 메시지 1만 개, 모듈 60개, 3 MiB짜리 합성 플러그인 8개를 한꺼번에 불러왔습니다. 플러그인이 모두 준비되기까지 1,550 ms가 걸렸고, 시작 중 가장 긴 메인 스레드 작업은 191 ms였습니다. 사용자 이름을 바꾼 뒤 저장 응답을 확인하기까지 5회 중앙값은 5.2 ms였습니다.
+
+이 상태에서 대화 앞부분으로 이동할 때 80 ms, 중간으로 이동할 때 71 ms가 걸렸습니다. 앞뒤로 14회 넘기는 동안 기준 메시지의 위치 변화는 매회 0 px였습니다. PC의 Chrome에서 화면 너비만 휴대폰에 맞춘 단일 실행입니다. 실제 폰의 연산 속도나 발열, 개별 플러그인의 실행 비용은 측정하지 않았습니다.
+
 ## 긴 메시지 캡처
 
 첫 인사말과 메시지 25개가 있는 채팅을 사용했습니다. 각 메시지에는 한국어와 영어가 섞인 문장을 54번 반복했습니다. 메시지 12개를 합치면 화면에 처음 표시하는 3만 자를 초과합니다. 같은 조건에서 베타(`f152593f`)는 90초 안에 파일을 만들지 못했습니다. 수정 후에는 중간에 취소해도 파일이 남지 않았고 원래 화면으로 돌아왔습니다. 다시 실행했을 때 PNG 5개가 담긴 ZIP(10,533,800바이트)을 내려받아 압축을 풀고 이미지 크기를 확인했습니다.
@@ -78,6 +84,7 @@ Remove-Item Env:VITE_RISUPOST_TEST_HOOKS
 $env:RISUPOST_BENCH_SERVER='server/rust/target/release/risupost-server.exe'
 node scripts/bench-history.mjs --app .bench-ui --plugins 8 --plugin-kib 3072 --runs 5 --save
 node scripts/bench-history.mjs --app .bench-ui --phone --window --msgs 10000 --modules 60
+node scripts/bench-history.mjs --app .bench-ui --phone --window --msgs 10000 --modules 60 --plugins 8 --plugin-kib 3072 --save --runs 5
 node scripts/bench-history.mjs --app .bench-ui --capture --cancel --msgs 61 --modules 2 --runs 1
 node scripts/bench-history.mjs --app .bench-ui --capture --cancel --msgs 25 --modules 2 --runs 1 --repeat 54
 node scripts/bench-postmemory.mjs 10000 2000 7

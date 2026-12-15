@@ -1,138 +1,141 @@
-<p align="center">
-  <img src="assets/readme/logo.png" alt="RisuPost 로고" width="112" />
-</p>
-
-<h1 align="center">RisuPost</h1>
+<h1 align="center">
+  <img src="assets/readme/risupost.svg" width="100%" alt="RisuPost" />
+</h1>
 
 <p align="center">
-  <b>PC와 폰에 각각 설치해서 쓰는 AI 채팅·롤플레이 앱</b><br />
-  기기마다 앱 안에 서버가 들어 있고, 같은 네트워크의 기기끼리 데이터를 맞춥니다.
-</p>
-
-<p align="center">
-  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="최신 릴리스" src="https://img.shields.io/github/v/release/skylight0331/RisuPost?label=release&color=c92c52" /></a>
-  <a href="https://github.com/skylight0331/RisuPost/releases"><img alt="내려받기 수" src="https://img.shields.io/github/downloads/skylight0331/RisuPost/total?label=downloads&color=555" /></a>
-  <a href="LICENSE"><img alt="라이선스 GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue" /></a>
-  <img alt="플랫폼 Windows, Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-lightgrey" />
+  <strong>PC와 폰을 오가는 AI 채팅·롤플레이</strong><br />
+  기기에 저장하고 연결되면 동기화합니다.
 </p>
 
 <p align="center">
-  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="최신 버전 내려받기" src="https://img.shields.io/badge/%EB%82%B4%EB%A0%A4%EB%B0%9B%EA%B8%B0-Windows%20%C2%B7%20Android-c92c52?style=for-the-badge" /></a>
+  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="최신 버전" src="https://img.shields.io/github/v/release/skylight0331/RisuPost?label=RisuPost&amp;color=c92c52&amp;labelColor=231e20" /></a>
+  <a href="https://github.com/skylight0331/RisuPost/releases"><img alt="전체 다운로드" src="https://img.shields.io/github/downloads/skylight0331/RisuPost/total?label=downloads&amp;color=83415a&amp;labelColor=231e20" /></a>
+  <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-514548?labelColor=231e20" /></a>
 </p>
 
 <p align="center">
-  <b>한국어</b> | <a href="README.en.md">English</a>
+  <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">내려받기</a></b> ·
+  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.0.0">1.0.0 변경점</a> ·
+  <a href="docs/ko/post-tools.md">사용법</a> ·
+  <a href="https://github.com/skylight0331/RisuPost/issues">문제 신고</a><br />
+  <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>
 
----
+PC를 끄고 나와도 폰에 받아 둔 대화는 열립니다. RisuPost에는 기기마다 Rust 서버가 내장되어 있어 별도 서버 설치가 필요 없습니다. 답변과 삽화를 만들 때는 직접 연결한 모델을 사용합니다. 원격 제공자에는 선택한 내용이 전송되며 요금이 발생할 수 있습니다.
 
-RisuPost는 [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0을 바탕으로 만든 **비공식 포크**입니다. PocketRisu는 [RisuAI](https://github.com/kwaroran/Risuai)의 포크이고, RisuPost는 두 프로젝트와 관계가 없습니다.
+[설치](#설치와-첫-대화) · [기기 연결](#폰과-pc에서-이어-쓰기) · [긴 대화](#긴-대화와-무거운-봇) · [백업](#업데이트와-백업) · [빌드](#소스에서-빌드)
 
-PocketRisu는 PC 한 대에서 서버를 돌리고 다른 기기는 브라우저로 접속하는 방식입니다. RisuPost는 **기기마다 앱을 설치**하고, 각 기기가 자기 데이터를 가진 채로 **서로 동기화**하는 방식입니다. PC가 꺼져 있어도 폰에서 그대로 쓸 수 있습니다.
+## 1.0에서 달라진 대화
+
+> “해 뜨기 전에 등대 앞에서 만나요. 계단이 백스무 개라 조금 숨이 찰 거예요.”
+
+PC에서 등대지기 하람과 나눈 대화를 폰에서 열어 봅니다. 채팅 메뉴에서 세 도구를 쓸 수 있습니다.
 
 <p align="center">
-  <img src="assets/readme/pc-home.png" alt="PC 화면: New UI 홈" width="49%" />
-  <img src="assets/readme/pc-chat.png" alt="PC 화면: 응답을 받는 중인 채팅과 위쪽 생성 카드" width="49%" />
+  <img src="assets/readme/assistant-ko.png" width="32%" alt="AI 도우미에서 처음 보여 줄 메시지를 40개에서 20개로 바꾸는 수정안" />
+  <img src="assets/readme/memory-ko.png" width="32%" alt="PostMemory의 새벽 약속과 출처 6, 7, 8번" />
+  <img src="assets/readme/storyboard-ko.png" width="32%" alt="삽화 목록에 담은 등대 앞과 찻잔 두 장면" />
+  <br /><sub>화면을 누르면 확대됩니다. 정식판에 예시 대화와 Echo 모델의 수정안을 넣어 촬영했습니다.</sub>
 </p>
-<p align="center">
-  <img src="assets/readme/phone-home.png" alt="폰 화면: 홈" width="30%" />
-  &nbsp;&nbsp;
-  <img src="assets/readme/phone-chat.png" alt="폰 화면: 채팅" width="30%" />
-</p>
-<p align="center"><sub>New UI 화면입니다. 봇과 대화는 설명용으로 직접 만든 예시입니다.</sub></p>
 
-## 무엇이 다른가요
+- **[AI 도우미](docs/ko/post-tools.md)**에 “채팅을 열면 최근 대사 20개만 보여 줘”라고 부탁합니다. 현재 값과 제안을 비교해 원하는 변경만 적용합니다. 창을 닫기 전까지 되돌릴 수 있습니다. **앱에서 찾기**로 설정과 [CBS 문법](docs/ko/bot-writing.md)을 검색할 때는 모델을 부르지 않습니다.
+- **[PostMemory](docs/ko/long-memory.md)**에 약속을 적고 6~8번 대사를 연결합니다. **회상 연습**에 “등대에 뭘 가져가야 하지?”를 입력하면 여행자는 따뜻한 차를, 하람은 망원경을 챙긴다는 기억과 근거를 확인할 수 있습니다. 원문이 바뀌면 연결된 기억의 회상을 보류합니다.
+- **[삽화 만들기](docs/ko/post-tools.md#삽화-한-장-만들기)**에서 새벽 등대와 찻잔을 두 장면으로 담습니다. 외모와 화풍을 정하고 제공자에 보낼 문구를 확인하세요. 최대 여섯 장을 순서대로 만들어 원문 아래에 붙이거나 보관함에서 볼 수 있습니다.
 
-| | |
-|---|---|
-| **기기마다 서버 내장** | 서버를 Rust로 다시 만들어 앱 안에 넣었습니다. 따로 서버를 켜거나 Node.js를 설치할 필요가 없습니다. |
-| **[기기 간 동기화](docs/ko/mobile-handoff.md)** | 같은 Wi-Fi나 Tailscale 등의 사설망에서 PC와 폰을 연결합니다. 채팅 메뉴에서 다른 기기로 넘기면 저장과 동기화를 확인한 뒤 해당 대화를 열 수 있습니다. |
-| **[PostMemory](docs/ko/long-memory.md)** | 채팅별로 출처가 있는 기억 카드, 인물의 별명, 바뀐 약속과 이전 기록을 관리합니다. 회상 연습과 직전 회상으로 어떤 내용이 선택됐는지 확인합니다. |
-| **[AI 도우미](docs/ko/post-tools.md)** | 앱에서 설정과 설명서를 검색하고, 원하는 수정안을 요청해 적용 전후를 비교합니다. 성능 점검과 내장 검색은 기기에서 처리합니다. |
-| **[봇 만들기](docs/ko/bot-writing.md)** | 도우미에서 CBS 함수 이름과 별칭, 문법 예시를 찾아봅니다. |
-| **[대화 삽화](docs/ko/post-tools.md#삽화-한-장-만들기)** | 설정한 이미지 제공자로 한 장씩 그리거나 장면 목록을 만들고, 완성한 그림을 메시지 아래와 보관함에서 봅니다. |
-| **[긴 대화 탐색](docs/ko/performance-1.0.0.md)** | 검색한 대사 주변부터 열고 앞뒤로 읽습니다. 화면을 넘어가는 긴 채팅 캡처는 여러 PNG로 나눠 ZIP으로 저장합니다. |
-| **Windows 앱 · Android 앱** | Windows 설치 파일과 Android APK로 배포합니다. |
-| **앱 안에서 업데이트** | 새 버전이 나오면 홈 화면과 알림에 표시되고, 누르면 다시 설치하지 않고 업데이트됩니다. (0.7.0 이상) |
-| **New UI** | 홈, 캐릭터 목록, 채팅 패널을 새로 짠 화면입니다. 설정 > 디스플레이에서 켜고 끌 수 있고, 기본값은 기존 Classic UI입니다. |
-| **응답 생성 카드** | 응답을 받는 동안 위쪽 카드에 받은 단어 수와 상태(응답 대기 중 / 추론 중 / 출력 중)가 보입니다. 카드는 끌어서 옮기고 접을 수 있고, 위치는 기기마다 기억합니다. |
-| **응답 중에도 이동** | 응답을 받는 동안 설정, 홈, 다른 봇, 다른 채팅으로 갈 수 있습니다. 돌아오면 이어서 보이고, 다른 화면에서도 카드로 멈출 수 있습니다. |
-| **끌어다 놓아 가져오기** | 캐릭터 카드(.charx, 카드 PNG 등), 모듈(.risum), 프리셋(.risup) 파일을 창에 끌어다 놓으면 바로 가져옵니다. Windows에서는 이 파일들을 두 번 눌러 열 수도 있습니다. |
+## 설치와 첫 대화
 
-RisuAI와 PocketRisu에서 물려받은 기능(여러 AI 서비스 연결, 로어북, 정규식 스크립트, 플러그인 등)은 그대로 쓸 수 있습니다. 처음 시작할 때 RisuAI나 PocketRisu의 `.bin` 백업 파일을 불러올 수 있습니다. (risuai.xyz 웹 버전에서 내보낸 암호화된 백업은 읽지 못합니다.)
+[최신 릴리즈의 **Assets**](https://github.com/skylight0331/RisuPost/releases/latest)에서 기기에 맞는 파일 하나를 받으세요. 파일명 앞부분의 버전 번호는 바뀝니다.
 
-## 내려받기와 설치
+| 기기 | 고를 파일 |
+| --- | --- |
+| Windows x64 | `windows_x64-setup.exe`로 끝나는 설치 파일 |
+| Android 7.0 이상, 64비트 ARM 폰 | `android_arm64.apk`로 끝나는 파일 |
+| Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk`로 끝나는 파일 |
+| iPhone·iPad, iOS 18 이상 | [개인 서명이 필요한 실험용 IPA](ios/README.md). 시뮬레이터에서 검증했습니다. |
 
-[최신 릴리스](https://github.com/skylight0331/RisuPost/releases/latest)의 **Assets**에서 기기에 맞는 파일 하나를 받으세요.
+1. **처음 시작할 때** 새로 시작하거나, 다른 기기에서 가져오거나, RisuAI·PocketRisu 로컬 `.bin` 백업을 불러옵니다. risuai.xyz의 암호화된 웹 백업은 직접 열 수 없습니다. 웹에서 계정에 데이터를 저장한 경우 **설정 → 데이터 이전 → RisuAI 계정에서 가져오기**를 확인하세요.
+2. **모델을 연결합니다.** 설정의 **모델 프리셋**에서 제공자와 모델을 고르고 필요한 API 키를 등록합니다. 채팅에 주 모델을 연결하고, 요약·장면 묘사에 별도 모델을 쓰려면 보조 모델도 정합니다. 기존 **채팅 봇** 설정을 쓰던 분은 해당 모드로 계속 쓸 수 있습니다.
+3. **캐릭터를 엽니다.** 직접 만들거나 카드 PNG·`.charx`를 창에 끌어 놓습니다. `.risum` 모듈과 `.risup` 프리셋도 가져올 수 있습니다. Windows에서는 연결된 파일을 두 번 눌러도 됩니다.
+4. **첫 메시지를 보냅니다.** 답변 생성 중 홈이나 다른 채팅으로 이동해도 진행 카드에서 상태와 단어 수를 확인하고 멈출 수 있습니다. 카드를 끌어 옮기거나 접어 두세요.
 
-| 기기 | 파일 |
-|---|---|
-| Windows (64비트) | `RisuPost_<버전>_windows_x64-setup.exe` |
-| Android 폰 (Android 7.0 이상) | `RisuPost_<버전>_android_arm64.apk` |
-| Android 에뮬레이터 (PC에서 돌리는 가상 기기) | `RisuPost_<버전>_android_x86_64-emulator.apk` |
-
-일반 폰에는 `arm64` 파일을 쓰세요. `x86_64-emulator` 파일은 에뮬레이터용입니다.
-
-iPhone·iPad용 실험판은 서명되지 않은 IPA입니다. 설치에는 별도 서명이 필요합니다. [지원 범위와 설치 안내](ios/README.md)를 확인하세요.
-
-### Windows
-
-1. `...windows_x64-setup.exe`를 실행해 설치합니다.
-2. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다. 코드 서명 인증서가 없는 개인 빌드라서 뜨는 경고입니다.
-
-### Android
-
-1. 폰에서 `...android_arm64.apk`를 받아 엽니다.
-2. "출처를 알 수 없는 앱" 설치를 허용하라는 안내가 나오면, APK를 연 앱(브라우저나 파일 앱)에 허용해 줍니다.
-3. Play 프로텍트 경고가 뜰 수 있습니다. 개인 빌드라서 그렇습니다.
-
-## 업데이트
-
-- **0.7.0 이상:** 앱 안에서 업데이트합니다. 홈 화면의 "업데이트 가능"을 누르거나 설정 > 앱에서 지금 확인하세요.
-  - Windows: 내려받은 뒤 자동으로 설치하고 앱을 다시 켭니다.
-  - Android: 처음 한 번은 RisuPost에 "이 출처 허용"이 필요하고, 시스템 설치 확인 창이 뜰 수 있습니다.
-- **0.6.3 이하:** 새 설치 파일을 받아 **기존 설치 위에 그대로** 설치하세요. 데이터는 유지됩니다.
-
-## 데이터 지키기
-
-> [!WARNING]
-> - 업데이트하거나 다시 설치할 때 **앱 데이터를 지우지 마세요.** 위에 덮어 설치하면 데이터는 그대로 남습니다.
-> - **Windows**에서 앱을 제거할 때 나오는 **앱 데이터 삭제**(Delete the application data) 칸을 체크하면 대화와 캐릭터가 모두 지워집니다.
-> - **Android**에서 앱을 삭제하거나 시스템 설정에서 앱 데이터를 지우면 데이터도 함께 사라집니다. 업데이트는 삭제하지 말고 위에 설치하세요.
-> - 업데이트 전에는 앱의 백업 기능으로 백업을 하나 만들어 두기를 권합니다.
-
-## 기기 간 동기화
-
-각 기기는 데이터를 자기 안에 저장하고 혼자서도 동작합니다. 등록한 기기끼리 연결될 때마다 바뀐 내용을 합치므로, 꺼져 있던 기기는 나중에 켜졌을 때 따라잡습니다.
-
-1. 중심이 될 기기(예: PC)에서 **기기 동기화** 설정을 열고 **"다른 기기가 이 기기와 동기화하도록 허용"** 을 켭니다. 이때 이 기기의 비밀번호를 정합니다.
-2. 다른 기기(예: 폰)에서 **기기 추가 → 같은 네트워크에서 기기 찾기**를 누르거나 주소를 직접 입력하고, 1에서 정한 비밀번호를 넣습니다. 새로 설치한 앱이라면 첫 화면의 **"다른 기기에서 가져오기"** 로 시작해도 됩니다.
-3. 처음 한 번은 두 기기의 데이터를 어떻게 합칠지 고릅니다(상대 기기 것 가져오기, 양쪽 모두 유지 등).
-
-이후에는 자동으로 합칩니다. 양쪽에서 모두 바뀐 항목은 더 최근에 바뀐 쪽을 남기고, 채팅은 다른 쪽 버전을 "충돌 사본"으로 함께 남깁니다. 결과가 마음에 들지 않으면 "마지막 동기화 전으로 되돌리기"를 쓸 수 있습니다.
+새 기기는 **New UI**로 시작합니다. 이전에 선택한 화면은 기기별로 유지됩니다.
 
 <details>
-<summary>집 밖에서도 동기화하려면</summary>
+<summary>PC와 폰에서 홈·채팅 화면 보기</summary>
 
-양쪽 기기에 Tailscale 같은 사설망 앱을 설치하고 같은 사설망에 연결하세요. 기존 연결에 사설망 주소를 추가하고 **경로 확인**으로 점검할 수 있습니다. PC의 전원이 꺼지거나 운영체제가 앱을 중단한 동안에는 다음 연결까지 기다려야 합니다. 미리 같은 봇을 준비했다면 [파일로 이어가기](docs/ko/mobile-handoff.md#두-기기를-동시에-켜기-어려울-때)로 대화 한 개와 선택한 초안 문장을 암호화해 옮길 수 있습니다. [기기 전환 안내](docs/ko/mobile-handoff.md)에서 저장 확인, 화면이 꺼졌을 때의 동작과 충돌 처리 방법을 확인하세요.
+<p align="center">
+  <img src="assets/readme/pc-home.png" alt="PC 홈" width="49%" />
+  <img src="assets/readme/pc-chat.png" alt="답변을 생성하는 동안의 PC 채팅 화면" width="49%" />
+</p>
+<p align="center">
+  <img src="assets/readme/phone-home.png" alt="폰 홈" width="34%" />
+  <img src="assets/readme/phone-chat.png" alt="폰 채팅" width="34%" />
+</p>
+
+예시 대화로 찍은 New UI 화면입니다. 기존 화면은 **설정 → 디스플레이 → New RisuPost UI 사용**을 끄면 볼 수 있습니다.
 
 </details>
 
-처음 동기화하기 전에는 양쪽 기기 모두 백업을 만들어 두세요.
+## 폰과 PC에서 이어 쓰기
 
-## 지금 상태
+| 상황 | 방법 |
+| --- | --- |
+| 폰과 PC에서 따로 사용 | [기기 동기화](docs/ko/mobile-handoff.md). 집에서는 Wi-Fi, 밖에서는 Tailscale 같은 사설망으로 연결합니다. |
+| PC에 앱을 설치하기 어려울 때 | [휴대폰 서버](docs/ko/phone-server.md)를 켜고 신뢰하는 PC의 Chrome으로 엽니다. 화면 두 개가 폰에 있는 한 저장소를 씁니다. |
+| 두 기기를 동시에 켜기 어려울 때 | [파일로 이어가기](docs/ko/mobile-handoff.md#두-기기를-동시에-켜기-어려울-때). 같은 봇에 암호화된 `.risuchat`을 새 대화로 가져옵니다. |
 
-- **실험적인 프로젝트입니다.** 한 사람이 관리합니다. 소중한 데이터는 꼭 백업해 두세요.
-- **개인 빌드입니다.** Windows 설치 파일에는 코드 서명 인증서가 없고, Android APK도 스토어를 거치지 않으므로 설치할 때 경고가 뜰 수 있습니다.
-- 앱 안 업데이트는 받은 파일을 확인한 뒤 설치합니다(Windows는 업데이트 서명, Android는 파일 해시와 설치된 앱과 같은 서명인지).
-- 문제는 [Issues](https://github.com/skylight0331/RisuPost/issues)에 남겨 주세요. 원본 프로젝트(PocketRisu, RisuAI)에는 RisuPost 문제를 보내지 말아 주세요.
+**첫 연결** · 양쪽에서 먼저 백업하세요. PC의 **설정 → 기기 동기화**에서 다른 기기 접속을 허용하고 비밀번호를 정합니다. 폰의 **기기 추가**에서 같은 네트워크를 검색하거나 주소와 포트를 입력합니다. 처음 합칠 때 어느 쪽 데이터를 남길지 읽고 선택하세요.
+
+**대화 넘기기** · 답변과 편집이 끝나면 채팅 메뉴의 **다른 기기로 넘기기**를 누릅니다. 저장을 마치고 이전 화면이 쉬면 받을 기기의 홈에서 해당 대화를 엽니다. 일반 초안은 원래 기기에 남습니다. **초안과 함께 넘기기**를 선택하면 직접 연결한 기기에서 10분 안에 글만 확인해 기존 입력 뒤에 붙일 수 있습니다. 첨부는 제외됩니다.
+
+**집 밖에서** · 등록한 기기에 사설망 주소를 추가하고 **경로 확인**을 누릅니다. 연결 가능한 주소와 실행 중인 상대 서버가 필요합니다. 잠든 PC나 운영체제가 중단한 앱은 다시 연결된 뒤 따라잡습니다. 파일로 옮길 때는 열쇠를 따로 전달하세요. 삽화 원본과 첨부 파일은 동기화나 백업으로 옮깁니다.
+
+## 긴 대화와 무거운 봇
+
+검색한 대사 주변부터 열어 앞뒤로 읽을 수 있습니다. 긴 대화 캡처는 PNG 여러 장을 ZIP 하나로 저장합니다. 느린 봇에서는 **AI 도우미 → 성능 점검**으로 모듈과 플러그인 규모를 살펴보고, 처음 보여 줄 대사 수와 스트리밍 표시 빈도를 조정해 보세요.
+
+| 같은 PC에서 측정한 작업 | 0.11.1 | 1.0 후보 |
+| --- | ---: | ---: |
+| 메시지 5천 개 파싱 | 33.0 ms | 7.8 ms |
+| 사용자 이름 변경 후 저장 응답 확인 | 98.1 ms | 4.6 ms |
+| 전체 20만 메시지 중 대화 한 곳 변경 후 반복 동기화 | 1,678 ms | 237 ms |
+
+합성 데이터로 측정한 결과입니다. 플러그인 8개의 준비 시간은 약 1.24초로 비슷했습니다. 실제 폰 성능, 플러그인 코드, 모델과 네트워크에 따라 체감이 달라집니다. [정식판의 1만 메시지·모듈 60개·플러그인 8개 동시 시험과 측정 조건](docs/ko/performance-1.0.0.md)을 확인하세요.
+
+<details>
+<summary>봇 제작과 데이터 관리에 유용한 기능</summary>
+
+- **캐릭터와 세계관** · 페르소나, 로어북, 대체 인사말, 그룹 채팅, 프롬프트와 모델 프리셋, [CBS 표현식](docs/ko/bot-writing.md)을 조합합니다.
+- **긴 이야기** · 채팅별 노트와 북마크를 남기고, 대화를 분기하고, [기억 카드의 변경 기록](docs/ko/long-memory.md)을 확인합니다.
+- **확장과 표현** · 모듈, 정규식, 트리거, 플러그인, 번역, TTS, 인레이 이미지와 테마를 설정합니다. 신뢰하는 제작자의 확장만 사용하세요.
+- **정리** · [잘 쓰지 않는 봇을 비활성화](docs/ko/deactivate-characters.md)하거나 **설정 → 시스템**에서 [플러그인 저장소](docs/ko/plugin-storage.md), 백업, 요청 기록과 용량을 확인합니다.
+
+</details>
+
+## 업데이트와 백업
+
+> [!IMPORTANT]
+> 업데이트나 첫 동기화 전에 각 기기의 **설정 → 시스템 → 백업**에서 별도 사본을 보관하세요. Windows 제거 화면에서 **앱 데이터 삭제**를 선택하거나 Android에서 앱을 삭제·초기화하면 로컬 대화도 지워집니다. 업데이트할 때는 기존 설치 위에 설치하세요.
+
+**Windows·Android 0.7.0 이상**은 홈의 업데이트 알림이나 **설정 → 앱 → 지금 확인**을 사용합니다. 그보다 오래된 버전은 최신 설치 파일로 덮어 설치하세요. iOS는 같은 도구와 계정으로 새 IPA에 다시 서명해야 합니다.
+
+<details>
+<summary>설치 경고, 앱 서명과 동기화 복구</summary>
+
+- 개인이 관리하는 비공식 빌드입니다. Windows 설치 파일에는 코드 서명 인증서가 없어 SmartScreen 경고가 나올 수 있습니다. 앱 안에서 업데이트할 때는 별도의 업데이트 서명을 확인합니다.
+- Android APK는 스토어 외부 설치 파일입니다. 시스템에서 해당 출처의 설치 권한을 요청할 수 있습니다. 앱 업데이트는 파일 해시와 기존 앱 서명을 확인합니다. 시작 화면이 멈추면 Android System WebView와 Chrome의 업데이트를 확인하세요.
+- 파일을 직접 받았다면 릴리즈의 `SHA256SUMS.txt`와 대조하세요. `.sig`와 업데이트용 JSON은 앱에서 사용합니다.
+- 동기화 때 서로 다른 변경이 있으면 최신 변경을 우선하고 충돌한 대화는 사본도 남깁니다. 두 사본과 **마지막 동기화 전으로 되돌리기**를 확인한 뒤 정리하세요.
+- 오류는 [RisuPost Issues](https://github.com/skylight0331/RisuPost/issues)에 기기, 버전과 재현 순서를 남겨 주세요. 로그나 화면에서 API 키, 비밀번호와 개인 대화를 지워 주세요.
+
+</details>
 
 ## 소스에서 빌드
 
 <details>
-<summary>펼쳐 보기</summary>
+<summary>프런트엔드 · Windows · Android 빌드 방법</summary>
 
-필요한 것: Node.js 22.12 이상, pnpm 10, Rust(stable). Windows 앱은 [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/), Android 앱은 Android SDK·NDK, JDK, `cargo-ndk`, Rust Android 타깃(`rustup target add aarch64-linux-android x86_64-linux-android`)이 더 필요합니다.
+Node.js 22.12 이상, pnpm 10과 Rust(stable)가 필요합니다. Windows 앱은 [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/), Android 앱은 Android SDK·NDK, JDK, `cargo-ndk`, Rust Android 타깃(`rustup target add aarch64-linux-android x86_64-linux-android`)이 더 필요합니다.
 
 **화면(프런트엔드)**
 
@@ -163,17 +166,12 @@ cd android
 
 공개용 APK는 디버깅을 끈 `assembleRelease`로 만듭니다. 기존 배포용 서명 키를 보유한 관리자는 `./gradlew assembleRelease -Prisupost.signUpgrade=true`로 기존 인증서를 유지하고, `scripts/release/prepare-release.mjs`의 `--previous-apk`에 직전 공개 APK를 지정해 업데이트 호환성을 검사합니다. 키 파일은 저장소에 넣지 마세요.
 
+iOS와 iPadOS의 빌드·개인 서명, 시뮬레이터 시험은 [iOS 안내](ios/README.md)를 참고하세요.
+
 </details>
 
 ## 원본 프로젝트와 라이선스
 
-RisuPost는 다음 프로젝트 위에 만들어졌습니다. 두 프로젝트를 만든 분들께 감사드립니다.
+RisuPost는 [RisuAI](https://github.com/kwaroran/Risuai)에서 출발한 [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0의 **비공식 포크**입니다. 두 프로젝트를 만든 분들께 감사합니다. RisuPost는 독립적으로 운영하며 두 프로젝트의 지원이나 보증을 받지 않습니다.
 
-- [**RisuAI**](https://github.com/kwaroran/Risuai) — 원본 앱
-- [**PocketRisu**](https://github.com/PocketRisu/PocketRisu) — RisuAI를 자체 호스팅용으로 다듬은 포크. RisuPost는 그 v1.17.0에서 갈라져 나왔습니다.
-
-RisuPost는 두 프로젝트와 무관한 **비공식 포크**이며, 두 프로젝트가 RisuPost를 지원하거나 보증하지 않습니다.
-
-- 라이선스: [GPL-3.0](LICENSE) (원본과 같음)
-- 서드파티 플러그인은 이 저장소에 포함되어 있지 않습니다.
-- PocketRisu의 원래 README는 [docs/upstream/README.pocketrisu.md](docs/upstream/README.pocketrisu.md)에 보관해 두었습니다. `i18n/` 폴더의 번역 README들과 `docs/` 아래 언어별 안내서도 PocketRisu 것이라 RisuPost와 다른 내용이 있습니다.
+원본과 같은 [GPL-3.0](LICENSE)을 따릅니다. 외부 제작자의 플러그인은 포함하지 않습니다. [PocketRisu 원본 README](docs/upstream/README.pocketrisu.md), `i18n/`의 번역본과 일부 이전 안내서는 RisuPost의 메뉴나 동작과 다를 수 있습니다.

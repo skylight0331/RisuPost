@@ -1,136 +1,139 @@
-<p align="center">
-  <img src="assets/readme/logo.png" alt="RisuPost logo" width="112" />
-</p>
-
-<h1 align="center">RisuPost</h1>
+<h1 align="center">
+  <img src="assets/readme/risupost.svg" width="100%" alt="RisuPost" />
+</h1>
 
 <p align="center">
-  <b>An AI chat and roleplay app you install on your PC and on your phone</b><br />
-  Each device carries its own server inside the app, and devices on the same network keep their data in sync.
-</p>
-
-<p align="center">
-  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/skylight0331/RisuPost?label=release&color=c92c52" /></a>
-  <a href="https://github.com/skylight0331/RisuPost/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/skylight0331/RisuPost/total?label=downloads&color=555" /></a>
-  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue" /></a>
-  <img alt="Platforms: Windows, Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-lightgrey" />
+  <strong>AI chat and roleplay on PC and phone</strong><br />
+  Save on each device. Sync when connected.
 </p>
 
 <p align="center">
-  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="Download the latest version" src="https://img.shields.io/badge/Download-Windows%20%C2%B7%20Android-c92c52?style=for-the-badge" /></a>
+  <a href="https://github.com/skylight0331/RisuPost/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/skylight0331/RisuPost?label=RisuPost&amp;color=c92c52&amp;labelColor=231e20" /></a>
+  <a href="https://github.com/skylight0331/RisuPost/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/skylight0331/RisuPost/total?label=downloads&amp;color=83415a&amp;labelColor=231e20" /></a>
+  <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-514548?labelColor=231e20" /></a>
 </p>
 
 <p align="center">
-  <a href="README.md">한국어</a> | <b>English</b>
+  <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">Download</a></b> ·
+  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.0.0">1.0.0 notes</a> ·
+  <a href="docs/en/post-tools.md">Guide</a> ·
+  <a href="https://github.com/skylight0331/RisuPost/issues">Issues</a><br />
+  <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
----
+You can close your laptop and keep reading on your phone. Each installation includes a Rust server and keeps its own data. Connect your own models to generate replies and illustrations. Remote providers receive the content you send and may charge for requests.
 
-RisuPost is an **unofficial fork** of [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0, which is itself a fork of [RisuAI](https://github.com/kwaroran/Risuai). It is not affiliated with either project.
+[Install](#install-and-start-a-chat) · [Sync](#switch-devices) · [Long chats](#long-chats-and-large-characters) · [Backups](#backups-and-updates) · [Build](#building-from-source)
 
-PocketRisu runs one server on a PC and other devices open it in a web browser. RisuPost instead **installs the app on each device**: every device keeps its own data and **syncs with the others**. Your phone keeps working while the PC is off.
+## A conversation in 1.0
+
+> “Meet me outside before sunrise. It is a long climb. All 120 steps!”
+
+Yesterday you made plans with Haram, the lighthouse keeper, on your PC. Today you open the same chat on your phone. Here are three things you can do from the chat menu.
 
 <p align="center">
-  <img src="assets/readme/pc-home.png" alt="PC: New UI home" width="49%" />
-  <img src="assets/readme/pc-chat.png" alt="PC: a chat receiving a reply, with the generation card at the top" width="49%" />
+  <img src="assets/readme/assistant-en.png" width="32%" alt="Assistant proposing to show 20 messages instead of 40" />
+  <img src="assets/readme/memory-en.png" width="32%" alt="PostMemory note about meeting at dawn with links to messages 6, 7 and 8" />
+  <img src="assets/readme/storyboard-en.png" width="32%" alt="Storyboard with two scenes, a lighthouse and two cups of tea" />
+  <br /><sub>Tap an image to enlarge. Screens from the release build with a sample chat and a scripted Echo response.</sub>
 </p>
-<p align="center">
-  <img src="assets/readme/phone-home.png" alt="Phone: home" width="30%" />
-  &nbsp;&nbsp;
-  <img src="assets/readme/phone-chat.png" alt="Phone: chat" width="30%" />
-</p>
-<p align="center"><sub>Screenshots show the New UI (in Korean). The bots and conversations are examples made for this page.</sub></p>
 
-## What is different
+- **[AI assistant](docs/en/post-tools.md)** · Ask “Can I open chats with just the last 20 messages?” Compare the proposal with the current value and apply the changes you want. You can undo them while the panel stays open. **Search app** looks up settings and [CBS syntax](docs/en/bot-writing.md) locally.
+- **[PostMemory](docs/en/post-tools.md#postmemory)** · Link the plan to messages 6–8. Ask “What do I bring at dawn?” in **Try recall** to see the note and matching lines. You promised hot tea. Haram is bringing a telescope. If a linked message changes, recall pauses for that note.
+- **[Illustrate](docs/en/post-tools.md#illustrations)** · Add the lighthouse at dawn and the two cups of tea to a storyboard. Set a consistent look, review the prompts, then generate up to six images in order. Show them below the original messages or keep them in the gallery.
 
-| | |
-|---|---|
-| **A server in every app** | The server was rewritten in Rust and ships inside the app. There is no separate server to start and no Node.js to install. |
-| **Device sync** | Pair your PC and phone over Wi-Fi or a private network. Hand off an open chat and wait for the latest saved changes before resuming. |
-| **[PostMemory](docs/en/post-tools.md#postmemory)** | Keep source-linked notes, aliases and a history of changed facts. Rehearse a lookup locally and check the most recent recall. |
-| **[Assistant](docs/en/post-tools.md)** | Search settings and guides, inspect startup and library size locally, or ask a configured model to propose changes for review. |
-| **[Writing characters](docs/en/bot-writing.md)** | Look up CBS functions, aliases and usage in the Assistant. |
-| **[Illustrations](docs/en/post-tools.md#illustrations)** | Create a single image or plan a storyboard using your configured image provider. Keep images in a gallery or attach them below messages. |
-| **Long conversations** | Jump straight to a search result and page in either direction. Large captures are split into PNGs in a ZIP. |
-| **Windows and Android apps** | Shipped as a Windows installer and Android APKs. |
-| **In-app updates** | A new version shows up on the home screen and in notifications; one tap updates the app without reinstalling. (0.7.0 and later) |
-| **New UI** | A redesigned home, character list and chat panel. Turn it on or off in Settings > Display; the default is the familiar Classic UI. |
-| **Generation card** | While a reply comes in, a card at the top shows the words received so far and the state (waiting / thinking / writing). Drag it anywhere or fold it; each device remembers where you put it. |
-| **Move around during a reply** | While a reply is being generated you can open settings, the home screen, another bot or another chat. Come back and it keeps streaming; you can stop it from the card on any screen. |
-| **Drop files to import** | Drop character cards (.charx, card PNG, ...), modules (.risum) or presets (.risup) onto the window to import them. On Windows you can also open these files by double-clicking them. |
+## Install and start a chat
 
-Features inherited from RisuAI and PocketRisu (many AI providers, lorebooks, regex scripts, plugins and so on) still work. On first start you can load a `.bin` backup from RisuAI or PocketRisu. (Encrypted backups exported from the risuai.xyz web version cannot be read.)
+Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost/releases/latest). Pick one file by its ending. The version number changes with each release.
 
-## Download and install
+| Device | Download |
+| --- | --- |
+| Windows x64 | `windows_x64-setup.exe` |
+| Android 7.0+, 64-bit ARM phones | `android_arm64.apk` |
+| Android x86_64 emulator | `android_x86_64-emulator.apk` |
+| iPhone or iPad, iOS 18+ | [Experimental unsigned IPA](ios/README.md). Requires personal signing. Tested in the simulator. |
 
-Open the [latest release](https://github.com/skylight0331/RisuPost/releases/latest) and pick one file under **Assets**.
+1. **Start fresh, import from another device, or restore a local `.bin` backup** from RisuAI or PocketRisu. Encrypted backups exported by risuai.xyz cannot be opened directly. If your data is saved to your RisuAI account, use the account import option in the migration settings.
+2. **Connect a model.** Open **Settings → Model Preset**, choose a provider and model, and enter the required credentials. Bind a main model to your chat. You can use a separate auxiliary model for tasks like scene descriptions. Existing setups can keep using the legacy **Chat Bot** mode.
+3. **Create a character or drop in a card** in PNG or `.charx` format. You can also drop in `.risum` modules and `.risup` presets. Windows can open associated files with a double-click.
+4. **Send a message.** You can visit another chat or the home screen during generation. The floating card shows progress and a word count. Move it, collapse it, or use it to stop generation.
 
-| Device | File |
-|---|---|
-| Windows (64-bit) | `RisuPost_<version>_windows_x64-setup.exe` |
-| Android phone (Android 7.0 or later) | `RisuPost_<version>_android_arm64.apk` |
-| Android emulator (a virtual device on a PC) | `RisuPost_<version>_android_x86_64-emulator.apk` |
-
-Real phones use the `arm64` file. The `x86_64-emulator` file is for emulators only.
-
-The experimental iPhone and iPad IPA is unsigned and requires personal signing. See the [iOS notes](ios/README.md).
-
-### Windows
-
-1. Run `...windows_x64-setup.exe`.
-2. If "Windows protected your PC" appears, click **More info → Run anyway**. The installer is a personal build without a code-signing certificate, which is why Windows warns.
-
-### Android
-
-1. Download `...android_arm64.apk` on the phone and open it.
-2. When asked, allow the app you opened it from (browser or file manager) to install unknown apps.
-3. Play Protect may warn about it, because it is a personal build.
-
-## Updating
-
-- **0.7.0 and later:** update inside the app. Tap "update available" on the home screen, or check now in Settings > App.
-  - Windows: downloads, installs and restarts the app by itself.
-  - Android: the first time, allow RisuPost to install apps from this source; the system may then ask you to confirm the install.
-- **0.6.3 and earlier:** download the new file and install it **over the existing install**. Your data stays.
-
-## Keep your data safe
-
-> [!WARNING]
-> - **Do not clear the app's data** when updating or reinstalling. Installing over the existing app keeps everything.
-> - On **Windows**, the uninstaller has a **"Delete the application data"** checkbox. Ticking it erases all chats and characters.
-> - On **Android**, uninstalling the app or clearing its data in system settings removes your data too. To update, install over the app instead of removing it.
-> - Making a backup with the app's backup feature before updating is recommended.
-
-## Device sync
-
-Each device stores its data itself and works on its own. Registered devices merge their changes whenever they connect, so a device that was off catches up later.
-
-1. On the device that should be the hub (for example your PC), open **Device Sync** and turn on **"Let other devices sync with this one"**. You set this device's password here.
-2. On another device (for example your phone), choose **Add a device → Find devices on this network**, or type the address, and enter that password. A fresh install can also start with **"Bring from another device"** on its first screen.
-3. The first time, choose how to combine the two devices' data (take the other device's data, keep both, and so on).
-
-After that it merges automatically. If an item changed on both sides, the more recent change wins; for chats, the other side's version is kept as a "conflict copy". If you do not like a result, use "Restore to before the last sync".
+New installations start with the **New UI**. Each device remembers your choice.
 
 <details>
-<summary>Syncing away from home</summary>
+<summary>See the home and chat screens on PC and phone</summary>
 
-Connect both devices to the same private network such as Tailscale. Add an alternate address to the existing pairing and check the route. Sync resumes when both servers can reach each other. If the PC is asleep or a mobile OS suspends the app, the latest edits will need to wait. For a previously synced bot you can also [transfer one chat and optional draft text by file](docs/en/post-tools.md#transfer-by-file). See [Switching devices](docs/en/post-tools.md#switching-devices).
+<p align="center">
+  <img src="assets/readme/pc-home.png" alt="Desktop home" width="49%" />
+  <img src="assets/readme/pc-chat.png" alt="A chat with the floating generation card" width="49%" />
+</p>
+<p align="center">
+  <img src="assets/readme/phone-home.png" alt="Phone home" width="34%" />
+  <img src="assets/readme/phone-chat.png" alt="Phone chat" width="34%" />
+</p>
+
+These New UI examples are in Korean. To switch to the classic layout, turn off **Settings → Display → Use New RisuPost UI**.
 
 </details>
 
-Back up both devices before syncing them for the first time.
+## Switch devices
 
-## Project status
+| What you want | How to do it |
+| --- | --- |
+| Keep a copy on each device | Use [Device sync](docs/en/post-tools.md#switching-devices) over trusted Wi-Fi or a private network such as Tailscale. |
+| Use a PC without installing the app | Start **Phone server** on the phone and open its address in Chrome on a trusted PC. Both screens use the phone’s data. [Setup in Korean](docs/ko/phone-server.md) |
+| Move a chat when the two devices cannot be online together | Use [Transfer by file](docs/en/post-tools.md#transfer-by-file). Import the encrypted `.risuchat` as a new chat on the same character. |
 
-- **Experimental.** Maintained by one person. Keep backups of anything you care about.
-- **Personal builds.** The Windows installer has no code-signing certificate and the Android APKs do not come from a store, so you may see warnings while installing.
-- In-app updates check the downloaded file before installing it (Windows: the update signature; Android: the file hash and that it is signed like the installed app).
-- Please report problems in [Issues](https://github.com/skylight0331/RisuPost/issues). Do not send RisuPost problems to the upstream projects (PocketRisu, RisuAI).
+**Pair once.** Back up each device first. Under **Settings → Device sync** on the PC, allow other devices to sync with it and set a password. On your phone, select **Add a device**, then search the network or enter the address and port. Review which data the first sync will keep.
+
+**Move a conversation.** Finish edits and generation, then choose **Hand off to another device**. Once the first screen has saved and gone to rest, open the conversation from the other home screen. Drafts stay local by default. With [Hand off with draft](docs/en/post-tools.md#sharing-an-unsent-draft) a directly paired device has ten minutes to preview and append the text. Attachments stay behind.
+
+**Away from home.** Add a private network address to the same device and select **Check routes**. Sync requires a reachable, running peer. A sleeping PC or a suspended mobile app catches up after reconnecting. For a file transfer, send the key separately. Use sync or a backup for artwork and attachments.
+
+## Long chats and large characters
+
+Jump to a search result and read in either direction. Export a long chat as a ZIP of PNGs. If a chat feels slow, open **AI assistant → Performance** to inspect the size of active modules and plugins, then adjust the initial message count and how often streaming text updates.
+
+| Task on one PC | 0.11.1 | 1.0 candidate |
+| --- | ---: | ---: |
+| Parse 5,000 messages | 33.0 ms | 7.8 ms |
+| Confirm a save after a username change | 98.1 ms | 4.6 ms |
+| Sync one changed chat in an already synced 200,000-message library | 1,678 ms | 237 ms |
+
+These tests used synthetic data. Eight plugins still took about 1.24 seconds to initialize. Real devices, plugins, networks and providers vary. The [benchmark report in Korean](docs/ko/performance-1.0.0.md) includes a combined run with 10,000 messages, 60 modules and eight plugins on the 1.0.0 release source.
+
+<details>
+<summary>Character creation, customization and storage</summary>
+
+- **Write a world.** Combine personas, lorebooks, alternate greetings, group chats, prompt and model presets, and [CBS expressions](docs/en/bot-writing.md).
+- **Follow a story.** Keep per-chat notes and bookmarks, branch a conversation, and review the history of a memory.
+- **Customize the experience.** Configure modules, regex scripts, triggers, plugins, translation, text-to-speech, inlay images and themes. Only install extensions you trust.
+- **Manage storage.** [Deactivate characters](docs/en/deactivate-characters.md) you rarely use, or check [plugin storage](docs/en/plugin-storage.md), backups, request logs and disk usage in **Settings → System**.
+
+</details>
+
+## Backups and updates
+
+> [!IMPORTANT]
+> Make a separate backup under **Settings → System → Backup** on each device before updating or pairing. On Windows, selecting **Delete the application data** during uninstall removes local chats. On Android, uninstalling the app or clearing its storage erases local data. Install updates over your existing copy.
+
+On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool.
+
+<details>
+<summary>Installation warnings, signatures and recovery</summary>
+
+- This is an independently maintained build. The Windows installer has no code signing certificate, so SmartScreen may warn you. The in-app updater verifies a separate update signature.
+- Android may ask for permission to install an APK from this source. Updates check the file hash and the installed app’s signing identity. If the startup screen stalls, check for Android System WebView and Chrome updates.
+- For manual downloads, compare the file with `SHA256SUMS.txt` in the release. The app uses the `.sig` and update JSON files.
+- Sync prefers the more recent change. When a chat conflicts, it also keeps a copy. Review both versions and the option to undo the last sync before deleting anything.
+- Report problems to [RisuPost Issues](https://github.com/skylight0331/RisuPost/issues). Include your device, app version and steps to reproduce. Remove keys, passwords and private chat text from logs or screenshots.
+
+</details>
 
 ## Building from source
 
 <details>
-<summary>Show</summary>
+<summary>Build the front end, Windows app and Android APK</summary>
 
 You need Node.js 22.12 or later, pnpm 10 and Rust (stable). The Windows app also needs the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/); the Android app needs the Android SDK and NDK, a JDK, `cargo-ndk` and the Rust Android targets (`rustup target add aarch64-linux-android x86_64-linux-android`).
 
@@ -163,17 +166,12 @@ An APK you build yourself is signed differently from the released ones, so it wi
 
 Public APKs use the non-debuggable `assembleRelease` variant. Maintainers with the original publishing keystore can run `./gradlew assembleRelease -Prisupost.signUpgrade=true` and pass the previous public APK to `scripts/release/prepare-release.mjs` with `--previous-apk` to verify upgrade compatibility. Keep signing keys outside the repository.
 
+See the [iOS notes](ios/README.md) for builds, signing and simulator tests.
+
 </details>
 
 ## Upstream projects and license
 
-RisuPost is built on these projects. Thank you to everyone who made them.
+RisuPost is an **unofficial fork** of [PocketRisu](https://github.com/PocketRisu/PocketRisu) v1.17.0, itself a fork of [RisuAI](https://github.com/kwaroran/Risuai). Thanks to the contributors to both projects. RisuPost is independent and has no affiliation with or endorsement from either project.
 
-- [**RisuAI**](https://github.com/kwaroran/Risuai) — the original app
-- [**PocketRisu**](https://github.com/PocketRisu/PocketRisu) — a self-hosted refinement of RisuAI; RisuPost forked from its v1.17.0
-
-RisuPost is an **unofficial fork** and is not affiliated with, supported or endorsed by either project.
-
-- License: [GPL-3.0](LICENSE), the same as upstream
-- Third-party plugins are not part of this repository.
-- PocketRisu's original README is kept in [docs/upstream/README.pocketrisu.md](docs/upstream/README.pocketrisu.md). The translated READMEs in `i18n/` and the guides under `docs/` also come from PocketRisu and do not always match RisuPost.
+RisuPost follows the upstream [GPL-3.0 license](LICENSE). Third-party plugins are distributed separately. The [original PocketRisu README](docs/upstream/README.pocketrisu.md), translations in `i18n/` and some older guides may describe different menus or behavior.
