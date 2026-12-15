@@ -43,7 +43,7 @@ fn err<E: std::fmt::Display>(ctx: &str) -> impl FnOnce(E) -> StartError + '_ {
 }
 
 /// Boot-time work that Node does at module load (before listen).
-fn init_state(cfg: Config) -> Result<AppState, StartError> {
+pub(crate) fn init_state(cfg: Config) -> Result<AppState, StartError> {
     let save = cfg.save_dir();
     std::fs::create_dir_all(&save).map_err(err("create save/"))?;
     let kv = Arc::new(Kv::open(&save, cfg.chunk_threshold).map_err(err("open save/risuai.db"))?);
@@ -367,6 +367,11 @@ where
     let persist_task = tokio::spawn(persist_loop(state.clone()));
     let in_flight = Arc::new(InFlight::default());
     let app = build_app_counted(state.clone(), in_flight.clone());
+    let (app, browser) = if cfg_for_bind.host.as_deref() == Some("127.0.0.1")
+        && state.auth.shell_enabled() && cfg_for_bind.env.contains_key("RISUPOST_MOBILE_BROWSER") {
+        let (router, control) = crate::browser_server::attach(state.clone(), app);
+        (router, Some(control))
+    } else { (app, None) };
     let (sig_tx, mut sig_rx) = watch::channel(false);
     let serve = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move {
         shutdown.await;
@@ -384,6 +389,7 @@ where
         r = serve.into_future() => r,
         _ = drain_cap => Ok(()),
     };
+    if let Some(control) = browser { control.stop().await; }
     checkpoint_task.abort();
     persist_task.abort();
     // Card imports run on threads of their own (not the blocking pool, which

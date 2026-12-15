@@ -66,6 +66,10 @@ export function appShellKind(): 'android' | 'windows' | 'ios' | null {
 
 export async function appApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
     const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
+    if (path === '/api/browser-server') {
+        const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
+        headers['x-risupost-shell'] = shell?.token ?? ''
+    }
     if (body !== undefined) headers['content-type'] = 'application/json'
     const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))

@@ -356,7 +356,7 @@ impl ProxyStreamJobs {
     }
 
     /// The `upgrade` handler of setupProxyStreamWebSocket.
-    pub fn upgrade(self: &Arc<Self>, s: &AppState, ws: WebSocketUpgrade, job_id: String, query_auth: Option<String>, header_auth: Option<String>) -> Resp {
+    pub fn upgrade(self: &Arc<Self>, s: &AppState, ws: WebSocketUpgrade, job_id: String, query_auth: Option<String>, header_auth: Option<String>, stop: Option<crate::browser_server::BrowserStop>) -> Resp {
         let auth = query_auth.filter(|a| !a.is_empty()).or(header_auth).unwrap_or_default();
         if s.auth.check_jwt(if auth.is_empty() { None } else { Some(&auth) }, false).is_err() {
             return express::end(401);
@@ -365,10 +365,10 @@ impl ProxyStreamJobs {
             return express::end(404);
         }
         let me = self.clone();
-        ws.on_upgrade(move |socket| async move { me.connection(socket, job_id).await })
+        ws.on_upgrade(move |socket| async move { me.connection(socket, job_id, stop).await })
     }
 
-    async fn connection(self: Arc<Self>, socket: WebSocket, id: String) {
+    async fn connection(self: Arc<Self>, socket: WebSocket, id: String, mut stop: Option<crate::browser_server::BrowserStop>) {
         let (tx, mut rx) = mpsc::unbounded_channel::<Option<String>>();
         let cid = self.next_client.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let heartbeat = {
@@ -386,6 +386,10 @@ impl ProxyStreamJobs {
         let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(heartbeat), Duration::from_secs(heartbeat));
         loop {
             tokio::select! {
+                _ = async {
+                    if let Some(signal) = &mut stop { let _ = signal.0.changed().await; }
+                    else { std::future::pending::<()>().await; }
+                } => break,
                 out = rx.recv() => match out {
                     Some(Some(text)) => {
                         if sink.send(Message::Text(text.into())).await.is_err() { break; }

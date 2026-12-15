@@ -112,6 +112,7 @@ pub fn android_config(
         env.insert("RISUPOST_APP_ZIP_PREFER_GZIP".into(), "1".into());
     }
     env.insert("PORT".into(), port.to_string());
+    env.insert("RISUPOST_MOBILE_BROWSER".into(), "1".into());
     env.insert("POCKETRISU_HOST".into(), "127.0.0.1".into());
     env.insert("POCKETRISU_APP_ROOT".into(), app_root);
     env.insert("POCKETRISU_SHELL_TOKEN".into(), shell_token);

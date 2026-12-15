@@ -148,6 +148,7 @@ pub fn ios_config(l: &Launch, port: u16) -> Config {
         }
     }
     env.insert("PORT".into(), port.to_string());
+    env.insert("RISUPOST_MOBILE_BROWSER".into(), "1".into());
     env.insert("POCKETRISU_HOST".into(), "127.0.0.1".into());
     env.insert("POCKETRISU_SHELL_TOKEN".into(), l.shell_token.clone());
     env.insert("RISUPOST_SHELL_PLATFORM".into(), "ios".into());

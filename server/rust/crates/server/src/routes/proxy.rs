@@ -186,7 +186,7 @@ async fn stream_ws(State(s): State<AppState>, Extension(g): G, Path(job_id): Pat
     let Ok(ws) = WebSocketUpgrade::from_request_parts(&mut parts, &s).await else {
         return express::error_page(404, &format!("Cannot GET {path}"));
     };
-    g.streams.upgrade(&s, ws, job_id, query_auth, header_auth)
+    g.streams.upgrade(&s, ws, job_id, query_auth, header_auth, parts.extensions.remove::<crate::browser_server::BrowserStop>())
 }
 
 // ── model jobs ──

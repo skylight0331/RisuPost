@@ -28,6 +28,7 @@
     import HotkeySettings from "./Pages/HotkeySettings.svelte";
     import InlayImageGallery from "./Pages/InlayImageGallery.svelte";
     import RemoteAccessSettings from "./Pages/RemoteAccessSettings.svelte";
+    import BrowserServer from "./Pages/BrowserServer.svelte";
     import DeviceSyncSettings from "./Pages/DeviceSyncSettings.svelte";
     import AppShellSettings from "./Pages/AppShellSettings.svelte";
     import SetupBundleSettings from "./Pages/SetupBundleSettings.svelte";
@@ -48,6 +49,7 @@
     let openLoreList = $state(false)
     let searchOpen = $state(false)
     // "App" page: only inside a native app shell whose server has the routes.
+    const phone = appShellKind() === 'android' || appShellKind() === 'ios'
     let appShellAvailable = $state(false)
     if (appShellKind()) void fetchAppInfo().then((info) => { appShellAvailable = info !== null })
 
@@ -204,6 +206,15 @@
                     }}>
                         <RefreshCwIcon />
                         <span>{language.deviceSync.title}</span>
+                    </button>
+                {/if}
+                {#if phone}
+                    <button class="flex gap-2 items-center hover:text-textcolor"
+                        class:text-textcolor={$SettingsMenuIndex === 32}
+                        class:text-textcolor2={$SettingsMenuIndex !== 32}
+                        onclick={() => $SettingsMenuIndex = 32}>
+                        <MonitorSmartphoneIcon />
+                        <span>{DBState.db.language === 'ko' ? '휴대폰 서버' : 'Phone server'}</span>
                     </button>
                 {/if}
                 {#if appShellAvailable}
@@ -410,6 +421,8 @@
                             <RemoteAccessSettings/>
                         {:else if $SettingsMenuIndex === 30}
                             <DeviceSyncSettings/>
+                        {:else if $SettingsMenuIndex === 32 && phone}
+                            <BrowserServer/>
                         {:else if $SettingsMenuIndex === 31 && appShellAvailable}
                             <AppShellSettings/>
                         {:else if $SettingsMenuIndex === 22}

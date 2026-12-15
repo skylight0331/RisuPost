@@ -41,6 +41,10 @@ url = "2"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ring = "0.17"
+rcgen = { version = "0.13", default-features = false, features = ["ring", "crypto"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "service", "http1"] }
+hyper = { version = "1", features = ["server", "http1"] }
 # 묶음 F (backup·migration): free disk space, save-folder zip upload
 fs4 = { version = "0.13", default-features = false, features = ["sync"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
