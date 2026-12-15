@@ -76,20 +76,22 @@ export async function stableDiff(currentChar:character,prompt:string){
 
 export async function generateAIImage(genPrompt:string, currentChar:character, neg:string, returnSdData:string, options?:ImageGenerationOptions):Promise<string|false>{
     const db = getDatabase()
-    console.log(db.sdProvider)
+    const signal = options?.signal
+    signal?.throwIfAborted()
+    const seed = Number.isInteger(options?.seed) && options.seed >= 0 && options.seed <= 0xffffffff ? options.seed : undefined
     if(db.sdProvider === 'webui'){
-
-
+        const dimensions = applyImageOrientation(db.sdConfig.width, db.sdConfig.height, options?.orientation)
         const uri = new URL(db.webUiUrl)
         uri.pathname = '/sdapi/v1/txt2img'
         try {
             const da = await globalFetch(uri.toString(), {
+                abortSignal: signal,
                 logCategory: 'image',
                 logSource: 'image',
                 body: {
-                    "width": db.sdConfig.width,
-                    "height": db.sdConfig.height,
-                    "seed": -1,
+                    "width": dimensions.width,
+                    "height": dimensions.height,
+                    "seed": seed ?? -1,
                     "steps": db.sdSteps,
                     "cfg_scale": db.sdCFG,
                     "prompt": genPrompt,
@@ -110,20 +112,19 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     return `data:image/png;base64,${da.data.images[0]}`
                 }
                 else{
-                    notifyError(JSON.stringify(da.data))
+                    if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                     return ''
                 }
             }
             else if(da.ok){
                 let charemotions = get(CharEmotion)
                 const img = `data:image/png;base64,${da.data.images[0]}`
-                console.log(img)
                 const emos:[string, string,number][] = [[img, img, Date.now()]]
                 charemotions[currentChar.chaId] = emos
                 CharEmotion.set(charemotions)
             }
             else{
-                notifyError(JSON.stringify(da.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                 return false   
             }
 
@@ -131,7 +132,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 
 
         } catch (error) {
-            notifyError(error)
+            if (!signal?.aborted) notifyError(error)
             return false   
         }
     }
@@ -200,8 +201,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     "strength": undefined,
                     "noise": undefined,
                     //add additional parameters
-                    "seed": random(0, 2**32-1),
-                    "extra_noise_seed": random(0, 2**32-1),
+                    "seed": seed ?? random(0, 2**32-1),
+                    "extra_noise_seed": seed ?? random(0, 2**32-1),
                     "prefer_brownian": true,
                     "deliberate_euler_ancestral_bug": false,
                     "skip_cfg_above_sigma": null,
@@ -341,7 +342,6 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
 
         if(db.NAII2I){
-            let seed = random(0, 1000000000);
 
             let base64img = ''
             if(!db.NAIImgConfig.image || db.NAIImgConfig.image === ''){
@@ -364,17 +364,15 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 reqlist.body.parameters.noise = db.NAIImgConfig.noise || 0;
             }
             
-            console.log({img2img:reqlist});
         }else{
 
             reqlist = commonReq;
             reqlist.body.action = 'generate';
 
-            console.log({nothing:reqlist});
            
         }
         try {
-            const da = await globalFetch(db.NAIImgUrl, { ...reqlist, logCategory: 'image', logSource: 'image' })   
+            const da = await globalFetch(db.NAIImgUrl, { ...reqlist, abortSignal: signal, logCategory: 'image', logSource: 'image' })
 
             if(returnSdData === 'inlay'){
                 if(da.ok){
@@ -382,7 +380,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                     return img
                 }
                 else{
-                    notifyError(Buffer.from(da.data).toString())
+                    if (!signal?.aborted) notifyError(Buffer.from(da.data).toString())
                     return ''
                 }
             }
@@ -395,7 +393,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 CharEmotion.set(charemotions)
             }
             else{
-                notifyError(Buffer.from(da.data).toString())
+                if (!signal?.aborted) notifyError(Buffer.from(da.data).toString())
                 return false   
             }
 
@@ -403,17 +401,19 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 
 
         } catch (error) {
-            notifyError(error)
+            if (!signal?.aborted) notifyError(error)
             return false   
         }
     }
     if(db.sdProvider === 'dalle'){
         const da = await globalFetch("https://api.openai.com/v1/images/generations", {
+            abortSignal: signal,
             logCategory: 'image',
             logSource: 'image',
             body: {
                 "prompt": genPrompt,
                 "model": "dall-e-3",
+                ...(options?.orientation ? { size: options.orientation === 'portrait' ? '1024x1792' : '1792x1024' } : {}),
                 "response_format": "b64_json",
                 "style": "natural",
                 "quality": db.dallEQuality || 'standard'
@@ -423,12 +423,11 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             }
         })
 
-        console.log(da)
 
         if(returnSdData === 'inlay'){
             let res = da?.data?.data?.[0]?.b64_json
             if(!res){
-                notifyError(JSON.stringify(da.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                 return ''
             }
             return `data:image/png;base64,${res}`
@@ -438,7 +437,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             let charemotions = get(CharEmotion)
             let img = da?.data?.data?.[0]?.b64_json
             if(!img){
-                notifyError(JSON.stringify(da.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                 return false
             }
             img = `data:image/png;base64,${img}`
@@ -447,7 +446,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             CharEmotion.set(charemotions)
         }
         else{
-            notifyError(Buffer.from(da.data).toString())
+            if (!signal?.aborted) notifyError(Buffer.from(da.data).toString())
             return false   
         }
         return returnSdData
@@ -455,6 +454,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'stability'){
         const formData = new FormData()
         const model = db.stabilityModel
+        if (options?.orientation) formData.append('aspect_ratio', options.orientation === 'portrait' ? '9:16' : '16:9')
+        if (seed !== undefined) formData.append('seed', String(seed))
         formData.append('prompt', genPrompt)
         if(model !== 'core' && model !== 'ultra'){
             formData.append('negative_prompt', neg)
@@ -473,6 +474,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         const url = "https://api.stability.ai/v2beta/stable-image/generate/" + uri
         const started = Date.now()
         const da = await fetch(url, {
+            signal,
             body: formData,
             headers:{
                 "authorization": "Bearer " + db.stabilityKey,
@@ -501,12 +503,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             })
         } catch {}
         if(!da.ok){
-            notifyError(Buffer.from(res).toString())
+            if (!signal?.aborted) notifyError(Buffer.from(res).toString())
             return false
         }
 
         if((da.headers.get("content-type") ?? "").startsWith('application/json')){
-            notifyError(Buffer.from(res).toString())
+            if (!signal?.aborted) notifyError(Buffer.from(res).toString())
             return false
         }
 
@@ -536,13 +538,11 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
 
         const fetchWrapper = async (url: string, options = {}) => {
-            console.log(url)
             // ComfyUI job submission (/prompt, /object_info). The /history
             // poll and the /view image download bypass this wrapper and stay
             // unlogged on purpose.
-            const response = await globalFetch(url, { ...options, logCategory: 'image', logSource: 'image' })
+            const response = await globalFetch(url, { ...options, abortSignal: signal, logCategory: 'image', logSource: 'image' })
             if (!response.ok) {
-                console.log(JSON.stringify(response.data))
                 throw new Error(JSON.stringify(response.data))
             }
             return response.data
@@ -568,7 +568,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                         }
 
                         if(inputKeys[j] === 'seed' && typeof input === 'number'){
-                            input = Math.floor(Math.random() * 1000000000)
+                            input = seed ?? Math.floor(Math.random() * 1000000000)
                         }
 
                         node.inputs[inputKeys[j]] = input
@@ -581,19 +581,19 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 headers: { 'Content-Type': 'application/json' },
                 body: { 'prompt': prompt }
             })
-            console.log(`prompt id: ${id}`)
 
             let item
 
             const startTime = Date.now()
             const timeout = db.comfyConfig.timeout * 1000
             while (!(item = (await (await fetchNative(createUrl('/history'), {
+                signal,
                 headers: { 'Content-Type': 'application/json' },
                 method: 'GET'
             })).json())[id])) {
-                console.log("Checking /history...")
+                signal?.throwIfAborted()
                 if (Date.now() - startTime >= timeout) {
-                    alertError("Error: Image generation took longer than expected.");
+                    if (!signal?.aborted) alertError("Error: Image generation took longer than expected.");
                     return false
                 }
                 await new Promise(r => setTimeout(r, 1000))
@@ -605,12 +605,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             if(failure){
                 const info = failure[1] ?? {}
                 const detail = [info.node_type ?? info.node_id, info.exception_type, info.exception_message].filter(Boolean).join(': ')
-                alertError(`Error: ComfyUI ${failure[0]}${detail ? ` (${detail})` : ''}`)
+                if (!signal?.aborted) alertError(`Error: ComfyUI ${failure[0]}${detail ? ` (${detail})` : ''}`)
                 return false
             }
             const genImgInfo = Object.values(item?.outputs ?? {}).flatMap((output: any) => Array.isArray(output?.images) ? output.images : [])[0];
             if(!genImgInfo?.filename){
-                alertError("Error: ComfyUI returned no image. Check that the workflow has a SaveImage output node.")
+                if (!signal?.aborted) alertError("Error: ComfyUI returned no image. Check that the workflow has a SaveImage output node.")
                 return false
             }
 
@@ -619,7 +619,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 subfolder: genImgInfo.subfolder,
                 type: genImgInfo.type
             }), {
-                headers: { 'Content-Type': 'application/json' }, 
+                signal,
+                headers: { 'Content-Type': 'application/json' },
                 method: 'GET'
             })
             const img64 = Buffer.from(await imgResponse.arrayBuffer()).toString('base64')
@@ -637,21 +638,22 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 
             return returnSdData
         } catch (error) {
-            notifyError(error)
+            if (!signal?.aborted) notifyError(error)
             return false
         }
     }
     if(db.sdProvider === 'fal'){
         const model = db.falModel
         const token = db.falToken
+        const dimensions = applyImageOrientation(db.sdConfig.width, db.sdConfig.height, options?.orientation)
 
         let body:{[key:string]:any} = {
             prompt: genPrompt,
-            enable_safety_checker: false,
+            ...(seed !== undefined ? { seed } : {}),
             sync_mode: true,
             image_size: {
-                "width": db.sdConfig.width,
-                "height": db.sdConfig.height,
+                "width": dimensions.width,
+                "height": dimensions.height,
             }
         }
 
@@ -667,11 +669,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             }]
         }
 
-        if(db.falModel === 'fal-ai/flux-pro'){
-            delete body.enable_safety_checker
-        }
-
         const res = await globalFetch('https://fal.run/' + model, {
+            abortSignal: signal,
             logCategory: 'image',
             logSource: 'image',
             headers: {
@@ -683,13 +682,13 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         })
 
         if(!res.ok){
-            notifyError(JSON.stringify(res.data))
+            if (!signal?.aborted) notifyError(JSON.stringify(res.data))
             return false
         }
 
         let image = res.data?.images?.[0]?.url
         if(!image){
-            notifyError(JSON.stringify(res.data))
+            if (!signal?.aborted) notifyError(JSON.stringify(res.data))
             return false
         }
 
@@ -706,7 +705,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'Imagen') {
         const model = db.ImagenModel
         const size = db.ImagenImageSize
-        const aspect = db.ImagenAspectRatio
+        const aspect = options?.orientation === 'landscape' ? '16:9' : options?.orientation === 'portrait' ? '9:16' : db.ImagenAspectRatio
         const person = db.ImagenPersonGeneration
 
         let body:any = {
@@ -730,6 +729,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:predict?key=${db.google.accessToken}`
 
         const res = await globalFetch(url, {
+            abortSignal: signal,
             logCategory: 'image',
             logSource: 'image',
             headers: {
@@ -740,14 +740,14 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         })
 
         if(!res.ok) {
-            notifyError(JSON.stringify(res.data))
+            if (!signal?.aborted) notifyError(JSON.stringify(res.data))
             return false
         }
 
         const img64 = res.data?.predictions?.[0]?.bytesBase64Encoded
 
         if(!img64) {
-            notifyError(JSON.stringify(res.data))
+            if (!signal?.aborted) notifyError(JSON.stringify(res.data))
             return false
         }
         
@@ -757,7 +757,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'openai-compat'){
         const config = db.openaiCompatImage
         if(!config.url){
-            notifyError("OpenAI Compatible API URL is not set")
+            if (!signal?.aborted) notifyError("OpenAI Compatible API URL is not set")
             return false
         }
 
@@ -781,6 +781,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         }
 
         const da = await globalFetch(config.url, {
+            abortSignal: signal,
             logCategory: 'image',
             logSource: 'image',
             body: body,
@@ -790,7 +791,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         if(returnSdData === 'inlay'){
             let res = da?.data?.data?.[0]?.b64_json
             if(!res){
-                notifyError(JSON.stringify(da.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                 return ''
             }
             return `data:image/png;base64,${res}`
@@ -800,7 +801,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             let charemotions = get(CharEmotion)
             let img = da?.data?.data?.[0]?.b64_json
             if(!img){
-                notifyError(JSON.stringify(da.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(da.data))
                 return false
             }
             img = `data:image/png;base64,${img}`
@@ -809,7 +810,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             CharEmotion.set(charemotions)
         }
         else{
-            notifyError(JSON.stringify(da.data))
+            if (!signal?.aborted) notifyError(JSON.stringify(da.data))
             return false
         }
         return returnSdData
@@ -817,7 +818,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
     if(db.sdProvider === 'wavespeed'){
         const config = db.wavespeedImage
         if (!config.key) {
-            notifyError('Please enter wavespeed API key')
+            if (!signal?.aborted) notifyError('Please enter wavespeed API key')
             return false
         }
         const body: {[key:string]: any} = {}
@@ -861,6 +862,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             // First: submit task
             const requestEndpoint = `https://api.wavespeed.ai/api/v3/${config.model}`
             const requestResponse = await globalFetch(requestEndpoint, {
+                abortSignal: signal,
                 logCategory: 'image',
                 logSource: 'image',
                 body: body,
@@ -884,7 +886,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 requestId = requestResponse.data.data.id
             }
             else {
-                notifyError(`Submit task failed ${requestResponse.status}: ${requestResponse.data}`)
+                if (!signal?.aborted) notifyError(`Submit task failed ${requestResponse.status}: ${requestResponse.data}`)
                 return false
             }
 
@@ -895,12 +897,14 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             const MAX_WAIT_TIME = 10 * 60 * 1000; // 10 minutes absolute timeout
             const startTime = Date.now();
             while (true) {
+                signal?.throwIfAborted()
                 const elapsedTime = Date.now() - startTime;
                 if (elapsedTime > MAX_WAIT_TIME) {
-                    notifyError(`Task timeout after ${MAX_WAIT_TIME / 1000}s`);
+                    if (!signal?.aborted) notifyError(`Task timeout after ${MAX_WAIT_TIME / 1000}s`);
                     break;
                 }
                 const taskResponse = await globalFetch(taskEndpoint, {
+                    abortSignal: signal,
                     method: 'GET',
                     headers: {
                         "Authorization": "Bearer " + config.key
@@ -923,28 +927,27 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                         break
                     }
                     else if (taskResponse.data.data.status === 'failed') {
-                        notifyError(JSON.stringify(taskResponse.data))
+                        if (!signal?.aborted) notifyError(JSON.stringify(taskResponse.data))
                         break
                     }
                     // else keep loop
                     await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
                 }
                 else {
-                    notifyError(JSON.stringify(taskResponse.data))
+                    if (!signal?.aborted) notifyError(JSON.stringify(taskResponse.data))
                     break
                 }
             }
             if (!resultEndpoint) {
-                notifyError('Task finished but no result URL')
+                if (!signal?.aborted) notifyError('Task finished but no result URL')
                 return false
             }
 
             // Third: get result
             const resultResponse = await globalFetch(resultEndpoint, {
+                abortSignal: signal,
                 method: 'GET',
-                headers: {
-                    "Authorization": "Bearer " + config.key
-                },
+                // The signed output URL can be on a CDN. Never forward the API key to it.
                 rawResponse: true
             })
             if (resultResponse.ok) {
@@ -970,11 +973,11 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 }
             }
             else {
-                notifyError(JSON.stringify(resultResponse.data))
+                if (!signal?.aborted) notifyError(JSON.stringify(resultResponse.data))
                 return false
             }
         } catch (error) {
-            notifyError(error)
+            if (!signal?.aborted) notifyError(error)
             return false
         }
     }
@@ -985,6 +988,8 @@ export type ImageOrientation = 'landscape' | 'portrait'
 
 export interface ImageGenerationOptions {
     orientation?: ImageOrientation
+    seed?: number
+    signal?: AbortSignal
 }
 
 /**

@@ -17,13 +17,14 @@ import { recordDbTransferSize } from "../transferSize";
 import { newSaveTiming, recordSaveSample, type SaveOutcome, type SaveTiming } from "./saveMetrics";
 import { suppressUnloadPrompt } from "../../preload";
 import { alertClear, alertConfirmMulti, alertError, alertNormalWait, alertWait, notifyError, notifyInfo } from "../alert";
+import { listenForSyncArrivals, SYNC_DATA_ARRIVED_EVENT } from '../sync/dataEpoch'
 import { isScreenResting, SCREEN_REST_EVENT } from "../sync/screenRest.svelte";
 import { decodeRisuSave, findDangerousChatOps, normalizeJSON, RisuSaveEncoder, RisuSavePatcher, type toSaveType } from "./risuSave";
 import { isHydrating, saveChatToServer, chatToStub, classifyChat, convertStubsToPlaceholders } from "./chatStorage";
 import { ConflictError, type PersistWarning } from "./nodeStorage";
 import { supportsPatchSync } from "../platform";
 import { language } from "src/lang";
-import { deepTouch } from "../gui/deepTouch.svelte";
+import { chunkedTouch, deepTouch } from "../gui/deepTouch.svelte";
 import { deselectCharacter } from "../characterBasics";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./rebaseMerge";
 import { bootIdBaseline, bootRootBaseline, idChangesSince, rootChangesSince } from "./bootSaveCheck";
@@ -528,9 +529,10 @@ function watchWriterRole(run: SaveLoopRun) {
         }, { capture: true, passive: true })
     }
 
-    window.addEventListener('risu-sync-data-arrived', () => {
+    window.addEventListener(SYNC_DATA_ARRIVED_EVENT, () => {
         onSyncDataArrived(run).catch(() => { /* the 423 path still guards */ })
     })
+    listenForSyncArrivals()
     void import("../sync/deviceSyncStatus.svelte").then((m) => m.startDeviceSyncPolling()).catch(() => {})
 }
 
@@ -550,6 +552,23 @@ function startChangeTracking(run: SaveLoopRun) {
         let didInitPluginsEffect = false
         let didInitGeneralEffect = false
         let trackedActiveChatKey = ''
+        const touchMessages = chunkedTouch(() => {
+            const char = DBState?.db?.characters?.[selIdState]
+            return char?.chats?.[char.chatPage]?.message
+        })
+        const touchModules = chunkedTouch(() => DBState.db.modules, 4)
+        const touchPlugins = chunkedTouch(() => DBState.db.plugins, 4)
+        const touchPresets = chunkedTouch(() => DBState.db.botPresets, 4)
+        const activeCharacter = () => DBState?.db?.characters?.[selIdState]
+        // reloadKeys, lastInteraction and chat metadata can change each
+        // frame. Keep the large, independently editable card fields apart.
+        const cardLists = {
+            globalLore: chunkedTouch(() => activeCharacter()?.globalLore, 32),
+            additionalAssets: chunkedTouch(() => activeCharacter()?.additionalAssets, 128),
+            emotionImages: chunkedTouch(() => activeCharacter()?.emotionImages, 64),
+            customscript: chunkedTouch(() => activeCharacter()?.customscript, 16),
+            triggerscript: chunkedTouch(() => activeCharacter()?.triggerscript, 4),
+        }
 
         const debounceTime = 500; // 500 milliseconds
         let saveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -606,7 +625,7 @@ function startChangeTracking(run: SaveLoopRun) {
         })
         $effect(() => {
             DBState.db.botPresetsId
-            try { deepTouch(DBState.db.botPresets) } catch (e) {
+            try { touchPresets() } catch (e) {
                 console.warn('[Save] deepTouch(botPresets) failed:', e)
                 return
             }
@@ -618,7 +637,7 @@ function startChangeTracking(run: SaveLoopRun) {
             saveTimeoutExecute()
         })
         $effect(() => {
-            try { deepTouch(DBState.db.modules) } catch (e) {
+            try { touchModules() } catch (e) {
                 console.warn('[Save] deepTouch(modules) failed:', e)
                 return
             }
@@ -630,7 +649,7 @@ function startChangeTracking(run: SaveLoopRun) {
             saveTimeoutExecute()
         })
         $effect(() => {
-            deepTouch(DBState.db.plugins)
+            touchPlugins()
             if (!didInitPluginsEffect) {
                 didInitPluginsEffect = true
                 return
@@ -666,7 +685,9 @@ function startChangeTracking(run: SaveLoopRun) {
             if (DBState?.db?.characters?.[selIdState]) {
                 for (const key in DBState.db.characters[selIdState]) {
                     // Exclude chats — chat changes are tracked via chat-specific server save, not database.bin
-                    if (key !== 'chats') {
+                    if (Object.hasOwn(cardLists, key)) {
+                        cardLists[key]()
+                    } else if (key !== 'chats') {
                         deepTouch(DBState.db.characters[selIdState][key])
                     }
                 }
@@ -693,7 +714,10 @@ function startChangeTracking(run: SaveLoopRun) {
             const activeChar = DBState?.db?.characters?.[selIdState]
             const activeChat = activeChar?.chats?.[activeChar?.chatPage]
             if (activeChat) {
-                deepTouch(activeChat)
+                for (const key of Object.keys(activeChat)) {
+                    if (key !== 'message') deepTouch(activeChat[key])
+                }
+                touchMessages()
             }
 
             const activeChaId = activeChar?.chaId ?? ''
@@ -752,7 +776,13 @@ function installSaveEntryPoints(run: SaveLoopRun) {
             }
             if (run.gotChannel) return false // this tab no longer saves
             const before = run.saveSeq
+            const edits = run.editSeq
             await triggerSave(run)
+            // The flush may be followed immediately by releasing the writer
+            // lock. Account for edits made while a slower write was in flight.
+            await tick()
+            if (run.gotChannel) return false
+            if (run.editSeq !== edits || run.saveInFlight) continue
             if (run.saveSeq === before) return true // nothing was tracked
             if (run.lastSavedSeq === run.saveSeq) return true
         }

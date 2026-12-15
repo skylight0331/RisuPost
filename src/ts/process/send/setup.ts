@@ -12,7 +12,7 @@ import { risuChatParser } from "../scripts";
 import { alertError, notifyError } from "../../alert";
 import { clearPendingSend } from "../request/pendingSends";
 import { v4 } from "uuid";
-import { getModuleToggles } from "../modules";
+import { getModuleToggles, getModules } from "../modules";
 import { resolveClassicModelId, resolveChatModelBinding, resolvePresetMaxOutputTokens, presetSupportsVision } from "../request/modelPresetBinding";
 import { hydrateAssetListsForCbs } from "../../parser/assetListHydration";
 import { promptCbsSources } from "./helpers.svelte";
@@ -99,10 +99,13 @@ export function sendSetup(ctx: SendContext): boolean | undefined {
     // send's own, whichever send holds the lock (throws if it was released).
     ctx.runCurrentChatFunction = function runCurrentChatFunction(chat:Chat){
         return withSendScope(ctx.hold, () => {
-            chat.message = chat.message.map((v) => {
-                v.data = risuChatParser(v.data, {chara: ctx.currentChar, runVar: true})
-                return v
-            })
+            // Preserve the reactive array and untouched messages. Replacing
+            // it used to invalidate every history reader twice per reply.
+            for (let i = 0, n = chat.message.length; i < n; i++) {
+                const v = chat.message[i]
+                const parsed = risuChatParser(v.data, {chara: ctx.currentChar, runVar: true})
+                if (parsed !== v.data) v.data = parsed
+            }
             return chat
         })
     }
@@ -232,10 +235,7 @@ export async function sendResolveTarget(ctx: SendContext): Promise<boolean | und
         if (ctx.realChatId) clearPendingSend(ctx.realChatId)
         return false
     }
-    ctx.nowChatroom.chats[ctx.selectedChat].message = ctx.nowChatroom.chats[ctx.selectedChat].message.map((v) => {
-        v.chatId = v.chatId ?? v4()
-        return v
-    })
+    for (const v of ctx.nowChatroom.chats[ctx.selectedChat].message) v.chatId ??= v4()
     
     ctx.promptInfo = {}
     let initialPresetNameForPromptInfo = null
@@ -281,7 +281,10 @@ export async function sendResolveTarget(ctx: SendContext): Promise<boolean | und
     // Everything below runs the synchronous parser (messages, prompt, lorebook,
     // triggers). Asset-list CBS in any of those sources needs its manifests
     // loaded first — same rule as the display path (#82).
-    await ctx.owned(hydrateAssetListsForCbs(ctx.currentChar, promptCbsSources(ctx.currentChar, ctx.nowChatroom.chats[ctx.selectedChat])))
+    const modules = getModules()
+    if (ctx.currentChar.additionalAssetManifest || modules.some(m => m?.assetManifest)) {
+        await ctx.owned(hydrateAssetListsForCbs(ctx.currentChar, promptCbsSources(ctx.currentChar, ctx.nowChatroom.chats[ctx.selectedChat]), modules))
+    }
     if(!ctx.stillOwned() || !ctx.ownTarget()){
         if (ctx.realChatId) clearPendingSend(ctx.realChatId)
         return false

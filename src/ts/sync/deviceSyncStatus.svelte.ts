@@ -1,6 +1,7 @@
 // One shared reader of /api/sync/status for the whole page: the sidebar icon,
 // the device sync settings page and the "changes arrived" handling in
 // globalApi all read from here instead of polling on their own.
+import { dataEpoch } from './dataEpoch'
 import { forageStorage } from "../globalApi.svelte"
 
 // Where a device's screens are (automatic sync): ready = every screen on the
@@ -19,7 +20,12 @@ export type SyncPeer = {
 
 export type SyncStatus = {
     deviceId?: string,
-    activeDevice?: { id: string, counter: number } | null,
+    activeDevice?: { id: string, counter: number, from?: string } | null,
+    eventRevision?: number,
+    handoffReady?: boolean,
+    draftTransfer?: number,
+    incomingDraft?: import('./handoffDraft').DraftNotice,
+    canSync?: boolean,
     activeScreen?: string | null,
     name: string,
     syncing?: boolean,
@@ -42,6 +48,7 @@ export type SyncStatus = {
     ask?: boolean,
     // auto (0.6.0 default) or ask; absent on older servers (read ask).
     mode?: 'auto' | 'ask',
+    relay?: boolean,
     screen?: ScreenState,
     paused?: { at: number } | null,
     otherScreens?: number,
@@ -82,7 +89,7 @@ export type SyncProgress = {
 export type SyncSummary = 'none' | 'synced' | 'syncing' | 'offline' | 'problem' | 'paused' | 'question' | 'standby'
 
 /** Fired on window when a sync changed this device's data after this page loaded. */
-export const SYNC_DATA_ARRIVED_EVENT = 'risu-sync-data-arrived'
+export { SYNC_DATA_ARRIVED_EVENT } from './dataEpoch'
 
 const POLL_MS = 10_000
 const QUESTION_POLL_MS = 3_000
@@ -94,35 +101,18 @@ export const deviceSyncState = $state<{ status: SyncStatus | null, unreachable: 
 
 let timer: ReturnType<typeof setInterval> | null = null
 let inFlight: Promise<SyncStatus | null> | null = null
-// The page's data is as of its load, but the first poll lands seconds later,
-// and a sync in between would become the baseline and go unnoticed. The
-// epoch that triggered a reload is carried over as the next page's baseline.
-const EPOCH_KEY = 'risu-sync-epoch'
-const EPOCH_CARRY_MS = 30_000
-function readCarriedEpoch(): number | null {
-    try {
-        const saved = JSON.parse(sessionStorage.getItem(EPOCH_KEY) ?? 'null')
-        sessionStorage.removeItem(EPOCH_KEY)
-        if (typeof saved?.epoch === 'number' && performance.timeOrigin - saved.at < EPOCH_CARRY_MS) return saved.epoch
-    } catch { /* no carried baseline */ }
-    return null
-}
-function carryEpoch(epoch: number) {
-    try { sessionStorage.setItem(EPOCH_KEY, JSON.stringify({ epoch, at: Date.now() })) } catch { /* best effort */ }
-}
-
-let lastEpoch: number | null = typeof window === 'undefined' ? null : readCarriedEpoch()
 let unsupported = false
 
-export async function syncApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
+export async function syncApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', signal?: AbortSignal) {
     const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
     // Lets the server count the screens using it (the status' otherScreens).
     try {
         const { NodeStorage } = await import('../storage/nodeStorage')
         headers['x-session-id'] = NodeStorage.currentSessionId()
     } catch { /* not counted */ }
+    if (path === '/api/sync/status') headers['x-risu-handoff-draft'] = '1'
     if (body !== undefined) headers['content-type'] = 'application/json'
-    const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    const res = await fetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
     return { ok: res.ok, status: res.status, data }
 }
@@ -145,15 +135,10 @@ export function refreshDeviceSync(): Promise<SyncStatus | null> {
             const status = result.data as SyncStatus
             status.peers = Array.isArray(status.peers) ? status.peers : []
             deviceSyncState.status = status
+            watchStatus(status)
             if (status.activeDevice) void import('./screenRest.svelte').then(m => m.followActivation(status)).catch(console.error)
             deviceSyncState.unreachable = false
-            if (typeof status.dataEpoch === 'number') {
-                if (lastEpoch !== null && status.dataEpoch > lastEpoch) {
-                    carryEpoch(status.dataEpoch)
-                    window.dispatchEvent(new CustomEvent(SYNC_DATA_ARRIVED_EVENT, { detail: { epoch: status.dataEpoch } }))
-                }
-                lastEpoch = status.dataEpoch
-            }
+            dataEpoch.observe(status.dataEpoch)
             return status
         } catch {
             deviceSyncState.unreachable = true
@@ -165,8 +150,49 @@ export function refreshDeviceSync(): Promise<SyncStatus | null> {
     return inFlight
 }
 
+// Keep one cancellable long poll for a *paired, visible* screen. The regular
+// status timer is a fallback for old servers, network loss and blocked polls.
+let watch: AbortController | undefined
+
+function stopWatch() {
+    watch?.abort()
+    watch = undefined
+}
+
+function watchStatus(status: SyncStatus) {
+    if (!timer || document.visibilityState === 'hidden' || typeof status.eventRevision !== 'number'
+        || (!status.activeDevice && !status.otherScreens && !connectedDeviceCount(status))) {
+        stopWatch()
+        return
+    }
+    if (watch) return
+    const controller = watch = new AbortController()
+    const signal = controller.signal
+    void (async () => {
+        let last = status.eventRevision
+        while (!signal.aborted) {
+            const start = performance.now()
+            const res = await syncApi('/api/sync/events/' + last, undefined, 'GET', signal)
+            if (!res.ok || typeof res.data?.revision !== 'number' || signal.aborted) return
+            if (last === res.data.revision) {
+                if (performance.now() - start < 1_000) return
+                continue
+            }
+            // An in-flight GET might describe the snapshot *before* this
+            // wake. Re-read after it, without consuming an unseen event.
+            if (inFlight) await inFlight
+            if (signal.aborted) return
+            const next = await refreshDeviceSync()
+            if (typeof next?.eventRevision !== 'number' || deviceSyncState.unreachable) return
+            last = next.eventRevision
+        }
+    })().catch(() => { /* normal during navigation or network changes */ })
+        .finally(() => { if (watch === controller) watch = undefined })
+}
+
 const onVisibility = () => {
     if (document.visibilityState === 'visible') void refreshDeviceSync()
+    else stopWatch()
 }
 
 /** Idempotent. Polling pauses while the page is hidden. */
@@ -190,6 +216,7 @@ export function startDeviceSyncPolling() {
 export function stopDeviceSyncPolling() {
     if (timer) clearInterval(timer)
     timer = null
+    stopWatch()
     document.removeEventListener('visibilitychange', onVisibility)
 }
 

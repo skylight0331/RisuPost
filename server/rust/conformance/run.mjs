@@ -436,6 +436,12 @@ function record(res, step) {
             try {
                 const raw = body.subarray(0, 11).equals(RISU_MAGIC) ? body.subarray(11) : body
                 let j = jsonable(unpackr.unpack(raw))
+                // Sync snapshots include the document write time and a hash of
+                // plugin timestamps. Retain the device-row epoch and validate
+                // the shape. The entity hashes and rev remain byte-exact.
+                if (step.path === '/api/sync/index' && typeof j?.snapshot === 'string') {
+                    j.snapshot = j.snapshot.replace(/^[0-9]{13}\|[a-f0-9]{64}\|([0-9]+)$/, '<ms>|<plugin-version>|$1')
+                }
                 for (const p of cmp.ignore || []) setPath(j, p.replace(/^risusave\./, ''), '<ignored>')
                 bodyOut = normJson(j)
             } catch (e) { bodyOut = { undecodable: e.message, length: body.length } }
@@ -444,6 +450,10 @@ function record(res, step) {
     else if (mode === 'json') {
         try {
             let j = JSON.parse(body.toString('utf-8'))
+            // The initial values of both wake-up counters are milliseconds
+            // since epoch. Keep unexpected types or absent fields visible.
+            const revision = step.path === '/api/sync/status' ? 'eventRevision' : step.path === '/api/sync/version' ? 'watchRevision' : null
+            if (revision && Number.isSafeInteger(j?.[revision]) && j[revision] > 1e12) j[revision] = '<event-counter>'
             for (const p of cmp.ignore || []) setPath(j, p.replace(/^json\./, ''), '<ignored>')
             // "drop": paths removed on both sides (a key only one server sends, documented in PORTING.md)
             for (const p of cmp.drop || []) {

@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { openPostPanel } from 'src/ts/postTools/panel'
+    import { BookOpenIcon } from '@lucide/svelte'
     import { DBState, selectedCharID, openMemoryPresetList, memoryPresetSelectCallback } from "src/ts/stores.svelte";
     import { language } from "src/lang";
     import { BrainIcon } from "@lucide/svelte";
@@ -50,9 +52,18 @@
     </ShButton>
 </div>
 
+<button class="text-xs text-textcolor2 hover:text-textcolor flex gap-1 items-center py-2 w-full cursor-pointer"
+    disabled={!chat || chat._placeholder} onclick={() => openPostPanel('memory')}>
+    <BookOpenIcon size={15} /> PostMemory · {DBState.db.language === 'ko' ? '기억 관리' : 'Manage memories'}
+</button>
+
 {#if $lastRecall && chat?.id === $lastRecall.chatId && $lastRecall.presetId === resolveMemoryPresetId(DBState.db, char, chat)}
     <details class="text-xs text-textcolor2 mt-2">
-        <summary class="cursor-pointer">PostMemory β · {DBState.db.language === 'ko' ? '직전 원문 회상' : 'Last recall'} · {$lastRecall.tokens}/{$lastRecall.cap} · {$lastRecall.model}</summary>
+        <summary class="cursor-pointer">PostMemory · {DBState.db.language === 'ko' ? '직전 회상' : 'Last recall'} · {$lastRecall.tokens}/{$lastRecall.cap} · {$lastRecall.model}</summary>
+        {#each $lastRecall.cards ?? [] as id}
+            {@const note = chat.postMemory?.cards?.find(card => card.id === id)}
+            {#if note}<p class="mt-1 break-words">{note.title || note.text.slice(0, 78)}</p>{/if}
+        {/each}
         {#each $lastRecall.sources as id}
             {@const at = chat.message.findIndex(m => m.chatId === id)}
             {#if at >= 0 && !chat.message[at].disabled}

@@ -41,6 +41,9 @@ use std::time::{Duration, Instant};
 
 pub type ChatStore = HashMap<String, HashMap<String, Value>>;
 
+mod lazy_rows;
+use lazy_rows::LazyRows;
+
 const UNLISTED_POST_TTL_MS: i64 = 10 * 60 * 1000;
 pub const REMOTE_MIGRATION_MARKER: &str = "migration/disable-remote-saving";
 const COLD_STORAGE_HEADER: &str = "\u{EF01}COLDSTORAGE\u{EF01}";
@@ -56,6 +59,9 @@ pub struct DbState {
     pub chat_store: Option<ChatStore>,
     /// md5 of the encoded client view (`dbEtag`).
     pub etag: Option<String>,
+    // An opaque alias is valid for exactly one patched view. A legacy reader
+    // can still ask for its MD5 without invalidating the writer's alias.
+    patch_revision: Option<String>,
     /// Encoded client view for `cache` (same Arc), reused by read/etag.
     view_bytes: Option<(Value, Bytes)>,
     pub pending_activations: HashMap<String, f64>,
@@ -77,6 +83,7 @@ pub struct DbState {
     /// Row store: the document as the last persist wrote it, to tell which
     /// rows the next one must write (None: write them all).
     rows_base: Option<RowsBase>,
+    lazy_rows: Option<LazyRows>,
     /// Where that background decode leaves its result: `ensure_chat_store`
     /// waits for it instead of decoding the same blob a second time.
     warm_slot: Option<Arc<WarmSlot>>,
@@ -386,6 +393,17 @@ impl From<risusave::DecodeError> for DbError {
 
 pub type DbResult<T> = Result<T, DbError>;
 
+impl DbState {
+    pub fn revision(&self) -> Option<&String> {
+        self.cache.as_ref()?;
+        self.patch_revision.as_ref()
+    }
+
+    pub fn current_etag(&self) -> Option<String> {
+        self.etag.clone().or_else(|| self.revision().cloned())
+    }
+}
+
 impl DbCtx {
     pub fn new(kv: Arc<Kv>, manifest_cache: Option<usize>, backup_interval_ms: u64, retry_ms: u64) -> rusqlite::Result<DbCtx> {
         Self::with_options(kv, manifest_cache, backup_interval_ms, retry_ms, DocOptions::default())
@@ -535,6 +553,11 @@ impl DbCtx {
         self.refuse_if_locked()?;
         let Some(view) = st.cache.clone() else { return Ok(()) };
         let t0 = Instant::now();
+        if self.persist_loaded_rows(st, &view)? {
+            st.last_persist_ms = Some(t0.elapsed().as_millis() as u64);
+            log::debug!("[Persist] lazy rows total: {} ms", t0.elapsed().as_millis());
+            return Ok(());
+        }
         self.ensure_chat_store(st)?;
         let mut full = self.hydrate_for_disk(st, &view)?;
         let losses = find_stub_flag_loss(&full);
@@ -584,7 +607,7 @@ impl DbCtx {
     /// doubt — no base, another write since, duplicate ids — is "everything".
     fn rows_changes(&self, st: &DbState, view: &Value) -> DocChanges {
         let Some(base) = &st.rows_base else { return DocChanges::everything() };
-        let Some(store) = &st.chat_store else { return DocChanges::everything() };
+        let Some(store) = st.chat_store.as_ref().or_else(|| st.lazy_rows.as_ref().map(|r| &r.writes)) else { return DocChanges::everything() };
         if base.gen != self.doc.generation() || !view.is_obj() || !base.view.is_obj() {
             return DocChanges::everything();
         }
@@ -802,20 +825,25 @@ impl DbCtx {
 
     /// [`Self::load_cache_if_missing`] on the row store: the view straight
     /// from the character rows (chat rows not read) when a view-only load is
-    /// possible — the chat bodies then load in the background, as after a
-    /// legacy view-only load — else the whole document from its rows.
+    /// possible. Load bodies on demand on large databases, in the background
+    /// for smaller ones. Otherwise read the whole document from its rows.
     fn load_rows(&self, st: &mut DbState, view_only: bool, create_backup: bool) -> DbResult<bool> {
         let t = Instant::now();
         let Some(fp) = self.doc.fingerprint()? else { return Ok(false) };
         if view_only {
             if let Some(mut p) = self.doc.load_view_value()? {
+                let original = p.clone();
                 risusave::ensure_bot_preset_ids(&mut p);
-                if self.view_only_safe(&mut p) {
+                if p.ptr_eq(&original) && self.view_only_safe(&mut p) {
                     st.last_cold_failed = 0;
                     st.last_plugin_cold_failed = 0;
                     let view = self.strip_for_client(&p, true)?.normalized();
                     log::debug!("[Load] rows: view-only load: {} ms", t.elapsed().as_millis());
                     // No bytes to keep: the background decode rebuilds from the rows.
+                    // Keep the exact view from disk. The first PATCH may
+                    // already be in flight when the body decoder finishes.
+                    st.rows_base = Some(RowsBase { gen: self.doc.generation(), view: view.clone(), chats: HashMap::new() });
+                    st.lazy_rows = LazyRows::from_view(self, &p);
                     st.deferred_blob = Some((fp, Bytes::new()));
                     st.warm_started = false;
                     st.warm_slot = None;
@@ -875,7 +903,7 @@ impl DbCtx {
     /// Whether the full load (`decode_with_persistent_ids` +
     /// `init_chat_store_from_disk`) would leave the document `p` as it is.
     /// May change `p` (only when the answer is false).
-    fn view_only_safe(&self, p: &mut Value) -> bool {
+    pub(crate) fn view_only_safe(&self, p: &mut Value) -> bool {
         for c in p.get("characters").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
             if c.get("coldstorage").truthy() {
                 return false;
@@ -922,6 +950,7 @@ impl DbCtx {
     /// bytes to decode and the filler for its result. The decode must not
     /// need the storage queue — `ensure_chat_store` may wait for it there.
     pub fn claim_warm(&self, st: &mut DbState) -> Option<(Bytes, WarmFiller)> {
+        if st.lazy_rows.is_some() { return None; }
         if st.warm_started {
             return None;
         }
@@ -954,13 +983,26 @@ impl DbCtx {
         }
         let db = self.finish_decoded(st, decoded, true)?;
         self.init_chat_store_from_disk(st, db);
+        self.finish_rows_base(st);
         st.deferred_blob = None;
         Ok(())
+    }
+
+    /// Fill the row baseline with the original bodies, sharing their
+    /// immutable allocations. Never take the (possibly already edited)
+    /// current client view as the baseline.
+    fn finish_rows_base(&self, st: &mut DbState) {
+        if let (Some(base), Some(store)) = (st.rows_base.as_mut(), st.chat_store.as_ref()) {
+            if base.chats.is_empty() && base.gen == self.doc.generation() {
+                base.chats = store.clone();
+            }
+        }
     }
 
     /// Replace the client view (keeps hash cache when given).
     pub fn set_cache(&self, st: &mut DbState, view: Value, hashes: Option<RootHashes>) {
         st.cache = Some(view);
+        st.patch_revision = None;
         st.hashes = hashes;
         st.view_bytes = None;
     }
@@ -974,9 +1016,11 @@ impl DbCtx {
         st.deferred_blob = None;
         st.warm_slot = None;
         st.rows_base = None;
+        st.lazy_rows = None;
         st.pending_activations.clear();
         st.unlisted_posts.clear();
         st.etag = None;
+        st.patch_revision = None;
         self.cancel_persist();
     }
 
@@ -1002,6 +1046,26 @@ impl DbCtx {
         let b = Bytes::from(risusave::encode_legacy(view));
         st.view_bytes = Some((view.clone(), b.clone()));
         Some(b)
+    }
+
+    /// A successful opted-in patch need not encode and MD5 every unchanged
+    /// plugin, module and bot just to acknowledge a small settings edit. The
+    /// existing expectedHash still guards the patch. Only the opaque fallback
+    /// token for a later full write changes. Never reuse it after replacing the
+    /// view, evicting the cache, restarting, restoring or applying peer data.
+    pub fn issue_patch_revision(&self, st: &mut DbState) {
+        debug_assert!(st.cache.is_some());
+        st.etag = None;
+        st.patch_revision = Some(format!("rev-{}", uuid::Uuid::new_v4()));
+    }
+
+    pub fn patch_etag(&self, st: &mut DbState, fast: bool) -> Option<String> {
+        if fast {
+            if let Some(rev) = st.revision() {
+                return Some(rev.clone());
+            }
+        }
+        self.refresh_etag(st)
     }
 
     /// Recompute `dbEtag` from the current view.
@@ -1061,8 +1125,17 @@ impl DbCtx {
             match self.decode_stored(st, true)? {
                 Some(db) => {
                     self.init_chat_store_from_disk(st, db);
+                    self.finish_rows_base(st);
                 }
                 None => st.chat_store = Some(HashMap::new()),
+            }
+            // A structural edit, archive, export or sweep needs every chat.
+            // Preserve writes already accepted by /api/chat-content.
+            if let Some(lazy) = st.lazy_rows.take() {
+                let store = st.chat_store.get_or_insert_with(HashMap::new);
+                for (cha, writes) in lazy.writes {
+                    store.entry(cha).or_default().extend(writes);
+                }
             }
             return Ok(());
         }

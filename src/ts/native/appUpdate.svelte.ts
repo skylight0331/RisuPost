@@ -11,6 +11,7 @@
 import { get } from 'svelte/store'
 import { forageStorage } from '../globalApi.svelte'
 import { language } from 'src/lang'
+import { toolsBusy } from '../postTools/activity'
 import { isAnyGenerating } from '../process/generationState'
 import { newStorageFormatBlocking } from '../stores.svelte'
 import { appShellKind } from './shell'
@@ -210,7 +211,7 @@ async function prepareAppUpdate(): Promise<void> {
         return
     }
     const status = await refreshUpdateStatus()
-    const blocked = installBlockReason({ status, generating: get(isAnyGenerating) })
+    const blocked = installBlockReason({ status, generating: get(isAnyGenerating) || get(toolsBusy) })
     appUpdate.blocked = blocked
     if (blocked) return
     // Every change made on this screen must have reached the server before
@@ -233,7 +234,7 @@ async function prepareAppUpdate(): Promise<void> {
         appUpdate.blocked = 'syncing'
         return
     }
-    if (get(isAnyGenerating)) {
+    if (get(isAnyGenerating) || get(toolsBusy)) {
         if (holding) await holdSync(false)
         appUpdate.blocked = 'generating'
         return

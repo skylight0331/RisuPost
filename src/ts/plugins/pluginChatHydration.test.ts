@@ -80,6 +80,22 @@ describe('fillChats', () => {
         expect(chats[2]._placeholder).toBe(true)
     })
 
+    test('a sync during a read cannot replace a newer body or fingerprint', async () => {
+        let finish: (b: ReturnType<typeof body>) => void
+        const slow = new Promise<ReturnType<typeof body>>(resolve => { finish = resolve })
+        let calls = 0
+        const hydration = createPluginChatHydrator(async () => ++calls === 1 ? slow : body('a', 5))
+        const old = hydration.loadChat('c1', 0, placeholder('a'))
+        hydration.invalidate('c1', 'a')
+        const fresh = await hydration.loadChat('c1', 0, placeholder('a'))
+        const fingerprint = hydration.handedOutFingerprint('c1', 'a')
+        finish!(body('a', 1))
+        expect(await old).toBeNull()
+        expect(hydration.handedOutFingerprint('c1', 'a')).toEqual(fingerprint)
+        expect(await hydration.loadChat('c1', 0, placeholder('a'))).toEqual(fresh)
+        expect(calls).toBe(2)
+    })
+
     test('invalidate drops the cached body', async () => {
         const { hydrator, load } = hydratorWith({ a: body('a', 1) })
         await hydrator.fillChats([placeholder('a')], 'c1')

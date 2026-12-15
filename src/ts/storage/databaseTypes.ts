@@ -1222,6 +1222,10 @@ interface ComfyConfig{
 export type FormatingOrderItem = 'main'|'jailbreak'|'chats'|'lorebook'|'globalNote'|'authorNote'|'lastChat'|'description'|'postEverything'|'personaPrompt'
 
 export interface Chat{
+    /** User-authored notes and recall controls travel with this chat branch. */
+    postMemory?: import('../process/memory/memoryBook').MemoryBook
+    /** Illustration metadata only. Full-size artwork lives in inlay storage. */
+    postArt?: import('../postTools/illustrations').ArtBook
     message: Message[]
     note:string
     name:string

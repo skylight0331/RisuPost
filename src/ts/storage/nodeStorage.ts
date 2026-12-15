@@ -5,6 +5,7 @@
 // server-issued tokens. If upstream changes its auth flow, sync manually.
 // Server counterpart: server/node/server.cjs (createServerJwt, checkAuth,
 // /api/login, /api/token/refresh)
+import { dataEpoch } from '../sync/dataEpoch'
 import { language } from "src/lang"
 import { alertInput, waitAlert, notifyError } from "../alert"
 import { decodeRisuSave, encodeRisuSaveLegacy } from "./risuSave"
@@ -630,6 +631,7 @@ export class NodeStorage{
             'file-path': Buffer.from(key, 'utf-8').toString('hex')
         }
 
+        if (key === 'database/database.bin') headers['x-risu-sync-epoch'] = '1'
         const da = await this.authFetch('/api/read', { method: "GET", headers })
         if(da.status < 200 || da.status >= 300){
             // 0.8.6: a folder in 0.9.0+'s storage format (newStorageFormat.ts).
@@ -638,6 +640,7 @@ export class NodeStorage{
             throw await this.storageRequestError('getItem', da)
         }
 
+        if (key === 'database/database.bin') dataEpoch.database(da.headers.get('x-risu-sync-epoch'))
         // Capture ETag for database.bin
         const etag = da.headers.get('x-db-etag')
         if (etag) {
@@ -824,6 +827,9 @@ export class NodeStorage{
             method: "POST",
             body: JSON.stringify(patchData),
             headers: {
+                // Ask for an opaque per-view ETag on DB patches. Older
+                // servers ignore this header and return the normal digest.
+                ...(key === 'database/database.bin' ? { 'x-risu-patch-revision': '1' } : {}),
                 'content-type': 'application/json',
                 'file-path': Buffer.from(key, 'utf-8').toString('hex')
             }

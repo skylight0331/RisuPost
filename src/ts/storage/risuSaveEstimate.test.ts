@@ -60,6 +60,38 @@ describe('utf8ByteLength', () => {
 })
 
 describe('RisuSavePatcher.estimatePayloadBytes', () => {
+    test('counts normalized scripts exactly and catches untracked edits without cloning their JSON', async () => {
+        const text = ('한字🌙÷\uD800*\uDFFF"\\\n' + Array.from({length: 128}, (_, i) => String.fromCharCode(i)).join('')).repeat(1200)
+        const db: any = { characters: [], botPresets: [], modules: [], plugins: [{script: text, args: { k: 0 }}] }
+        const patcher = new RisuSavePatcher()
+        await patcher.init(db)
+        const assertSize = () => expect(patcher.estimatePayloadBytes()).toBe(
+            Buffer.byteLength(JSON.stringify(db.plugins)) + Buffer.byteLength('[]'))
+        assertSize()
+        const stringify = vi.spyOn(JSON, 'stringify')
+        try {
+            await patcher.set(db, emptyToSave())
+            expect(stringify.mock.calls.some(([v]) => v === db.plugins || v === text)).toBe(false)
+        } finally { stringify.mockRestore() }
+        db.plugins[0].args.k = 42
+        const changed = await patcher.set(db, emptyToSave())
+        expect(changed.patch).toContainEqual({op:'replace', path:'/plugins/0/args/k', value:42})
+        assertSize()
+        db.plugins[0].script = text.slice(0, -1) + '!'
+        const script = await patcher.set(db, emptyToSave())
+        expect(script.patch.map(op => op.path)).toEqual(['/plugins/0/script'])
+        assertSize()
+        const check = new RisuSavePatcher()
+        await check.init(db)
+        expect(check.hash()).toEqual(patcher.hash())
+        delete db.plugins
+        expect((await patcher.set(db, emptyToSave())).patch).toContainEqual({op: 'remove', path:'/plugins'})
+        expect(patcher.estimatePayloadBytes()).toBe(2)
+        db.plugins = [null, {version: '3.0', script: text}]
+        await patcher.set(db, emptyToSave())
+        assertSize()
+    })
+
     test('tracks a real full encode after init', async () => {
         const db = sampleDb()
         const patcher = new RisuSavePatcher()

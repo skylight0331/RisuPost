@@ -33,9 +33,17 @@ pub(super) struct ServerHost<'a> {
     pub(super) sync: &'a Sync,
     pub(super) ctx: &'a DbCtx,
     pub(super) st: &'a mut DbState,
+    pub(super) projected: Option<Arc<projected::Projection>>,
+    pub(super) edits: HashSet<String>,
 }
 
 impl ServerHost<'_> {
+    pub(super) fn index_snapshot(&mut self) -> Result<IndexResult, String> {
+        let mut result = store::index(self)?;
+        result.snapshot = Some(self.sync.sync_version());
+        Ok(result)
+    }
+
     /// The undo point is the data from before sync changed it. A failure to
     /// keep it fails the apply (nothing is written without one), as in Node.
     fn keep_undo_point(&mut self) -> Result<(), String> {
@@ -75,6 +83,9 @@ impl Host for ServerHost<'_> {
     }
     fn now(&self) -> f64 {
         now_ms()
+    }
+    fn read_entities(&mut self, purpose: store::ReadPurpose<'_>) -> Result<crate::sync::entities::Entities, String> {
+        self.entities_for(purpose)
     }
     fn read_full_db(&mut self) -> Result<Value, String> {
         let (db, lang) = local_data::read_full_db(self)?;
@@ -143,6 +154,10 @@ impl Host for ServerHost<'_> {
         {
             let c = self.sync.cache.lock_or_reset();
             for (i, (id, v)) in entities.iter().enumerate() {
+                if let Some(hash) = self.projected.as_ref().and_then(|p| p.hash(id, v)) {
+                    out[i] = Some(hash.to_owned());
+                    continue;
+                }
                 match c.hashes.get(id) {
                     Some((old, h)) if same_tree(old, v) => out[i] = Some(h.clone()),
                     _ => misses.push(i),
@@ -151,6 +166,9 @@ impl Host for ServerHost<'_> {
         }
         let computed = hash_in_parallel(entities, &misses);
         let mut c = self.sync.cache.lock_or_reset();
+        // A live watch keeps extending the cache lifetime. Do not retain
+        // removed plugins, or whole chat bodies superseded by row digests.
+        c.hashes.retain(|id, _| entities.contains_key(id) && !(self.projected.is_some() && id.starts_with("chat:")));
         for (&i, h) in misses.iter().zip(computed) {
             let (id, v) = entities.get_index(i).expect("index in range");
             c.hashes.insert(id.clone(), (v.clone(), h.clone()));
@@ -200,6 +218,7 @@ fn hash_in_parallel(entities: &crate::sync::entities::Entities, which: &[usize])
 
 impl LocalStore for ServerHost<'_> {
     fn read_raw_db(&mut self) -> Result<Option<Value>, String> {
+        if let Some(p) = &self.projected { return Ok(Some(p.view.clone())); }
         // Locked: "no database.bin" must not read as an empty database.
         self.ctx.refuse_if_locked().map_err(|e| e.message)?;
         let t = Instant::now();
@@ -239,12 +258,16 @@ impl LocalStore for ServerHost<'_> {
         self.ctx.refuse_if_locked().map_err(|e| e.message)?;
         let t = Instant::now();
         let lap = |what: &str| log::debug!("[Sync] replace: {what} {} ms", t.elapsed().as_millis());
-        let encoded = self.ctx.doc.prepare(&db);
+        let encoded = match &self.projected {
+            Some(p) => p.prepare(self.ctx.doc.generation(), &db, &self.edits)?,
+            None => self.ctx.doc.prepare(&db),
+        };
         lap("encode");
         drop(db);
         let doc = &self.ctx.doc;
         {
             let mut c = self.sync.cache.lock_or_reset();
+            c.projected = None;
             c.fingerprint = None;
             c.db = None;
         }
@@ -271,12 +294,31 @@ impl LocalStore for ServerHost<'_> {
     }
 
     fn plugins_read_all(&mut self) -> Result<IndexMap<String, Value>, String> {
-        let rows = self.ctx.kv.tx(|c| crate::plugin_storage::entries_raw(c)).map_err(|e| e.to_string())?;
+        // Reusing a value requires identical bytes. Neither the length
+        // nor a millisecond timestamp can distinguish rapid plugin writes.
+        let mut old = std::mem::take(&mut self.sync.cache.lock_or_reset().plugins);
+        let mut rows = Vec::with_capacity(old.len());
+        self.ctx.kv.tx(|c| crate::plugin_storage::visit_raw(c, |key, bytes| {
+            let hash: [u8; 32] = Sha256::digest(bytes).into();
+            let value = match old.remove(&key) {
+                Some((previous, value)) if hash == previous => Ok(value),
+                _ => Err(bytes.to_vec()),
+            };
+            rows.push((key, hash, value));
+        })).map_err(|e| e.to_string())?;
+        drop(old);
         let mut out = IndexMap::with_capacity(rows.len());
-        for (k, text) in rows {
-            let v = crate::jsjson::parse(text.as_bytes()).map_err(|e| format!("plugin storage value {k} is unreadable: {e}"))?;
+        let mut next = HashMap::with_capacity(rows.len());
+        for (k, hash, value) in rows {
+            let v = match value {
+                Ok(cached) => cached,
+                Err(raw) => crate::jsjson::parse(String::from_utf8_lossy(&raw).as_bytes())
+                    .map_err(|e| format!("plugin storage value {k} is unreadable: {e}"))?,
+            };
+            next.insert(k.clone(), (hash, v.clone()));
             out.insert(k, v);
         }
+        self.sync.cache.lock_or_reset().plugins = next;
         Ok(out)
     }
 
@@ -323,7 +365,7 @@ impl ServerLocal {
             .state
             .with_db(move |ctx, st| {
                 log::debug!("[Sync] local: queue wait {} ms", t.elapsed().as_millis());
-                let mut host = ServerHost { sync: &sync, ctx, st };
+                let mut host = ServerHost { sync: &sync, ctx, st, projected: None, edits: HashSet::new() };
                 f(&mut host)
             })
             .await;
@@ -335,7 +377,7 @@ impl ServerLocal {
 
 impl SyncSide for ServerLocal {
     async fn index(&self) -> Result<IndexResult, SyncError> {
-        self.run(|h| store::index(h)).await
+        self.run(|h| h.index_snapshot()).await
     }
     async fn entities(&self, ids: Vec<String>) -> Result<IndexMap<String, Value>, SyncError> {
         self.run(move |h| store::entities(h, &ids)).await

@@ -20,10 +20,12 @@ pub(super) fn peer_routes(r: Router<AppState>) -> Router<AppState> {
     r.route("/api/sync/hello", get(hello))
         .route("/api/sync/pair", post(pair))
         .route("/api/sync/version", get(version))
+        .route("/api/sync/watch/{last}", get(watch))
         .route("/api/sync/question", post(question_in))
         .route("/api/sync/index", get(index_route))
         .route("/api/sync/entities", post(entities_route))
         .route("/api/sync/apply", post(apply_route))
+        .route("/api/sync/apply-blocks", post(apply_route))
         .route("/api/sync/blobs", get(blobs_list))
         .route("/api/sync/blobs/read", post(blobs_read))
         .route("/api/sync/blobs/write", post(blobs_write))
@@ -128,6 +130,14 @@ pub(super) async fn pair(Extension(r): Extension<SyncRef>, req: Request) -> Resp
     json_resp(200, jsobj! {"token" => token.as_str(), "deviceId" => s.device_id.as_str(), "name" => s.device_name.as_str(), "addresses" => Value::from(str_vals(&s.lan.own_addresses()))})
 }
 
+async fn watch(Extension(r): Extension<SyncRef>, Path(last): Path<u64>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    if let Err(e) = peer_gate(&s, req.headers(), false).await { return e; }
+    let receiver = s.peer_event.subscribe();
+    drop(s);
+    handoff::wait_change(receiver, last).await
+}
+
 pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     let device = match peer_gate(&s, req.headers(), false).await {
@@ -135,17 +145,21 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
         Err(e) => return e,
     };
     let did = device.get("deviceId").as_str().unwrap_or("").to_string();
-    let (paused, dv, mode, last_used) = s
+    let revision = *s.peer_event.borrow();
+    let (paused, dv, mode, last_used, active) = s
         .blocking(|s| {
             let paused = s.updating() || s.paused_since().is_some();
-            (paused, s.data_version(), s.sync_mode(), if paused { None } else { s.last_used_at() })
+            (paused, s.sync_version(), s.sync_mode(), if paused { None } else { s.last_used_at() }, s.meta("activeDevice").unwrap_or(Value::Null))
         })
         .await;
     let ask = mode == "ask";
-    let screen = s.screen_state();
+    let (screen, can_sync) = s.availability();
+    let received = s.received(&active);
+    let drafts = header_str(req.headers(), "x-risu-handoff-draft") == Some("1");
+    let offered = drafts && can_sync && !paused && s.draft_offered(&did, &active);
     let addresses = Value::from(str_vals(&s.lan.own_addresses()));
     if paused {
-        return json_resp(200, jsobj! {"protocol" => PROTOCOL as f64, "paused" => true, "addresses" => addresses});
+        return json_resp(200, jsobj! {"protocol" => PROTOCOL as f64, "paused" => true, "addresses" => addresses, "watchRevision" => revision as f64});
     }
     let vol = s.vol.lock_or_recover();
     let decision = vol.inbound_decisions.get(&did).cloned().unwrap_or(Value::Null);
@@ -157,7 +171,11 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
         200,
         jsobj! {
             "version" => dv.as_str(), "protocol" => PROTOCOL as f64, "addresses" => addresses, "ask" => ask,
-            "mode" => mode, "screen" => screen,
+            "mode" => mode, "screen" => screen, "canSync" => can_sync, "watchRevision" => revision as f64,
+            "activeDevice" => active, "handoffReady" => received,
+            "draftTransfer" => if drafts { Value::Num(1.0) } else { Value::Undefined },
+            "draftOffered" => if offered { Value::Bool(true) } else { Value::Undefined },
+            "chatBlocks" => if header_str(req.headers(), "x-risu-chat-blocks") == Some("1") { Value::Num(1.0) } else { Value::Undefined },
             "lastUsedAt" => last_used.map(Value::Num).unwrap_or(Value::Null), "now" => now_ms(),
             "decision" => decision, "question" => question,
         },
@@ -175,6 +193,22 @@ async fn question_in(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
         Ok(v) => v,
         Err(e) => return e,
     };
+    if body.has("readDraft") {
+        let draft = s.blocking(move |s| s.read_draft(&did, &body)).await;
+        let mut reply = json_resp(200, jsobj! {"draft" => draft});
+        reply.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        return reply;
+    }
+    if body.has("handoffAck") {
+        let accepted = s.blocking(move |s| {
+            let active = body.get("handoffAck");
+            let matching_version = body.get("snapshot").as_str() == Some(s.sync_version().as_str());
+            let source = active.get("from").as_str() == Some(did.as_str());
+            let relay = body.get("relayed").as_bool() == Some(true) && active.get("id").as_str() != Some(did.as_str());
+            matching_version && (source || relay) && s.paused_since().is_none() && !s.updating() && s.can_exchange() && s.receive(active, if source { body.get("draft") } else { &Value::Undefined })
+        }).await;
+        return json_resp(200, jsobj! {"ok" => true, "accepted" => accepted});
+    }
     if body.has("activation") {
         let active = s.blocking(move |s| s.activation(body.get("activation"), None)).await;
         return json_resp(200, jsobj! {"ok" => true, "activation" => active});
@@ -215,6 +249,7 @@ async fn question_in(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
         }
     }
     drop(vol);
+    if body.has("question") || body.has("standby") || body.has("paused") { s.notify_ui(); }
     json_resp(200, jsobj! {"ok" => true})
 }
 
@@ -229,8 +264,8 @@ async fn index_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     if let Err(e) = peer_gate(&s, req.headers(), true).await {
         return e;
     }
-    match with_store(&s, |h| store::index(h)).await {
-        Ok(ix) => packed(&jsobj! {"deviceId" => ix.device_id.as_str(), "rev" => ix.rev.as_str(), "entries" => index_to_value(&ix.entries)}),
+    match with_store(&s, |h| h.index_snapshot()).await {
+        Ok(ix) => packed(&jsobj! {"deviceId" => ix.device_id.as_str(), "rev" => ix.rev.as_str(), "entries" => index_to_value(&ix.entries), "snapshot" => ix.snapshot.as_deref().map(Value::from).unwrap_or(Value::Null)}),
         Err(e) => e,
     }
 }
@@ -245,16 +280,40 @@ async fn entities_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp 
         Err(e) => return e,
     };
     let ids: Vec<String> = body.get("ids").as_arr().map(|a| a.iter().map(crate::jsjson::to_js_string).collect()).unwrap_or_default();
-    match with_store(&s, move |h| store::entities(h, &ids)).await {
-        Ok(values) => {
-            let mut o = Obj::with_capacity(values.len());
-            for (k, v) in values {
-                o.insert(k, v);
-            }
-            packed(&jsobj! {"values" => Value::from(o)})
+    if let Some(wanted) = body.get("askBlocks").as_arr() {
+        if !ids.is_empty() || wanted.len() > chat_blocks::MAX_CHATS {
+            return err_resp("invalid block request");
         }
-        Err(e) => e,
+        let wanted: Vec<String> = wanted.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        let bases = match with_store(&s, move |h| Ok(chat_blocks::bases(h, &wanted))).await {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let result = s.blocking(move |_| chat_blocks::signatures(&bases)).await;
+        return packed(&jsobj! {"values" => Value::new_obj(), "blockBases" => result});
     }
+    let values = match with_store(&s, move |h| store::entities(h, &ids)).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let known = body.get("blockBases").clone();
+    let response = s.blocking(move |_| {
+        let mut full = Obj::with_capacity(values.len());
+        let mut deltas = Obj::new();
+        for (k, v) in values {
+            if deltas.len() < chat_blocks::MAX_CHATS {
+                if let Some(delta) = chat_blocks::split(&k, &v, known.get(&k)) {
+                    deltas.insert(k, delta);
+                    continue;
+                }
+            }
+            full.insert(k, v);
+        }
+        let mut reply = jsobj! {"values" => Value::from(full)};
+        if !deltas.is_empty() { reply.set("chatBlocks", Value::from(deltas)); }
+        reply
+    }).await;
+    packed(&response)
 }
 
 /// `{expect, upserts, removes}` as sent; anything malformed is refused whole.
@@ -299,6 +358,7 @@ fn parse_change(body: &Value) -> Result<Change, String> {
 
 async fn apply_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
+    let partial = req.uri().path() == "/api/sync/apply-blocks";
     let device = match peer_gate(&s, req.headers(), true).await {
         Ok(d) => d,
         Err(e) => return e,
@@ -307,21 +367,27 @@ async fn apply_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
         Ok(v) => v,
         Err(e) => return e,
     };
+    // Separate endpoint: an older peer must never interpret a missing
+    // upsert value as an ordinary replacement.
     let mut change = match parse_change(&body) {
         Ok(c) => c,
         Err(e) => return err_resp(e),
     };
+    let deltas = body.get("chatBlocks").clone();
+    if !partial && !deltas.is_undefined() { return err_resp("chat blocks on legacy endpoint"); }
     drop(body);
     // Automatic sync: written only while this device's screens all still are
     // on the home or sync screen, checked with no save in between.
     if change.require_ready {
         let me = s.clone();
-        change.guard = Some(Box::new(move || me.screen_state() == "ready"));
+        change.guard = Some(Box::new(move || me.can_exchange()));
     }
     let (n_up, n_rm) = (change.upserts.len(), change.removes.len());
     // Only other devices' open-chat rows: nothing on screen changed here.
     let rows_only = n_rm == 0 && is_other_devices_rows(change.upserts.keys(), &s.device_id);
-    let result = match with_store(&s, move |h| store::apply(h, change)).await {
+    let result = match with_store(&s, move |h| {
+        if partial { chat_blocks::apply(h, change, deltas) } else { store::apply(h, change) }
+    }).await {
         Ok(r) => r,
         Err(e) => return e,
     };

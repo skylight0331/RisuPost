@@ -49,3 +49,30 @@ export function deepTouch(value: any, seen?: WeakSet<object>): void {
         $state.snapshot(value)
     }
 }
+
+// A streamed character changes only the last message. Keeping dependencies
+// in independent derived blocks avoids walking all older messages, nested
+// swipes and prompt logs on each chunk. A fresh marker tells the enclosing
+// save effect about *every* invalidation, even for an in-place mutation.
+// Build once inside the effect root, then call the reader from an effect.
+export function chunkedTouch<T>(read: () => readonly T[] | undefined, size = 64) {
+    const count = $derived(Math.ceil((read()?.length ?? 0) / size))
+    function block(start: number, last: boolean) {
+        const marker = $derived.by(() => {
+            const rows = read()
+            if (rows) {
+                const end = last ? rows.length : start + size
+                const seen = new WeakSet<object>()
+                for (let i = start; i < end; i++) deepTouch(rows[i], seen)
+            }
+            return {}
+        })
+        return () => marker
+    }
+    const blocks = $derived.by(() => Array.from({ length: count }, (_, i) => block(i * size, i === count - 1)))
+    return () => {
+        // Also subscribe to empty array replacement, length and removal.
+        void read()?.length
+        for (const touch of blocks) touch()
+    }
+}

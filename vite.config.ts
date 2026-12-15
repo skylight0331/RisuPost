@@ -20,6 +20,13 @@ export default defineConfig(({command, mode}) => {
       '__RISUPOST_BUNDLE_YUMI__': JSON.stringify(process.env.RISUPOST_BUNDLE_YUMI === '1'),
     },
     plugins: [
+      {
+        name: 'risupost-package-version',
+        apply: 'build',
+        transformIndexHtml() {
+          return [{ tag: 'meta', attrs: { name: 'risupost-version', content: risupostVersion }, injectTo: 'head' }]
+        },
+      },
       svelte({
         preprocess: vitePreprocess(),
         onwarn: (warning, handler) => {

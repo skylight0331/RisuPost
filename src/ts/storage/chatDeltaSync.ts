@@ -1,5 +1,5 @@
 import type { Chat } from './database.svelte'
-import { messageFingerprints, prefixFingerprint } from './chatFingerprint'
+import { createMessageFingerprinter, messageFingerprints, prefixFingerprint } from './chatFingerprint'
 
 // Chat delta sync — transfer only what changed for long chats.
 //
@@ -43,6 +43,19 @@ function isUsableCopy(chat: any): chat is Chat {
 
 export function createChatDeltaSync(transport: ChatDeltaTransport, copies: ChatCopyStore) {
     const serverFingerprints = new Map<string, string[]>()
+    const forSave = createMessageFingerprinter()
+    let retained = 0
+    function remember(key: string, fingerprints: string[]) {
+        retained -= serverFingerprints.get(key)?.length ?? 0
+        serverFingerprints.delete(key)
+        retained += fingerprints.length
+        serverFingerprints.set(key, fingerprints)
+        while (serverFingerprints.size > 1 && (serverFingerprints.size > 64 || retained > 100_000)) {
+            const [old, list] = serverFingerprints.entries().next().value!
+            serverFingerprints.delete(old)
+            retained -= list.length
+        }
+    }
 
     async function fetchChat(chaId: string, chatIndex: number, chatId: string): Promise<Chat | null> {
         const key = chatCopyKey(chaId, chatId)
@@ -69,9 +82,13 @@ export function createChatDeltaSync(transport: ChatDeltaTransport, copies: ChatC
         } else {
             fingerprints = messageFingerprints(full.message ?? [])
         }
-        serverFingerprints.set(key, fingerprints)
+        remember(key, fingerprints)
 
-        if ((full.message?.length ?? 0) >= CACHE_MIN_MESSAGES) {
+        // The copy supplies only the prefix. If the server returned no
+        // extra lines, its current metadata is already in full, and there
+        // is no reason to write an identical multi-MB prefix back to IDB.
+        if ((full.message?.length ?? 0) >= CACHE_MIN_MESSAGES &&
+            !(copy && result.deltaBase === copy.message.length && full.message.length === copy.message.length)) {
             // Clone now, while `full` is still a plain object (it becomes
             // reactive state once the caller applies it).
             let snapshot: Chat | null = null
@@ -112,7 +129,7 @@ export function createChatDeltaSync(transport: ChatDeltaTransport, copies: ChatC
         // Fingerprints, delta body and encoding are all taken synchronously
         // below, so they describe the same chat content even if it keeps
         // changing (streaming) while the request is in flight.
-        const fingerprints = messageFingerprints(messages)
+        let fingerprints = forSave(messages)
         const known = serverFingerprints.get(key)
         let shared = 0
         if (known) {
@@ -126,14 +143,16 @@ export function createChatDeltaSync(transport: ChatDeltaTransport, copies: ChatC
                 fp: prefixFingerprint(fingerprints, shared),
             })
             if (outcome === 'ok') {
-                serverFingerprints.set(key, fingerprints)
+                remember(key, fingerprints)
                 return
             }
             // The server holds something else (another device, a server-side
             // write): fall through to a full save, as before delta sync.
+            // Streaming or an edit may have continued during the request.
+            fingerprints = forSave(chat.message ?? [])
         }
         await transport.saveChatContentDelta(chaId, chatIndex, chatId, chat, null)
-        serverFingerprints.set(key, fingerprints)
+        remember(key, fingerprints)
     }
 
     return { fetchChat, saveChat }
@@ -179,14 +198,13 @@ function done(tx: IDBTransaction): Promise<void> {
 export const indexedDbChatCopies: ChatCopyStore = {
     async get(key) {
         const db = await openCopyDb()
-        const tx = db.transaction(STORE, 'readwrite')
+        const tx = db.transaction(STORE, 'readonly')
         const store = tx.objectStore(STORE)
         const record = await new Promise<any>((resolve, reject) => {
             const request = store.get(key)
             request.onsuccess = () => resolve(request.result)
             request.onerror = () => reject(request.error)
         })
-        if (record) store.put({ ...record, usedAt: Date.now() })
         await done(tx)
         return record?.chat ?? null
     },
@@ -195,7 +213,7 @@ export const indexedDbChatCopies: ChatCopyStore = {
         const tx = db.transaction(STORE, 'readwrite')
         const store = tx.objectStore(STORE)
         store.put({ key, chat, usedAt: Date.now() })
-        // Evict least recently used copies beyond the cap.
+        // Evict least recently written copies. A hit never rewrites a blob.
         const countRequest = store.count()
         countRequest.onsuccess = () => {
             let excess = countRequest.result - CACHE_MAX_ENTRIES

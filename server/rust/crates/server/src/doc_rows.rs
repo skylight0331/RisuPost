@@ -158,7 +158,7 @@ fn chat_row_id(ch: &Value) -> Option<&str> {
 /// What `risusave::decode_view` leaves of a chat: the stub keys, `message`
 /// as an empty array. Applied to chats that are maps of < 64 keys with a
 /// message array; anything else is kept whole (as decode_view does).
-fn view_chat(ch: &Value) -> Value {
+pub(crate) fn view_chat(ch: &Value) -> Value {
     let Some(o) = ch.as_obj() else { return ch.clone() };
     if o.len() >= 64 || o.has_duplicate_keys() || !ch.get("message").is_arr() {
         return ch.clone();
@@ -297,6 +297,13 @@ fn split_chats(cha: &str, c: &Value, want: &dyn Fn(&str) -> bool, sink: &mut Row
     Ok(Some(Value::from(vec![Value::Num(LAYOUT), n, Value::from(slots)])))
 }
 
+/// A size hint for deciding whether to negotiate a partial chat transfer.
+/// Never use this metadata as proof of the row's content.
+pub(crate) fn chat_size(c: &Connection, cha: &str, chat: &str) -> KvResult<Option<usize>> {
+    let key = row_key(&RowId::Chat(cha.to_owned(), chat.to_owned()));
+    c.prepare_cached("SELECT size FROM doc_rows WHERE id=?")?.query_row([key], |r| r.get(0)).optional()
+}
+
 /// Where a compose reads rows from: the live map or a snapshot's.
 pub(crate) struct RowSource {
     map: HashMap<String, String>,
@@ -305,7 +312,7 @@ pub(crate) struct RowSource {
 }
 
 impl RowSource {
-    fn live(c: &Connection) -> KvResult<RowSource> {
+    pub(crate) fn live(c: &Connection) -> KvResult<RowSource> {
         let map = c.prepare_cached("SELECT id, hash FROM doc_rows")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<KvResult<_>>()?;
         let size: i64 = c.prepare_cached("SELECT COALESCE(SUM(size), 0) FROM doc_rows")?.query_row([], |r| r.get(0))?;
         Ok(RowSource { map, size: size.max(0) as u64 })
@@ -320,7 +327,10 @@ impl RowSource {
             .query_row([snap], |r| r.get(0))?;
         Ok(RowSource { map, size: size.max(0) as u64 })
     }
-    fn read(&self, c: &Connection, id: &str, normalize: bool) -> KvResult<Value> {
+    pub(crate) fn hash(&self, id: &str) -> Option<&str> {
+        self.map.get(id).map(String::as_str)
+    }
+    pub(crate) fn read(&self, c: &Connection, id: &str, normalize: bool) -> KvResult<Value> {
         let Some(h) = self.map.get(id) else { return Err(kerr(format!("document row {id} is missing"))) };
         let b = read_blob(c, h)?.ok_or_else(|| kerr(format!("document row {id}: content {h} is missing")))?;
         risusave::unpack_with(&Bytes::from(b), normalize, !normalize).map_err(|e| kerr(format!("document row {id} does not decode: {}", e.0)))
@@ -817,7 +827,18 @@ impl DocStore for RowsDoc {
         PreparedDoc::from_split(split(full, &|_| true))
     }
     fn write(&self, doc: &PreparedDoc) -> KvResult<()> {
-        self.kv.tx(|c| self.write_in(c, doc))
+        let start = std::time::Instant::now();
+        let mut entered = start;
+        let mut prepared = start;
+        self.kv.tx(|c| {
+            entered = std::time::Instant::now();
+            self.write_in(c, doc)?;
+            prepared = std::time::Instant::now();
+            Ok(())
+        })?;
+        log::debug!("[Persist] row transaction: wait {} ms, delta {} ms, commit {} ms",
+            (entered - start).as_millis(), (prepared - entered).as_millis(), prepared.elapsed().as_millis());
+        Ok(())
     }
     fn write_in(&self, c: &Connection, doc: &PreparedDoc) -> KvResult<()> {
         match doc.split() {
@@ -934,6 +955,7 @@ impl DocStore for RowsDoc {
     fn gc(&self) -> KvResult<()> {
         self.kv.tx(|c| gc_all(c).map(|_| ()))
     }
+    fn verifies_writes(&self) -> bool { self.verify }
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
     }

@@ -10,6 +10,7 @@
 //   character or chat (trash, deactivate, delete) is disabled here too, with
 //   the reason as a tooltip; the action itself still refuses on its own.
 import {
+    BookOpenIcon, PaletteIcon,
     ArchiveIcon, ArchiveRestoreIcon, ArrowDownIcon, ArrowUpIcon, BookmarkIcon, ChevronDownIcon, ChevronRightIcon,
     CopyIcon, DownloadIcon, EyeOffIcon, FolderInputIcon, FolderPlusIcon, LanguagesIcon, MessageSquareIcon,
     PencilIcon, PinIcon, PinOffIcon, PowerOffIcon, RefreshCcwIcon, ScissorsIcon, SettingsIcon, SplitIcon,
@@ -182,6 +183,7 @@ export interface MessageMenuContext {
 }
 
 export interface MessageMenuActions {
+    tools?: { ko: boolean, memory: () => void, illustration: () => void }
     copy: () => void
     edit: () => void
     translate: () => void
@@ -213,6 +215,8 @@ export function messageMenuEntries(ctx: MessageMenuContext, a: MessageMenuAction
         ctx.canSwipe ? { id: 'next-swipe', label: t.nextSwipe, icon: ArrowRightIcon, onSelect: a.nextSwipe } : null,
         ctx.stored ? { id: 'branch', label: t.branch, icon: SplitIcon, onSelect: a.branch } : null,
         ctx.stored && ctx.bookmarks ? { id: 'bookmark', label: ctx.bookmarked ? t.removeBookmark : t.bookmark, icon: BookmarkIcon, onSelect: a.bookmark } : null,
+        ctx.stored && !ctx.streaming && !ctx.blank && a.tools ? { id: 'memory', label: a.tools.ko ? '기억으로 남기기' : 'Save to PostMemory', icon: BookOpenIcon, onSelect: a.tools.memory } : null,
+        ctx.stored && !ctx.streaming && !ctx.blank && a.tools ? { id: 'illustration', label: a.tools.ko ? '이 장면 그리기' : 'Illustrate this scene', icon: PaletteIcon, onSelect: a.tools.illustration } : null,
         sep,
         ctx.stored ? { id: 'toggle-disabled', label: ctx.disabled === true ? t.enableMessage : t.disableMessage, icon: PowerOffIcon, onSelect: a.toggleDisabled } : null,
         ctx.stored ? { id: 'cut-above', label: ctx.disabled === 'allBefore' ? t.uncutAbove : t.cutAbove, icon: ScissorsIcon, onSelect: a.toggleCutAbove } : null,

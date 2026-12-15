@@ -1,0 +1,47 @@
+import type { Chat, character } from '../storage/databaseTypes'
+import { getShownCharacter, getShownChat } from '../storage/database.svelte'
+import { withShownScope } from '../process/generationPin'
+import { requestChatDataMain } from '../process/request/request'
+import { classicModelIdFor, resolveChatModelBinding } from '../process/request/modelPresetBinding'
+import { getGenerationModelString } from '../process/models/modelString'
+import { getModelInfo } from '../model/modellist'
+import type { OpenAIChat } from '../process/index.svelte'
+
+export function isShown(char?: character, chat?: Chat) {
+    return char === getShownCharacter() && (!chat || (getShownChat() === chat && !chat._placeholder))
+}
+
+/** Match requestChatDataMain's selection without constructing a credential
+ * or reading a provider's custom body. The label is only for local display. */
+export function studioModel(chat: Chat | undefined, slot: 'submodel' | 'model' = 'submodel') {
+    const binding = resolveChatModelBinding(chat, slot)
+    if (binding.kind === 'block') return { id: '', label: '' }
+    if (binding.kind === 'modelPreset') return { id: 'preset/' + binding.preset.id, label: binding.preset.name }
+    const id = classicModelIdFor(binding, slot)
+    if (!id) return { id: '', label: '' }
+    const label = ['reverse_proxy', 'openrouter', 'nanogpt'].includes(id)
+        ? getGenerationModelString(id) : getModelInfo(id).name || id
+    return { id: 'classic/' + id, label }
+}
+
+export function parseModelJson(result: string): unknown {
+    const clean = result.replace(/<(think|thinking|thoughts?|analysis)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+        .trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+    return JSON.parse(clean)
+}
+
+// Deliberately dispatch a single auxiliary request. A studio request must
+// not run a character's request triggers, chat replacers or MCP actions.
+// The configured provider (including a provider plugin) still handles it.
+export async function askStudio(char: character | undefined, chat: Chat | undefined, formated: OpenAIChat[],
+    signal: AbortSignal, maxTokens = 1600, slot: 'submodel' | 'model' = 'submodel') {
+    if (signal.aborted || !isShown(char, chat)) throw new DOMException('Cancelled', 'AbortError')
+    const response = await withShownScope(() => requestChatDataMain({
+        formated, currentChar: char, bias: {}, temperature: .25, maxTokens, tools: [],
+        useStreaming: false, noMultiGen: true, extractJson: '',
+    }, slot, signal))
+    if (signal.aborted || !isShown(char, chat)) throw new DOMException('Cancelled', 'AbortError')
+    if (response.type === 'fail') throw new Error(response.result.slice(0, 480))
+    if (response.type !== 'success' || !response.result?.trim()) throw new Error('No text response')
+    return response.result.trim()
+}

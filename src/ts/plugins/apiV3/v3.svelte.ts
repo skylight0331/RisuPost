@@ -1,5 +1,6 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
+import { yieldTask } from "../../gui/yieldTask";
 import { getDatabase } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
 import { applyPluginCharacterWrite, applyPluginChatWrite, fillPluginCharacterChats, fillPluginDatabaseChats, loadPluginChat } from "../pluginChatAccess.svelte";
@@ -1762,28 +1763,40 @@ const fullStorageHintShown = new Set<string>()
 
 import { mobileShell } from '../../native/mobileWork'
 
+let loadEpoch = 0
 export async function loadV3Plugins(plugins:RisuPlugin[]){
+    const epoch = ++loadEpoch
     await Promise.all([...v3PluginInstances].map(async (instance) => {
         await unloadV3Plugin(instance.name);
     }));
+    if (epoch !== loadEpoch) return
 
     for(const entry of pluginEventListeners){
         entry.eventTarget.removeEventListener(entry.type, entry.listener, entry.options);
     }
     pluginEventListeners.length = 0;
 
-    if (mobileShell()) {
-        for (const plugin of plugins) {
-            try {
-                await executePluginV3(plugin)
-            } catch (error) {
-                console.error('[plugin] failed to start', plugin.name, error)
-            }
+    // host.run builds an iframe synchronously. Promise.all used to build
+    // every multi-MB frame on the desktop before allowing a single paint.
+    // Preserve plugin order and the mobile load watchdog.
+    const mobile = mobileShell()
+    let started = performance.now()
+    let bytes = 0
+    for (const plugin of plugins) {
+        const size = (plugin.script?.length ?? 0) * 2
+        if (!mobile && bytes && (bytes + size > 2 * 1024 * 1024 || performance.now() - started >= 8)) {
+            await yieldTask()
+            started = performance.now()
+            bytes = 0
         }
-        return
+        if (epoch !== loadEpoch) return
+        bytes += size
+        try {
+            await executePluginV3(plugin)
+        } catch (error) {
+            console.error('[plugin] failed to start', plugin.name, error)
+        }
     }
-    const loadPromises = plugins.map(plugin => executePluginV3(plugin));
-    await Promise.all(loadPromises);
 }
 
 export async function reloadV3Plugin(plugin:RisuPlugin){

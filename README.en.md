@@ -46,7 +46,12 @@ PocketRisu runs one server on a PC and other devices open it in a web browser. R
 | | |
 |---|---|
 | **A server in every app** | The server was rewritten in Rust and ships inside the app. There is no separate server to start and no Node.js to install. |
-| **Device sync** | Register your PC and phone on the same network; whenever they can reach each other, they merge what changed. No relay server is involved. |
+| **Device sync** | Pair your PC and phone over Wi-Fi or a private network. Hand off an open chat and wait for the latest saved changes before resuming. |
+| **[PostMemory](docs/en/post-tools.md#postmemory)** | Keep source-linked notes, aliases and a history of changed facts. Rehearse a lookup locally and check the most recent recall. |
+| **[Assistant](docs/en/post-tools.md)** | Search settings and guides, inspect startup and library size locally, or ask a configured model to propose changes for review. |
+| **[Writing characters](docs/en/bot-writing.md)** | Look up CBS functions, aliases and usage in the Assistant. |
+| **[Illustrations](docs/en/post-tools.md#illustrations)** | Create a single image or plan a storyboard using your configured image provider. Keep images in a gallery or attach them below messages. |
+| **Long conversations** | Jump straight to a search result and page in either direction. Large captures are split into PNGs in a ZIP. |
 | **Windows and Android apps** | Shipped as a Windows installer and Android APKs. |
 | **In-app updates** | A new version shows up on the home screen and in notifications; one tap updates the app without reinstalling. (0.7.0 and later) |
 | **New UI** | A redesigned home, character list and chat panel. Turn it on or off in Settings > Display; the default is the familiar Classic UI. |
@@ -67,6 +72,8 @@ Open the [latest release](https://github.com/skylight0331/RisuPost/releases/late
 | Android emulator (a virtual device on a PC) | `RisuPost_<version>_android_x86_64-emulator.apk` |
 
 Real phones use the `arm64` file. The `x86_64-emulator` file is for emulators only.
+
+The experimental iPhone and iPad IPA is unsigned and requires personal signing. See the [iOS notes](ios/README.md).
 
 ### Windows
 
@@ -107,7 +114,7 @@ After that it merges automatically. If an item changed on both sides, the more r
 <details>
 <summary>Syncing away from home</summary>
 
-There is no relay server, so by default devices sync only on the same network (your home Wi-Fi, for example). To sync from elsewhere, install a private network app such as Tailscale on both devices and sign in with the same account. The sync screen then shows a Tailscale address, which is used when the home address cannot be reached.
+Connect both devices to the same private network such as Tailscale. Add an alternate address to the existing pairing and check the route. Sync resumes when both servers can reach each other. If the PC is asleep or a mobile OS suspends the app, the latest edits will need to wait. For a previously synced bot you can also [transfer one chat and optional draft text by file](docs/en/post-tools.md#transfer-by-file). See [Switching devices](docs/en/post-tools.md#switching-devices).
 
 </details>
 

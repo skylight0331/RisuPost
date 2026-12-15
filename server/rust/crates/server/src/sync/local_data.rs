@@ -215,7 +215,7 @@ pub fn replace_full_db(store: &mut dyn LocalStore, next: Value) -> Result<(), St
     for (k, v) in plugin_values.iter() {
         let differs = match have.get(k.as_str()) {
             None => true,
-            Some(h) => hash_value(h) != hash_value(v),
+            Some(h) => !h.ptr_eq(v) && hash_value(h) != hash_value(v),
         };
         if differs {
             writes.set.push((k.to_string(), v.clone()));

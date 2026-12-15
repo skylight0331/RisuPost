@@ -150,11 +150,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": false,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [],
      "inboundDevices": 0,
      "lastUsedAt": null,
@@ -166,6 +171,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -185,11 +191,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": false,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [],
      "inboundDevices": 0,
      "lastUsedAt": null,
@@ -201,6 +212,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -296,11 +308,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": false,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [],
      "inboundDevices": 0,
      "lastUsedAt": null,
@@ -312,6 +329,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -386,9 +404,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4b-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": true,
      "dataEpoch": 0,
      "devicesEpoch": 0,
      "ok": true,
@@ -404,9 +423,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4a-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": false,
      "dataEpoch": 0,
      "devicesEpoch": 0,
      "ok": true,
@@ -425,11 +445,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [],
      "inboundDevices": 0,
      "lastUsedAt": null,
@@ -441,6 +466,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "busy",
      "syncing": false,
      "undo": {
@@ -457,9 +483,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4b-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": true,
      "dataEpoch": 0,
      "devicesEpoch": 0,
      "ok": true,
@@ -475,9 +502,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4b-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": true,
      "dataEpoch": 0,
      "devicesEpoch": 0,
      "ok": true,
@@ -493,9 +521,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4a-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": false,
      "dataEpoch": 0,
      "devicesEpoch": 0,
      "ok": true,
@@ -528,6 +557,7 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
      "ok": true,
      "paused": {
       "at": "<ignored>"
@@ -560,11 +590,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [],
      "inboundDevices": 0,
      "lastUsedAt": null,
@@ -578,6 +613,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -594,9 +630,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"19-<sha1>\""
+     "etag": "W/\"2d-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
      "ok": true,
      "paused": null
     }
@@ -906,16 +943,20 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
      "addresses": [],
      "ask": true,
+     "canSync": false,
      "decision": null,
+     "handoffReady": false,
      "lastUsedAt": "<ignored>",
      "mode": "ask",
      "now": "<ignored>",
      "protocol": 6,
      "question": null,
      "screen": "none",
-     "version": "<ignored>"
+     "version": "<ignored>",
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -957,11 +998,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -998,6 +1044,7 @@
        "snoozed": false
       }
      ],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -1077,8 +1124,10 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
      "addresses": [],
      "ask": true,
+     "canSync": false,
      "decision": {
       "at": "<ignored>",
       "choice": "merge-local",
@@ -1088,13 +1137,15 @@
       "signature": "sig-2",
       "via": "merge-recent"
      },
+     "handoffReady": false,
      "lastUsedAt": "<ignored>",
      "mode": "ask",
      "now": "<ignored>",
      "protocol": 6,
      "question": "sig-2",
      "screen": "none",
-     "version": "<ignored>"
+     "version": "<ignored>",
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -1138,21 +1189,25 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
      "addresses": [],
      "ask": true,
+     "canSync": false,
      "decision": {
       "at": "<ignored>",
       "choice": "take-remote",
       "picks": {},
       "signature": "sig-1"
      },
+     "handoffReady": false,
      "lastUsedAt": "<ignored>",
      "mode": "ask",
      "now": "<ignored>",
      "protocol": 6,
      "question": "sig-1",
      "screen": "none",
-     "version": "<ignored>"
+     "version": "<ignored>",
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -1179,16 +1234,20 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
      "addresses": [],
      "ask": true,
+     "canSync": false,
      "decision": null,
+     "handoffReady": false,
      "lastUsedAt": "<ignored>",
      "mode": "ask",
      "now": "<ignored>",
      "protocol": 6,
      "question": null,
      "screen": "none",
-     "version": "<ignored>"
+     "version": "<ignored>",
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -1216,11 +1275,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -1244,6 +1308,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -1277,11 +1342,16 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 0,
      "deviceId": "<ignored>",
      "devices": {},
      "devicesEpoch": 0,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -1302,6 +1372,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -1323,7 +1394,8 @@
     "body": {
      "deviceId": "<ignored>",
      "entries": {},
-     "rev": "CciJ-aS-BQg3ZLhwID3Xn-XLZqw"
+     "rev": "CciJ-aS-BQg3ZLhwID3Xn-XLZqw",
+     "snapshot": "0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0"
     }
    }
   },
@@ -1422,7 +1494,8 @@
        "t": "<ignored>"
       }
      },
-     "rev": "5lXOhN3U0pFzhERAHoy7hT5hcSk"
+     "rev": "5lXOhN3U0pFzhERAHoy7hT5hcSk",
+     "snapshot": "<ms>|<plugin-version>|0"
     }
    }
   },
@@ -1510,9 +1583,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4b-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": true,
      "dataEpoch": 1,
      "devicesEpoch": 1,
      "ok": true,
@@ -1543,9 +1617,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"4a-<sha1>\""
+     "etag": "W/\"5a-<sha1>\""
     },
     "body": {
+     "canSync": false,
      "dataEpoch": 2,
      "devicesEpoch": 1,
      "ok": true,
@@ -1632,7 +1707,8 @@
        "t": "<ignored>"
       }
      },
-     "rev": "UFm1-n1JdMFB3rP7T6Tplemur8o"
+     "rev": "UFm1-n1JdMFB3rP7T6Tplemur8o",
+     "snapshot": "<ms>|<plugin-version>|1"
     }
    }
   },
@@ -1660,7 +1736,10 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 2,
      "deviceId": "<ignored>",
      "devices": {
@@ -1674,6 +1753,8 @@
       }
      },
      "devicesEpoch": 2,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -1694,6 +1775,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -1822,7 +1904,10 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 2,
      "deviceId": "<ignored>",
      "devices": {
@@ -1836,6 +1921,8 @@
       }
      },
      "devicesEpoch": 2,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -1856,6 +1943,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -2051,6 +2139,7 @@
      "etag": "W/\"<len>-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
      "ok": true,
      "paused": {
       "at": "<ignored>"
@@ -2080,12 +2169,13 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"2b-<sha1>\""
+     "etag": "W/\"49-<sha1>\""
     },
     "body": {
      "addresses": [],
      "paused": true,
-     "protocol": 6
+     "protocol": 6,
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -2110,9 +2200,10 @@
     "headers": {
      "content-type": "application/json; charset=utf-8",
      "vary": "Accept-Encoding",
-     "etag": "W/\"19-<sha1>\""
+     "etag": "W/\"2d-<sha1>\""
     },
     "body": {
+     "activeDevice": null,
      "ok": true,
      "paused": null
     }
@@ -2229,7 +2320,10 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 3,
      "deviceId": "<ignored>",
      "devices": {
@@ -2243,6 +2337,8 @@
       }
      },
      "devicesEpoch": 2,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -2263,6 +2359,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {
@@ -2281,16 +2378,20 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
      "addresses": [],
      "ask": true,
+     "canSync": false,
      "decision": null,
+     "handoffReady": false,
      "lastUsedAt": "<ignored>",
      "mode": "ask",
      "now": "<ignored>",
      "protocol": 6,
      "question": null,
      "screen": "none",
-     "version": "<ignored>"
+     "version": "<ignored>",
+     "watchRevision": "<event-counter>"
     }
    }
   },
@@ -2397,7 +2498,10 @@
      "vary": "Accept-Encoding"
     },
     "body": {
+     "activeDevice": null,
+     "activeScreen": null,
      "ask": true,
+     "canSync": false,
      "dataEpoch": 3,
      "deviceId": "<ignored>",
      "devices": {
@@ -2411,6 +2515,8 @@
       }
      },
      "devicesEpoch": 2,
+     "eventRevision": "<event-counter>",
+     "handoffReady": false,
      "inbound": [
       {
        "id": "peer-1",
@@ -2431,6 +2537,7 @@
      "peers": [],
      "progress": null,
      "questions": [],
+     "relay": false,
      "screen": "none",
      "syncing": false,
      "undo": {

@@ -62,16 +62,22 @@ export async function runChatOutputListeners(char: any, chat: any, characterInde
 // covers all of it.
 export function promptCbsSources(char:character, chat:Chat):string[] {
     const db = DBState.db
-    return [serializeForCbsScan([
+    const sources = [serializeForCbsScan([
         db.mainPrompt, db.jailbreak, db.globalNote, db.descriptionPrefix, db.additionalPrompt, db.promptTemplate,
         char.systemPrompt, char.replaceGlobalNote, char.desc, char.personality, char.scenario,
         char.firstMessage, char.alternateGreetings, char.exampleMessage, char.additionalText, char.depth_prompt,
-        char.globalLore, char.triggerscript, chat?.note, chat?.localLore, chat?.message,
+        char.globalLore, char.triggerscript, chat?.note, chat?.localLore,
         // Injected into the prompt when the character opts in (see the
         // customimageinstruction handling below); it carries {{chardisplayasset}}.
         char.prebuiltAssetCommand ? prebuiltAssetCommand : '',
         getPersonaPrompt(), getModuleLorebooks(), getModuleTriggers(),
     ])]
+    // Only the active message text reaches the parser. Avoid a JSON copy
+    // of old swipes, generation logs and attachments on every send.
+    for (const message of chat?.message ?? []) {
+        if (message?.data?.includes('{{')) sources.push(message.data)
+    }
+    return sources
 }
 
 export function systemizeChat(chat:OpenAIChat[]){

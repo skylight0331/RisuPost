@@ -2,6 +2,8 @@
     // Pairing and status for device sync (server/node/sync). Every call goes
     // to this device's own embedded server; that server talks to the others.
     import { onDestroy, onMount } from "svelte";
+    import SyncAddress from "./SyncAddress.svelte";
+    import SyncRoutes from "./SyncRoutes.svelte";
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import { requestImmediateSave, trackCharacterForSave } from "src/ts/globalApi.svelte";
@@ -302,9 +304,16 @@
     const syncMode = $derived(deviceSyncState.status?.mode ?? (deviceSyncState.status?.ask === false ? 'auto' : 'ask'));
     const waiting = $derived(standbyReason(deviceSyncState.status));
     const restingInbound = $derived((deviceSyncState.status?.inbound ?? []).filter(device => device.paused).map(device => device.name || device.id));
-    async function setMode(mode: 'auto' | 'ask') {
-        await api('/api/sync/settings', { mode });
-        await refresh();
+    let modeBusy = $state(false);
+    async function setMode(mode: 'auto' | 'ask', relay?: boolean) {
+        if (modeBusy) return;
+        modeBusy = true;
+        try {
+            const result = await api('/api/sync/settings', { mode, relay });
+            if (!result.ok) throw Error();
+            await refresh();
+        } catch { notifyError(text.relayError); }
+        finally { modeBusy = false; }
     }
 
     async function remove(peer: Peer) {
@@ -362,8 +371,8 @@
                 <p class="text-sm text-textcolor2">{text.noDevices}</p>
             {/if}
             {#each peers as peer (peer.id)}
-                <div class="flex items-center gap-3 bg-darkbg rounded-lg p-3 border border-darkborderc">
-                    <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 bg-darkbg rounded-lg p-3 border border-darkborderc">
+                    <div class="flex-1 basis-48 min-w-0">
                         <div class="truncate">{peer.name || peer.url}</div>
                         <div class="text-sm truncate {peer.state === 'error' ? 'text-draculared' : 'text-textcolor2'}">{describe(peer)}</div>
                         {#if progress?.peerId === peer.id}
@@ -375,9 +384,7 @@
                         {#if peer.lastReport?.conflictCount}
                             <div class="text-sm text-yellow-400">{text.conflicts(peer.lastReport.conflictCount)}</div>
                         {/if}
-                        {#if (peer.urls?.length ?? 0) > 1}
-                            <div class="text-xs text-textcolor2 truncate">{text.addresses}: {peer.urls?.join(', ')}</div>
-                        {/if}
+                        <SyncRoutes {peer} supported={typeof deviceSyncState.status?.relay === 'boolean'} />
                         {#if addingFor === peer.id}
                             <div class="mt-2 flex items-center gap-2">
                                 <ShInput bind:value={extraAddress} placeholder="http://100.64.0.2:16100" />
@@ -409,7 +416,7 @@
                 <p class="text-sm text-textcolor2">{text.inboundPaused(restingInbound.join(', '))}</p>
             {/if}
             {#if peers.length > 0 || inboundDevices > 0 || deviceSyncState.status?.otherScreens}
-                <fieldset class="flex flex-col gap-2 text-sm" data-testid="sync-mode">
+                <fieldset class="flex flex-col gap-2 text-sm" data-testid="sync-mode" disabled={modeBusy}>
                     <legend class="mb-1 font-semibold">{text.mode}</legend>
                     <label class="flex items-start gap-2">
                         <input type="radio" name="syncMode" value="auto" checked={syncMode === 'auto'} onchange={() => setMode('auto')} class="mt-1" />
@@ -419,6 +426,13 @@
                         <input type="radio" name="syncMode" value="ask" checked={syncMode === 'ask'} onchange={() => setMode('ask')} class="mt-1" />
                         <span>{text.modeAsk}<span class="block text-textcolor2">{text.modeAskDesc}</span></span>
                     </label>
+                    {#if typeof deviceSyncState.status?.relay === 'boolean'}
+                        <label class="flex items-start gap-2 border-t border-darkborderc pt-3 mt-1">
+                            <input type="checkbox" class="mt-1" checked={deviceSyncState.status.relay}
+                                onchange={event => setMode(syncMode, event.currentTarget.checked)} />
+                            <span>{text.relayMode}<span class="block text-textcolor2">{text.relayDesc}</span></span>
+                        </label>
+                    {/if}
                 </fieldset>
                 {#if !paused}
                     <ShButton variant="outline" className="self-start" onclick={() => activateDevice()}>{text.pause}</ShButton>
@@ -536,7 +550,7 @@
                     {#snippet icon()}<InfoIcon />{/snippet}
                     {text.serveOn}
                     {#each lan.addresses as address (address.url)}
-                        <div><span class="select-all">{address.url}</span> <span class="text-textcolor2">({text.addressKinds[address.kind] ?? address.kind})</span></div>
+                        <SyncAddress url={address.url} kind={text.addressKinds[address.kind] ?? address.kind} />
                     {/each}
                 </ShAlert>
                 {#if inboundDevices > 0}

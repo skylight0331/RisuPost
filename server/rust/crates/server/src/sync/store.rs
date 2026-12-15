@@ -12,11 +12,22 @@ use indexmap::IndexMap;
 
 pub const TOMBSTONE_TTL_MS: f64 = 180.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
+/// Only value requests can return chat bodies to the wire. A row host can
+/// represent untouched chats by their verified hash during comparisons.
+pub enum ReadPurpose<'a> {
+    Index,
+    Values(&'a [String]),
+    Apply(&'a Change),
+}
+
 pub trait Host {
     fn device_id(&self) -> String;
     fn now(&self) -> f64;
     /// Full database the sync sees (`readFullDb() ?? {}` after local-data).
     fn read_full_db(&mut self) -> Result<Value, String>;
+    fn read_entities(&mut self, _purpose: ReadPurpose<'_>) -> Result<Entities, String> {
+        self.read_full_db().map(|db| decompose(&db))
+    }
     fn replace_full_db(&mut self, db: Value) -> Result<(), String>;
     fn get_meta(&mut self, key: &str) -> Option<Value>;
     fn set_meta(&mut self, key: &str, v: &Value);
@@ -55,6 +66,9 @@ pub fn is_other_devices_rows<'a>(ids: impl IntoIterator<Item = &'a String>, own_
 }
 
 pub struct IndexResult {
+    /// Opaque version sampled with this index under the same storage lock.
+    /// Absent on older peers and on the in-memory protocol test store.
+    pub snapshot: Option<String>,
     pub device_id: String,
     pub rev: String,
     pub entries: Index,
@@ -108,26 +122,24 @@ impl ApplyResult {
     }
 }
 
-fn read(host: &mut dyn Host) -> Result<Entities, String> {
+fn read(host: &mut dyn Host, purpose: ReadPurpose<'_>) -> Result<Entities, String> {
     let t = std::time::Instant::now();
-    let db = host.read_full_db()?;
-    let t1 = t.elapsed().as_millis();
-    let e = decompose(&db);
-    log::debug!("[Sync] read_full_db {t1} ms, decompose {} ms ({} entities)", t.elapsed().as_millis() - t1, e.len());
+    let e = host.read_entities(purpose)?;
+    log::debug!("[Sync] read entities {} ms ({} entities)", t.elapsed().as_millis(), e.len());
     Ok(e)
 }
 
 pub fn index(host: &mut dyn Host) -> Result<IndexResult, String> {
-    let all = read(host)?;
+    let all = read(host, ReadPurpose::Index)?;
     let t = std::time::Instant::now();
     let entries = refresh(host, &all, None);
     log::debug!("[Sync] index: refresh {} ms", t.elapsed().as_millis());
-    Ok(IndexResult { device_id: host.device_id(), rev: rev_of(&entries), entries })
+    Ok(IndexResult { snapshot: None, device_id: host.device_id(), rev: rev_of(&entries), entries })
 }
 
 /// Notices (and dates) changes made here since the last index; nothing else.
 pub fn notice(host: &mut dyn Host) -> Result<(), String> {
-    let all = read(host)?;
+    let all = read(host, ReadPurpose::Index)?;
     refresh(host, &all, None);
     Ok(())
 }
@@ -142,7 +154,7 @@ pub fn last_used_at(host: &mut dyn Host) -> Option<f64> {
 }
 
 pub fn entities(host: &mut dyn Host, ids: &[String]) -> Result<IndexMap<String, Value>, String> {
-    let all = read(host)?;
+    let all = read(host, ReadPurpose::Values(ids))?;
     let mut picked = IndexMap::new();
     for id in ids {
         if let Some(v) = all.get(id) {
@@ -155,7 +167,7 @@ pub fn entities(host: &mut dyn Host, ids: &[String]) -> Result<IndexMap<String, 
 pub fn apply(host: &mut dyn Host, mut change: Change) -> Result<ApplyResult, String> {
     let t = std::time::Instant::now();
     let lap = |what: &str| log::debug!("[Sync] apply: {what} {} ms", t.elapsed().as_millis());
-    let mut all = read(host)?;
+    let mut all = read(host, ReadPurpose::Apply(&change))?;
     lap("read");
     let before = refresh(host, &all, None);
     lap("refresh");
@@ -217,7 +229,7 @@ pub fn apply(host: &mut dyn Host, mut change: Change) -> Result<ApplyResult, Str
     } else {
         drop(all);
     }
-    let after_all = read(host)?;
+    let after_all = read(host, ReadPurpose::Index)?;
     lap("read after");
     // Every change found now is this write's, not the user's.
     let synced: IndexMap<String, (Option<f64>, Option<f64>)> = change.upserts.iter().map(|(id, u)| (id.clone(), (u.t, u.m))).collect();

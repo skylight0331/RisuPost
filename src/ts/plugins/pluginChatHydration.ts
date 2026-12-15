@@ -116,7 +116,6 @@ export function createPluginChatHydrator(load: ChatLoader, options: { cacheLimit
     const handedOut = new Map<string, string>()
     const HANDED_OUT_LIMIT = 8192
     const inflight = new Map<string, Promise<CacheEntry | null>>()
-    let generation = 0
 
     const keyOf = (chaId: string, chatId: string) => `${chaId}/${chatId}`
 
@@ -151,30 +150,27 @@ export function createPluginChatHydrator(load: ChatLoader, options: { cacheLimit
         }
         const running = inflight.get(key)
         if (running) return running
-        const startedAt = generation
-        const promise = (async () => {
-            try {
-                const body = await load(chaId, chatIndex, chatId)
-                if (!body || !Array.isArray(body.message)) return null
-                // The server answers by position; a different chat there means
-                // the list moved. Never hand that body out under this id.
-                if (body.id && body.id !== chatId) return null
-                body.id = chatId
-                body.isStreaming = false
-                delete body._placeholder
-                delete body._stub
-                const json = contentJson(body)
-                const entry: CacheEntry = { body, fp: fnv(json), bytes: json.length * 2 }
-                // Invalidated while loading: hand it out, but do not cache it.
-                if (startedAt === generation) remember(key, entry)
-                else handedOut.set(key, entry.fp)
-                return entry
-            } finally {
-                inflight.delete(key)
-            }
-        })()
+        const promise: Promise<CacheEntry | null> = load(chaId, chatIndex, chatId).then(body => {
+            // A write or incoming sync superseded this load. Never hand a
+            // stale snapshot to a plugin or overwrite a newer fingerprint.
+            if (inflight.get(key) !== promise || !body || !Array.isArray(body.message)) return null
+            if (body.id && body.id !== chatId) return null
+            body.id = chatId
+            body.isStreaming = false
+            delete body._placeholder
+            delete body._stub
+            const json = contentJson(body)
+            const entry: CacheEntry = { body, fp: fnv(json), bytes: json.length * 2 }
+            remember(key, entry)
+            return entry
+        })
         inflight.set(key, promise)
-        return promise
+        try {
+            return await promise
+        } finally {
+            // An invalidation may already have started a fresher request.
+            if (inflight.get(key) === promise) inflight.delete(key)
+        }
     }
 
     /** A plugin copy of a placeholder with its body filled in (new object; the message array is shared with the cache). */
@@ -209,6 +205,8 @@ export function createPluginChatHydrator(load: ChatLoader, options: { cacheLimit
                 if (!isPlaceholderChat(chat) || !chat.id) continue
                 const hit = cache.get(keyOf(chaId, chat.id))
                 if (hit) {
+                    cache.delete(keyOf(chaId, chat.id))
+                    cache.set(keyOf(chaId, chat.id), hit)
                     chats[i] = filledCopy(chat, hit.body)
                     handedOut.set(keyOf(chaId, chat.id), hit.fp)
                     result.filled++
@@ -246,14 +244,17 @@ export function createPluginChatHydrator(load: ChatLoader, options: { cacheLimit
 
         /** Drop cached bodies: one chat, one character, or everything. */
         invalidate(chaId?: string, chatId?: string) {
-            generation++
             if (chaId === undefined) {
                 cache.clear()
+                inflight.clear()
                 cacheBytes = 0
                 handedOut.clear()
                 return
             }
             const prefix = chatId === undefined ? `${chaId}/` : keyOf(chaId, chatId)
+            for (const key of inflight.keys()) {
+                if (chatId === undefined ? key.startsWith(prefix) : key === prefix) inflight.delete(key)
+            }
             for (const [key, entry] of cache) {
                 if (chatId === undefined ? key.startsWith(prefix) : key === prefix) {
                     cache.delete(key)

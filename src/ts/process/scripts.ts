@@ -10,11 +10,12 @@ import { language } from "src/lang";
 import { selectSingleFile } from "../util";
 import { assetRegex, type CbsConditions, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
 import { hydrateAssetListsForCbs } from "../parser/assetListHydration";
-import { getModuleAssets, getModuleRegexScripts, getModules } from "./modules";
+import { getModuleAssets, getModules } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
 import { runLuaEditTrigger } from "./scriptings";
 import { pluginV2 } from "../plugins/pluginRegistry";
 import { runTrigger } from "./triggers";
+import { WeightedCache } from "../weightedCache";
 
 const dreg = /{{data}}/g
 const randomness = /\|\|\|/g
@@ -70,7 +71,9 @@ export async function importRegex(o?:customscript[]):Promise<customscript[]>{
 }
 
 let bestMatchCache = new Map<string, string>()
-let processScriptCache = new Map<string, string>()
+// Keys contain the original message and regex templates. An entry limit
+// alone can retain hundreds of megabytes for cards with large HTML output.
+const processScriptCache = new WeightedCache<string>(8 * 1024 * 1024, 300, text => text.length * 2)
 
 function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID = -1, cbsConditions: CbsConditions = {}) {
     let hash = data + '|||' + mode + '|||';
@@ -85,11 +88,6 @@ function generateScriptCacheKey(scripts: customscript[], data: string, mode: Scr
 
 function cacheScript(hash:string, result:string){
     processScriptCache.set(hash, result)
-
-    if(processScriptCache.size > 300){
-        processScriptCache.delete(processScriptCache.keys().next().value)
-    }
-
 }
 
 function getScriptCache(hash:string){
@@ -97,7 +95,7 @@ function getScriptCache(hash:string){
 }
 
 export function resetScriptCache(){
-    processScriptCache = new Map()
+    processScriptCache.clear()
     bestMatchCache = new Map()
 }
 // stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
@@ -165,25 +163,38 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         }
     }
 
-    const scripts = (db.presetRegex ?? []).concat(char.customscript).concat(inScope(() => getModuleRegexScripts()))
+    const scripts: customscript[] = []
+    const sources: string[] = [data]
+    const modules = inScope(() => getModules())
+    const collect = (list?: customscript[]) => {
+        if (!list) return
+        for (const script of list) {
+            if (script?.type !== mode) continue
+            scripts.push(script)
+            sources.push(script.in, script.out)
+        }
+    }
+    collect(db.presetRegex)
+    collect(char.customscript)
+    // Do not copy and parse a module's display rules on every old turn
+    // while assembling the prompt.
+    for (const mod of modules) collect(mod?.regex)
     // Scripts below run the synchronous parser on their own output, so a list
     // token introduced by a script template needs its manifests loaded now.
-    await hydrateAssetListsForCbs(char, [
-        data,
-        ...scripts.filter((script) => script.type === mode).flatMap((script) => [script.in, script.out]),
-    ], inScope(() => getModules()))
+    await hydrateAssetListsForCbs(char, sources, modules)
     stillOwner()
     data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
-    const hash = inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
+    // Preserve the legacy dynamic-asset pass if another mode has scripts.
+    if (!scripts.length && (mode === 'editprocess' || mode === 'editinput' || !db.dynamicAssets ||
+        !(db.presetRegex?.length || char.customscript?.length || modules.some(m => m?.regex?.length)))) {
+        return { data, emoChanged }
+    }
+    const hash = (char.chaId ?? '') + '|' + inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
     const cached = getScriptCache(hash)
     if(cached){
         return {data: cached, emoChanged: false}
     }
     
-    if(scripts.length === 0){
-        cacheScript(hash, data)
-        return {data, emoChanged}
-    }
     function executeScript(pscript:pScript){
         const script = pscript.script
         
@@ -341,7 +352,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     for (const script of scripts){
         if(script.ableFlag && script.flag?.includes('<')){
             const rregex = /<(.+?)>/g
-            const scriptData = safeStructuredClone(script)
+            const scriptData = { ...script }
             let order = 0
             const actions:string[] = []
             scriptData.flag = scriptData.flag?.replace(rregex, (v:string, p1:string) => {
@@ -386,7 +397,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
 
     
 
-    if(db.dynamicAssets && (char.type === 'simple' || char.type === 'character')
+    if(db.dynamicAssets && data.includes('{{') && (char.type === 'simple' || char.type === 'character')
         && ((char.additionalAssets?.length ?? 0) > 0 || !!char.additionalAssetManifest)){
         if((!db.dynamicAssetsEditDisplay && mode === 'editdisplay')
             || mode === 'editinput' || mode === 'editprocess'){

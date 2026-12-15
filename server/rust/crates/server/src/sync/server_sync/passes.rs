@@ -2,6 +2,8 @@
 //! per device ([`Sync::sync_peer`]), and pairing.
 
 use super::*;
+use super::connect::Connection;
+use futures_util::stream::{self, StreamExt};
 
 // ── passes ─────────────────────────────────────────────────────────────────
 
@@ -16,7 +18,7 @@ impl Sync {
     }
 
     pub(super) fn remote_for(&self, peer: &Value, url: &str) -> Remote {
-        Remote { hold: self.update_hold.subscribe(), client: self.client.clone(), url: url.to_string(), token: peer.get("token").as_str().unwrap_or("").to_string() }
+        Remote { local: None, hold: self.update_hold.subscribe(), client: self.client.clone(), url: url.to_string(), token: peer.get("token").as_str().unwrap_or("").to_string() }
     }
 
     async fn relocate(&self, peer: &Value) -> Option<Value> {
@@ -45,39 +47,6 @@ impl Sync {
         me.blocking(move |s| s.update_peer(&m2)).await;
         log::info!("[Sync] {} is now at {}", peer_label(peer), found.2);
         Some(moved)
-    }
-
-    /// Tries each known address; keeps the one that answered first in line.
-    async fn connect(&self, peer: &Value) -> Result<(Value, Remote, VersionAnswer), SyncError> {
-        let known = urls_of(peer);
-        let mut last = SyncError::offline("No address to reach this device at");
-        for url in &known {
-            let remote = self.remote_for(peer, url);
-            let answer = match remote.version(PROBE_TIMEOUT).await {
-                Ok(a) => a,
-                Err(e) if e.offline => {
-                    last = e;
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            let mut all = vec![Value::from(url.as_str())];
-            all.extend(str_vals(&known));
-            all.extend(str_vals(&answer.addresses));
-            let urls = unique(all);
-            let mut reached = peer.clone();
-            if peer.get("url").as_str() != Some(url.as_str()) || urls != known {
-                reached.set("url", Value::from(url.as_str()));
-                reached.set("urls", Value::from(str_vals(&urls)));
-                let r2 = reached.clone();
-                self.blocking(move |s| s.update_peer(&r2)).await;
-                if peer.get("url").as_str() != Some(url.as_str()) {
-                    log::info!("[Sync] {} answered at {url}", peer_label(peer));
-                }
-            }
-            return Ok((reached, remote, answer));
-        }
-        Err(last)
     }
 
     /// The answer to apply: one given here or on the other device, whichever came first.
@@ -149,15 +118,20 @@ impl Sync {
         }
         drop(vol);
         self.question_wake.notify_one();
+        self.notify_ui();
     }
 
     pub(super) async fn sync_peer(&self, peer: Value, relocated: bool) -> Result<Option<Value>, SyncError> {
+        self.sync_connected(peer, relocated, None).await
+    }
+
+    async fn sync_connected(&self, peer: Value, relocated: bool, probe: Option<Result<Connection, SyncError>>) -> Result<Option<Value>, SyncError> {
         let id = peer.get("id").as_str().unwrap_or("").to_string();
         let before = self.vol.lock_or_recover().status.get(&id).cloned().unwrap_or_else(Value::new_obj);
         let started = now_ms();
         let mut reached = peer.clone();
         if self.updating() { return Ok(None); }
-        let result = self.sync_peer_inner(&id, &before, started, &mut reached).await;
+        let result = self.sync_peer_inner(&id, &before, started, &mut reached, probe).await;
         let out = match result {
             Ok(r) => Ok(r),
             Err(error) => {
@@ -224,14 +198,30 @@ impl Sync {
         }
     }
 
-    async fn sync_peer_inner(&self, id: &str, before: &Value, started: f64, reached_out: &mut Value) -> Result<Option<Value>, SyncError> {
-        let (reached, remote, answer) = self.connect(reached_out).await?;
+    async fn sync_peer_inner(&self, id: &str, before: &Value, started: f64, reached_out: &mut Value, probe: Option<Result<Connection, SyncError>>) -> Result<Option<Value>, SyncError> {
+        let (reached, mut remote, mut answer) = match probe {
+            Some(result) => result?,
+            None => self.connect(reached_out).await?,
+        };
+        if answer.blocks { remote.local = Some(Arc::downgrade(&self.me())); }
         *reached_out = reached.clone();
+        self.watch_peer(id, &remote, answer.revision);
+        if answer.revision.is_some() && !answer.paused {
+            let other = answer.active.clone();
+            let owner = self.blocking(move |s| s.activation(&other, None)).await;
+            if owner.has("id") && (owner.get("counter").as_f64() != answer.active.get("counter").as_f64()
+                || owner.get("id").as_str() != answer.active.get("id").as_str()) {
+                // The previous owner may still be writing. Take the snapshot
+                // for this pass only after it knows the new owner's ticket.
+                remote.question(jsobj! {"activation" => owner}).await?;
+                answer = remote.version(PROBE_TIMEOUT).await?;
+            }
+        }
         if answer.paused {
             self.vol.lock_or_recover().status.insert(id.to_string(), merged(before, jsobj! {"state" => "paused", "lastError" => Value::Null}));
             return Ok(None);
         }
-        let (dv, ask_here) = self.blocking(|s| (s.data_version(), s.ask_every_time())).await;
+        let (dv, ask_here) = self.blocking(|s| (s.sync_version(), s.ask_every_time())).await;
         let versions = format!("{dv}|{}", crate::jsjson::to_js_string(&answer.version));
         let first_sync = reached.get("firstSync").clone();
         let asking = !first_sync.truthy() && (ask_here || answer.ask);
@@ -280,6 +270,7 @@ impl Sync {
         };
         if settled_now {
             self.tell_standby(&remote, id, None).await;
+            self.confirm_pass(id, &remote, &answer).await;
             return Ok(None);
         }
         // Files first, so data that arrives next never points at a file this device lacks.
@@ -293,9 +284,10 @@ impl Sync {
         // Automatic: data changes only while both devices' screens are all on
         // the home or sync screen; until then only files go across.
         let auto = !first_sync.truthy() && !asking;
-        let here = self.screen_state();
-        let there = answer.screen;
-        if auto && (here != "ready" || there != "ready") {
+        let (screen, available) = self.availability();
+        let here = if available { "ready" } else { screen };
+        let there = if answer.can_sync { "ready" } else { answer.screen };
+        if auto && (!available || !answer.can_sync) {
             let files_due = self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
             let mut files = blobs::Counts::default();
             let screens = jsobj! {"here" => here, "there" => there};
@@ -316,7 +308,10 @@ impl Sync {
             return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => files.to_value()}));
         }
         let t_files = Instant::now();
-        let files = sync_files().await?;
+        // A standby pass may already have transferred every immutable
+        // file for these two versions. A changed version always lists anew.
+        let files_due = self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
+        let files = if files_due { sync_files().await? } else { blobs::Counts::default() };
         log::debug!("[Sync] files {} ms", t_files.elapsed().as_millis());
         let mut device_names = IndexMap::new();
         device_names.insert(self.device_id.clone(), self.device_name.clone());
@@ -337,7 +332,7 @@ impl Sync {
             auto: if auto { Some(self.change_margin()) } else { None },
             ready: if auto {
                 let me4 = self.me();
-                Some(Arc::new(move || me4.screen_state() == "ready"))
+                Some(Arc::new(move || me4.can_exchange()))
             } else {
                 None
             },
@@ -370,6 +365,7 @@ impl Sync {
                     vol.decisions.remove(id);
                 }
                 self.finish_unapplied(id, &reached, &remote, &versions, decision.is_some(), false, before, started, &files, &answer).await;
+                self.confirm_pass(id, &remote, &answer).await;
                 Ok(None)
             }
             Outcome::Done(report) => {
@@ -391,20 +387,33 @@ impl Sync {
                     self.blocking(move |s| s.update_peer(&p)).await;
                 }
                 self.vol.lock_or_recover().files_settled.remove(id);
-                // Applying bumps the versions; read them again so the next tick
-                // does not mistake this pass's own writes for new changes.
+                // Use the versions sampled *with* the final two indexes.
+                // A /version probe made after an edit could mark that unseen
+                // edit as already synchronized. For old peers which cannot
+                // attach a snapshot, a version read after a push is safe
+                // only if a subsequent index still has the agreed revision.
                 if report.diverged == 0 {
-                    let dv = self.blocking(|s| s.data_version()).await;
-                    let rv2 = remote.version(REQUEST_TIMEOUT).await?;
-                    self.vol.lock_or_recover().settled.insert(id.to_string(), format!("{dv}|{}", crate::jsjson::to_js_string(&rv2.version)));
+                    let here = report.snapshots.0.as_deref().unwrap_or(&dv);
+                    let mut there = report.snapshots.1.clone().unwrap_or_else(|| crate::jsjson::to_js_string(&answer.version));
+                    if report.snapshots.1.is_none() && report.pushed + report.removed_there > 0 {
+                        if let Ok(sample) = remote.version(PROBE_TIMEOUT).await {
+                            if !sample.paused && remote.index().await.is_ok_and(|i| i.rev == report.peer_revision) {
+                                there = crate::jsjson::to_js_string(&sample.version);
+                            }
+                        }
+                    }
+                    let settled = format!("{here}|{there}");
+                    self.vol.lock_or_recover().settled.insert(id.to_string(), settled);
+                    self.confirm_pass(id, &remote, &answer).await;
                 } else {
                     self.vol.lock_or_recover().settled.remove(id);
                 }
                 self.vol.lock_or_recover().status.insert(id.to_string(), jsobj! {"state" => "idle", "lastSyncAt" => now_ms(), "lastError" => Value::Null, "lastReport" => summarize(&rv)});
                 self.tell_standby(&remote, id, None).await;
                 // What this pass wrote is not a change to notice again.
-                let dv_now = self.blocking(|s| s.data_version()).await;
-                self.vol.lock_or_recover().noticed_version = Some(dv_now);
+                if let Some(ours) = &report.snapshots.0 {
+                    self.vol.lock_or_recover().noticed_version = ours.rsplit_once('|').map(|(v, _)| v.to_owned());
+                }
                 let changed = report.pulled + report.pushed + report.removed_here + report.removed_there > 0 || files.pulled + files.pushed > 0;
                 if changed {
                     log::info!(
@@ -467,14 +476,25 @@ impl Sync {
             if !paused && !me.updating() && !me.locked() {
                 let peers = me.blocking(|s| s.get_peers()).await;
                 if let Some(o) = peers.as_obj() {
-                    for (pid, peer) in o.iter() {
-                        if me.updating() { break; }
-                        let r = me.sync_peer(peer.clone(), false).await;
-                        reports.insert(pid.clone(), r.ok().flatten().unwrap_or(Value::Null));
+                    // Overlap only the small GETs. The shared database, undo
+                    // point, progress and merge bases still have one writer.
+                    let inputs: Vec<_> = o.iter().map(|(pid, peer)| (pid.clone(), peer.clone())).collect();
+                    let mut ready = stream::iter(inputs).map(|(pid, peer)| {
+                        let sync = me.clone();
+                        async move {
+                            let probe = sync.connect(&peer).await;
+                            (pid, peer, probe)
+                        }
+                    }).buffer_unordered(4);
+                    while let Some((pid, peer, probe)) = ready.next().await {
+                        if me.updating() || me.blocking(|s| s.paused_since().is_some()).await { break; }
+                        let r = me.sync_connected(peer, false, Some(probe)).await;
+                        reports.insert(pid, r.ok().flatten().unwrap_or(Value::Null));
                     }
                 }
             }
             *me.running.lock_or_recover() = None;
+            me.notify_ui();
             Value::from(reports)
         }
         .boxed();
@@ -577,7 +597,7 @@ impl Sync {
     }
 }
 
-fn peer_label(peer: &Value) -> String {
+pub(super) fn peer_label(peer: &Value) -> String {
     let n = peer.get("name");
     if n.truthy() {
         crate::jsjson::to_js_string(n)

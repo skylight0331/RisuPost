@@ -6,6 +6,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createServer, request } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -14,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { REPO, SERVER_ENTRY, freePort } from './helpers'
 
 const require = createRequire(import.meta.url)
-const { decodeRisuSave, encodeRisuSaveLegacy } = require('../../../../test/compat/helpers/risusave.cjs')
+const { decodeRisuSave, encodeRisuSaveLegacy, calculateHash } = require('../../../../test/compat/helpers/risusave.cjs')
 
 const repo = REPO
 const PASSWORD = 'correct horse'
@@ -48,11 +49,12 @@ class Device {
                 POCKETRISU_SYNC_RELOCATE_INTERVAL_MS: '0',
                 RISU_UPDATE_CHECK: 'false',
                 RISU_TUNNEL_DISABLED: 'true',
+                RISUPOST_TEST_STDIN_STOP: '1',
                 // A screen reported once stays for the whole test.
                 POCKETRISU_SYNC_PRESENCE_TTL_MS: '3600000',
                 ...this.env,
             },
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: ['pipe', 'pipe', 'pipe'],
         })
         this.process.stdout!.on('data', chunk => { this.log += chunk })
         this.process.stderr!.on('data', chunk => { this.log += chunk })
@@ -71,10 +73,14 @@ class Device {
         if (!child || child.exitCode !== null) return
         // Reading the database flushes pending saves; a killed process on
         // Windows gets no chance to do that itself.
-        await this.readDb().catch(() => {})
+        await this.readBytes().catch(() => {})
+        // Let the launcher wait for Rust to release the SQLite handles.
+        // Killing just the parent races a restart against the old WAL on Windows.
         await new Promise<void>(resolve => {
-            child.once('exit', () => resolve())
-            child.kill()
+            if (child.exitCode !== null || child.signalCode) return resolve()
+            const timer = setTimeout(() => child.kill(), 12_000)
+            child.once('exit', () => { clearTimeout(timer); resolve() })
+            child.stdin!.end()
         })
         this.process = null
     }
@@ -92,10 +98,10 @@ class Device {
     }
 
     /** Reports this device's screen as being on `screen` (home, sync, other, hidden). */
-    async present(screen: string, id = `screen-${this.name}`) {
+    async present(screen: string, id = `screen-${this.name}`, details: {serial?: number, flushed?: boolean} = {}) {
         if (id === `screen-${this.name}`) this.screen = screen === 'hidden' ? null : screen
         const result = await this.call('/api/sync/presence', {
-            method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': id }, body: JSON.stringify({ screen }),
+            method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': id }, body: JSON.stringify({ screen, ...details }),
         })
         expect(result.status).toBe(200)
         return result.json()
@@ -114,11 +120,16 @@ class Device {
         return { status: response.status, body: await response.json() }
     }
 
-    /** The database as a page would load it: chats are stubs. */
-    async readDb() {
+    // Empty, newly initialized peers have no MessagePack payload to decode.
+    private async readBytes() {
         const response = await this.call('/api/read', { headers: { 'file-path': hex('database/database.bin') } })
         expect(response.status).toBe(200)
-        return decodeRisuSave(Buffer.from(await response.arrayBuffer()))
+        return Buffer.from(await response.arrayBuffer())
+    }
+
+    /** The database as a page would load it: chats are stubs. */
+    async readDb() {
+        return decodeRisuSave(await this.readBytes())
     }
 
     async writeDb(db: unknown) {
@@ -229,6 +240,339 @@ function seedDb() {
     }
 }
 
+it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('expires writer revisions on a patch, full write and restart without breaking legacy reads', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'risupost-revision-'))
+    const d = new Device('writer', dir, await freePort(), await freePort())
+    const headers = { 'file-path': hex('database/database.bin') }
+    const patch = async (before: any, temperature: number, fast = true) => {
+        const res = await d.call('/api/patch', {
+            method: 'POST',
+            headers: { ...headers, 'content-type': 'application/json', ...(fast ? {'x-risu-patch-revision': '1'} : {}) },
+            body: JSON.stringify({expectedHash:calculateHash(before).toString(16), patch:[{op:'replace', path:'/temperature', value:temperature}]}),
+        })
+        return {status: res.status, ...await res.json()}
+    }
+    const write = async (etag: string, temperature: number) => {
+        const res = await d.call('/api/write', {
+            method: 'POST', headers: { ...headers, 'content-type': 'application/octet-stream', 'x-if-match': etag },
+            body: Buffer.from(encodeRisuSaveLegacy({...seedDb(), temperature})),
+        })
+        return res.status
+    }
+    try {
+        await d.start()
+        await d.login()
+        await d.writeDb(seedDb())
+        const before = await d.readDb()
+        const first = await patch(before, 81)
+        expect(first.status).toBe(200)
+        expect(first.etag).toMatch(/^rev-/)
+        expect(await patch(before, 82)).toMatchObject({ status:409, code:'HASH_MISMATCH', currentEtag:first.etag })
+        const legacy = await d.call('/api/read', {headers})
+        const bytes = Buffer.from(await legacy.arrayBuffer())
+        expect(legacy.headers.get('x-db-etag')).toBe(createHash('md5').update(bytes).digest('hex'))
+        expect((await decodeRisuSave(bytes)).temperature).toBe(81)
+        expect(await write(first.etag, 82)).toBe(200)
+        expect(await write(first.etag, 72)).toBe(409)
+        const second = await patch(await d.readDb(), 83)
+        const third = await patch(await d.readDb(), 84)
+        expect(second.etag).not.toBe(third.etag)
+        expect(await write(second.etag, 73)).toBe(409)
+        expect((await d.readDb()).temperature).toBe(84)
+        await d.stop()
+        await d.start()
+        await d.login()
+        expect(await write(third.etag, 74)).toBe(409)
+        const restored = await d.readDb()
+        expect(restored.temperature).toBe(84)
+        const old = await patch(restored, 85, false)
+        expect(old.etag).toMatch(/^[0-9a-f]{32}$/)
+        expect(await write(old.etag, 86)).toBe(200)
+    } finally {
+        await d.stop()
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+}, 120_000)
+
+it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('transfers only changed message blocks both ways and checks the complete chat', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'risupost-blocks-'))
+    const discovery = await freePort()
+    const home = new Device('home', mkdtempSync(path.join(root,'home-')), await freePort(), discovery)
+    const phone = new Device('phone', mkdtempSync(path.join(root,'phone-')), await freePort(), discovery)
+    // Count compressed payload bytes on the wire. This relay has no upstream
+    // selection, persistence, external listener or access to an app profile.
+    const proxyPort = await freePort()
+    const packets: {path:string,up:number,down:number,gzip:boolean}[] = []
+    const proxy = createServer((req,res) => {
+        const packet = {path:req.url!, up:0, down:0, gzip:req.headers['content-encoding']==='gzip'}
+        packets.push(packet)
+        const target = request({hostname:'127.0.0.1',port:home.port,path:req.url,method:req.method,headers:req.headers}, reply => {
+            res.writeHead(reply.statusCode!, reply.headers)
+            reply.on('data', chunk => {packet.down += chunk.length})
+            reply.pipe(res)
+        })
+        req.on('data', chunk => {packet.up += chunk.length})
+        req.on('error', () => target.destroy())
+        res.on('close', () => target.destroy())
+        target.on('error', () => res.destroy())
+        req.pipe(target)
+    })
+    const pulls = () => packets.filter(r => r.path === '/api/sync/entities').reduce((n,r)=>n+r.down,0)
+    const turn = (i:number) => ({
+        role: i%2 === 0 ? 'char' : 'user', chatId:'long-'+i, time:1700000000000+i,
+        data:'회상 단서 🌙 '+i+' '+Array.from({length:7},(_,j)=>sha256('long:'+i+':'+j)).join(' '),
+    })
+    try {
+        await new Promise<void>((resolve,reject)=>proxy.once('error',reject).listen(proxyPort,'127.0.0.1',resolve))
+        await Promise.all([home.start(),phone.start()])
+        await Promise.all([home.login(),phone.login()])
+        const db = seedDb()
+        db.characters[0].chats[0].message = Array.from({length:2048},(_,i)=>turn(i))
+        await home.writeDb(db)
+        const pair = await phone.json('/api/sync/peers', {url:'http://127.0.0.1:'+proxyPort, password:PASSWORD,firstSync:'adopt-remote'})
+        expect(pair.status).toBe(200)
+        const first = pulls()
+        expect(first).toBeGreaterThan(400_000)
+        expect((await phone.readChat('alice','a1')).message).toEqual(db.characters[0].chats[0].message)
+        const a = await home.readChat('alice','a1')
+        a.message[107].data = '중간에 수정'
+        a.message.push(turn(2048))
+        a.postMemory = {cards:[], budget:400}
+        await home.writeChat('alice','a1',a)
+        packets.length = 0
+        expect((await phone.run()).diverged).toBe(0)
+        const pull = pulls()
+        expect(pull).toBeGreaterThan(0)
+        expect(pull).toBeLessThan(first/8)
+        const b = await phone.readChat('alice','a1')
+        expect(b).toEqual(a)
+        b.message[1302].data = '반대쪽에서도 수정'
+        b.message.push(...Array.from({length:77},(_,i)=>turn(i+2049)))
+        b.postMemory.budget = 500
+        await phone.writeChat('alice','a1',b)
+        packets.length = 0
+        expect((await phone.run()).diverged).toBe(0)
+        const push = packets.find(r => r.path === '/api/sync/apply-blocks')
+        expect(push?.gzip).toBe(true)
+        expect(push!.up).toBeLessThan(first/8)
+        expect(await home.readChat('alice','a1')).toEqual(b)
+        console.log('Chat entity bytes after transport compression', {first, pull, push:push!.up})
+        b.message.splice(1723)
+        await phone.writeChat('alice','a1',b)
+        expect((await phone.run()).diverged).toBe(0)
+        expect((await home.readChat('alice','a1')).message).toEqual(b.message)
+    } finally {
+        proxy.close()
+        proxy.closeAllConnections()
+        await Promise.all([home.stop(),phone.stop()])
+        rmSync(root, {recursive:true,force:true,maxRetries:5,retryDelay:200})
+    }
+}, 120_000)
+
+// Requires the v1 extensions at both ends. The original protocol 6
+// compatibility cases below also run against older packaged servers.
+describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('confirmed handoff', () => {
+    const dirs: string[] = []
+    let home: Device, phone: Device
+    const state = async (d: Device) => (await d.json('/api/sync/status')).body
+    async function until(d: Device, predicate: (s: any) => boolean, label: string) {
+        const deadline = Date.now() + 8_000
+        while (Date.now() < deadline) {
+            const s = await state(d)
+            if (predicate(s)) return s
+            await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        throw Error(`${label} timed out: ${JSON.stringify(await state(d))}`)
+    }
+    const activate = async (d: Device) => {
+        const result = await d.json('/api/sync/pause', { paused: false, activate: d.name, awaitSync: true })
+        expect(result.status).toBe(200)
+        return result.body.activeDevice
+    }
+    beforeAll(async () => {
+        const discovery = await freePort()
+        const make = async (name: string) => {
+            const dir = mkdtempSync(path.join(tmpdir(), 'risupost-switch-'))
+            dirs.push(dir)
+            return new Device(name, dir, await freePort(), discovery)
+        }
+        home = await make('home')
+        phone = await make('phone')
+        await Promise.all([home.start(), phone.start()])
+        await Promise.all([home.login(), phone.login()])
+        await home.writeDb(seedDb())
+        expect((await phone.json('/api/sync/peers', { url: home.url, password: PASSWORD, firstSync: 'adopt-remote' })).status).toBe(200)
+    }, 120_000)
+    afterAll(async () => {
+        await Promise.all([home?.stop(), phone?.stop()])
+        for (const dir of dirs) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }, 60_000)
+
+    it('requires the appropriate credential for each long poll', async () => {
+        expect((await fetch(home.url + '/api/sync/events/0')).ok).toBe(false)
+        expect((await home.call('/api/sync/watch/0')).ok).toBe(false)
+        expect((await home.json('/api/sync/events/0')).body.revision).toBeGreaterThan(0)
+    })
+
+    it('diagnoses only the saved routes of a paired device', async () => {
+        const peer = (await state(phone)).peers[0]
+        const response = await phone.json('/api/sync/peers/' + peer.id + '/urls', { probe: true, url: phone.url })
+        expect(response.status).toBe(200)
+        expect(response.body.paths).toEqual([expect.objectContaining({url: home.url, ok: true, ms: expect.any(Number)})])
+        expect((await state(phone)).peers[0].urls).toEqual(peer.urls)
+    })
+
+    it('allows a freshly restarted unattended server to relay only after opting in', async () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'risupost-relay-'))
+        dirs.push(dir)
+        const relay = new Device('relay', dir, await freePort(), home.discoveryPort)
+        relay.screen = null
+        try {
+            await relay.start()
+            await relay.login()
+            await relay.writeDb(seedDb())
+            expect(await state(relay)).toMatchObject({ screen: 'none', relay: false, canSync: false })
+            await relay.json('/api/sync/settings', { mode: 'auto', relay: true })
+            await relay.stop()
+            await relay.start()
+            await relay.login()
+            expect(await state(relay)).toMatchObject({ screen: 'none', relay: true, canSync: true })
+            await relay.present('other')
+            expect((await state(relay)).canSync).toBe(false)
+        } finally {
+            await relay.stop()
+        }
+    }, 60_000)
+
+    it('exchanges an opt-in text draft only for the named device, writer and ticket in both directions', async () => {
+        const discovery = await freePort()
+        const room = async (label: string) => {
+            const dir = mkdtempSync(path.join(tmpdir(), 'risupost-draft-'))
+            dirs.push(dir)
+            return new Device(label, dir, await freePort(), discovery)
+        }
+        const pc = await room('desk')
+        const mobile = await room('mobile')
+        const send = (d: Device, route: string, id: string, data?: any) => d.call('/api/' + route, {
+            method:'POST', headers: { 'x-session-id': id, 'content-type': 'application/json', 'x-risu-handoff-draft': '1' },
+            body: JSON.stringify(data ?? {}),
+        })
+        const check = async (from: Device, to: Device) => {
+            const destination = (await state(to)).deviceId
+            const source = (await state(from)).deviceId
+            const writer = from.name + '-owner'
+            const receiver = to.name + '-recipient'
+            const offer = { to: destination, chaId:'alice', chatId:'a1', m: from.name + ' secret', t:'번역', files:['not-transferred'] }
+            expect((await send(from, 'session/claim', writer)).status).toBe(200)
+            expect((await send(from,'session/release','other',offer)).status).toBe(409)
+            expect((await send(from,'session/release',writer,{ ...offer, to:'not-paired' })).status).toBe(409)
+            expect((await send(from,'session/release',writer,offer)).status).toBe(200)
+            const act = await activate(to)
+            expect(act.from).toBe(source)
+            await until(to, s => s.handoffReady && s.activeDevice?.counter === act.counter, 'draft handoff')
+            expect((await state(to)).incomingDraft).toBeUndefined()
+            const header = { 'x-risu-handoff-draft':'1' }
+            const status = await to.call('/api/sync/status', {headers:header}).then(r => r.json())
+            expect(JSON.stringify(status)).not.toContain(offer.m)
+            expect(status.incomingDraft).toMatchObject({chaId:'alice',chatId:'a1'})
+            const id = status.incomingDraft.id
+            expect((await send(to,'session/claim',receiver)).status).toBe(200)
+            expect((await send(to,'sync/handoff-draft','unauthorized',{id})).status).toBe(409)
+            expect((await send(to,'sync/handoff-draft',receiver,{id:'old',dismiss:true})).status).toBe(404)
+            const preview = await send(to,'sync/handoff-draft',receiver,{id})
+            expect(preview.headers.get('cache-control')).toBe('no-store')
+            expect(await preview.json()).toEqual({chaId:'alice',chatId:'a1',m:offer.m,t:offer.t})
+            expect((await send(to,'sync/handoff-draft',receiver,{id,dismiss:true})).status).toBe(200)
+            await mobile.run()
+            expect((await send(to,'sync/handoff-draft',receiver,{id})).status).toBe(404)
+            expect(JSON.stringify(await to.readDb())).not.toContain(offer.m)
+        }
+        try {
+            await Promise.all([pc.start(), mobile.start()])
+            await Promise.all([pc.login(), mobile.login()])
+            await pc.writeDb(seedDb())
+            expect((await mobile.json('/api/sync/peers', { url: pc.url, password: PASSWORD, firstSync:'adopt-remote' })).status).toBe(200)
+            await Promise.all([pc.present('home'),mobile.present('home')])
+            await check(mobile,pc)
+            await check(pc,mobile)
+        } finally {
+            await Promise.all([pc.stop(),mobile.stop()])
+        }
+    }, 90_000)
+
+    it('wakes an inbound-only peer but waits for the actual final save before acknowledging', async () => {
+        await phone.present('other')
+        const previous = await state(phone)
+        const wake = phone.json('/api/sync/events/' + previous.eventRevision)
+        const t = await activate(home)
+        expect(t.from).toBe(previous.deviceId)
+        expect((await wake).body.revision).toBeGreaterThan(previous.eventRevision)
+        await until(phone, s => s.activeDevice?.counter === t.counter, 'activation')
+        expect((await state(home)).handoffReady).toBe(false)
+        await phone.present('hidden', undefined, { serial: 1, flushed: false })
+        const db = await phone.readDb()
+        db.temperature = 73
+        db.risuPostDevices = { [previous.deviceId]: { chaId: 'alice', chatId: 'a1', at: Date.now(), name: 'Phone' } }
+        await phone.writeDb(db)
+        await phone.run()
+        expect((await home.readDb()).temperature).toBe(80)
+        expect((await state(home)).handoffReady).toBe(false)
+        await phone.present('hidden', undefined, { serial: 2, flushed: true })
+        const s = await until(home, s => s.handoffReady, 'home receipt')
+        expect(s.devices[previous.deviceId].chatId).toBe('a1')
+        expect((await home.readDb()).temperature).toBe(73)
+    }, 30_000)
+
+    it('switches back without accepting delayed reports or a receipt from the previous switch', async () => {
+        await phone.present('home', undefined, { serial: 3 })
+        await home.present('other', undefined, { serial: 8 })
+        await home.present('hidden', undefined, { serial: 7, flushed: true })
+        expect((await state(home)).canSync).toBe(false)
+        const db = await home.readDb()
+        db.temperature = 65
+        await home.writeDb(db)
+        const t = await activate(phone)
+        await until(home, s => s.activeDevice?.id === t.id, 'reverse activation')
+        await phone.run()
+        expect((await state(phone)).handoffReady).toBe(false)
+        expect((await phone.readDb()).temperature).toBe(73)
+        await home.present('home', undefined, { serial: 9, flushed: true })
+        await until(phone, s => s.handoffReady && s.activeDevice?.counter === t.counter, 'phone receipt')
+        expect((await phone.readDb()).temperature).toBe(65)
+    }, 30_000)
+
+    it('relays a pointer-only handoff through a shared home server after the source flushes', async () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'risupost-switch-tablet-'))
+        dirs.push(dir)
+        const tablet = new Device('tablet', dir, await freePort(), home.discoveryPort)
+        try {
+            await tablet.start()
+            await tablet.login()
+            expect((await tablet.json('/api/sync/peers', { url: home.url, password: PASSWORD, firstSync: 'adopt-remote' })).status).toBe(200)
+            const previous = (await state(phone)).deviceId
+            await until(tablet, s => s.activeDevice?.id === previous, 'initial owner')
+            await home.present('hidden', undefined, { serial: 10, flushed: true })
+            await phone.present('other', undefined, { serial: 4 })
+            const t = await activate(tablet)
+            expect(t.from).toBe(previous)
+            await until(phone, s => s.activeDevice?.id === t.id, 'activation via home')
+            const before = await state(tablet)
+            expect(before.handoffReady).toBe(false)
+            const db = await phone.readDb()
+            const at = Date.now() + 1
+            db.risuPostDevices = { [previous]: { chaId: 'alice', chatId: 'a1', at, name: 'Phone' } }
+            await phone.writeDb(db)
+            await phone.present('hidden', undefined, { serial: 5, flushed: true })
+            const s = await until(tablet, s => s.handoffReady && s.activeDevice?.counter === t.counter, 'receipt via home')
+            expect(s.devices[previous].at).toBe(at)
+            expect(s.dataEpoch).toBe(before.dataEpoch)
+            expect(s.devicesEpoch).toBeGreaterThan(before.devicesEpoch)
+        } finally {
+            await tablet.stop()
+        }
+    }, 60_000)
+})
+
 describe('two servers', () => {
     let home: Device
     let phone: Device
@@ -315,6 +659,15 @@ describe('two servers', () => {
         const blocked = { headers: { 'risu-auth': home.token, 'file-path': hex('database/database.bin') } }
         expect((await fetch(`${open}/api/read`, blocked)).status).toBe(404)
         expect((await fetch(`${open}/api/sync/status`, blocked)).status).toBe(404)
+        if (!process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2')) {
+            expect((await fetch(`${open}/api/sync/watch/0`)).status).toBe(401)
+            for (const action of ['question', 'apply-blocks']) {
+                expect((await fetch(`${open}/api/sync/${action}`, {method:'POST'})).status).toBe(401)
+            }
+            for (const path of ['events/0', 'peers', 'pause', 'watch/0/nested']) {
+                expect((await fetch(`${open}/api/sync/${path}`, blocked)).status).toBe(404)
+            }
+        }
         expect((await fetch(`${open}/`)).status).toBe(404)
     })
 

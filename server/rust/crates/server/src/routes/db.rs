@@ -35,25 +35,38 @@ fn etag_value(e: &Option<String>) -> Value {
 /// GET /api/read for `database/database.bin`.
 pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
     let t0 = Instant::now();
+    let epoch_requested = header_str(&h, "x-risu-sync-epoch") == Some("1");
     let r = s
-        .with_db(move |ctx, st| -> Result<Option<(Bytes, String, Option<(Bytes, crate::db::WarmFiller)>)>, DbError> {
+        .with_db(move |ctx, st| -> Result<_, DbError> {
+            // Bind the startup view to its sync epoch inside the same storage
+            // queue. A status request made after decoding can be one sync late.
+            let epoch = epoch_requested.then(|| {
+                crate::sync::server_sync::meta_get(&ctx.kv, "epoch").and_then(|v| v.as_f64()).unwrap_or(0.) as u64
+            });
             log::debug!("[Read] queue wait: {} ms", t0.elapsed().as_millis());
             ctx.flush_pending(st)?;
             // (No blob → load_cache_if_missing is false: no separate size query,
             // which on a cold disk walked every chunk row before the read did.)
             if st.cache.is_none() && !ctx.load_cache_if_missing(st, true)? {
-                return Ok(None);
+                return Ok((None, epoch));
             }
             let t = Instant::now();
             let b = ctx.view_bytes(st).unwrap_or_default();
             let e = ctx.refresh_etag(st).unwrap_or_default();
             log::debug!("[Read] view encode + etag ({} bytes): {} ms", b.len(), t.elapsed().as_millis());
-            Ok(Some((b, e, ctx.claim_warm(st))))
+            Ok((Some((b, e, ctx.claim_warm(st))), epoch))
         })
         .await;
-    match r {
-        Ok(None) => express::send_empty(200),
-        Ok(Some((b, etag, warm))) => {
+    let (view, epoch) = match r {
+        Ok(pair) => pair,
+        Err(e) => {
+            log::error!("[Read] Failed to strip chats from database.bin: {e}");
+            return err500(e);
+        }
+    };
+    let mut response = match view {
+        None => express::send_empty(200),
+        Some((b, etag, warm)) => {
             if let Some((raw, filler)) = warm {
                 tokio::spawn(warm_chat_store(s.clone(), raw, filler));
             }
@@ -64,11 +77,11 @@ pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
             resp.headers_mut().insert("x-db-etag", HeaderValue::from_str(&etag).unwrap());
             resp
         }
-        Err(e) => {
-            log::error!("[Read] Failed to strip chats from database.bin: {e}");
-            err500(e)
-        }
+    };
+    if let Some(n) = epoch {
+        response.headers_mut().insert("x-risu-sync-epoch", HeaderValue::from(n));
     }
+    response
 }
 
 /// After a view-only load: decode the chat bodies off the storage queue (the
@@ -95,12 +108,19 @@ pub async fn write_db(s: AppState, h: HeaderMap, body: Bytes) -> Resp {
     let if_match = header_str(&h, "x-if-match").filter(|v| !v.is_empty()).map(str::to_string);
     s.with_db(move |ctx, st| {
         if let Some(im) = &if_match {
-            if st.etag.is_none() && ctx.load_cache_if_missing(st, false).unwrap_or(false) {
-                ctx.refresh_etag(st);
-            }
-            if let Some(e) = &st.etag {
-                if im != e {
-                    return express::json_value(409, &jsobj! {"error" => "ETag mismatch - concurrent modification detected", "currentEtag" => e.as_str()});
+            // Opaque revisions expire on a view change or restart. A read by
+            // another tab can materialize an MD5 of the *same* view. Accept
+            // either alias in that case, never a revision for an older view.
+            if st.revision() != Some(im) {
+                if st.etag.is_none() && !im.starts_with("rev-") {
+                    match ctx.load_cache_if_missing(st, false) {
+                        Ok(true) => { ctx.refresh_etag(st); }
+                        Ok(false) => {}
+                        Err(e) => return err500(e),
+                    }
+                }
+                if im.starts_with("rev-") || st.etag.as_ref().is_some_and(|e| im != e) {
+                    return express::json_value(409, &jsobj! {"error" => "ETag mismatch - concurrent modification detected", "currentEtag" => etag_value(&st.current_etag())});
                 }
             }
         }
@@ -112,7 +132,7 @@ pub async fn write_db(s: AppState, h: HeaderMap, body: Bytes) -> Resp {
             let prev = st.cache.clone();
             if let Some(c) = ctx.archive_conflicts(st, prev.as_ref(), &incoming, None) {
                 log::warn!("[Write] Rejected: {c}");
-                return Ok(Err(express::json_value(409, &jsobj! {"error" => format!("Write rejected: {c}"), "code" => "ARCHIVE_GUARD_REJECTED", "currentEtag" => etag_value(&st.etag)})));
+                return Ok(Err(express::json_value(409, &jsobj! {"error" => format!("Write rejected: {c}"), "code" => "ARCHIVE_GUARD_REJECTED", "currentEtag" => etag_value(&st.current_etag())})));
             }
             ctx.ensure_chat_store(st)?;
             let mut full = ctx.hydrate_for_disk(st, &incoming)?;
@@ -212,7 +232,7 @@ pub async fn db_flush(State(s): State<AppState>, req: Request) -> Resp {
     let r = s
         .with_db(|ctx, st| -> Result<Option<String>, DbError> {
             ctx.flush_pending(st)?;
-            Ok(st.etag.clone())
+            Ok(st.current_etag())
         })
         .await;
     match r {
@@ -432,6 +452,7 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
         Err(e) => return e,
     };
     let fp = header_str(&parts.headers, "file-path").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
+    let fast = header_str(&parts.headers, "x-risu-patch-revision") == Some("1");
     let (patch_v, expected) = match &body {
         JsBody::Json(v) => (v.get("patch").clone(), v.get("expectedHash").clone()),
         _ => (Value::Undefined, Value::Undefined),
@@ -457,7 +478,7 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
             let bad = chat_internal_ops(&patch);
             if !bad.is_empty() {
                 log::warn!("[Patch] Rejected {} chat-internal field op(s) (would corrupt lazy-loaded chats): {}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
-                let e = ctx.refresh_etag(st);
+                let e = ctx.patch_etag(st, fast);
                 return Ok(express::json_value(409, &jsobj! {
                     "error" => "Patch rejected: chat-internal field ops not allowed for lazy-loaded chats",
                     "code" => "CHAT_GUARD_REJECTED", "chatGuardRejected" => true, "currentEtag" => etag_value(&e)}));
@@ -465,7 +486,7 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
             let (kv_ops, patch) = match partition_plugin_ops(&patch) {
                 PluginOps::Rejected(r) => {
                     log::warn!("[Patch] Rejected {} plugin-storage op(s) (client must full-write): {}", r.len(), r.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
-                    let e = ctx.refresh_etag(st);
+                    let e = ctx.patch_etag(st, fast);
                     return Ok(express::json_value(409, &jsobj! {"error" => "Patch rejected: unsupported op on pluginCustomStorage", "code" => "PLUGIN_STORAGE_OPS_REJECTED", "currentEtag" => etag_value(&e)}));
                 }
                 PluginOps::Split { kv, rest } => (kv, rest),
@@ -476,7 +497,7 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
             let hash_ms = t_hash.elapsed().as_millis() as f64;
             if expected.as_str() != Some(server_hash.as_str()) {
                 log::warn!("[Patch] Hash mismatch for {DB_BLOB_KEY}: expected={}, server={server_hash}", crate::jsjson::to_js_string(&expected));
-                let e = ctx.refresh_etag(st);
+                let e = ctx.patch_etag(st, fast);
                 let (kh, ch, dup) = ctx.diagnostics(st).unwrap_or((Value::Undefined, Value::Undefined, Value::Undefined));
                 return Ok(express::json_value(409, &jsobj! {
                     "error" => "Hash mismatch - data out of sync", "code" => "HASH_MISMATCH", "currentEtag" => etag_value(&e),
@@ -506,10 +527,12 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
             };
             if patch.is_empty() {
                 apply_kv(ctx, st)?;
-                if !kv_ops.is_empty() {
-                    ctx.refresh_etag(st);
-                }
-                let mut out = jsobj! {"success" => true, "appliedOperations" => kv_ops.len() as f64, "etag" => etag_value(&st.etag)};
+                let token = if !kv_ops.is_empty() || st.revision().is_some() {
+                    ctx.patch_etag(st, fast)
+                } else {
+                    st.etag.clone()
+                };
+                let mut out = jsobj! {"success" => true, "appliedOperations" => kv_ops.len() as f64, "etag" => etag_value(&token)};
                 if let Some(w) = &st.last_failure {
                     out.set("persistWarning", w.clone());
                 }
@@ -530,30 +553,36 @@ pub async fn patch(State(s): State<AppState>, req: Request) -> Resp {
             let losses = crate::asset_manifest::find_loss_owners(&cur, &next);
             if !losses.is_empty() {
                 log::warn!("[Patch] Rejected: {} owner(s) would lose their asset manifest", losses.len());
-                let e = ctx.refresh_etag(st);
+                let e = ctx.patch_etag(st, fast);
                 return Ok(express::json_value(409, &jsobj! {
                     "error" => "Patch rejected: owner would lose its asset manifest without an inline asset list",
                     "code" => "ASSET_MANIFEST_GUARD_REJECTED", "assetManifestGuardRejected" => true, "currentEtag" => etag_value(&e)}));
             }
             if let Some(c) = ctx.archive_conflicts(st, Some(&cur), &next, Some(&patch)) {
                 log::warn!("[Patch] Rejected: {c}");
-                let e = ctx.refresh_etag(st);
+                let e = ctx.patch_etag(st, fast);
                 return Ok(express::json_value(409, &jsobj! {"error" => format!("Patch rejected: {c}"), "code" => "ARCHIVE_GUARD_REJECTED", "currentEtag" => etag_value(&e)}));
             }
             let (touched, root) = jsonpatch::touched_top_level_keys(&patch);
             ctx.commit_patch(st, next, &touched, root);
+            // Invalidate the old digest even if the separate KV step fails.
+            st.etag = None;
             apply_kv(ctx, st)?;
             ctx.schedule_persist(SAVE_INTERVAL);
             let apply_ms = t_apply.elapsed().as_millis() as f64;
             stage = "etag";
             let t_etag = Instant::now();
-            ctx.refresh_etag(st);
+            if fast {
+                ctx.issue_patch_revision(st);
+            } else {
+                ctx.refresh_etag(st);
+            }
             let etag_ms = t_etag.elapsed().as_millis() as f64;
             let mut timings = jsobj! {"queueMs" => queue_ms, "hashMs" => hash_ms, "applyMs" => apply_ms, "etagMs" => etag_ms, "totalMs" => started.elapsed().as_millis() as f64};
             if let Some(ms) = st.last_persist_ms {
                 timings.set("lastPersistMs", Value::Num(ms as f64));
             }
-            let mut out = jsobj! {"success" => true, "appliedOperations" => (applied + kv_ops.len()) as f64, "etag" => etag_value(&st.etag), "timings" => timings};
+            let mut out = jsobj! {"success" => true, "appliedOperations" => (applied + kv_ops.len()) as f64, "etag" => etag_value(&st.current_etag()), "timings" => timings};
             if let Some(w) = &st.last_failure {
                 out.set("persistWarning", w.clone());
             }
@@ -612,6 +641,14 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
     let index = parse_int(&idx);
     s.with_db(move |ctx, st| {
         let r = (|| -> Result<Resp, DbError> {
+            if let Some(id) = &expected {
+                if let Some(mut body) = ctx.deferred_chat(st, &cha, id)? {
+                    if !ctx.restore_cold_chat(&mut body) {
+                        return Ok(express::json(500, &serde_json::json!({"error": "Cold storage restore failed"})));
+                    }
+                    return Ok(send_chat(&h, &body));
+                }
+            }
             ctx.ensure_chat_store(st)?;
             if let Some(id) = &expected {
                 let found = st.chat_store.as_mut().and_then(|s| s.get_mut(&cha)).and_then(|m| m.get_mut(id));
@@ -680,24 +717,30 @@ pub async fn chat_content_post(State(s): State<AppState>, Path((cha, _idx)): Pat
         let Some(chat_id) = expected.filter(|_| chat.truthy()) else {
             return express::json(400, &serde_json::json!({"error": "Chat data and x-chat-id required"}));
         };
-        if let Err(e) = ctx.ensure_chat_store(st) {
+        let deferred = chat.get("id").as_str() == Some(chat_id.as_str()) && chat.get("message").is_arr()
+            && !chat.get("_stub").truthy() && ctx.has_deferred_chat(st, &cha, &chat_id);
+        if !deferred {
+            if let Err(e) = ctx.ensure_chat_store(st) { return err500(e); }
+        } else if let Err(e) = ctx.refuse_if_locked() {
             return err500(e);
         }
         if let Some(base) = delta_base(&h) {
-            let stored = st.chat_store.as_mut().and_then(|s| s.get_mut(&cha)).and_then(|m| m.get_mut(&chat_id));
-            let ok = match stored {
-                Some(stored) => ctx.restore_cold_chat(stored) && chat.get("message").is_arr() && prefix_matches(stored, &base),
-                None => false,
+            let mut disk = match ctx.deferred_chat(st, &cha, &chat_id) {
+                Ok(body) => body,
+                Err(e) => return err500(e),
             };
-            if !ok {
+            let stored = disk.as_mut().or_else(|| st.chat_store.as_mut().and_then(|s| s.get_mut(&cha)).and_then(|m| m.get_mut(&chat_id)));
+            let Some(stored) = stored.filter(|s| s.is_obj()) else {
+                return express::json(409, &serde_json::json!({"error": "Chat delta base does not match", "code": "CHAT_DELTA_BASE_MISMATCH"}));
+            };
+            if !ctx.restore_cold_chat(stored) || !chat.get("message").is_arr() || !prefix_matches(stored, &base) {
                 return express::json(409, &serde_json::json!({"error": "Chat delta base does not match", "code": "CHAT_DELTA_BASE_MISMATCH"}));
             }
-            let stored = &st.chat_store.as_ref().unwrap()[&cha][&chat_id];
             let mut msgs: Vec<Value> = stored.get("message").as_arr().unwrap()[..base.0].to_vec();
             msgs.extend(chat.get("message").as_arr().unwrap().iter().cloned());
             chat.set("message", Value::from(msgs));
         }
-        st.chat_store.get_or_insert_with(HashMap::new).entry(cha.clone()).or_default().insert(chat_id.clone(), chat);
+        ctx.stage_chat(st, cha.clone(), chat_id.clone(), chat);
         ctx.record_chat_post(st, &cha, &chat_id);
         ctx.schedule_persist(SAVE_INTERVAL);
         express::ok_json(serde_json::json!({"success": true}))

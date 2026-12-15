@@ -123,6 +123,8 @@ pub struct PersistError {
 /// inside the storage queue / on the blocking pool, like [`Kv`]).
 pub trait DocStore: Send + Sync {
     fn kind(&self) -> DocKind;
+    /// Verification compares the complete document. Never omit untouched bodies in this mode.
+    fn verifies_writes(&self) -> bool { false }
     /// The kv the document lives in (other rows: assets, plugin storage, …).
     fn kv(&self) -> &Kv;
 
@@ -497,6 +499,7 @@ impl DocStore for DocSwitch {
     fn gc(&self) -> KvResult<()> {
         self.current().gc()
     }
+    fn verifies_writes(&self) -> bool { self.current().verifies_writes() }
     fn generation(&self) -> u64 {
         self.current().generation()
     }

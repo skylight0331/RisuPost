@@ -48,6 +48,19 @@ pub fn list(c: &Connection) -> KvResult<Vec<(String, i64)>> {
     Ok(raw::list_with_sizes(c, PREFIX)?.into_iter().filter(|(k, _)| k != MARKER_KEY).map(|(k, s)| (decode_key(&k), s)).collect())
 }
 
+/// One snapshot of the metadata used by /sync/version. Reading the time in
+/// the same range scan also keeps the size and time from different writes
+/// from being paired when a plugin saves during a probe.
+pub fn list_versioned(c: &Connection) -> KvResult<Vec<(String, i64, Option<i64>)>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT key, LENGTH(value), updated_at FROM kv WHERE key >= ? AND key < ? AND key <> ? ORDER BY key",
+    )?;
+    let rows = stmt.query_map([PREFIX, "plugin-storage0", MARKER_KEY], |r| {
+        Ok((decode_key(&r.get::<_, String>(0)?), r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, Option<i64>>(2)?))
+    })?;
+    rows.collect()
+}
+
 /// `GET /api/plugin-storage/all` body: one `JSON.stringify([key, text])` line
 /// per row in kv order (= [`entries_raw`]), produced on a reader thread over
 /// its own read-only connection and one read transaction, handed over a
@@ -75,7 +88,7 @@ pub fn ndjson_stream(db_path: &std::path::Path) -> Result<axum::body::Body, Stri
                         continue;
                     }
                     let v = match r.get_ref(1).map_err(|e| e.to_string())? {
-                        ValueRef::Blob(b) | ValueRef::Text(b) => String::from_utf8_lossy(b).into_owned(),
+                        ValueRef::Blob(b) | ValueRef::Text(b) => String::from_utf8_lossy(b),
                         _ => continue,
                     };
                     buf.push(b'[');
@@ -117,16 +130,27 @@ impl OptionalOk for rusqlite::Result<()> {
 }
 
 /// Every value as (key, JSON text) in kv order.
-pub fn entries_raw(c: &Connection) -> KvResult<Vec<(String, String)>> {
-    let mut out = Vec::new();
-    for (k, _) in raw::list_with_sizes(c, PREFIX)? {
-        if k == MARKER_KEY {
-            continue;
-        }
-        if let Some(v) = raw::get(c, &k)? {
-            out.push((decode_key(&k), String::from_utf8_lossy(&v).into_owned()));
+/// A single ordered read snapshot. Typical plugin rows are ordinary blobs,
+/// so hand a borrowed slice to the caller; legacy chunks use the kv decoder.
+pub fn visit_raw(c: &Connection, mut visit: impl FnMut(String, &[u8])) -> KvResult<()> {
+    use rusqlite::types::ValueRef;
+    let mut stmt = c.prepare_cached("SELECT key, value FROM kv WHERE key >= ? AND key < ? AND key <> ? ORDER BY key")?;
+    let mut rows = stmt.query([PREFIX, "plugin-storage0", MARKER_KEY])?;
+    while let Some(r) = rows.next()? {
+        let key: String = r.get(0)?;
+        let name = decode_key(&key);
+        match r.get_ref(1)? {
+            ValueRef::Blob(bytes) if bytes != crate::kv::CHUNK_MARKER => visit(name, bytes),
+            ValueRef::Text(bytes) => visit(name, bytes),
+            _ => if let Some(bytes) = raw::get(c, &key)? { visit(name, &bytes); },
         }
     }
+    Ok(())
+}
+
+pub fn entries_raw(c: &Connection) -> KvResult<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    visit_raw(c, |key, bytes| out.push((key, String::from_utf8_lossy(bytes).into_owned())))?;
     Ok(out)
 }
 

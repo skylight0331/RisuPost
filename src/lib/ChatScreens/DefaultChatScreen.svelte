@@ -1,4 +1,13 @@
 <script lang="ts">
+    import { openPostPanel, registerPostComposer } from "src/ts/postTools/panel"
+    import { deviceSyncState, connectedDeviceCount } from 'src/ts/sync/deviceSyncStatus.svelte'
+    import { Dialog } from 'bits-ui'
+    import { exportingChat } from 'src/ts/stores.svelte'
+    import IncomingDraft from './IncomingDraft.svelte'
+    import { appendDraftText, checkDraftText, draftPeers, type DraftNotice, type DraftText } from 'src/ts/sync/handoffDraft'
+    import { editingTurns, restThisScreen, pendingAttachments, screenRest } from 'src/ts/sync/screenRest.svelte'
+    import { focusWindow, latestWindow, messageRange, pageWindow, type ChatWindow, type MessageRange } from 'src/ts/chatWindow'
+    import { BotIcon, PaletteIcon, MonitorSmartphoneIcon, FileLock2Icon } from "@lucide/svelte"
     import { getActiveHypaV3Preset } from "src/ts/process/memory/memoryPresets";
 
     import Suggestion from './Suggestion.svelte';
@@ -27,7 +36,7 @@
     import { sleep } from "../../ts/util";
     import { language } from "../../lang";
     import { isExpTranslator, translate } from "../../ts/translator/translator";
-    import { alertConfirm, alertError, alertWait, notifySuccess, notifyError, notifyInfo, notifyWarning } from "../../ts/alert";
+    import { alertConfirm, alertConfirmMulti, alertError, notifySuccess, notifyError, notifyInfo, notifyWarning } from "../../ts/alert";
     import { playNotificationSound } from '../../ts/notificationSound'
 import { isMobile } from 'src/ts/platform'
     import CreatorQuote from "./CreatorQuote.svelte";
@@ -41,10 +50,11 @@ import { isMobile } from 'src/ts/platform'
     import { postChatFile } from 'src/ts/process/files/multisend';
     import { getInlayAsset } from 'src/ts/process/files/inlays';
     import { CONTINUE_RESPONSE_EVENT, quickMenu } from 'src/ts/hotkey';
-    import { loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft } from 'src/ts/storage/chatDraft';
+    import { afterSend, appendDraftFiles, loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft, registerDraftCheckpoint } from 'src/ts/storage/chatDraft';
 
     import Chats from './Chats.svelte';
-    import { suspendScrollAnchor } from 'src/ts/gui/scrollAnchor';
+    import { holdPage } from './pageAnchor'
+    import { pickTopEdgeIndex, suspendScrollAnchor } from 'src/ts/gui/scrollAnchor';
     import { insideSkipped, revealMessage } from 'src/ts/gui/offscreenMessages';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
@@ -72,7 +82,14 @@ import { isMobile } from 'src/ts/platform'
     let messageInput:string = $state('')
     let messageInputTranslate:string = $state('')
     let openMenu = $state(false)
-    let loadPages = $state(getInitialChatLoadPages(DBState.db))
+    let viewport: HTMLElement | undefined = $state()
+    let requested = $state.raw<ChatWindow>(latestWindow(getInitialChatLoadPages(DBState.db)))
+    let captureRange = $state.raw<MessageRange | null>(null)
+    let captureProgress = $state(0)
+    let captureController = $state.raw<AbortController>()
+    let releasePage: (() => void) | undefined
+    let turning = false
+    let jumpId = 0
     let doingChatInputTranslate = false
     let lastBlockedSendToastAt = 0
     const BLOCKED_SEND_STOP_OFFER_MS = 180_000
@@ -91,6 +108,21 @@ import { isMobile } from 'src/ts/platform'
     let currentChatReady = $derived(!!currentChatSlot && !currentChatSlot._placeholder)
     let currentChat = $derived(currentChatReady ? currentChatSlot.message : [])
     let currentChatFmIndex = $derived(currentChatReady ? (currentChatSlot.fmIndex ?? -1) : -1)
+    const folded = $derived(chatFoldedStateMessageIndex.index)
+    const historyTotal = $derived(folded < 0 ? currentChat.length : Math.min(currentChat.length, folded + 1))
+    const range = $derived(captureRange ?? messageRange(historyTotal, requested))
+    const inHistory = $derived(!captureRange && range.end < historyTotal)
+
+    $effect.pre(() => {
+        void currentCharacter?.chaId
+        void currentChatSlot?.id
+        void folded
+        requested = latestWindow(getInitialChatLoadPages(DBState.db))
+        jumpId++
+        isScrollingToMessage = false
+        showNewMessageButton = false
+        return () => { jumpId++; releasePage?.(); captureController?.abort() }
+    })
 
     // ─── Per-chat composer draft ────────────────────────────────────────────
     // The message input is kept per chat, stored outside the chat body, so it
@@ -99,6 +131,12 @@ import { isMobile } from 'src/ts/platform'
     let draftChaId = $derived(currentCharacter?.chaId ?? '')
     let draftChatId = $derived(currentChatSlot?.id ?? '')
     let draftLoading = $state(false)
+    $effect(() => registerPostComposer((id, text) => {
+        if (!id || draftChatId !== id || draftLoading || currentChatGenerating || currentChatPreparing) return false
+        messageInput += (messageInput ? '\n' : '') + text
+        updateInputSizeAll()
+        return true
+    }))
 
     // A picker or paste can finish after switching chats. Keep only inlay IDs
     // here, never the file buffers. The map lives as long as this composer.
@@ -106,24 +144,76 @@ import { isMobile } from 'src/ts/platform'
     const attachmentKey = $derived(JSON.stringify([draftChaId, draftChatId]))
     const fileInput = $derived(attachmentDrafts[attachmentKey] ?? [])
 
-    function applyAttachments(key: string, results: Awaited<ReturnType<typeof postChatFile>>) {
-        for (const res of results ?? []) {
-            if (res?.type === 'asset') {
-                attachmentDrafts[key] ??= []
-                attachmentDrafts[key].push(res.data)
-            } else if (res?.type === 'text') {
-                if (key !== attachmentKey) {
-                    notifyWarning(language.postFile + ' · ' + language.error + ' · ' + res.name)
-                    continue
+    async function attach(read: () => ReturnType<typeof postChatFile>) {
+        const key = attachmentKey
+        const owner = { chaId: draftChaId, chatId: draftChatId }
+        pendingAttachments.update(n => n + 1)
+        try {
+            const results = await read()
+            const late: string[] = []
+            for (const res of results ?? []) {
+                if (res?.type === 'asset') {
+                    if (key !== attachmentKey) { late.push(res.data); continue }
+                    attachmentDrafts[key] ??= []
+                    attachmentDrafts[key].push(res.data)
+                } else if (res?.type === 'text') {
+                    if (key !== attachmentKey) {
+                        notifyWarning(language.postFile + ' · ' + language.error + ' · ' + res.name)
+                        continue
+                    }
+                    messageInput += `{{file::${res.name}::${res.data}}}`
                 }
-                messageInput += `{{file::${res.name}::${res.data}}}`
             }
-        }
-        if (key === attachmentKey) updateInputSizeAll()
+            if (late.length && !await appendDraftFiles(owner.chaId, owner.chatId, late)) {
+                notifyWarning(language.postFile + ' · ' + language.error)
+            }
+            if (key === attachmentKey) updateInputSizeAll()
+        } catch (error) {
+            notifyError(error, { source: 'chat-attachment' })
+        } finally { pendingAttachments.update(n => n - 1) }
     }
 
+    $effect(() => registerDraftCheckpoint(persistDraftNow))
+
     function persistDraftNow() {
-        flushChatDraft(draftChaId, draftChatId, { m: messageInput, t: messageInputTranslate })
+        if (draftLoading || screenRest.resting) return Promise.resolve(false)
+        return flushChatDraft(draftChaId, draftChatId, { m: messageInput, t: messageInputTranslate, files: fileInput })
+    }
+
+    const incomingDraft = $derived(deviceSyncState.status?.incomingDraft)
+    const hasDraftPeer = $derived(!!draftPeers(deviceSyncState.status).length)
+    async function offerDraft() {
+        const peers = draftPeers(deviceSyncState.status)
+        if (draftBlocked || !peers.length) return
+        const source = { chaId: draftChaId, chatId: draftChatId, m: messageInput, t: messageInputTranslate }
+        const d = language.deviceSync
+        if (!checkDraftText(source)) { notifyWarning(d.draftSize); return }
+        const choice = await alertConfirmMulti(d.draftChoose, peers.map(p => p.name + ' · ' + p.id.slice(0, 6)), d.draftExplain)
+        const to = peers[choice]?.id
+        if (!to) return
+        await tick()
+        await restThisScreen(false, () => {
+            if (draftBlocked || source.chaId !== draftChaId || source.chatId !== draftChatId ||
+                source.m !== messageInput || source.t !== messageInputTranslate ||
+                !draftPeers(deviceSyncState.status).some(p => p.id === to)) return
+            return { ...source, to }
+        })
+    }
+    async function insertDraft(notice: DraftNotice, draft: DraftText) {
+        const here = () => incomingDraft?.id === notice.id && draftChaId === notice.chaId && draftChatId === notice.chatId
+        if (!here() || draftBlocked) return false
+        const before = { m: messageInput, t: messageInputTranslate }
+        const next = appendDraftText(before, draft)
+        messageInput = next.m
+        messageInputTranslate = next.t
+        updateInputSizeAll()
+        if (await persistDraftNow()) return true
+        if (here() && messageInput === next.m && messageInputTranslate === next.t) {
+            messageInput = before.m
+            messageInputTranslate = before.t
+            updateInputSizeAll()
+        }
+        return false
     }
 
     // Load on chat enter (keyed by id, so no wait for hydration); flush the
@@ -131,6 +221,7 @@ import { isMobile } from 'src/ts/platform'
     $effect(() => {
         const chaId = draftChaId
         const chatId = draftChatId
+        const key = attachmentKey
         if (!chaId || !chatId) return
         untrack(() => { messageInput = ''; messageInputTranslate = ''; draftLoading = true })
         let active = true
@@ -143,6 +234,9 @@ import { isMobile } from 'src/ts/platform'
                     messageInput = draft.m
                     messageInputTranslate = draft.t
                 }
+                if (draft?.files?.length) {
+                    attachmentDrafts[key] = [...new Set([...draft.files, ...(attachmentDrafts[key] ?? [])])]
+                }
                 draftLoading = false
             })
             // Resize the textarea to fit the cleared/loaded text (height is
@@ -152,9 +246,13 @@ import { isMobile } from 'src/ts/platform'
         })()
         return () => {
             active = false
-            flushChatDraft(chaId, chatId, {
-                m: untrack(() => messageInput),
-                t: untrack(() => messageInputTranslate),
+            untrack(() => {
+                const files = attachmentDrafts[key]
+                // Switching back before load resolves must not clear the saved draft.
+                if (!screenRest.resting && (!draftLoading || messageInput || messageInputTranslate || files?.length)) {
+                    void flushChatDraft(chaId, chatId, { m: messageInput, t: messageInputTranslate, files })
+                }
+                delete attachmentDrafts[key]
             })
         }
     })
@@ -166,8 +264,8 @@ import { isMobile } from 'src/ts/platform'
         const chatId = draftChatId
         const m = messageInput
         const t = messageInputTranslate
-        if (!chaId || !chatId || draftLoading) return
-        scheduleSaveChatDraft(chaId, chatId, { m, t })
+        if (!chaId || !chatId || draftLoading || screenRest.resting) return
+        scheduleSaveChatDraft(chaId, chatId, { m, t, files: fileInput })
     })
 
     // Best-effort persist on tab hide / unload (refresh, app switch): the
@@ -205,8 +303,57 @@ import { isMobile } from 'src/ts/platform'
         }
     }
 
-    function scrollToBottom() {
-        chatsInstance?.scrollToLatestMessage();
+    async function scrollToBottom(end = false) {
+        if (inHistory && $editingTurns) return notifyWarning(language.finishChatEdit)
+        releasePage?.()
+        const id = ++jumpId
+        isScrollingToMessage = false
+        if (inHistory) {
+            requested = latestWindow(getInitialChatLoadPages(DBState.db))
+            await tick()
+        }
+        if (id !== jumpId || !viewport) return
+        if (end) {
+            viewport.scrollTop = 0
+            showNewMessageButton = false
+        } else chatsInstance?.scrollToLatestMessage()
+    }
+
+    async function readPage(direction: 'older' | 'newer') {
+        const scroller = viewport
+        if (!scroller || turning || chatsStaging || isScrollingToMessage || captureRange || $editingTurns) return
+        const next = pageWindow(historyTotal, requested, getAdditionalChatLoadPages(DBState.db), direction)
+        if (next === requested) return
+        // Removing the far end of a column-reverse list shifts its origin.
+        // Keep a real overlapping row at the same screen Y, also on touch
+        // devices where normal scroll anchoring yields during a gesture.
+        const rows = scroller.querySelectorAll<HTMLElement>('[data-risu-row]')
+        const edge = scroller.getBoundingClientRect().top + 4
+        const index = pickTopEdgeIndex(rows.length, i => rows[i].getBoundingClientRect().bottom, edge)
+        const after = messageRange(historyTotal, next)
+        const kept = Math.max(after.start, Math.min(after.end - 1, Number(rows[index]?.dataset.risuRow ?? range.start)))
+        const row = scroller.querySelector<HTMLElement>('[data-risu-row="' + kept + '"]')
+        const y = row && row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        const oldEnd = range.end
+        releasePage?.()
+        const unlock = suspendScrollAnchor()
+        const id = jumpId
+        turning = true
+        try {
+            requested = next
+            await tick()
+            if (id === jumpId && row?.isConnected && y !== undefined) {
+                if (direction === 'newer') {
+                    const newRows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-risu-row]')).filter(el => Number(el.dataset.risuRow) >= oldEnd)
+                    releasePage = holdPage(scroller, row, y, newRows)
+                } else {
+                    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - y
+                }
+            }
+        } finally {
+            unlock()
+            requestAnimationFrame(() => { turning = false })
+        }
     }
 
     function bumpScrollNav() {
@@ -232,6 +379,7 @@ import { isMobile } from 'src/ts/platform'
 
     // Literal bottom of the scroll (end of the latest message).
     function scrollToLoadedBottom() {
+        if (inHistory) { void scrollToBottom(true); return }
         const container = document.querySelector('.default-chat-screen') as HTMLElement | null
         if (!container) return
         const messages = getLoadedMessages(container)
@@ -272,7 +420,7 @@ import { isMobile } from 'src/ts/platform'
                 const prev = messages.find(m => m.idx === current.idx - 1)
                 if (prev) {
                     scrollWithinContainer(prev.el, container, { block: 'start', behavior: 'smooth' })
-                }
+                } else if (range.start > 0) void scrollToMessage(range.start - 1)
             }
         } else {
             const bottomVisible = currentRect.bottom <= containerRect.bottom + threshold
@@ -284,89 +432,81 @@ import { isMobile } from 'src/ts/platform'
                 const next = messages.find(m => m.idx === current.idx + 1)
                 if (next) {
                     scrollWithinContainer(next.el, container, { block: 'start', behavior: 'smooth' })
-                }
+                } else if (inHistory) void scrollToMessage(range.end)
             }
         }
     }
     $effect(() => {
-        if(ScrollToMessageStore.value !== -1){
+        if(ScrollToMessageStore.value !== -1 && currentChatReady && viewport){
             const index = ScrollToMessageStore.value
             ScrollToMessageStore.value = -1
-            scrollToMessage(index)
+            untrack(() => { void scrollToMessage(index) })
         }
     })
 
-    async function scrollToMessage(index: number){
-        // Forces the loading of past messages not rendered on the screen
-        isScrollingToMessage = true
-        const releaseScrollAnchor = suspendScrollAnchor()
+    async function scrollToMessage(index: number) {
+        if (!Number.isSafeInteger(index) || index < 0 || index >= currentChat.length || !viewport || captureRange) return
+        if ($editingTurns && (index < range.start || index >= range.end)) return notifyWarning(language.finishChatEdit)
+        const target = currentChat[index]?.chatId
+        if (index >= historyTotal) {
+            chatFoldedState.data = null
+            await tick()
+            if (target !== currentChat[index]?.chatId) return
+        }
+        releasePage?.()
+        const id = ++jumpId
+        const scroller = viewport
+        const active = () => id === jumpId && scroller?.isConnected && currentChat[index]?.chatId === target
+        const releaseAnchor = suspendScrollAnchor()
+        const waiting = new AbortController()
         let releaseReveal = () => {}
+        isScrollingToMessage = true
         try {
-            const totalMessages = currentChat.length
-            const neededLoadPages = totalMessages - index + 5
-
-            if(loadPages < neededLoadPages){
-                loadPages = neededLoadPages
+            // A search near the beginning of a 10,000-turn chat must not
+            // mount 9,999 unrelated Svelte roots to find its target.
+            if (index < range.start || index >= range.end || chatsStaging) {
+                requested = focusWindow(historyTotal, index)
                 await tick()
             }
-
-            let element: Element | null = null;
-            // Poll for element existence (max 5 seconds)
-            for(let i = 0; i < 50; i++){
-                element = document.querySelector(`[data-chat-index="${index}"]`)
-                if(element) break;
-                await sleep(100)
+            let element: HTMLElement | null = null
+            for (let attempt = 0; attempt < 40 && active(); attempt++) {
+                element = scroller.querySelector<HTMLElement>('[data-chat-index="' + index + '"]')
+                if (element) break
+                await sleep(25)
             }
-            // Real heights for the target and the messages around and below
-            // it until the jump is done (src/ts/gui/offscreenMessages.ts).
-            if(element) releaseReveal = revealMessage(element)
-
-            const chatContainer = document.querySelector('.default-chat-screen') as HTMLElement | null;
-            const preIndex = Math.max(0, index - 3)
-            const preElement = document.querySelector(`[data-chat-index="${preIndex}"]`)
-            // Scroll within the chat container only — raw scrollIntoView climbs to
-            // documentElement and, if the root is inflated, shoves the whole page up.
-            if(chatContainer && preElement){
-                scrollWithinContainer(preElement as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-            } else if(chatContainer && element){
-                scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
+            if (!active() || !element) return
+            const row = element
+            releaseReveal = revealMessage(row)
+            const align = () => {
+                if (active() && row.isConnected) scrollWithinContainer(row, scroller, { block: 'start', behavior: 'instant' })
             }
-            await sleep(50)
-
-            if(element){
-                // Wait for images to load to prevent layout shift
-                if(chatContainer) {
-                    // Not the ones in skipped far messages: they load only when near.
-                    const images = Array.from(chatContainer.querySelectorAll('img')).filter(img => !insideSkipped(img));
-                    const promises = images.map(img => {
-                        if (img.complete) return Promise.resolve();
-                        return new Promise(resolve => {
-                            img.onload = () => resolve(null);
-                            img.onerror = () => resolve(null);
-                        });
-                    });
-                    // Wait for all images or timeout after 4 seconds
-                    await Promise.race([
-                        Promise.all(promises),
-                        sleep(4000)
-                    ]);
-                }
-
-                if(chatContainer){
-                    scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-                    // Small delay and scroll again to ensure position is correct after any final layout adjustments
-                    await sleep(50)
-                    scrollWithinContainer(element as HTMLElement, chatContainer, { block: 'start', behavior: 'instant' })
-                }
-
-                element.classList.add('ring-2', 'ring-primary')
-                setTimeout(() => {
-                    element.classList.remove('ring-2', 'ring-primary')
-                }, 2000)
+            align()
+            await tick()
+            // Only nearby images can move the target before paint. Keep the
+            // existing image load/error handlers and never block on lazy art.
+            const nearby = Array.from(scroller.querySelectorAll<HTMLImageElement>('[data-risu-row] img')).filter(img => {
+                const i = Number(img.closest<HTMLElement>('[data-risu-row]')?.dataset.risuRow)
+                return !img.complete && img.loading !== 'lazy' && Math.abs(i - index) <= 3 && !insideSkipped(img)
+            })
+            if (nearby.length) {
+                const loaded = nearby.map(img => new Promise<void>(resolve => {
+                    const done = () => resolve()
+                    const opts = { signal: waiting.signal, once: true }
+                    img.addEventListener('load', done, opts)
+                    img.addEventListener('error', done, opts)
+                    if (img.complete) resolve()
+                }))
+                await Promise.race([Promise.all(loaded), sleep(350)])
             }
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+            if (!active() || !row.isConnected) return
+            align()
+            row.classList.add('ring-2', 'ring-primary')
+            setTimeout(() => row.classList.remove('ring-2', 'ring-primary'), 2000)
         } finally {
-            isScrollingToMessage = false
-            releaseScrollAnchor()
+            waiting.abort()
+            if (id === jumpId) isScrollingToMessage = false
+            releaseAnchor()
             releaseReveal()
         }
     }
@@ -505,6 +645,7 @@ import { isMobile } from 'src/ts/platform'
         // cancels it while it waits for its turn (abortChat).
         const prep = beginPreparing(genKey)
         if(!prep) return
+        if (inHistory && target.chatId === currentChatSlot?.id) void scrollToBottom(true)
         // Toggle values, text and attachments as they are now: opening
         // another chat loads that chat's toggles and composer draft.
         const toggles = snapshotPromptToggles()
@@ -512,24 +653,24 @@ import { isMobile } from 'src/ts/platform'
         let input = messageInput
         const sentKey = attachmentKey
         const sentFiles = fileInput.slice()
+        const sentDraft = { m: messageInput, t: messageInputTranslate, files: sentFiles }
         for(const file of sentFiles){
             input += `{{inlayed::${file}}}`
         }
         // Clears the composer only while it still shows this chat.
         const clearComposer = () => {
-            if(draftChaId === draftOwner.chaId && draftChatId === draftOwner.chatId){
-                messageInput = ''
-                messageInputTranslate = ''
+            if (draftChaId !== draftOwner.chaId || draftChatId !== draftOwner.chatId || draftLoading) {
+                removeChatDraft(draftOwner.chaId, draftOwner.chatId, sentDraft)
+                return
             }
-            const pending = attachmentDrafts[sentKey]
-            if (pending) {
-                for (const id of sentFiles) {
-                    const i = pending.indexOf(id)
-                    if (i !== -1) pending.splice(i, 1)
-                }
-                if (!pending.length) delete attachmentDrafts[sentKey]
-            }
-            removeChatDraft(draftOwner.chaId, draftOwner.chatId)
+            const remaining = afterSend({ m: messageInput, t: messageInputTranslate, files: fileInput }, sentDraft)
+            messageInput = remaining.m
+            messageInputTranslate = remaining.t
+            if (remaining.files?.length) attachmentDrafts[sentKey] = remaining.files
+            else delete attachmentDrafts[sentKey]
+            if (remaining.m || remaining.t || remaining.files?.length) {
+                void flushChatDraft(draftOwner.chaId, draftOwner.chatId, remaining)
+            } else removeChatDraft(draftOwner.chaId, draftOwner.chatId)
         }
 
         const stopWatching = watchTurnWait(genKey)
@@ -754,6 +895,8 @@ import { isMobile } from 'src/ts/platform'
     // Send pressed here and still being prepared (it may wait for another
     // chat's send to let go of the send lock): shown as working, Stop cancels it.
     let currentChatPreparing = $derived($preparingGenerations.has(currentChatGenKey()))
+    const draftBlocked = $derived(draftLoading || currentChatGenerating || currentChatPreparing ||
+        $editingTurns > 0 || $pendingAttachments > 0 || screenRest.resting || screenRest.switching)
 
     // target / targetIndex / toggles: the chat Send was pressed in and its
     // toggles then (sendMain, reroll). Without them: the chat on screen now.
@@ -1078,63 +1221,72 @@ import { isMobile } from 'src/ts/platform'
         })
     }
 
-    async function screenShot(){
+    async function screenShot() {
+        const scroller = viewport
+        if (captureController || !scroller || !currentChatReady) return
+        if ($editingTurns) return notifyWarning(language.finishChatEdit)
+        if (currentChatGenerating || currentChatPreparing) return notifyInfo(language.errors.chatStillGenerating)
+        releasePage?.()
+        const controller = captureController = new AbortController()
+        const signal = controller.signal
+        const total = historyTotal
+        const chat = currentChatSlot
+        const position = scroller.scrollTop
+        const release = holdChatEditorOverlay()
+        const unlock = suspendScrollAnchor()
+        const check = () => {
+            if (signal.aborted || !scroller.isConnected || currentChatSlot !== chat || historyTotal !== total) {
+                controller.abort()
+                throw new DOMException('Capture stopped', 'AbortError')
+            }
+        }
+        captureProgress = 0
+        exportingChat.set(true)
         try {
-            loadPages = Infinity
-            const html2canvas = await import('html-to-image');
-            const chats = document.querySelectorAll('.default-chat-screen .risu-chat')
-            alertWait("Taking screenShot...")
-            let canvases:HTMLCanvasElement[] = []
-
-            for(const chat of chats){
-                const cnv = await html2canvas.toCanvas(chat as HTMLElement)
-                alertWait("Taking screenShot... "+canvases.length+"/"+chats.length)
-                canvases.push(cnv)
+            const { captureChat } = await import('./captureChat')
+            async function* visibleBatches() {
+                for (let start = 0; start < Math.max(total, 1); start += 12) {
+                    check()
+                    const end = Math.min(start + 12, total)
+                    captureRange = { start, end }
+                    await tick()
+                    const releaseRows = Array.from(scroller.querySelectorAll('[data-risu-row]'), el => revealMessage(el, { around: 0, belowPx: 0 }))
+                    try {
+                        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+                        for (let i = start === 0 ? -1 : start; i < end; i++) {
+                            check()
+                            const row = scroller.querySelector<HTMLElement>('.risu-chat[data-chat-index="' + i + '"]')
+                            if (!row) throw Error('Missing message during capture')
+                            for (let tries = 0; tries < 50 && row.querySelector('[data-risu-art="pending"]'); tries++) {
+                                check()
+                                await sleep(40)
+                            }
+                            check()
+                            yield row
+                            captureProgress = i + 2
+                        }
+                    } finally { releaseRows.forEach(fn => fn()) }
+                }
             }
-
-            canvases.reverse()
-
-            alertWait("Merging images...")
-
-            let mergedCanvas = document.createElement('canvas');
-            mergedCanvas.width = 0;
-            mergedCanvas.height = 0;
-            let mergedCtx = mergedCanvas.getContext('2d');
-
-            let totalHeight = 0;
-            let maxWidth = 0;
-            for(let i = 0; i < canvases.length; i++) {
-                let canvas = canvases[i];
-                totalHeight += canvas.height;
-                maxWidth = Math.max(maxWidth, canvas.width);
-
-                mergedCanvas.width = maxWidth;
-                mergedCanvas.height = totalHeight;
-            }
-
-            mergedCtx.fillStyle = 'var(--risu-theme-bgcolor)'
-            mergedCtx.fillRect(0, 0, maxWidth, totalHeight);
-            let indh = 0
-            for(let i = 0; i < canvases.length; i++) {
-                let canvas = canvases[i];
-                indh += canvas.height
-                mergedCtx.drawImage(canvas, 0, indh - canvas.height);
-                canvases[i].remove();
-            }
-
-            if(mergedCanvas){
-                await downloadFile(`chat-${v4()}.png`, Buffer.from(mergedCanvas.toDataURL('png').split(',').at(-1), 'base64'))
-                mergedCanvas.remove();
-            }
+            const result = await captureChat(visibleBatches())
+            check()
+            await downloadFile('chat-' + v4() + '.' + result.ext, result.file)
             notifySuccess(language.screenshotSaved)
-            loadPages = getInitialChatLoadPages(DBState.db)
         } catch (error) {
-            console.error(error)
-            notifyError("Error while taking screenshot")
+            if (!signal.aborted) {
+                console.error(error)
+                notifyError(language.savingChatImagesFailed)
+            }
+        } finally {
+            captureRange = null
+            exportingChat.set(false)
+            await tick()
+            if (scroller.isConnected && currentChatSlot === chat) scroller.scrollTop = position
+            unlock()
+            release()
+            captureController = undefined
         }
     }
-
-    
 </script>
 
 
@@ -1181,52 +1333,70 @@ import { isMobile } from 'src/ts/platform'
         </div>
     {/if}
 
-    {#if showNewMessageButton}
+    {#if inHistory}
+        <button class="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-bgcolor/95 text-textcolor border border-darkborderc rounded-full py-2 px-4 z-40 shadow-lg whitespace-nowrap text-sm"
+            data-testid="history-latest" onclick={() => scrollToBottom(true)}>
+            <span class="text-xs tabular-nums text-textcolor2">{range.start + 1}–{range.end} / {historyTotal}</span>
+            <ArrowDown size={15} />{language.backToLatest}
+        </button>
+    {/if}
+    {#if showNewMessageButton && !inHistory}
         {#if (DBState.db.newMessageButtonStyle === 'bottom-center' || !DBState.db.newMessageButtonStyle)}
-            <button class="absolute bottom-16 left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={scrollToBottom}>
+            <button class="absolute bottom-16 left-1/2 -translate-x-1/2 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'bottom-right'}
-            <button class="absolute bottom-20 right-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={scrollToBottom}>
+            <button class="absolute bottom-20 right-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'bottom-left'}
-            <button class="absolute bottom-20 left-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={scrollToBottom}>
+            <button class="absolute bottom-20 left-4 bg-primary text-white px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={16} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'floating-circle'}
-            <button class="absolute bottom-36 right-4 bg-primary text-white w-12 h-12 rounded-full shadow-lg z-50 flex items-center justify-center hover:bg-primary/90 transition-colors" onclick={scrollToBottom} title="4. 원형 (우하단)">
+            <button class="absolute bottom-36 right-4 bg-primary text-white w-12 h-12 rounded-full shadow-lg z-50 flex items-center justify-center hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()} title="4. 원형 (우하단)">
                 <ArrowDown size={20} />
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'right-center'}
-            <button class="absolute top-1/2 right-2 -translate-y-1/2 bg-primary text-white px-2 py-3 rounded-l-lg shadow-lg z-50 flex flex-col items-center gap-1 hover:bg-primary/90 transition-colors" onclick={scrollToBottom}>
+            <button class="absolute top-1/2 right-2 -translate-y-1/2 bg-primary text-white px-2 py-3 rounded-l-lg shadow-lg z-50 flex flex-col items-center gap-1 hover:bg-primary/90 transition-colors" onclick={() => scrollToBottom()}>
                 <ArrowDown size={14} />
                 <span class="text-xs writing-mode-vertical">{language.newMessage}</span>
             </button>
         {/if}
 
         {#if DBState.db.newMessageButtonStyle === 'top-bar'}
-            <button class="absolute top-2 left-1/2 -translate-x-1/2 bg-primary text-white px-6 py-1.5 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors text-sm" onclick={scrollToBottom}>
+            <button class="absolute top-2 left-1/2 -translate-x-1/2 bg-primary text-white px-6 py-1.5 rounded-full shadow-lg z-50 flex items-center gap-2 hover:bg-primary/90 transition-colors text-sm" onclick={() => scrollToBottom()}>
                 <ArrowDown size={14} />
                 <span>{language.newMessage}</span>
             </button>
         {/if}
     {/if}
+    {#if captureController}
+        <Dialog.Root open={true} onOpenChange={open => { if (!open) captureController?.abort() }}>
+            <Dialog.Portal>
+                <Dialog.Overlay class="fixed inset-0 bg-black/60 z-[200]" />
+                <Dialog.Content class="fixed z-[201] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(88vw,22rem)] bg-bgcolor text-textcolor rounded-2xl p-5 border border-darkborderc shadow-lg" interactOutsideBehavior="ignore">
+                    <Dialog.Title class="font-semibold">{language.exportChatImages}</Dialog.Title>
+                    <Dialog.Description class="text-textcolor2 text-sm tabular-nums mt-1">{captureProgress} / {historyTotal + 1}</Dialog.Description>
+                    <progress class="w-full my-4 h-2" value={captureProgress} max={historyTotal + 1}></progress>
+                    <Button className="w-full" onclick={() => captureController?.abort()}>{language.cancel}</Button>
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>
+    {/if}
     {#if isScrollingToMessage}
-        <div class="absolute inset-0 z-50 flex items-center justify-center bg-black/50 text-white text-xl font-bold backdrop-blur-sm">
-            Loading...
-        </div>
+        <div class="absolute top-0 inset-x-0 h-0.5 bg-primary z-50 pointer-events-none animate-pulse" role="status" aria-label={language.loadingChatData}></div>
     {/if}
     {#if $selectedCharID < 0}
         <MainMenu />
@@ -1241,6 +1411,11 @@ import { isMobile } from 'src/ts/platform'
                     style="{DBState.db.fixedChatTextarea ? 'z-index:29;' : ''}"
             >
               <div class="mx-auto w-full {composerWidthClass} px-2">
+                {#if incomingDraft && incomingDraft.chaId === draftChaId && incomingDraft.chatId === draftChatId && !screenRest.resting}
+                    {#key incomingDraft.id}
+                        <IncomingDraft notice={incomingDraft} disabled={draftBlocked} insert={insertDraft} />
+                    {/key}
+                {/if}
                 <!-- "plugin-compat-items-stretch" is a compat hook (not a Tailwind class):
                      plugins that locate the composer via div[class*="items-stretch"] (e.g. gemini-cache-keeper)
                      relied on the pre-redesign container class. Keep it so they can still find/anchor their UI,
@@ -1258,6 +1433,28 @@ import { isMobile } from 'src/ts/platform'
                             {/snippet}
                         </ShDropdownMenuTrigger>
                         <ShDropdownMenuContent side="top" align="start" class="min-w-48 max-h-[70vh] overflow-y-auto">
+                            <ShDropdownMenuItem onSelect={() => openPostPanel('assistant')}>
+                                <BotIcon /><span>{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => openPostPanel('memory')}>
+                                <BrainIcon /><span>PostMemory</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => openPostPanel('illustration')}>
+                                <PaletteIcon /><span>{DBState.db.language === 'ko' ? '삽화 만들기' : 'Illustrate scene'}</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => openPostPanel('offline')}>
+                                <FileLock2Icon /><span>{DBState.db.language === 'ko' ? '파일로 이어가기' : 'Transfer by file'}</span>
+                            </ShDropdownMenuItem>
+                            {#if connectedDeviceCount(deviceSyncState.status) || deviceSyncState.status?.otherScreens}
+                                <ShDropdownMenuItem onSelect={() => { void restThisScreen() }}>
+                                    <MonitorSmartphoneIcon /><span>{language.deviceSync.handoffSend}</span>
+                                </ShDropdownMenuItem>
+                                {#if hasDraftPeer && (messageInput || messageInputTranslate)}
+                                    <ShDropdownMenuItem disabled={draftBlocked} onSelect={() => { void offerDraft() }}>
+                                        <Send /><span>{language.deviceSync.draftSend}</span>
+                                    </ShDropdownMenuItem>
+                                {/if}
+                            {/if}
                             {#if DBState.db.characters[$selectedCharID]?.ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID]?.ttsMode === 'elevenlab'}
                                 <ShDropdownMenuItem onSelect={() => stopTTS()}>
                                     <MicOffIcon /><span>{language.ttsStop}</span>
@@ -1292,8 +1489,7 @@ import { isMobile } from 'src/ts/platform'
                                 <CameraIcon /><span>{language.screenshot}</span>
                             </ShDropdownMenuItem>
                             <ShDropdownMenuItem onSelect={async () => {
-                                const key = attachmentKey
-                                applyAttachments(key, await postChatFile(messageInput))
+                                await attach(() => postChatFile(messageInput))
                             }}>
                                 <ImagePlusIcon /><span>{language.postFile}</span>
                             </ShDropdownMenuItem>
@@ -1373,11 +1569,9 @@ import { isMobile } from 'src/ts/platform'
                                 }
                                 const file = item.getAsFile()
                                 if(file){
-                                    const key = attachmentKey
-                                    void file.arrayBuffer().then(data => postChatFile({
-                                        name: file.name, data: new Uint8Array(data)
-                                    })).then(results => applyAttachments(key, results))
-                                      .catch(() => notifyError(language.error + ': ' + file.name))
+                                    void attach(async () => postChatFile({
+                                        name: file.name, data: new Uint8Array(await file.arrayBuffer())
+                                    }))
                                 }
                             }
                         }
@@ -1452,32 +1646,34 @@ import { isMobile } from 'src/ts/platform'
             {#if fileInput.length > 0}
                 <div class="flex items-center ml-4 flex-wrap p-2 m-2 border-darkborderc border rounded-md">
                     {#each fileInput as file, i}
-                        {#await getInlayAsset(file) then inlayAsset}
-                            <div class="relative">
-                                {#if inlayAsset.type === 'image'}
+                        <div class="relative" data-testid="draft-attachment">
+                            {#await getInlayAsset(file) then inlayAsset}
+                                {#if inlayAsset?.type === 'image'}
                                     <img src={inlayAsset.data} alt="Inlay" class="max-w-48 max-h-48 border border-darkborderc">
-                                {:else if inlayAsset.type === 'video'}
+                                {:else if inlayAsset?.type === 'video'}
                                     <video controls class="max-w-48 max-h-48 border border-darkborderc">
                                         <source src={inlayAsset.data} type="video/mp4" />
                                         <track kind="captions" />
                                         Your browser does not support the video tag.
                                     </video>
-                                {:else if inlayAsset.type === 'audio'}
+                                {:else if inlayAsset?.type === 'audio'}
                                     <audio controls class="max-w-48 max-h-24 border border-darkborderc">
                                         <source src={inlayAsset.data} type="audio/mpeg" />
                                         Your browser does not support the audio tag.
                                     </audio>
                                 {:else}
-                                    <div class="max-w-24 max-h-24">{file}</div>
+                                    <div class="max-w-36 p-2">{language.error} · {file.slice(0, 8)}</div>
                                 {/if}
+                            {:catch}
+                                <div class="max-w-36 p-2">{language.error} · {file.slice(0, 8)}</div>
+                            {/await}
                                 <button class="absolute -right-1 -top-1 p-1 bg-darkbg text-textcolor rounded-md transition-colors hover:text-draculared focus:text-draculared" onclick={() => {
                                     fileInput.splice(i, 1)
                                     updateInputSizeAll()
                                 }}>
                                     <XIcon size={18} />
                                 </button>
-                            </div>
-                        {/await}
+                        </div>
                     {/each}
                 </div>
 
@@ -1513,7 +1709,7 @@ import { isMobile } from 'src/ts/platform'
              gesture to the viewport; mobile Chrome then collapses its URL bar, the visual viewport
              resizes, and the sticky composer inside this col-reverse scroller gets misanchored
              (bar floats up with a gap below). PWA/standalone has no URL bar, hence unaffected. -->
-        <div class="h-full w-full flex flex-col-reverse overflow-y-auto overscroll-y-contain relative default-chat-screen"
+        <div bind:this={viewport} class="h-full w-full flex flex-col-reverse overflow-y-auto overscroll-y-contain relative default-chat-screen"
             class:nodeonly-standard={DBState.db.theme === ''}
             class:no-chat-width-wide={DBState.db.theme === '' && DBState.db.nodeOnlyStandardChatWidth === 'wide'}
             class:no-chat-width-full={DBState.db.theme === '' && DBState.db.nodeOnlyStandardChatWidth === 'full'}
@@ -1521,14 +1717,12 @@ import { isMobile } from 'src/ts/platform'
             if (DBState.db.nodeOnlyScrollButtonType !== 'off') {
                 bumpScrollNav()
             }
-            //@ts-expect-error scrollHeight/clientHeight/scrollTop don't exist on EventTarget, but target is HTMLElement here
-            const scrolled = (e.target.scrollHeight - e.target.clientHeight + e.target.scrollTop)
-            if(scrolled < 100 && currentChat.length > loadPages && !chatsStaging){
-                loadPages += getAdditionalChatLoadPages(DBState.db)
-            }
-            const chatTarget = e.target as HTMLElement;
-            const chatsContainer = (DBState.db.fixedChatTextarea && chatTarget.children[1]) ? chatTarget.children[1] : chatTarget.children[0];
-            const lastEl = chatsContainer?.firstElementChild;
+            const chatTarget = e.currentTarget
+            const scrolled = chatTarget.scrollHeight - chatTarget.clientHeight + chatTarget.scrollTop
+            if (scrolled < 100 && range.start > 0) void readPage('older')
+            else if (inHistory && chatTarget.scrollTop > -100) void readPage('newer')
+            if (!showNewMessageButton) return
+            const lastEl = chatTarget.querySelector('[data-risu-row]')
             const isAtBottom = lastEl ? lastEl.getBoundingClientRect().top <= chatTarget.getBoundingClientRect().bottom + 100 : true;
             if(isAtBottom){
                 showNewMessageButton = false;
@@ -1565,18 +1759,23 @@ import { isMobile } from 'src/ts/platform'
             {#if chatFoldedStateMessageIndex.index !== -1}
                 <button class="w-full flex justify-center max-w-full p-4">
                     <Button className="max-w-xl w-full" onclick={() => {
-                        loadPages += chatFoldedStateMessageIndex.index + 1
+                        const at = folded
                         chatFoldedState.data = null
+                        void tick().then(() => scrollToMessage(at))
                     }}>
                         {language.loadMore}
                     </Button>
                 </button>
             {/if}
             
+            {#if inHistory}
+                <button class="text-sm py-3 text-textcolor2 hover:text-textcolor" data-testid="history-newer" disabled={!!$editingTurns} onclick={() => readPage('newer')}>{language.showNewerMessages}</button>
+            {/if}
             <Chats
                 bind:this={chatsInstance}
                 messages={currentChat}
-                loadPages={loadPages}
+                loadPages={range.end - range.start}
+                {range}
                 onReroll={reroll}
                 onNextSwipe={nextSwipe}
                 onDeleteSwipe={deleteSwipe}
@@ -1589,7 +1788,10 @@ import { isMobile } from 'src/ts/platform'
                 bind:staging={chatsStaging}
             />
 
-            {#if currentChat.length <= loadPages && !chatsStaging}
+            {#if range.start > 0 && !captureRange}
+                <button class="text-sm py-3 text-textcolor2 hover:text-textcolor" data-testid="history-older" disabled={!!$editingTurns || chatsStaging} onclick={() => readPage('older')}>{language.showEarlierMessages}</button>
+            {/if}
+            {#if range.start === 0 && !chatsStaging}
                 <RenderBoundary where="chat-greeting">
                 <Chat
                     character={createSimpleCharacter(DBState.db.characters[$selectedCharID])}

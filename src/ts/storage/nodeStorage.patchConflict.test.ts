@@ -36,6 +36,7 @@ describe('NodeStorage.patchItem on 409', () => {
         storage.setDbEtag('synced-etag')
 
         const result = await storage.patchItem('database/database.bin', { patch: [], expectedHash: 'x' })
+        expect(new Headers(fetchMock.mock.calls[0][1].headers).get('x-risu-patch-revision')).toBe('1')
         expect(result.success).toBe(false)
         expect(result.etag).toBe('server-etag')
         expect(result.conflictCode).toBe('HASH_MISMATCH')

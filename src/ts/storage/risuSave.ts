@@ -5,6 +5,7 @@ import { getDatabase } from "./databaseAccess.svelte";
 import type { Database } from "./database.svelte";
 import { forageStorage } from "./forageStorage";
 import { chatToStub } from "./chatStorage";
+import { sameJson } from "./bootSaveCheck";
 
 const packr = new Packr({
     useRecords:false
@@ -882,6 +883,41 @@ export function utf8ByteLength(str: string): number {
     return bytes
 }
 
+// Count a script as it appears between JSON quotes, without materializing
+// another escaped copy of the entire plugin library. JSON escapes unpaired
+// surrogates, C0 controls, quotes and backslashes.
+function scriptBytes(text: string): number {
+    let bytes = text.length
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i)
+        if (c >= 32 && c < 128) {
+            if (c === 34 || c === 92) bytes++
+        } else if (c < 32) {
+            bytes += c === 8 || c === 9 || c === 10 || c === 12 || c === 13 ? 1 : 5
+        } else if (c < 0x800) {
+            bytes++
+        } else if (c >= 0xd800 && c <= 0xdfff) {
+            const next = text.charCodeAt(i + 1)
+            if (c <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 2
+                i++
+            } else bytes += 5
+        } else bytes += 2
+    }
+    return bytes
+}
+
+function pluginJsonBytes(plugins: any): number {
+    if (!Array.isArray(plugins)) return utf8ByteLength(JSON.stringify(plugins))
+    let bytes = 0
+    const metadata = plugins.map(plugin => {
+        if (typeof plugin?.script !== 'string') return plugin
+        bytes += scriptBytes(plugin.script)
+        return { ...plugin, script: '' }
+    })
+    return bytes + utf8ByteLength(JSON.stringify(metadata))
+}
+
 /**
  * String map that keeps the UTF-8 byte total of its values. Sizes are counted
  * once per stored string, so the patcher's running payload estimate costs
@@ -935,6 +971,7 @@ export class RisuSavePatcher {
     // UTF-8 size of the baseline presets block (presets have no per-item
     // string cache); refreshed only when presets are diffed.
     private presetBytes = 0;
+    private pluginBytes = 0;
     private moduleItemHashes = new Map<string, number>();
     // chaIds whose stubbed body hashed differently from the baseline in the
     // last set(): the characters the client actually changed, whether or not
@@ -988,6 +1025,7 @@ export class RisuSavePatcher {
             + this.lastCharJsons.totalBytes
             + this.lastModuleJsons.totalBytes
             + this.presetBytes
+            + this.pluginBytes
     }
 
     /**
@@ -1088,8 +1126,10 @@ export class RisuSavePatcher {
         const { characters: _c, botPresets: _b, modules: _m, ...normRootOnly } = this.lastSyncedDb
         this.presetBytes = utf8ByteLength(JSON.stringify(this.lastSyncedDb.botPresets ?? []))
         this.lastRootKeyJsons = new JsonSizeMap();
+        this.pluginBytes = 0
         for (const key of Object.keys(normRootOnly)) {
-            this.lastRootKeyJsons.set(key, JSON.stringify(normRootOnly[key]))
+            if (key === 'plugins') this.pluginBytes = pluginJsonBytes(normRootOnly[key])
+            else this.lastRootKeyJsons.set(key, JSON.stringify(normRootOnly[key]))
         }
         this.lastCharJsons = new JsonSizeMap();
         for (const character of this.lastSyncedDb.characters) {
@@ -1222,8 +1262,20 @@ export class RisuSavePatcher {
             // hasOwn, not `in`: membership must match the baseline's OWN keys
             // (`in` would treat inherited names like 'toString' as present).
             const hadKey = Object.hasOwn(lastRoot, key)
+            // Scripts may be many MiB. The normalized baseline already holds
+            // the exact strings. Compare those and all metadata directly,
+            // including untracked edits made by plugins during boot.
+            const isPlugins = key === 'plugins'
+            const plugins = isPlugins ? normalizeJSON(curRoot[key]) : undefined
+            if (isPlugins && hadKey && sameJson(plugins, lastRoot[key])) {
+                removedRootKeys.delete(key)
+                nextRoot[key] = lastRoot[key]
+                continue
+            }
             let curKeyJson: string | undefined
-            try { curKeyJson = JSON.stringify(curRoot[key]) } catch { curKeyJson = undefined }
+            if (!isPlugins) {
+                try { curKeyJson = JSON.stringify(curRoot[key]) } catch { curKeyJson = undefined }
+            }
             // Fast skip: raw JSON equals the normalized baseline ⇒ present and
             // unchanged. curKeyJson can be undefined for non-serializable values
             // (toJSON()→undefined, bigint throw, function) — those never equal a
@@ -1241,7 +1293,7 @@ export class RisuSavePatcher {
             // normalized-undefined value means the key is absent. (A raw
             // JSON.stringify of undefined does NOT imply that: e.g.
             // {x:1, toJSON:()=>undefined} normalizes to {x:1}.)
-            const normVal = normalizeJSON(curRoot[key])
+            const normVal = isPlugins ? plugins : normalizeJSON(curRoot[key])
             if (normVal === undefined) {
                 // Absent in the normalized form. If it was present (hadKey) the
                 // key stays in removedRootKeys → the removal loop emits a remove;
@@ -1252,7 +1304,8 @@ export class RisuSavePatcher {
             const before = hadKey ? { [key]: lastRoot[key] } : {}
             for (const p of compare(before, { [key]: normVal })) patch.push(p)
             this.hashBlocks[key] = calculateHash(normVal)
-            this.lastRootKeyJsons.set(key, JSON.stringify(normVal))
+            if (isPlugins) this.pluginBytes = pluginJsonBytes(normVal)
+            else this.lastRootKeyJsons.set(key, JSON.stringify(normVal))
             nextRoot[key] = normVal
         }
         for (const key of removedRootKeys) {
@@ -1260,6 +1313,7 @@ export class RisuSavePatcher {
             // → emit the remove op (escaping via compare) and drop its caches.
             for (const p of compare({ [key]: lastRoot[key] }, {})) patch.push(p)
             delete this.hashBlocks[key]
+            if (key === 'plugins') this.pluginBytes = 0
             this.lastRootKeyJsons.delete(key)
         }
 

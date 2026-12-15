@@ -8,11 +8,10 @@ import { hasher } from "../hasher";
 import { forageStorage } from "./forageStorage";
 import { AppendableBuffer } from "../appendableBuffer";
 
-export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer | string) {
+export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer | string | Blob) {
     if (typeof (dat) === 'string') {
         dat = Buffer.from(dat, 'utf-8')
     }
-    const data = new Uint8Array(dat)
     const downloadURL = (data: string, fileName: string) => {
         const a = document.createElement('a')
         a.href = data
@@ -23,7 +22,7 @@ export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer |
         a.remove()
     }
 
-    const blob = new Blob([data], { type: 'application/octet-stream' })
+    const blob = dat instanceof Blob ? dat : new Blob([new Uint8Array(dat)], { type: 'application/octet-stream' })
     const url = URL.createObjectURL(blob)
 
     downloadURL(url, name)

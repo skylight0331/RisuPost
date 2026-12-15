@@ -129,7 +129,13 @@ export function rootChangesSince(baseRoot: Record<string, any>, db: any, normali
         const hasKey = Object.hasOwn(db ?? {}, key)
         let same: boolean
         if (hadKey && hasKey) {
-            same = sameValue(baseRoot[key], db[key], normalize)
+            if (key === 'plugins') {
+                // The list often shares many MiB of unchanged script strings
+                // with the baseline. Compare normalized metadata and strings
+                // directly, without two giant JSON allocations on first paint.
+                try { same = sameJson(normalize(baseRoot[key]), normalize(db[key])) }
+                catch { same = false }
+            } else same = sameValue(baseRoot[key], db[key], normalize)
         } else {
             // Present on one side only. `undefined` counts as no key: a full
             // write (JSON.stringify) drops it, so it would never reach the

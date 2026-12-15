@@ -5,6 +5,7 @@
 // It uploads nothing. It writes <out>/ with:
 //   RisuPost_<v>_windows_x64-setup.exe (+ .sig)
 //   RisuPost_<v>_android_arm64.apk, RisuPost_<v>_android_x86_64-emulator.apk
+//   the optional unsigned IPA and altstore-source.json (--ios <artifact directory>)
 //   latest.json    the Windows app's update manifest (tauri-plugin-updater format)
 //   android.json   the Android app's update manifest (android AppUpdater.kt)
 //   SHA256SUMS.txt, release-notes.md, publish-commands.txt (the gh command to run)
@@ -20,7 +21,9 @@
 // Usage:
 //   node scripts/release/prepare-release.mjs --version 0.7.0 --notes notes.md
 //     [--win <setup.exe>] [--sig <setup.exe.sig>] [--apk-arm64 <apk>] [--apk-x86_64 <apk>]
+//     [--ios <artifact directory>] [--previous-apk <published ARM APK>]
 //     [--out <dir>] [--repo owner/name] [--allow-version-mismatch]
+//     [--desktop-zip src-tauri/bundle-root/app/dist.zip]
 // Defaults: the build outputs (src-tauri/target/release/bundle/nsis/RisuPost_<v>_x64-setup.exe(.sig),
 // android/app/build/outputs/apk/debug/app-<abi>-debug.apk) and release/<v>-publish/.
 
@@ -122,11 +125,11 @@ function apkInfo(aapt2, apk) {
 function apkCertDigest(apk) {
     // The certificate the APK is signed with (apksigner, from the same build-tools).
     const aapt2 = findAapt2()
-    const apksigner = path.join(path.dirname(aapt2), process.platform === 'win32' ? 'apksigner.bat' : 'apksigner')
-    if (!fs.existsSync(apksigner)) return null
-    const out = process.platform === 'win32'
-        ? execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', apksigner, 'verify', '--print-certs', apk], { encoding: 'utf8' })
-        : execFileSync(apksigner, ['verify', '--print-certs', apk], { encoding: 'utf8' })
+    const jar = path.join(path.dirname(aapt2), 'lib', 'apksigner.jar')
+    const args = ['verify', '--print-certs', apk]
+    const out = fs.existsSync(jar)
+        ? execFileSync('java', ['-Xmx256m', '-jar', jar, ...args], { encoding: 'utf8' })
+        : execFileSync(path.join(path.dirname(aapt2), 'apksigner'), args, { encoding: 'utf8' })
     return /certificate SHA-256 digest: ([0-9a-f]+)/i.exec(out)?.[1] ?? null
 }
 
@@ -175,7 +178,24 @@ function main() {
     }
     if (arm.versionCode !== x86.versionCode) fail(`versionCode differs: ${arm.versionCode} / ${x86.versionCode}`)
     const certs = [apkCertDigest(apkArm), apkCertDigest(apkX86)]
-    if (certs[0] && certs[1] && certs[0] !== certs[1]) fail('the two APKs are signed with different certificates')
+    if (!certs.every(c => c?.length === 64) || certs[0] !== certs[1]) fail('expected two verified APKs with the same signing certificate')
+    if (a['previous-apk']) {
+        const previous = apkInfo(aapt2, a['previous-apk'])
+        if (previous.name !== arm.name || previous.versionCode >= arm.versionCode) fail('Android package or versionCode cannot upgrade the previous app')
+        if (apkCertDigest(a['previous-apk']) !== certs[0]) fail('Android certificate differs from previous release')
+    }
+
+    const python = process.platform === 'win32' ? 'python' : 'python3'
+    execFileSync(python, ['-B', path.join(repoRoot, 'scripts/release/verify_web.py'),
+        version, apkArm, apkX86, ...(a['desktop-zip'] ? ['--desktop-zip', a['desktop-zip']] : [])], { stdio: 'inherit' })
+
+    const ios = []
+    if (a.ios) {
+        const ipa = `RisuPost-${publicVersion}-ios-unsigned-experimental.ipa`
+        ios.push(ipa, 'altstore-source.json')
+        execFileSync(python, ['-B', path.join(repoRoot, 'scripts/release/verify-ios.py'),
+            ...ios.map(n => path.join(a.ios, n)), version, download(ipa)], { stdio: 'inherit' })
+    }
 
     const out = path.resolve(a.out || path.join(repoRoot, 'release', `${publicVersion}-publish`))
     if (fs.existsSync(out) && fs.readdirSync(out).length > 0) fail(`${out} is not empty`)
@@ -212,7 +232,8 @@ function main() {
     fs.writeFileSync(path.join(out, 'android.json'), JSON.stringify(android, null, 2) + '\n')
     fs.writeFileSync(path.join(out, 'release-notes.md'), notes + '\n')
 
-    const files = [names.win, `${names.win}.sig`, names.arm, names.x86, 'latest.json', 'android.json']
+    for (const name of ios) fs.copyFileSync(path.join(a.ios, name), path.join(out, name))
+    const files = [names.win, `${names.win}.sig`, names.arm, names.x86, 'latest.json', 'android.json', ...ios].sort()
     const sums = files.map((f) => `${sha256File(path.join(out, f))}  ${f}`).join('\n') + '\n'
     fs.writeFileSync(path.join(out, 'SHA256SUMS.txt'), sums)
 
@@ -229,7 +250,7 @@ function main() {
 
     console.log(`[prepare-release] ${out}`)
     console.log(`  Windows: signed for ${signedVersion ?? '(no version)'}, ${fs.statSync(win).size} bytes`)
-    console.log(`  Android: versionCode ${arm.versionCode}, certificate ${certs[0] ?? '(apksigner not found)'}`)
+    console.log(`  Android: versionCode ${arm.versionCode}, certificate ${certs[0]}`)
     console.log(sums)
     console.log(command)
 }

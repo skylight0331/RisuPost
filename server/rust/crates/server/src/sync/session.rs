@@ -101,6 +101,8 @@ impl<'a> Default for SyncOpts<'a> {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub peer: String,
+    pub snapshots: (Option<String>, Option<String>),
+    pub peer_revision: String,
     pub pulled: usize,
     pub pushed: usize,
     pub removed_here: usize,
@@ -464,6 +466,8 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
 
     Ok(Some(Outcome::Done(Report {
         peer: ri.device_id.clone(),
+        snapshots: (after.snapshot, remote_after.snapshot),
+        peer_revision: remote_after.rev,
         pulled,
         pushed,
         removed_here: remove_local.len(),

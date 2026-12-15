@@ -3,6 +3,7 @@
 import { get } from "svelte/store"
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import isEqual from "lodash/isEqual"
+import { isMobile } from "../platform"
 import { DBState, selectedCharID } from "../stores.svelte"
 import { normalizeChat, type Chat } from "../storage/database.svelte"
 import { fetchChatFromServer, saveChatToServer } from "../storage/chatStorage"
@@ -25,6 +26,7 @@ import {
 
 export const pluginChatHydrator = createPluginChatHydrator(
     (chaId, chatIndex, chatId) => fetchChatFromServer(chaId, chatIndex, chatId) as Promise<PluginChat | null>,
+    { cacheLimitBytes: (isMobile ? 32 : 96) * 1024 * 1024 },
 )
 
 if (typeof window !== 'undefined') {
@@ -42,7 +44,7 @@ export const DATABASE_CHAT_LOAD_BUDGET_BYTES = 48 * 1024 * 1024
 /** getCharacter*(): fill every unopened chat of that character in the detached copy. */
 export async function fillPluginCharacterChats<T extends { chaId?: string; chats?: any[] } | null | undefined>(snapshot: T): Promise<T> {
     if (!snapshot?.chaId || !Array.isArray(snapshot.chats)) return snapshot
-    await pluginChatHydrator.fillChats(snapshot.chats, snapshot.chaId)
+    await pluginChatHydrator.fillChats(snapshot.chats, snapshot.chaId, { concurrency: isMobile ? 2 : 6 })
     return snapshot
 }
 
@@ -58,6 +60,7 @@ export async function fillPluginDatabaseChats(subset: { characters?: any[] }): P
         if (!character?.chaId || !Array.isArray(character.chats)) continue
         const isSelected = !!selectedChaId && character.chaId === selectedChaId
         const result = await pluginChatHydrator.fillChats(character.chats, character.chaId, {
+            concurrency: isMobile ? 2 : 6,
             loadBudgetBytes: isSelected ? undefined : Math.max(0, DATABASE_CHAT_LOAD_BUDGET_BYTES - total.loadedBytes),
         })
         total.filled += result.filled

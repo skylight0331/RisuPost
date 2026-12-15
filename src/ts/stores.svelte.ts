@@ -6,7 +6,7 @@ import { MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryPreset, resolveMemor
 import type { character, Database } from "./storage/database.svelte";
 import type { simpleCharacterArgument } from "./parser/parser.svelte";
 import type { alertData } from "./alert";
-import { deepTouch } from "./gui/deepTouch.svelte";
+import { chunkedTouch } from "./gui/deepTouch.svelte";
 // process/modules.ts and process/scripts.ts register these (0.9.0 R5; see storeHooks.ts).
 import { runModuleUpdate, runScriptCacheReset } from "./storeHooks";
 import type { PluginSafetyErrors } from "./plugins/pluginSafety";
@@ -242,6 +242,8 @@ export const pluginAlertModalStore = $state({
 // App editors (fullscreen composer, partial-edit modals) open inside the
 // isolated chat layer. ChatScreen lifts the layer while any is open.
 export const chatEditorOverlay = $state({ count: 0 })
+// Only set while rendering bounded batches for a chat image export.
+export const exportingChat = writable(false)
 
 /**
  * Marks a chat-layer editor as open; call the returned function when it closes.
@@ -319,8 +321,9 @@ $effect.root(() => {
             }
         }
     }))
+    const touchModules = chunkedTouch(() => DBState.db.modules, 4)
     $effect(() => {
-        try { deepTouch(DBState.db.modules) } catch (e) {
+        try { touchModules() } catch (e) {
             console.warn('[ModuleUpdate] deepTouch(modules) failed:', e)
             return
         }

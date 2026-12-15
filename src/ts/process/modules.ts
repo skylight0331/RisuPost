@@ -534,7 +534,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
 
 function getModuleById(id:string){
     const db = getDatabase()
-    for(let i=0;i<db.modules.length;i++){
+    for(let i=0;i<(db.modules?.length ?? 0);i++){
         if(db.modules[i].id === id){
             return db.modules[i]
         }
@@ -552,7 +552,7 @@ function getModuleById(id:string){
 function getModuleByIds(ids:string[], persona?: { embeddedModule?: RisuModule } | null){
     const db = getDatabase()
     const idSet = new Set(ids)
-    const modules = db.modules.filter(m =>
+    const modules = (db.modules ?? []).filter(m =>
         idSet.has(m.id) || (m.namespace && idSet.has(m.namespace))
     )
     // The bound persona's embedded module lives on the persona, not in
@@ -560,7 +560,7 @@ function getModuleByIds(ids:string[], persona?: { embeddedModule?: RisuModule } 
     // getModules hands in the persona of the chat it reads (the screen's for
     // 'shown'), so this does not look up "the current chat's" persona again.
     if(idSet.has('$embedded')){
-        const embedded = db.modules.find((m) => m.id === '$embedded') ?? persona?.embeddedModule ?? null
+        const embedded = db.modules?.find((m) => m.id === '$embedded') ?? persona?.embeddedModule ?? null
         if(embedded){
             modules.push(embedded)
         }
@@ -569,13 +569,13 @@ function getModuleByIds(ids:string[], persona?: { embeddedModule?: RisuModule } 
 }
 
 function deduplicateModuleById(modules:RisuModule[]){
-    let ids:string[] = []
+    const ids = new Set<string>()
     let newModules:RisuModule[] = []
     for(let i=0;i<modules.length;i++){
-        if(ids.includes(modules[i].id)){
+        if(ids.has(modules[i].id)){
             continue
         }
-        ids.push(modules[i].id)
+        ids.add(modules[i].id)
         newModules.push(modules[i])
     }
     return newModules
@@ -583,6 +583,9 @@ function deduplicateModuleById(modules:RisuModule[]){
 
 let lastModules = ''
 let lastModuleData:RisuModule[] = []
+let lastLibrary: RisuModule[] | undefined
+let lastEmbedded: RisuModule | undefined
+let lastLibrarySize = -1
 // 'active' (default): the modules of "the current chat" — the generating one
 // while a reply runs (process/generationPin.ts). 'shown': the chat on screen.
 export function getModules(source: 'active' | 'shown' = 'active'){
@@ -609,45 +612,42 @@ export function getModules(source: 'active' | 'shown' = 'active'){
     // Every persona's embedded module shares the id '$embedded', so the
     // persona itself has to be part of the cache key or switching personas
     // would keep serving the previous one's module.
-    const idsJoined = ids.join('-') + (persona?.embeddedModule ? `|persona:${persona.id ?? persona.name}` : '')
-    if(lastModules === idsJoined){
+    const idsJoined = JSON.stringify(ids)
+    if(lastModules === idsJoined && lastLibrary === db.modules && lastLibrarySize === db.modules?.length
+        && lastEmbedded === persona?.embeddedModule){
         return lastModuleData
     }
 
-    let modules:RisuModule[] = getModuleByIds(ids, persona)
+    const modules:RisuModule[] = ids.length ? getModuleByIds(ids, persona) : []
     lastModules = idsJoined
+    lastLibrary = db.modules
+    lastLibrarySize = db.modules?.length
+    lastEmbedded = persona?.embeddedModule
     lastModuleData = modules
     return modules
 
 }
 
 
-export function getModuleLorebooks() {
-    const modules = getModules()
-    let lorebooks: loreBook[] = []
-    for (const module of modules) {
-        if(!module){
-            continue
-        }
-        if (module.lorebook) {
-            lorebooks = lorebooks.concat(module.lorebook)
-        }
+// A concat per module repeatedly copies all earlier modules. Keep a
+// fresh outer array for callers that sort/mutate it, without a spread
+// call that overflows the stack on very large imported collections.
+function collectModuleItems<T>(getItems: (module: RisuModule) => T[] | undefined): T[] {
+    const result: T[] = []
+    for (const mod of getModules()) {
+        const items = mod && getItems(mod)
+        if (!items) continue
+        for (let i = 0, n = items.length; i < n; i++) result.push(items[i])
     }
-    return lorebooks
+    return result
+}
+
+export function getModuleLorebooks() {
+    return collectModuleItems(m => m.lorebook)
 }
 
 export function getModuleAssets() {
-    const modules = getModules()
-    let assets: [string,string,string][] = []
-    for (const module of modules) {
-        if(!module){
-            continue
-        }
-        if (module.assets) {
-            assets = assets.concat(module.assets)
-        }
-    }
-    return assets
+    return collectModuleItems(m => m.assets)
 }
 
 
@@ -662,28 +662,18 @@ export function getModuleTriggers() {
             // Copy rather than mutate: getModules() caches the RisuModule objects
             // (lastModuleData), so writing onto `t` writes into the stored module
             // and would leak runtime-only fields (moduleId) into .risum exports.
-            triggers = triggers.concat(module.trigger.map((t) => ({
+            for (const t of module.trigger) triggers.push({
                 ...t,
                 lowLevelAccess: module.lowLevelAccess,
                 moduleId: module.id,
-            })))
+            })
         }
     }
     return triggers
 }
 
 export function getModuleRegexScripts() {
-    const modules = getModules()
-    let customscripts: customscript[] = []
-    for (const module of modules) {
-        if(!module){
-            continue
-        }
-        if (module.regex) {
-            customscripts = customscripts.concat(module.regex)
-        }
-    }
-    return customscripts
+    return collectModuleItems(m => m.regex)
 }
 
 export function getModuleToggles() {
@@ -744,7 +734,8 @@ let lastModuleIds:string = ''
 
 export function moduleUpdate(){
 
-
+    // An imported or edited module can retain its id and array position.
+    refreshModules()
     const m = getModules('shown')
 
     const ids = m.map((m) => m.id).join('-')
@@ -764,9 +755,7 @@ export function moduleUpdate(){
         }
     })
 
-    if(backgroundEmbedding){
-        moduleBackgroundEmbedding.set(backgroundEmbedding)
-    }
+    moduleBackgroundEmbedding.set(backgroundEmbedding)
     HideIconStore.set(getShownCharacter()?.hideChatIcon || moduleHideIcon)
 
     if(lastModuleIds !== ids){
@@ -780,4 +769,7 @@ setModuleUpdateHandler(moduleUpdate)
 export function refreshModules(){
     lastModules = ''
     lastModuleData = []
+    lastLibrary = undefined
+    lastEmbedded = undefined
+    lastLibrarySize = -1
 }

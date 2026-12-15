@@ -247,7 +247,7 @@ async fn stats(State(s): State<AppState>, req: Request) -> Resp {
                 "trashed": trashed,
                 "orphan": orphan,
                 "archiveOrphan": archive_orphan,
-                "etag": st.etag.clone(),
+                "etag": st.current_etag(),
             }))
         })
         .await;
@@ -398,7 +398,7 @@ async fn stats_characters(State(s): State<AppState>, req: Request) -> Resp {
                 }
             };
             out.sort_by(|a, b| b["totalBytes"].as_f64().unwrap_or(0.0).partial_cmp(&a["totalBytes"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
-            Ok(json!({"characters": out, "orphan": orphan, "chatBytesNote": "JSON.stringify estimate; on-disk msgpack ~0.6×", "etag": st.etag.clone()}))
+            Ok(json!({"characters": out, "orphan": orphan, "chatBytesNote": "JSON.stringify estimate; on-disk msgpack ~0.6×", "etag": st.current_etag()}))
         })
         .await;
     match r {
@@ -444,7 +444,7 @@ async fn stats_modules(State(s): State<AppState>, req: Request) -> Resp {
                 }));
             }
             out.sort_by(|a, b| b["totalBytes"].as_i64().cmp(&a["totalBytes"].as_i64()));
-            Ok(json!({"modules": out, "etag": st.etag.clone()}))
+            Ok(json!({"modules": out, "etag": st.current_etag()}))
         })
         .await;
     match r {

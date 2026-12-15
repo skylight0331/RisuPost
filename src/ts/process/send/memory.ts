@@ -9,7 +9,7 @@ import { hypaMemoryV3 } from "../memory/hypav3";
 import { clearPendingSend } from "../request/pendingSends";
 import { language } from "../../../lang";
 import { recallMode, recallStart } from '../memory/recallProfiles'
-import { lastRecall } from '../memory/recallTrace'
+import { recordRecall } from '../memory/recallTrace'
 import { getModelInfo } from '../../model/modellist'
 import type { OpenAIChat } from '../index.svelte'
 import type { SendContext } from "./context";
@@ -105,6 +105,7 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
         : ctx.mainModel === 'reverse_proxy' ? (db.customProxyRequestModel || db.proxyRequestModel)
         : getModelInfo(ctx.mainModel).internalID) || ctx.mainModel
     const memory = (content: string): OpenAIChat => ({ role: 'user', memo: 'hypaMemory', content })
+    const started = performance.now()
     const packet = await ctx.owned(planRecall({
         history, costs, model, mode,
         cut: Math.max(0, dropped - offset),
@@ -124,9 +125,15 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
         ctx.chats.splice(pos, 0, memory(packet.content))
         ctx.currentTokens += packet.tokens - packet.freed
     }
-    if (ctx.currentChat.id) lastRecall.set({
+    if (ctx.currentChat.id) recordRecall({
         chatId: ctx.currentChat.id, presetId: preset.id, model: packet.profile.label,
         tokens: packet.tokens, cap: packet.profile.cap,
-        sources: packet.selected.map(row => history[row.at].memo!)
+        sources: packet.selected.filter(r => !r.cardId).map(row => history[row.at].memo!),
+        cards: packet.selected.flatMap(r => r.cardId ? [r.cardId] : []),
+        candidates: packet.candidates, extra: packet.extra, elapsed: Math.round(performance.now() - started),
+        hits: packet.selected.map(r => ({
+            ...(r.cardId ? { card: r.cardId } : { source: history[r.at].memo! }),
+            marked: r.marked, keys: r.keys.slice(0, 6),
+        })),
     })
 }

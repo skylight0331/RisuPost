@@ -8,8 +8,9 @@
  *  1. **Missing keys** — `<Help key="X"/>` or `helpKey: 'X'` references
  *     in source code that have no entry in `src/lang/help.en.ts`.
  *     (These render with an empty modal at runtime.)
- *  2. **Dead keys** — entries defined in `help.en.ts` that no source file
- *     references. Candidates for removal.
+ *  2. **No static references** — entries without a literal form or label
+ *     reference. All entries are also indexed at runtime by the Assistant.
+ *     Retain the existing "dead" JSON field for script consumers.
  *  3. **Untranslated keys** — keys present in `help.en.ts` but missing in
  *     `help.ko.ts`. The user sees the English text as a `lodash/merge` fallback.
  *
@@ -92,15 +93,15 @@ const REFERENCE_PATTERNS = [
     /\bhelpKey\s*:\s*['"]([^'"]+)['"]/g,
     // help="foo" — Accordion `help` attribute (used in OpenrouterSettings)
     /\bhelp\s*=\s*['"]([^'"]+)['"]/g,
-    // Row-layout helpers in hand-written settings pages: the help key is the
-    // trailing string literal, e.g. f('id', `Label`, 'fooHelp'),
-    // field('id', language.x, 'fooHelp', true), fieldLabel(language.x, 'fooHelp')
-    /\b(?:f|field|fieldLabel|textareaField)\(.*?,\s*['"]([A-Za-z0-9_]+)['"]\s*(?:,\s*(?:true|false)\s*)?\)/g,
     // helpKey="foo" / helpKey={'foo'} — SettingFieldLabel prop
     /\bhelpKey\s*=\s*\{?\s*['"]([A-Za-z0-9_]+)['"]/g,
     // language.help.foo — help text rendered inline as a description
     /\blanguage\.help\.([A-Za-z0-9_]+)\b/g,
 ]
+
+// Only Svelte forms use these helpers with a trailing help key. In ordinary
+// TypeScript a call such as the asset scanner's field() ends in a data path.
+const FORM_HELPER = /\b(?:f|field|fieldLabel|textareaField)\(.*?,\s*['"]([A-Za-z0-9_]+)['"]\s*(?:,\s*(?:true|false)\s*)?\)/g
 
 async function* walkSource(dir) {
     const entries = await readdir(dir, { withFileTypes: true })
@@ -125,7 +126,8 @@ async function collectReferences() {
             if (SELF_FILES.has(rel)) continue
             const text = await readFile(filePath, 'utf8')
             const lines = text.split('\n')
-            for (const pattern of REFERENCE_PATTERNS) {
+            const patterns = filePath.endsWith('.svelte') ? [...REFERENCE_PATTERNS, FORM_HELPER] : REFERENCE_PATTERNS
+            for (const pattern of patterns) {
                 pattern.lastIndex = 0
                 let match
                 while ((match = pattern.exec(text)) !== null) {
@@ -156,7 +158,7 @@ async function main() {
 
     // Compute issues
     const missing = [] // referenced in code, not defined in help.en.ts
-    const dead = [] // defined in help.en.ts, not referenced anywhere
+    const dead = [] // not directly referenced by a form or label
     const untranslated = [] // defined in en, not in ko
 
     for (const [key, locations] of refs) {
@@ -209,9 +211,9 @@ async function main() {
         console.log()
 
         if (dead.length === 0) {
-            console.log('✓ No dead keys.')
+            console.log('✓ Every help entry has a static reference.')
         } else {
-            console.log(`⚠ Dead keys (${dead.length}) — defined in help.en.ts, not referenced anywhere:`)
+            console.log(`ℹ Help entries with no static reference (${dead.length}). These remain searchable in the Assistant.`)
             for (const k of dead.sort()) console.log(`    "${k}"`)
         }
         console.log()

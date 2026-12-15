@@ -6,6 +6,8 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct Remote {
+    /// Set only after a positive capability response from the paired server.
+    pub(super) local: Option<Weak<Sync>>,
     pub(super) hold: tokio::sync::watch::Receiver<Option<Instant>>,
     pub(super) client: reqwest::Client,
     pub(super) url: String,
@@ -25,7 +27,14 @@ pub(super) fn transport_error(path: &str, e: reqwest::Error) -> SyncError {
 }
 
 pub(super) struct VersionAnswer {
+    pub(super) blocks: bool,
+    pub(super) drafts: bool,
+    pub(super) offers_draft: bool,
     pub(super) version: Value,
+    pub(super) can_sync: bool,
+    pub(super) revision: Option<u64>,
+    pub(super) active: Value,
+    pub(super) received: bool,
     pub(super) addresses: Vec<String>,
     pub(super) paused: bool,
     pub(super) ask: bool,
@@ -58,12 +67,21 @@ impl Remote {
 
     async fn send_request(&self, path: &str, method: reqwest::Method, body: Body, timeout: Duration) -> Result<Value, SyncError> {
         let t = Instant::now();
-        let mut req = self.client.request(method, format!("{}{path}", self.url)).timeout(timeout).header(TOKEN_HEADER, self.token.as_str());
+        let mut req = self.client.request(method, format!("{}{path}", self.url)).timeout(timeout);
+        if path != "/api/sync/hello" {
+            req = req.header(TOKEN_HEADER, self.token.as_str());
+        }
+        if path == "/api/sync/version" { req = req.header("x-risu-chat-blocks", "1").header("x-risu-handoff-draft", "1"); }
         let mut sent = 0usize;
         req = match body {
             Body::None => req,
             Body::Packed(v) => {
-                let b = crate::risusave::pack(&v);
+                let (b, gzip) = if self.local.is_some() && matches!(path, "/api/sync/apply" | "/api/sync/apply-blocks") {
+                    tokio::task::spawn_blocking(move || chat_blocks::encode(&v)).await.map_err(|e| SyncError::new(e.to_string()))?
+                } else {
+                    (crate::risusave::pack(&v), false)
+                };
+                if gzip { req = req.header("content-encoding", "gzip"); }
                 sent = b.len();
                 req.header("content-type", "application/octet-stream").body(b)
             }
@@ -76,7 +94,17 @@ impl Remote {
         let resp = req.send().await.map_err(|e| transport_error(path, e))?;
         let status = resp.status().as_u16();
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-        let bytes = resp.bytes().await.map_err(|e| transport_error(path, e))?;
+        let bytes = if path == "/api/sync/hello" {
+            let mut resp = resp;
+            let mut bytes = bytes::BytesMut::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|e| transport_error(path, e))? {
+                if bytes.len() + chunk.len() > 16384 { return Err(SyncError::offline("Invalid sync greeting")); }
+                bytes.extend_from_slice(&chunk);
+            }
+            bytes.freeze()
+        } else {
+            resp.bytes().await.map_err(|e| transport_error(path, e))?
+        };
         log::debug!("[Sync] call {path}: sent {sent} B, got {} B, {} ms", bytes.len(), t.elapsed().as_millis());
         if !(200..300).contains(&status) {
             let mut e = SyncError::new(format!("{path} answered {status}"));
@@ -95,6 +123,22 @@ impl Remote {
         }
     }
 
+    pub(super) async fn identify(&self, expected: &str) -> Result<(), SyncError> {
+        let hello = self.call("/api/sync/hello", reqwest::Method::GET, Body::None, Duration::from_secs(4)).await?;
+        if hello.get("app").as_str() != Some(APP_TAG) || hello.get("deviceId").as_str() != Some(expected) {
+            return Err(SyncError { offline: true, ..SyncError::coded("Another device answered at that address.", "OTHER_DEVICE") });
+        }
+        if hello.get("protocol").as_f64() != Some(PROTOCOL as f64) {
+            return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn watch(&self, last: u64) -> Result<u64, SyncError> {
+        let v = self.call(&format!("/api/sync/watch/{last}"), reqwest::Method::GET, Body::None, Duration::from_secs(25)).await?;
+        v.get("revision").as_f64().map(|n| n as u64).ok_or_else(|| SyncError::new("No watch revision"))
+    }
+
     pub(super) async fn version(&self, timeout: Duration) -> Result<VersionAnswer, SyncError> {
         let sent_at = now_ms();
         let a = self.call("/api/sync/version", reqwest::Method::GET, Body::None, timeout).await?;
@@ -105,6 +149,13 @@ impl Remote {
         }
         Ok(VersionAnswer {
             version: a.get("version").clone(),
+            blocks: a.get("chatBlocks").as_f64() == Some(1.0),
+            drafts: a.get("draftTransfer").as_f64() == Some(1.0),
+            offers_draft: a.get("draftOffered").as_bool() == Some(true),
+            can_sync: a.get("canSync").as_bool().unwrap_or_else(|| a.get("screen").as_str() == Some("ready")),
+            active: a.get("activeDevice").clone(),
+            received: a.get("handoffReady").as_bool() == Some(true),
+            revision: a.get("watchRevision").as_f64().map(|n| n as u64),
             addresses: unique(a.get("addresses").as_arr().cloned().unwrap_or_default()),
             paused: matches!(a.get("paused"), Value::Bool(true)),
             ask: matches!(a.get("ask"), Value::Bool(true)),
@@ -133,21 +184,54 @@ impl SyncSide for Remote {
     async fn index(&self) -> Result<IndexResult, SyncError> {
         let v = self.call("/api/sync/index", reqwest::Method::GET, Body::None, REQUEST_TIMEOUT).await?;
         let entries = index_from_value(v.get("entries")).map_err(SyncError::new)?;
-        Ok(IndexResult { device_id: crate::jsjson::to_js_string(v.get("deviceId")), rev: crate::jsjson::to_js_string(v.get("rev")), entries })
+        Ok(IndexResult { snapshot: v.get("snapshot").as_str().map(str::to_owned), device_id: crate::jsjson::to_js_string(v.get("deviceId")), rev: crate::jsjson::to_js_string(v.get("rev")), entries })
     }
     async fn entities(&self, ids: Vec<String>) -> Result<IndexMap<String, Value>, SyncError> {
-        let v = self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(jsobj! {"ids" => Value::from(str_vals(&ids))}), REQUEST_TIMEOUT).await?;
-        Ok(v.get("values").as_obj().map(|o| o.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()).unwrap_or_default())
+        let mut request = jsobj! {"ids" => Value::from(str_vals(&ids))};
+        let mut bases = IndexMap::new();
+        if let Some(sync) = self.local.as_ref().and_then(Weak::upgrade).filter(|_| ids.iter().any(|s| s.starts_with("chat:"))) {
+            let wanted = ids.clone();
+            bases = ServerLocal(sync.clone()).run(move |h| Ok(chat_blocks::bases(h, &wanted))).await?;
+            if !bases.is_empty() {
+                let shared = bases.clone();
+                request.set("blockBases", sync.blocking(move |_| chat_blocks::signatures(&shared)).await);
+            }
+        }
+        let v = self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(request), REQUEST_TIMEOUT).await?;
+        let mut values: IndexMap<String, Value> = v.get("values").as_obj().map(|o| o.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()).unwrap_or_default();
+        let deltas = v.get("chatBlocks").clone();
+        if !deltas.is_undefined() {
+            let decoded = tokio::task::spawn_blocking(move || chat_blocks::unpack(&bases, &deltas))
+                .await.map_err(|e| SyncError::new(e.to_string()))?.ok_or_else(|| SyncError::new("Chat block verification failed"))?;
+            for (id, val) in decoded {
+                if values.insert(id, val).is_some() { return Err(SyncError::new("Duplicate chat in transfer")); }
+            }
+        }
+        Ok(values)
     }
     async fn apply(&self, change: Change) -> Result<ApplyResult, SyncError> {
         let mut expect = Obj::new();
         for (id, h) in &change.expect {
             expect.insert(id.as_str(), h.as_deref().map(Value::from).unwrap_or(Value::Null));
         }
+        let mut known = Value::Undefined;
+        if self.local.is_some() {
+            let requested = chat_blocks::requested(&change);
+            if !requested.is_empty() {
+                let query = jsobj! {"ids" => Value::new_arr(), "askBlocks" => Value::from(str_vals(&requested))};
+                let answer = self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(query), REQUEST_TIMEOUT).await?;
+                known = answer.get("blockBases").clone();
+            }
+        }
         let mut upserts = Obj::new();
+        let mut deltas = Obj::new();
         for (id, u) in &change.upserts {
             let mut o = Obj::with_capacity(3);
-            o.insert("v", u.v.clone());
+            if let Some(delta) = chat_blocks::split(id, &u.v, known.get(id)) {
+                deltas.insert(id.as_str(), delta);
+            } else {
+                o.insert("v", u.v.clone());
+            }
             o.insert("t", u.t.map(Value::Num).unwrap_or(Value::Undefined));
             if let Some(m) = u.m {
                 o.insert("m", Value::Num(m));
@@ -165,7 +249,13 @@ impl SyncSide for Remote {
         if change.require_ready {
             body.set("requireReady", Value::Bool(true));
         }
-        let v = self.call("/api/sync/apply", reqwest::Method::POST, Body::Packed(body), REQUEST_TIMEOUT).await?;
+        let path = if deltas.is_empty() {
+            "/api/sync/apply"
+        } else {
+            body.set("chatBlocks", Value::from(deltas));
+            "/api/sync/apply-blocks"
+        };
+        let v = self.call(path, reqwest::Method::POST, Body::Packed(body), REQUEST_TIMEOUT).await?;
         Ok(ApplyResult {
             ok: v.get("ok").truthy(),
             rev: crate::jsjson::to_js_string(v.get("rev")),
@@ -210,6 +300,7 @@ mod update_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (tx, hold) = tokio::sync::watch::channel(None);
         let remote = Remote {
+            local: None,
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             url: format!("http://{}", listener.local_addr().unwrap()),
             token: String::new(),

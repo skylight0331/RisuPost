@@ -323,9 +323,18 @@ pub fn compose(entities: &Entities) -> Result<Value, ComposeError> {
     if list_keys.contains("characters") {
         let characters = group(entities, "char:");
         let order = entities.get("list:characters").map(|l| l.get("order").clone()).unwrap_or_default();
+        // Collect once instead of scanning the complete entity index once
+        // per character. Non-canonical ids retain the prefix fallback below.
+        let mut by_owner: std::collections::HashMap<&str, IndexMap<String, Value>> = std::collections::HashMap::new();
+        for (id, value) in entities {
+            if let Some((owner, chat)) = id.strip_prefix("chat:").and_then(|s| s.split_once(':')) {
+                by_owner.entry(owner).or_default().insert(chat.to_string(), value.clone());
+            }
+        }
         let mut out = Vec::with_capacity(characters.len());
         for cha in ordered_keys(&order, &characters) {
-            out.push(compose_character(cha, &characters[cha], entities)?);
+            let chats = if cha.contains(':') { group(entities, &format!("chat:{cha}:")) } else { by_owner.remove(cha).unwrap_or_default() };
+            out.push(compose_character(cha, &characters[cha], entities, &chats)?);
         }
         db.insert("characters", Value::from(out));
     }
@@ -355,16 +364,15 @@ fn insert_into_map_key(db: &mut Obj, key: &str, name: &str, value: Value) {
     db.insert(key, slot);
 }
 
-fn compose_character(cha: &str, entity: &Value, entities: &Entities) -> Result<Value, ComposeError> {
+fn compose_character(cha: &str, entity: &Value, entities: &Entities, chats: &IndexMap<String, Value>) -> Result<Value, ComposeError> {
     if !entity.is_object_like() {
         return Err(ComposeError(format!("character entity char:{cha} is not an object")));
     }
     if entity.get("inlineChats").truthy() {
         return Ok(entity.get("body").clone());
     }
-    let chats = group(entities, &format!("chat:{cha}:"));
     let order = entities.get(&format!("chats:{cha}")).map(|l| l.get("order").clone()).unwrap_or_default();
-    let ordered = ordered_keys(&order, &chats);
+    let ordered = ordered_keys(&order, chats);
     let selected_chat = entity.get("selectedChat");
     let selected = ordered.iter().position(|id| selected_chat.as_str() == Some(id));
     let mut out = match entity.get("body") {

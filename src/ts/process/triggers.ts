@@ -1058,6 +1058,14 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     owner?: LaneHold
 }){
     arg.recursiveCount ??= 0
+    // Match by id before making an isolated working copy. Cloning a
+    // character also clones its entire set of hydrated conversations.
+    const moduleTriggers = withChatScope(char, arg.chat, () => getModuleTriggers())
+    if (!char.triggerscript?.length && !moduleTriggers.length) return null
+    if (!arg.manualName && !arg.recursiveCount && !arg.additonalSysPrompt && !arg.stopSending && !arg.tempVars && mode !== 'manual') {
+        const matches = (t: triggerscript) => t.type === mode || t.effect[0]?.type === 'triggerlua' || t.effect[0]?.type === 'triggercode'
+        if (!char.triggerscript?.some(matches) && !moduleTriggers.some(matches)) return null
+    }
     // 0.9.0 R4: the locals the effect cases shared live on one run object
     // (triggerEffects/types.ts, helpers in triggerEffects/run.ts); the effect
     // handlers are in triggerEffects/*.ts. Statements below are the old ones
@@ -1074,13 +1082,12 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
         historyend: '',
         promptend: ''
     }
-    const triggers = run.char.triggerscript.map((v) => {
-        v.lowLevelAccess = CharacterlowLevelAccess
-        return v
+    const triggers = (run.char.triggerscript ?? []).map<triggerscript>((v) => {
+        return { ...v, lowLevelAccess: CharacterlowLevelAccess }
     // The modules of the chat this trigger runs for (arg.chat), found by id:
     // "the current chat" names no chat in particular while two replies
     // generate and the screen draws (a display trigger) or a button is pressed.
-    }).concat(withChatScope(run.char, arg.chat, () => getModuleTriggers()))
+    }).concat(moduleTriggers)
     // Requests can carry megabytes of inline images. Materialize JSON only
     // when a matching trigger (including global script hooks) can see it.
     if (mode === 'request' && arg.requestData) {
@@ -1103,13 +1110,6 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     const shouldSetTriggerId = !arg.displayMode && mode !== 'display'
     if (shouldSetTriggerId) {
         CurrentTriggerIdStore.set(arg.triggerId || null)
-    }
-
-    if((!triggers) || (triggers.length === 0)){
-        if (shouldSetTriggerId) {
-            CurrentTriggerIdStore.set(previousTriggerId)
-        }
-        return null
     }
 
     run.tempVars = arg.tempVars ?? {}

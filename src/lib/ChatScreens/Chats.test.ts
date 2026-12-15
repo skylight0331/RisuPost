@@ -28,6 +28,10 @@ test('streaming reuses 500 mounted rows and updates only the last, then handles 
     const rows = () => Array.from(target.querySelectorAll('.chat-message-container'))
     try {
         await tick()
+        // Large initial loads now yield between bounded batches even
+        // when every line is short.
+        expect(rows().length).toBeLessThan(500)
+        await vi.waitFor(() => expect(rows()).toHaveLength(500), { timeout: 5000 })
         const first = rows()
         expect(first).toHaveLength(500)
         applied.length = 0

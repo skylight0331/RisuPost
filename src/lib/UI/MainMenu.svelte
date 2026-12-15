@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { openPostPanel } from 'src/ts/postTools/panel'
+    import { BotIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte';
     import { openCharacterManager } from "src/ts/stores.svelte";
     import { dbTransferSizeStore, transferSizeWarningDismissed } from "src/ts/transferSize";
@@ -21,6 +23,9 @@
 </script>
 <div class="h-full w-full flex flex-col overflow-y-auto items-center">
       <Title />
+      <button class="flex items-center gap-2 px-4 py-2 rounded-lg bg-bgcolor text-textcolor hover:bg-selected" onclick={() => openPostPanel('assistant')}>
+          <BotIcon size={17} />{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}
+      </button>
       <!-- RisuPost's own version; the PocketRisu base (package.json) small after it. -->
       <h3 class="text-textcolor2 mt-1">v{risupostVer} <span class="text-xs opacity-70">· PocketRisu {getVersionString()}</span></h3>
       {#if appUpdate.status?.available}

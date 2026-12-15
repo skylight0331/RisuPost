@@ -6,6 +6,8 @@
 //    `webkit.messageHandlers.risupostIOS` for what only the page knows
 //    (loaded, generating). See ios/RisuPost/WebViewController.swift.
 // In a plain browser neither exists and callers keep their web behavior.
+import { derived } from 'svelte/store'
+import { toolsBusy } from '../postTools/activity'
 import { workReporter, setReplyRenewal } from './mobileWork'
 import { forageStorage } from "../globalApi.svelte"
 import { language } from "src/lang"
@@ -208,6 +210,7 @@ let started = false
 export function startAppShell() {
     if (started) return
     started = true
+    const busyWork = derived([isAnyGenerating, toolsBusy], ([generating, tools]) => generating || tools)
     const kind = appShellKind()
     if (kind === 'android') {
         (globalThis as { __risupostIncoming?: () => void }).__risupostIncoming = () => { void drainAndroidIncoming() }
@@ -216,7 +219,7 @@ export function startAppShell() {
         void import('./backButton').then((m) => m.installShellBack()).catch(() => {})
         // Hidden and idle, the shell pauses this page's timers; never while generating.
         const bridge = androidBridge()
-        if (bridge?.setBusy) isAnyGenerating.subscribe(busy => {
+        if (bridge?.setBusy) busyWork.subscribe(busy => {
             reportMobileWork(busy)
             setReplyRenewal(busy ? () => bridge.setBusy?.(true) : undefined)
         })
@@ -226,7 +229,7 @@ export function startAppShell() {
         // Opened files and the like come through the server, as on Windows.
         void pollPageEvents()
         // While generating, the shell asks iOS for a little background time.
-        isAnyGenerating.subscribe(safeSubscriber('ios-busy', busy => {
+        busyWork.subscribe(safeSubscriber('ios-busy', busy => {
             reportMobileWork(busy)
             if (busy) postToIOS({ type: 'busy', busy, generating: true })
             setReplyRenewal(busy ? () => postToIOS({ type: 'progress' }) : undefined)

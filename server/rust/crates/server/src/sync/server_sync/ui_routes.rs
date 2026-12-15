@@ -5,9 +5,19 @@ use super::*;
 
 // ── routes this device's own UI calls ──
 
+pub(super) async fn events_route(Extension(r): Extension<SyncRef>, Path(last): Path<u64>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let receiver = s.ui_event.subscribe();
+    drop(s);
+    handoff::wait_change(receiver, last).await
+}
+
 pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
+    let event_revision = *s.ui_event.borrow();
+    let drafts = header_str(req.headers(), "x-risu-handoff-draft") == Some("1");
     let screen = header_str(req.headers(), "x-session-id").unwrap_or("").to_string();
     let now = crate::auth::now_ms();
     let (mode, last_used, paused, epoch, undo, peers, tokens) = s
@@ -16,7 +26,8 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
     s.probe_activation(&peers, false);
     let (active, owner) = s.blocking(|s| (s.meta("activeDevice"), s.meta("activeScreen"))).await;
     let ask = mode == "ask";
-    let screen_now = s.screen_state();
+    let (screen_now, can_sync) = s.availability();
+    let handoff_ready = active.as_ref().is_some_and(|a| !a.has("from") || s.received(a));
     let (devices, devices_epoch) = s.blocking(|s| (s.other_rows(), s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
     let other_screens = {
         let mut vol = s.vol.lock_or_recover();
@@ -69,8 +80,11 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
         "name" => s.device_name.as_str(),
         "syncing" => syncing,
         "ask" => ask,
-        "mode" => mode,
-        "screen" => screen_now,
+        "mode" => mode, "relay" => vol.presence.relay,
+        "screen" => screen_now, "canSync" => can_sync,
+        "eventRevision" => event_revision as f64, "handoffReady" => handoff_ready,
+        "draftTransfer" => if drafts { Value::Num(1.0) } else { Value::Undefined },
+        "incomingDraft" => if drafts { vol.draft_summary() } else { Value::Undefined },
         "lastUsedAt" => last_used.map(Value::Num).unwrap_or(Value::Null),
         "paused" => match paused { Some(at) => jsobj! {"at" => at}, None => Value::Null },
         "activeDevice" => active.unwrap_or(Value::Null),
@@ -108,7 +122,7 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
     };
     let url = clean_url(body.get("url"));
     let first_sync = body.get("firstSync").clone();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !valid_address(&url) {
         return json_resp(400, jsobj! {"error" => "url must start with http:// or https://"});
     }
     if !first_sync.as_str().map(|m| session::FIRST_SYNC_MODES.contains(&m)).unwrap_or(false) {
@@ -168,6 +182,9 @@ pub(super) async fn peers_delete(Extension(r): Extension<SyncRef>, Path(id): Pat
     })
     .await;
     let mut vol = s.vol.lock_or_recover();
+    if let Some((_, task)) = vol.watching.remove(&id) { task.abort(); }
+    vol.verified.remove(&id);
+    vol.files_settled.remove(&id);
     vol.status.remove(&id);
     vol.settled.remove(&id);
     vol.questions.shift_remove(&id);
@@ -187,28 +204,39 @@ pub(super) async fn peers_urls(Extension(r): Extension<SyncRef>, Path(id): Path<
     if !peer.truthy() {
         return json_resp(404, jsobj! {"error" => "Unknown device"});
     }
+    // Diagnostics only use already paired addresses. No token, password
+    // or write is ever sent to a path being checked.
+    if body.get("probe").as_bool() == Some(true) {
+        let paths = urls_of(&peer);
+        let checks = paths.iter().map(|url| {
+            let remote = s.remote_for(&peer, url);
+            let expected = id.as_str();
+            async move {
+                let start = Instant::now();
+                let result = remote.identify(expected).await;
+                jsobj! {"url" => url.as_str(), "ok" => result.is_ok(), "ms" => start.elapsed().as_millis() as f64}
+            }
+        });
+        let paths = futures_util::future::join_all(checks).await;
+        return json_resp(200, jsobj! {"ok" => true, "paths" => Value::from(paths)});
+    }
     let url = clean_url(body.get("url"));
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !valid_address(&url) {
         return json_resp(400, jsobj! {"error" => "url must start with http:// or https://"});
     }
-    let hello = async {
-        let r = s.client.get(format!("{url}/api/sync/hello")).timeout(PROBE_TIMEOUT).send().await.map_err(|_| "fetch failed".to_string())?;
-        let b = r.bytes().await.map_err(|_| "fetch failed".to_string())?;
-        crate::jsjson::parse(&b)
-    };
-    let hello = match hello.await {
-        Ok(h) => h,
-        Err(e) => return json_resp(502, jsobj! {"error" => e.as_str(), "code" => "UNREACHABLE"}),
-    };
-    if hello.get("app").as_str() != Some(APP_TAG) || !crate::sync::entities::strict_eq(hello.get("deviceId"), peer.get("id")) {
-        return json_resp(409, jsobj! {"error" => "Another device answered at that address.", "code" => "OTHER_DEVICE"});
+    if let Err(error) = s.remote_for(&peer, &url).identify(&id).await {
+        if error.code.as_deref() == Some("OTHER_DEVICE") {
+            return json_resp(409, jsobj! {"error" => error.message, "code" => "OTHER_DEVICE"});
+        }
+        return json_resp(502, jsobj! {"error" => error.message, "code" => "UNREACHABLE"});
     }
     let mut saved = peer.clone();
     let mut all = str_vals(&urls_of(&peer));
-    all.push(Value::from(url.as_str()));
+    all.insert(1.min(all.len()), Value::from(url.as_str()));
     saved.set("urls", Value::from(str_vals(&unique(all))));
     let sv = saved.clone();
-    s.blocking(move |s| s.save_peer(&sv)).await;
+    s.blocking(move |s| s.update_peer(&sv)).await;
+    s.pass_wake.notify_one();
     json_resp(200, jsobj! {"ok" => true, "urls" => Value::from(str_vals(&urls_of(&saved)))})
 }
 
@@ -230,11 +258,22 @@ pub(super) async fn run_route(Extension(r): Extension<SyncRef>, req: Request) ->
     }
     // Asked for by hand: questions put off with "later" come back.
     s.vol.lock_or_recover().snoozed.clear();
+    s.notify_peers();
+    // A manual request can race the last auto-pass, which may have read
+    // both sides *before* the user's save or mode change. Join that pass,
+    // then require one that began after the request. Preserve any useful
+    // work it already did in the response.
+    let running = s.running.lock_or_recover().clone();
+    let previous = match running { Some(r) => r.await, None => Value::Null };
     let reports = s.sync_all().await;
     let mut out = Obj::new();
     if let Some(o) = reports.as_obj() {
+        let vol = s.vol.lock_or_recover();
         for (k, v) in o.iter() {
-            out.insert(k.clone(), if v.truthy() { summarize(v) } else { Value::Null });
+            let prior = previous.get(k);
+            let stale_question = prior.get("question").truthy() && !vol.questions.contains_key(k.as_str());
+            let keep = prior.truthy() && !prior.get("standby").truthy() && !stale_question;
+            out.insert(k.clone(), if v.truthy() { summarize(v) } else if keep { summarize(prior) } else { Value::Null });
         }
     }
     json_resp(200, jsobj! {"ok" => true, "reports" => Value::from(out)})
@@ -282,8 +321,9 @@ pub(super) async fn answer(Extension(r): Extension<SyncRef>, req: Request) -> Re
     }
     s.vol.lock_or_recover().snoozed.remove(&snooze_key);
     if !outgoing {
-        // The device that asked applies it with its next look (seconds).
+        // Wake the paired client immediately.
         s.vol.lock_or_recover().inbound_decisions.insert(peer_id, decide::flip_decision(&decision));
+        s.notify_peers();
         return json_resp(200, jsobj! {"ok" => true, "waiting" => "peer", "choice" => choice_via.0, "via" => choice_via.1});
     }
     s.vol.lock_or_recover().decisions.insert(peer_id.clone(), decision.clone());
@@ -323,13 +363,16 @@ pub(super) async fn settings(Extension(r): Extension<SyncRef>, req: Request) -> 
         (_, Some(false)) => "auto",
         _ => return json_resp(400, jsobj! {"error" => "mode must be auto or ask"}),
     };
+    let relay = body.get("relay").as_bool();
     let now_mode = s
         .blocking(move |s| {
             let _g = s.meta_lock.lock_or_recover();
             let mut st = s.meta("settings").filter(|v| v.is_obj()).unwrap_or_else(Value::new_obj);
             st.delete("ask");
             st.set("mode", Value::from(mode));
+            if let Some(on) = relay { st.set("relay", Value::Bool(on)); }
             s.set_meta("settings", &st);
+            if let Some(on) = relay { s.vol.lock_or_recover().presence.relay = on; }
             drop(_g);
             s.sync_mode()
         })
@@ -339,6 +382,8 @@ pub(super) async fn settings(Extension(r): Extension<SyncRef>, req: Request) -> 
         vol.settled.clear();
         vol.files_settled.clear();
     }
+    s.notify_peers();
+    s.pass_wake.notify_one();
     json_resp(200, jsobj! {"ok" => true, "mode" => now_mode, "ask" => now_mode == "ask"})
 }
 
@@ -359,38 +404,24 @@ pub(super) async fn presence(Extension(r): Extension<SyncRef>, req: Request) -> 
     let Some(screen) = body.get("screen").as_str().filter(|v| matches!(*v, "home" | "sync" | "other" | "hidden")).map(str::to_string) else {
         return json_resp(400, jsobj! {"error" => "screen must be home, sync, other or hidden"});
     };
-    let before = s.screen_state();
-    let moved = {
-        let mut vol = s.vol.lock_or_recover();
-        let moved = vol.presence.get(&id).map(|(sc, _)| sc.as_str()) != Some(screen.as_str());
-        if screen == "hidden" {
-            vol.presence.shift_remove(&id);
-        } else {
-            vol.presence.insert(id.clone(), (screen.clone(), now_ms()));
-        }
-        moved
-    };
-    let now = s.screen_state();
+    let before = s.availability();
+    let serial = body.get("serial").as_f64().filter(|v| v.is_finite() && *v > 0.).unwrap_or(0.);
+    let flushed = body.get("flushed").as_bool() == Some(true);
+    let moved = s.vol.lock_or_recover().presence.report(id, &screen, now_ms(), serial, flushed);
+    let (now, can_sync) = s.availability();
     let (paused, has_peers, epoch) = s.blocking(|s| (s.paused_since().is_some(), s.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
     // Arrived on home or sync with every screen: catch up within seconds (the
     // pass dates what changed). Otherwise date what changed on the screen left.
-    let arrived = now == "ready" && before != "ready" && !paused;
-    if arrived && has_peers {
-        let weak = Arc::downgrade(&s);
-        tokio::spawn(async move {
-            tokio::time::sleep(NOTICE_DELAY).await;
-            if let Some(s) = weak.upgrade() {
-                let f = s.sync_all();
-                drop(s);
-                f.await;
-            }
-        });
-    } else if moved {
-        s.notice_soon();
+    let resume = body.get("resume").as_bool() == Some(true);
+    let arrived = can_sync && (!before.1 || moved) && !paused;
+    if !paused && (arrived || resume) {
+        s.notify_peers();
+        if has_peers { s.pass_wake.notify_one(); }
     }
+    if moved && !(arrived && has_peers) { s.notice_soon(); }
     let syncing = s.running.lock_or_recover().is_some();
     let devices_epoch = s.blocking(|s| s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0)).await;
-    json_resp(200, jsobj! {"ok" => true, "screen" => now, "dataEpoch" => epoch, "devicesEpoch" => devices_epoch, "syncing" => syncing})
+    json_resp(200, jsobj! {"ok" => true, "screen" => now, "canSync" => can_sync, "dataEpoch" => epoch, "devicesEpoch" => devices_epoch, "syncing" => syncing})
 }
 
 /// Never change the user's persistent pause, pairing or active device.
@@ -429,24 +460,31 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
             (s.paused_since(), s.get_peers())
         })
         .await;
+    let mut active = Value::Null;
     if !paused {
         if let Some(screen) = body.get("activate").as_str().filter(|v| !v.is_empty() && v.len() <= 128) {
             let screen = screen.to_string();
-            s.blocking(move |s| s.activation(&Value::Null, Some(screen))).await;
+            active = s.blocking(move |s| {
+                let mut request = Value::new_obj();
+                if body.get("awaitSync").as_bool() == Some(true) {
+                    if let Some(from) = s.previous_owner(body.get("from").as_str().map(str::to_owned)) {
+                        request.set("from", Value::from(from));
+                    }
+                }
+                s.activation(&request, Some(screen))
+            }).await;
             s.probe_activation(&peers, true);
         }
     }
+    s.notify_peers();
+    s.notify_ui();
     // Let the devices this one syncs with show it as resting. Best effort.
     if let Some(o) = peers.as_obj() {
         for peer in o.values() {
             let peer = peer.clone();
             let s2 = s.clone();
             tokio::spawn(async move {
-                for url in urls_of(&peer) {
-                    if s2.remote_for(&peer, &url).question(jsobj! {"paused" => paused}).await.is_ok() {
-                        return;
-                    }
-                }
+                let _ = s2.signal_peer(&peer, jsobj! {"paused" => paused}).await;
             });
         }
     }
@@ -458,7 +496,7 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
         }
         let _ = s.sync_all();
     }
-    json_resp(200, jsobj! {"ok" => true, "paused" => match since { Some(at) => jsobj! {"at" => at}, None => Value::Null }})
+    json_resp(200, jsobj! {"ok" => true, "activeDevice" => active, "paused" => match since { Some(at) => jsobj! {"at" => at}, None => Value::Null }})
 }
 
 pub(super) async fn lan_get(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
@@ -582,6 +620,14 @@ pub(super) async fn discover(Extension(r): Extension<SyncRef>, req: Request) -> 
 pub(super) async fn session_release(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
-    let id = header_str(req.headers(), "x-session-id").unwrap_or("");
-    json_resp(200, jsobj! {"ok" => true, "released" => s.state.session_lock.release(id)})
+    let id = header_str(req.headers(), "x-session-id").unwrap_or("").to_string();
+    if header_str(req.headers(), "x-risu-handoff-draft") == Some("1") {
+        let (_, body) = match read_json(req).await {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        let released = s.blocking(move |s| s.release_with_draft(&id, &body)).await;
+        return json_resp(if released { 200 } else { 409 }, jsobj! {"ok" => released, "released" => released, "offered" => released});
+    }
+    json_resp(200, jsobj! {"ok" => true, "released" => s.state.session_lock.release(&id)})
 }

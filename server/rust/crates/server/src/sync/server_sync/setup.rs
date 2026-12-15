@@ -7,7 +7,14 @@ use super::*;
 pub fn router(state: &AppState) -> Router<AppState> {
     let device_id = std::fs::read_to_string(state.cfg.save_dir().join("__instance_id")).map(|s| s.trim().to_string()).unwrap_or_default();
     let device_name = state.cfg.env.get("POCKETRISU_DEVICE_NAME").filter(|s| !s.is_empty()).cloned().unwrap_or_else(hostname);
-    let client = reqwest::Client::builder().no_proxy().build().unwrap_or_default();
+    // A moved LAN address can now belong to a different device. Never
+    // forward pairing headers/passwords through HTTP redirects or a proxy.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .build()
+        .expect("sync HTTP client");
     let lan = Arc::new(Lan::new(APP_TAG, device_id.clone(), device_name.clone(), lan::discovery_port(&state.cfg.env)));
     let sync = Arc::new(Sync {
         state: state.clone(),
@@ -21,9 +28,14 @@ pub fn router(state: &AppState) -> Router<AppState> {
         update_hold: tokio::sync::watch::channel(None).0,
         running: Mutex::new(None),
         question_wake: Arc::new(tokio::sync::Notify::new()),
+        peer_event: tokio::sync::watch::channel(crate::auth::now_ms() as u64).0,
+        ui_event: tokio::sync::watch::channel(crate::auth::now_ms() as u64).0,
+        pass_wake: Arc::new(tokio::sync::Notify::new()),
         weak: Mutex::new(Weak::new()),
     });
     *sync.weak.lock_or_recover() = Arc::downgrade(&sync);
+    let relay = sync.meta("settings").is_some_and(|v| v.get("relay").as_bool() == Some(true));
+    sync.vol.lock_or_recover().presence.relay = relay;
     // Memory pressure (memory.rs release_memory): drop the decoded database
     // and hash caches; the next pass rebuilds them. Never blocks.
     {
@@ -43,6 +55,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
     }
     let r = peer_routes(Router::new())
         .route("/api/sync/status", get(status_route))
+        .route("/api/sync/handoff-draft", post(draft::local_draft))
+        .route("/api/sync/events/{last}", get(events_route))
         .route("/api/sync/peers", post(peers_add))
         .route("/api/sync/peers/{id}", delete(peers_delete))
         .route("/api/sync/peers/{id}/urls", post(peers_urls))
@@ -92,6 +106,26 @@ pub(super) fn start(sync: &Arc<Sync>) {
             }
         }
     });
+    // A presence change, incoming activation or remote revision can arrive
+    // during a pass. Coalesce bursts and run one pass *after* the busy one.
+    let weak = Arc::downgrade(sync);
+    let wake = sync.pass_wake.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = wake.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {
+                    if weak.strong_count() == 0 { break; }
+                    continue;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let Some(s) = weak.upgrade() else { break };
+            let current = s.running.lock_or_recover().clone();
+            if let Some(pass) = current { pass.await; }
+            s.sync_all().await;
+        }
+    });
     // While this device waits on the home or sync screen for the other one
     // to get there: one small request per look. Back off when nothing is in
     // standby or the screen is not visible so idle devices don't wake every 2s.
@@ -102,8 +136,11 @@ pub(super) fn start(sync: &Arc<Sync>) {
         loop {
             tokio::time::sleep(Duration::from_millis(if active { poll } else { idle_poll })).await;
             let Some(s) = weak.upgrade() else { break };
-            let waiting = s.vol.lock_or_recover().status.values().any(|st| st.get("state").as_str() == Some("standby"));
-            active = waiting && s.screen_state() == "ready";
+            let waiting = {
+                let v = s.vol.lock_or_recover();
+                v.status.iter().any(|(id, st)| !v.watching.contains_key(id) && st.get("state").as_str() == Some("standby"))
+            };
+            active = waiting && s.can_exchange();
             if active {
                 let f = s.sync_all();
                 drop(s);

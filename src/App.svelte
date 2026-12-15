@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { postPanel, closePostPanel } from './ts/postTools/panel'
     import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, newStorageFormatBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, selectedCharID, SettingsMenuIndex } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
     import { DBState } from './ts/stores.svelte';
@@ -282,6 +283,15 @@
         {/if}
     {/if}
     <AlertComp />
+    {#if $postPanel}
+        {#await import('./lib/PostTools/PostPanel.svelte')}
+            <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 text-white" role="status">{DBState.db.language === 'ko' ? '채팅 도구 여는 중…' : 'Opening chat tools…'}</div>
+        {:then panel}
+            <panel.default initial={$postPanel} />
+        {:catch}
+            <button class="fixed inset-0 z-40 bg-darkbg text-textcolor" onclick={() => closePostPanel(true)}>{DBState.db.language === 'ko' ? '도구를 열지 못했습니다. 눌러서 닫기' : 'Unable to load tools. Tap to close.'}</button>
+        {/await}
+    {/if}
     <FolderSettingsDialog />
     {#if $openPresetList}
         <Botpreset close={() => {$openPresetList = false}} />

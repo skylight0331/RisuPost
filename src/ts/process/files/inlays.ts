@@ -760,6 +760,7 @@ export function scanLocalInlayReferences(): InlayScanResult {
         if (!Array.isArray(char?.chats)) continue
         for (const chat of char.chats) {
             if (chat?.scriptstate) for (const value of Object.values(chat.scriptstate)) scan(value)
+            if (Array.isArray(chat?.postArt?.items)) for (const item of chat.postArt.items) scan(item?.ref)
             if (!Array.isArray(chat?.message)) continue
             for (const msg of chat.message) {
                 if (typeof msg?.data === 'string') totalMessages++

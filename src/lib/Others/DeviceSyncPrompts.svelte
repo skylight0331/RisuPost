@@ -24,6 +24,7 @@
     const text = { get current() { return language.deviceSync; } };
     type Pick = 'local' | 'remote' | 'both';
 
+    let confirmLocal = $state(false)
     let visible = $state(typeof document === 'undefined' || document.visibilityState === 'visible');
     const onVisibility = () => { visible = document.visibilityState === 'visible'; };
     onMount(() => {
@@ -33,7 +34,7 @@
     onDestroy(() => document.removeEventListener('visibilitychange', onVisibility));
 
     const question = $derived.by<SyncQuestion | null>(() => {
-        if (screenRest.resting || !$loadedStore || !visible) return null;
+        if ((screenRest.resting && !syncPrompt.forced) || !$loadedStore || !visible) return null;
         const open = openQuestions(deviceSyncState.status);
         if (syncPrompt.forced) return open.find(q => q.signature === syncPrompt.forced) ?? null;
         return open.find(q => !q.snoozed) ?? null;
@@ -110,6 +111,7 @@
         // A change to this device's data reaches this page through the usual
         // "changes arrived" handling (globalApi), which keeps unsaved edits safe.
         await refreshDeviceSync();
+        if (screenRest.resting && screenRest.ticket && !data.later) void activateDevice()
     }
 
     // "Recently used: Phone · 3 min ago / this device · 2 h ago", and which one wins.
@@ -215,13 +217,47 @@
     </ShDialog>
 {/if}
 
-{#if screenRest.resting}
-    <div class="fixed inset-0 z-[70] flex items-center justify-center bg-bgcolor/95 p-4" data-testid="screen-resting">
-        <div class="flex max-w-sm flex-col items-center gap-3 text-center">
-            <MoonIcon size={36} class="text-textcolor2" />
-            <div class="text-lg font-semibold text-textcolor">{text.current.screenRestTitle}</div>
-            <p class="text-sm text-textcolor2">{text.current.screenRestDesc}</p>
-            <ShButton onclick={() => activateDevice()}>{text.current.screenRestUse}</ShButton>
+{#if (screenRest.resting || screenRest.switching) && !question}
+    <ShDialog open tier="top" size="sm" closable={false} closeOnEscape={false} closeOnOutsideClick={false}
+        overlayClass="bg-bgcolor/90 backdrop-blur-sm" ariaLabel={text.current.screenRestTitle}>
+        <div class="flex flex-col items-center gap-4 px-2 py-3 text-center" data-testid="screen-resting">
+            <div class="rounded-full bg-primary/10 p-4 text-primary">
+                {#if screenRest.switching}
+                    <LoaderCircleIcon size={28} class="animate-spin" />
+                {:else}
+                    <MoonIcon size={28} />
+                {/if}
+            </div>
+            <div aria-live="polite" class="space-y-2">
+                <h2 class="text-lg font-semibold text-textcolor">{screenRest.switching ? text.current.handoffTitle : text.current.screenRestTitle}</h2>
+                <p class="text-sm leading-relaxed text-textcolor2">
+                    {screenRest.switching ? text.current.handoffDesc : screenRest.issue ? text.current[screenRest.issue] : text.current.screenRestDesc}
+                </p>
+                {#if !screenRest.switching && screenRest.draft}
+                    <p class="text-sm text-textcolor">{screenRest.draft === 'sending' ? text.current.draftSending :
+                        screenRest.draft === 'offered' ? text.current.draftOffered : text.current.draftFailed}</p>
+                {/if}
+                {#if screenRest.switching && deviceSyncState.status?.progress}
+                    <progress class="w-full accent-primary" value={deviceSyncState.status.progress.percent} max="100"></progress>
+                {/if}
+            </div>
+            {#if !screenRest.switching}
+                <div class="flex w-full flex-col gap-2">
+                    {#if screenRest.issue === 'handoffQuestion' && openQuestions(deviceSyncState.status).length}
+                        <ShButton variant="primary" onclick={() => {syncPrompt.forced = openQuestions(deviceSyncState.status)[0]?.signature ?? null}}>{text.current.handoffReview}</ShButton>
+                    {:else}
+                        <ShButton variant="primary" onclick={() => {confirmLocal = false; void activateDevice()}}>{screenRest.issue ? text.current.handoffRetry : text.current.screenRestUse}</ShButton>
+                    {/if}
+                    {#if screenRest.issue && screenRest.issue !== 'handoffQuestion'}
+                        {#if confirmLocal}
+                            <p class="text-sm text-textcolor2">{text.current.handoffLocalWarning}</p>
+                            <ShButton variant="outline" onclick={() => {confirmLocal = false; void activateDevice(undefined, true)}}>{text.current.handoffConfirm}</ShButton>
+                        {:else}
+                            <ShButton variant="ghost" onclick={() => {confirmLocal = true}}>{text.current.handoffLocal}</ShButton>
+                        {/if}
+                    {/if}
+                </div>
+            {/if}
         </div>
-    </div>
+    </ShDialog>
 {/if}

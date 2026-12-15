@@ -566,6 +566,7 @@ const imageCBS = ['img', 'image', 'emotion', 'asset', 'bg', 'raw', 'path']
 const videoExtensions = ['mp4', 'webm', 'avi', 'm4p', 'm4v']
 
 async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|character, mode:'normal'|'back', arg:{ch:number}){
+    if (!data.includes('{{')) return data
     const assetWidthString = (DBState.db.assetWidth && DBState.db.assetWidth !== -1 || DBState.db.assetWidth === 0) ? `max-width:${DBState.db.assetWidth}rem;` : ''
 
     // Both the full-character path and the chat-render path (simple objects from
@@ -2015,6 +2016,12 @@ function risuChatParserInner(da:string, arg:{
     cbsConditions?:CbsConditions
 } = {}):string{
     if (da == null) return ''
+    // Most history has no CBS. Do not build stacks or copy every UTF-16
+    // code unit for plain text, even when hundreds of regexes reparse it.
+    // Keep the recursion guard and the legacy <user>/<bot>/<char> spelling.
+    arg.callStack = (arg.callStack ?? 0) + 1
+    if (arg.callStack > 20) return 'ERROR: Call stack limit reached'
+    if (!/\{[{#]|<(?:user|bot|char)>/i.test(da)) return da
     const chatID = arg.chatID ?? -1
     const db = arg.db ?? DBState.db
     const aChara = arg.chara
@@ -2052,12 +2059,6 @@ function risuChatParserInner(da:string, arg:{
         arg:string[]
     }> = arg.functions ?? (new Map())
 
-    arg.callStack = (arg.callStack ?? 0) + 1
-
-    if(arg.callStack > 20){
-        return 'ERROR: Call stack limit reached'
-    }
-
     const matcherObj = {
         chatID: chatID,
         chara: chara,
@@ -2085,6 +2086,7 @@ function risuChatParserInner(da:string, arg:{
         return pureModeNest.size > 0
     }
 
+    const delimiters = /[{}#]/g
     while(pointer < da.length){
         switch(da[pointer]){
             case '{':{
@@ -2237,8 +2239,11 @@ function risuChatParserInner(da:string, arg:{
                 break
             }
             default:{
-                nested[0] += da[pointer]
-                break
+                delimiters.lastIndex = pointer + 1
+                const end = delimiters.exec(da)?.index ?? da.length
+                nested[0] += da.slice(pointer, end)
+                pointer = end
+                continue
             }
         }
         pointer++

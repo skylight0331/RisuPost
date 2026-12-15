@@ -217,7 +217,7 @@
     <SettingTabs
         tabs={[
             { label: language.presets, value: 0 },
-            { label: 'PostMemory β', value: 2 },
+            { label: 'PostMemory', value: 2 },
             { label: language.embedding, value: 1 },
         ]}
         bind:selected={tab}
@@ -293,7 +293,7 @@
     </div>
     <div class="mb-4">
         <ShButton variant="outline" onclick={() => tab = 2}>
-            <PlusIcon />PostMemory · {ko ? '포스메모 베타 v0.1' : 'Beta v0.1'}
+            <PlusIcon />PostMemory · {ko ? '기억 프리셋' : 'Memory preset'}
         </ShButton>
     </div>
     <FolderedList
@@ -319,7 +319,7 @@
             <div class="min-w-0 grow truncate flex items-center gap-2">
                 <span class="truncate">{preset.name}</span>
                 {#if recallMode(preset)}
-                    <ShBadge variant="secondary">β v0.1 · {recallLabel(recallMode(preset)!, ko)}</ShBadge>
+                    <ShBadge variant="secondary">PostMemory · {recallLabel(recallMode(preset)!, ko)}</ShBadge>
                 {:else if preset.canon?.source === 'hypaV3'}
                     <ShBadge variant="secondary">Hypa V3</ShBadge>
                 {/if}
@@ -349,7 +349,7 @@
         <div class="flex items-center gap-2 min-w-0">
             <span class="text-sm text-textcolor">{language.memoryPresetMethod}</span>
             {#if recallMode(editingPreset)}
-                <ShBadge variant="secondary">β v0.1 · {recallLabel(recallMode(editingPreset)!, ko)}</ShBadge>
+                <ShBadge variant="secondary">PostMemory · {recallLabel(recallMode(editingPreset)!, ko)}</ShBadge>
             {:else if editingPreset.canon?.source === 'hypaV3'}
                 <ShBadge variant="secondary">Hypa V3</ShBadge>
             {/if}
@@ -363,7 +363,7 @@
 
     {#if recallMode(editingPreset)}
         <p class="py-2 text-sm text-textcolor2">
-            {ko ? 'PostMemory 베타 v0.1은 불안정할 수 있습니다. 채팅의 장기기억 메뉴에서 이 프리셋을 선택하세요. 원문 모드는 최근 대화 예산을 넘겨도 마지막 6개 메시지는 문맥이 허용하는 한 유지합니다. ≤는 회상 토큰 상한입니다. 모델과 남은 문맥에 따라 줄어들며 관련 근거가 없으면 0입니다.' : 'PostMemory beta v0.1 may be unstable. Choose this preset in the chat memory menu. Excerpt limits shrink to fit the model and available context. No matches cost zero tokens.'}
+            {ko ? '채팅 메뉴에서 PostMemory를 열고 이 프리셋을 선택하세요. 고정한 기억, 관련 카드와 과거 대사가 모델과 남은 문맥에 맞게 들어갑니다. 직전 회상에서 출처와 실제 사용량을 확인할 수 있습니다.' : 'Open PostMemory from the chat menu and choose this preset. Pinned notes, related cards and dialogue share the available budget. Last recall shows the sources and tokens used.'}
         </p>
     {/if}
     {#if !editingPreset.canon && recallMode(editingPreset)}

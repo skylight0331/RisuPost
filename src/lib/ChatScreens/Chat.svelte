@@ -1,5 +1,7 @@
 <script lang="ts">
+    import { openPostPanel } from 'src/ts/postTools/panel'
     import { reissueMessageIds } from "src/ts/chatClone";
+    import { inlineIllustration } from "src/ts/postTools/illustrations"
     import { ArrowLeft, ArrowLeftRightIcon, ArrowRight, BookmarkIcon, BotIcon, CopyIcon, PowerOff, GitBranch, HamburgerIcon, LanguagesIcon, MenuIcon, PencilIcon, RefreshCcwIcon, SplitIcon, TrashIcon, UserIcon, Volume2Icon, Scissors, EyeOff } from "@lucide/svelte"
     import { aiLawApplies, changeChatTo, foldChatToMessage, getFileSrc, createChatCopyName } from "src/ts/globalApi.svelte"
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme"
@@ -47,9 +49,22 @@
     let retranslate = $state(false)
     let editTranslationMode = $state(false)
     let loadingTranslationEdit = $state(false)
+    import { editingTurns } from 'src/ts/sync/screenRest.svelte'
+    $effect(() => {
+        if (!editMode && !editTranslationMode && !loadingTranslationEdit) return
+        editingTurns.update(n => n + 1)
+        return () => editingTurns.update(n => n - 1)
+    })
     let editTranslationText = $state('')
     let editTranslationKey: string | null = null
     let chatBodyRevision = $state(0)
+    const inlineArt = $derived.by(() => {
+        if (idx < 0 || DBState.db.hideAllImages) return
+        const selected = DBState.db.characters?.[selIdState.selId]
+        const room = selected?.chats?.[selected.chatPage]
+        if (!room?.postArt) return
+        return inlineIllustration(room, room.message[idx])
+    })
     let bodyRoot:HTMLElement|null = $state(null)
     interface Props {
         message?: string;
@@ -209,7 +224,7 @@
         if(window.navigator.clipboard.write){
             try {
                 alertWait(language.loading)
-                // Theme variables live in <style id="risu-colorscheme"> (and may be
+                // Theme variables live in the risu-colorscheme stylesheet (and may be
                 // overridden by custom CSS), not in <html style>, so read the computed value.
                 const root = { style: getComputedStyle(document.documentElement) };
 
@@ -520,6 +535,11 @@
             tts: () => { void speakMessage() },
             bookmark: () => { void toggleBookmark() },
             branch: () => { void branchMessage() },
+            tools: !disabled && !editMode ? {
+                ko: DBState.db.language === 'ko',
+                memory: () => openPostPanel('memory', idx),
+                illustration: () => openPostPanel('illustration', idx),
+            } : undefined,
             toggleDisabled: () => { void toggleMessageDisabled() },
             toggleCutAbove: () => { void toggleCutAbove() },
             remove: () => { void rm() },
@@ -1011,6 +1031,16 @@
                     {rawStreamingText} />
             {/key}
         </span>
+        {#if inlineArt && !editMode && !editTranslationMode}
+            <button type="button" class="post-inline-art" onclick={() => openPostPanel('illustration', idx)}
+                aria-label={DBState.db.language === 'ko' ? '삽화 크게 보기' : 'View illustration'}>
+                {#await import('../PostTools/ArtImage.svelte')}
+                    <span data-risu-art="pending"></span>
+                {:then art}
+                    <art.default item={inlineArt} ko={DBState.db.language === 'ko'} />
+                {/await}
+            </button>
+        {/if}
         {#if idx >= 0 && !editMode && !editTranslationMode && !isOptimizedStreamingMessage && partialEditEnabled && (DBState.db.enableBlockPartialEdit || DBState.db.enableDragPartialEdit)}
             <PartialEditController
                 messageData={message}
@@ -1629,3 +1659,8 @@
     "border-amber-500": disabled === 'allBefore',
 }}></div>
 {/if}
+
+<style>
+    .post-inline-art { display: block; width: min(100%, 32rem); margin: 1rem auto 0; border-radius: 10px; cursor: zoom-in }
+    .post-inline-art:focus-visible { outline: 2px solid var(--risu-theme-primary); outline-offset: 3px }
+</style>

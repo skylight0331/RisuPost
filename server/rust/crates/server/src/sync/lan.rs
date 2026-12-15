@@ -18,7 +18,10 @@ pub const DEFAULT_SYNC_PORT: u16 = 16100;
 pub const DEFAULT_DISCOVERY_PORT: u16 = 16101;
 pub const PROBE: &[u8] = b"risupost-sync-probe-v1";
 
-const SYNC_PATHS: [&str; 10] = ["hello", "pair", "version", "index", "entities", "apply", "base", "blobs", "blobs/read", "blobs/write"];
+const SYNC_PATHS: &[&str] = &[
+    "hello", "pair", "version", "question", "index", "entities", "apply", "apply-blocks",
+    "base", "blobs", "blobs/read", "blobs/write",
+];
 
 /// `ALLOWED_PATHS` (exact pathname match, query ignored).
 pub fn is_allowed(url: &str) -> bool {
@@ -27,7 +30,9 @@ pub fn is_allowed(url: &str) -> bool {
         return true;
     }
     match path.strip_prefix("/api/sync/") {
-        Some(rest) => SYNC_PATHS.contains(&rest),
+        Some(rest) => SYNC_PATHS.contains(&rest) || rest.strip_prefix("watch/").is_some_and(|n| {
+            !n.is_empty() && n.len() <= 20 && n.bytes().all(|c| c.is_ascii_digit()) && n.parse::<u64>().is_ok()
+        }),
         None => false,
     }
 }
@@ -255,10 +260,10 @@ mod tests {
     use super::*;
     #[test]
     fn allowed_paths() {
-        for p in ["/api/sync/hello", "/api/sync/blobs/read?x=1", "/api/login", "/api/sync/apply"] {
+        for p in ["/api/sync/hello", "/api/sync/blobs/read?x=1", "/api/login", "/api/sync/apply", "/api/sync/question", "/api/sync/watch/7?x=1", "/api/sync/apply-blocks"] {
             assert!(is_allowed(p), "{p}");
         }
-        for p in ["/api/sync/status", "/api/sync/hello/", "/api/read", "/", "/api/sync/blobs/x", "/api/login/", "/API/login", "/api/sync/peers", "/api/sync/undo"] {
+        for p in ["/api/sync/status", "/api/sync/hello/", "/api/read", "/", "/api/sync/blobs/x", "/api/login/", "/API/login", "/api/sync/peers", "/api/sync/undo", "/api/sync/watch/", "/api/sync/watch/-1", "/api/sync/watch/1/a", "/api/sync/events/2", "/api/sync/watch/18446744073709551616"] {
             assert!(!is_allowed(p), "{p}");
         }
     }

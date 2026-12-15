@@ -69,6 +69,71 @@ export function messageFingerprints(messages: readonly unknown[]): string[] {
     return out;
 }
 
+// A message is mutable (including nested prompt metadata and swipes).
+// Cache only when the exact small object tree can be verified again.
+// Strings are immutable references, so verifying a 100 KB unchanged line
+// costs no more than checking a short one. No approximation enters the wire
+// protocol. Fall back to canon for binary, unusual or very large structures.
+type Shape = { keys: string[], values: unknown[], children: (Shape | null)[] }
+
+function rememberShape(value: object, budget: { left: number }): Shape | null {
+    const array = Array.isArray(value)
+    if (!array && Object.getPrototypeOf(value) !== Object.prototype) return null
+    const keys = Object.keys(value)
+    if ((budget.left -= keys.length + 1) < 0 || (array && keys.length !== value.length)) return null
+    const values: unknown[] = []
+    const children: (Shape | null)[] = []
+    for (let i = 0; i < keys.length; i++) {
+        if (array && keys[i] !== String(i)) return null
+        const v = value[keys[i]]
+        values.push(v)
+        if (v && typeof v === 'object') {
+            const child = rememberShape(v, budget)
+            if (!child) return null
+            children.push(child)
+        } else children.push(null)
+    }
+    return { keys, values, children }
+}
+
+function stillMatches(value: object, shape: Shape): boolean {
+    const keys = Object.keys(value)
+    if (shape.keys.length !== keys.length || (Array.isArray(value) && keys.length !== value.length)) return false
+    for (let i = 0; i < keys.length; i++) {
+        if (keys[i] !== shape.keys[i]) return false
+        const v = value[keys[i]]
+        if (!Object.is(v, shape.values[i])) return false
+        const child = shape.children[i]
+        if (child && !stillMatches(v, child)) return false
+    }
+    return true
+}
+
+export function createMessageFingerprinter() {
+    const known = new WeakMap<object, { shape: Shape, fingerprint: string }>()
+    return (messages: readonly unknown[]) => {
+        const result = new Array<string>(messages.length)
+        for (let i = 0; i < messages.length; i++) {
+            const row = messages[i]
+            if (typeof row !== 'object' || !row || (row as { data?: string }).data?.length < 256) {
+                result[i] = messageFingerprint(row)
+                continue
+            }
+            const cached = known.get(row)
+            if (cached && stillMatches(row, cached.shape)) {
+                result[i] = cached.fingerprint
+                continue
+            }
+            const shape = rememberShape(row, { left: 64 })
+            const fingerprint = messageFingerprint(row)
+            if (shape) known.set(row, { shape, fingerprint })
+            else known.delete(row)
+            result[i] = fingerprint
+        }
+        return result
+    }
+}
+
 // Fingerprint of the first `count` messages (count included, so a shorter
 // prefix can never collide with a longer one).
 export function prefixFingerprint(fingerprints: readonly string[], count: number): string {

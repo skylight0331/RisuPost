@@ -1,3 +1,4 @@
+import { requestPostClose } from '../postTools/panel'
 // The Android back key (MainActivity.onBackPressed asks the page first).
 //
 // Before 0.7.3 the shell called WebView.goBack() whenever the WebView said it
@@ -45,6 +46,7 @@ export function handleShellBack(): boolean {
     // An open popup menu (right-click / "+" picker, 0.7.5) sits over the
     // screen it was opened on: back closes it first, like Esc.
     if (closeMenuForBack()) return true
+    if (requestPostClose()) return true
     if (uiMode.current === 'new') return closeTopLayerFromShell()
     // Classic: the same steps as the phone header's back arrow (MobileHeader).
     // Moving away from a chat while it generates is allowed (0.7.2); the

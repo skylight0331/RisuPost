@@ -322,6 +322,11 @@ pub fn visit_chat_inlays(chat: &Value, mut visit: impl FnMut(&str)) -> usize {
             scan(value);
         }
     }
+    if let Some(art) = chat.get("postArt").get("items").as_arr() {
+        for reference in art.iter().filter_map(|item| item.get("ref").as_str()) {
+            scan(reference);
+        }
+    }
     let mut count = 0;
     if let Some(messages) = chat.get("message").as_arr() {
         for msg in messages.iter() {
@@ -433,6 +438,11 @@ mod tests {
         assert_eq!(visit_chat_inlays(&chat, |id| ids.push(id.to_string())), 1);
         assert_eq!(ids, ["a", "b", "c"]);
         assert_eq!(deep_inlay_refs(&chat), ["a", "b", "c"]);
+        let ill = crate::jsjson::parse(br#"{"postArt":{"items":[{"ref":"{{inlay::art}}"}]},"message":[]}"#).unwrap();
+        let mut refs = vec![];
+        assert_eq!(visit_chat_inlays(&ill, |id| refs.push(id.to_string())), 0);
+        assert_eq!(refs, ["art"]);
+        assert_eq!(deep_inlay_refs(&ill), ["art"]);
     }
     #[test]
     fn inlay_refs() {

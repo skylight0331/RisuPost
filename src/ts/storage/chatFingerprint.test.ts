@@ -29,6 +29,28 @@ const samples: unknown[] = [
 ]
 
 describe('chat fingerprints', () => {
+    test('fast path revalidates changes to nested facts, arrays and binary payloads', () => {
+        const read = client.createMessageFingerprinter()
+        const row: any = { data: '긴 문장'.repeat(5000), swipes: ['one', 'two'], generationInfo: { timing: { n: 1 } } }
+        const verify = () => expect(read([row])).toEqual(client.messageFingerprints([row]))
+        verify()
+        verify()
+        row.generationInfo.timing.n++
+        verify()
+        row.swipes[0] = 'edit'
+        verify()
+        row.swipes.length = 4
+        verify()
+        row.swipes = ['new']
+        row.binary = new Uint8Array([1, 2, 3])
+        verify()
+        row.binary[0]++
+        verify()
+        delete row.binary
+        verify()
+        row.data += 'changed'
+        verify()
+    })
     test('client and server implementations agree', () => {
         samples.forEach((sample, i) => {
             expect(client.canon(sample)).toBe(server.canon[i])

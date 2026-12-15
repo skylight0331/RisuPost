@@ -188,7 +188,7 @@ export const displaySizeSettingsItems: SettingItem[] = [
         bindKey: 'zoomsize',
         classes: 'mt-4',
         options: { min: 50, max: 200 },
-        keywords: ['ui', 'size', 'zoom'],
+        keywords: ['ui', 'size', 'zoom', '화면 크기', '화면 확대', '글자 크기', '확대 비율'],
     },
     {
         id: 'display.lineHeight',
@@ -197,7 +197,7 @@ export const displaySizeSettingsItems: SettingItem[] = [
         helpKey: 'lineHeight',
         bindKey: 'lineHeight',
         options: { min: 0.5, max: 3, step: 0.05, fixed: 2 },
-        keywords: ['line', 'height', 'spacing'],
+        keywords: ['line', 'height', 'spacing', '줄 간격', '행간'],
     },
     {
         id: 'display.iconsize',
@@ -238,7 +238,7 @@ export const displaySizeSettingsItems: SettingItem[] = [
                 { value: '3', label: '×1.75' },
             ],
         },
-        keywords: ['textarea', 'text', 'size'],
+        keywords: ['textarea', 'text', 'size', '입력 글자 크기', '입력창 글꼴'],
     },
     {
         id: 'display.sideBarSize',

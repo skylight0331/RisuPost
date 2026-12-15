@@ -19,7 +19,9 @@ try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { }
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const W1 = path.join(REPO, '.claude/scratch/0.8.0/w1')
-export const DEFAULT_SERVER = path.join(REPO, '.claude/scratch/0.8.0/server-0.7.4/risupost-server.exe')
+export const DEFAULT_SERVER = process.env.RISUPOST_BENCH_SERVER
+    ? path.resolve(process.env.RISUPOST_BENCH_SERVER)
+    : path.join(REPO, 'server/rust/target/release', process.platform === 'win32' ? 'risupost-server.exe' : 'risupost-server')
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const FORBIDDEN_PORTS = new Set([6001, 16001, 16100, 16101])
 

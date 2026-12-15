@@ -344,6 +344,14 @@ impl Kv {
             let tx = conn.transaction()?;
             put_value_tx(&tx, key, value, self.threshold)?;
             tx.commit()
+        } else if key.starts_with("sync/meta/") {
+            // Keep the row in place. For same-length index / base updates
+            // SQLite compares overflow pages and journals only changed ones.
+            // Ordinary kv rows retain their existing replacement/rowid order.
+            conn.prepare_cached("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")?
+                .execute(params![key, value, now_ms()])?;
+            Ok(())
         } else {
             conn.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
                 .execute(params![key, value, now_ms()])?;
@@ -966,6 +974,25 @@ pub mod raw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_index_updates_keep_rowid_and_exact_blob() {
+        let kv = Kv::open_in_memory(1024).unwrap();
+        let key = "sync/meta/index";
+        let row_id = || kv.lock().query_row("SELECT rowid FROM kv WHERE key=?", [key], |r| r.get::<_, i64>(0)).unwrap();
+        let mut bytes = vec![b'a'; 200_000];
+        kv.set(key, &bytes).unwrap();
+        let first = row_id();
+        kv.set("other", b"keep").unwrap();
+        for size in [200_000, 200_003, 160_000, 0] {
+            bytes.resize(size, b'c');
+            if !bytes.is_empty() { bytes[5100] = b'b'; }
+            kv.set(key, &bytes).unwrap();
+            assert_eq!(row_id(), first);
+            assert_eq!(kv.get(key).unwrap().unwrap(), bytes);
+        }
+        assert_eq!(kv.get("other").unwrap().as_deref(), Some(&b"keep"[..]));
+    }
 
     /// Reading a chunked value leaves no savepoint open, also when it fails.
     #[test]

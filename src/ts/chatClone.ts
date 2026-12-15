@@ -49,6 +49,38 @@ export function reissueMessageIds(chat: Chat, sourceMessageIds: Iterable<string 
         }
     }
 
+    if (Array.isArray(chat.postArt?.items)) {
+        chat.postArt = {
+            ...chat.postArt,
+            items: chat.postArt.items.flatMap(item => {
+                if (!item?.source?.id) return [item]
+                const mapped = idMap.get(item.source.id)
+                if (!mapped) return source.has(item.source.id) ? [] : [item]
+                return [{ ...item, source: { ...item.source, id: mapped } }]
+            })
+        }
+    }
+    if (Array.isArray(chat.postArt?.board?.scenes)) {
+        chat.postArt.board.scenes = chat.postArt.board.scenes.flatMap(item => {
+            if (!item?.source?.id) return [item]
+            const mapped = idMap.get(item.source.id)
+            if (!mapped) return source.has(item.source.id) ? [] : [item]
+            return [{ ...item, source: { ...item.source, id: mapped } }]
+        })
+    }
+    if (Array.isArray(chat.postMemory?.cards)) {
+        chat.postMemory = {
+            ...chat.postMemory,
+            ...(chat.postMemory.reviewed ? { reviewed: idMap.has(chat.postMemory.reviewed.id)
+                ? { ...chat.postMemory.reviewed, id: idMap.get(chat.postMemory.reviewed.id) } : undefined } : {}),
+            excluded: chat.postMemory.excluded?.flatMap(id => idMap.has(id) ? [idMap.get(id)] : []),
+            cards: chat.postMemory.cards.flatMap(card => {
+                if (!Array.isArray(card?.sources) || card.sources.some(s => source.has(s?.id) && !idMap.has(s.id))) return []
+                return [{ ...card, sources: card.sources.map(s => ({ ...s, id: idMap.get(s.id) ?? s.id })) }]
+            })
+        }
+    }
+
     if (chat.bookmarks) {
         chat.bookmarks = chat.bookmarks.flatMap(id => idMap.has(id) ? [idMap.get(id)] : [])
     }

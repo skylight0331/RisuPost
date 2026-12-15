@@ -47,6 +47,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_INTERVAL_MS: u64 = 30_000;
 const DEFAULT_RELOCATE_INTERVAL_MS: f64 = 60_000.0;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const HEAD_START: Duration = Duration::from_millis(180);
 const DEFAULT_QUESTION_POLL_MS: u64 = 3_000;
 const SCREEN_SEEN_MS: i64 = 25_000;
 /// A screen's report of where it is (/api/sync/presence) holds this long.
@@ -69,12 +70,21 @@ fn sha256_hex(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
+fn valid_address(url: &str) -> bool {
+    url.len() <= 2048 && (url.starts_with("http://") || url.starts_with("https://"))
+        && !url.contains(['\\', '\r', '\n', '\t'])
+        && reqwest::Url::parse(url).is_ok_and(|u| {
+            u.host_str().is_some() && u.username().is_empty() && u.password().is_none()
+                && u.query().is_none() && u.fragment().is_none()
+        })
+}
+
 /// `unique(urls)`: http(s) strings, deduplicated, at most 8.
 fn unique(urls: impl IntoIterator<Item = Value>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for u in urls {
         let Some(s) = u.as_str() else { continue };
-        if !(s.starts_with("http://") || s.starts_with("https://")) {
+        if !valid_address(s) {
             continue;
         }
         if !out.iter().any(|o| o == s) {
@@ -126,6 +136,9 @@ pub fn meta_set(kv: &Kv, key: &str, v: &Value) {
 #[derive(Default)]
 struct Vol {
     active_probe: Option<Instant>,
+    /// Last verified address, for warm paths only. A new address must
+    /// identify the peer before it can receive the pairing token.
+    verified: HashMap<String, (String, Instant)>,
     status: HashMap<String, Value>,
     progress: Option<Value>,
     settled: HashMap<String, String>,
@@ -140,8 +153,12 @@ struct Vol {
     snoozed: HashMap<String, String>,
     screens: IndexMap<String, i64>,
     language: Option<String>,
-    /// screen (session id) -> (home|sync|other, when reported)
-    presence: IndexMap<String, (String, f64)>,
+    presence: handoff::Screens,
+    /// The selected address and a cancellation token for each pending long poll.
+    watching: HashMap<String, (String, tokio::task::AbortHandle)>,
+    /// Matching (owner, counter) only, never transferable to the next switch.
+    received: Option<handoff::Ticket>,
+    draft: Option<draft::Draft>,
     /// peer id -> versions when files were last exchanged while waiting for the screens
     files_settled: HashMap<String, String>,
     /// device id -> {here, there} while it waits for both devices' screens
@@ -155,10 +172,12 @@ struct Vol {
 
 #[derive(Default)]
 struct DecodedCache {
+    projected: Option<Arc<projected::Projection>>,
     fingerprint: Option<Vec<u8>>,
     db: Option<Value>,
     hashes: HashMap<String, (Value, String)>,
     archive: HashMap<String, (i64, i64, Value)>,
+    plugins: HashMap<String, ([u8; 32], Value)>,
     last_used: Option<Instant>,
 }
 
@@ -175,6 +194,9 @@ pub struct Sync {
     update_hold: tokio::sync::watch::Sender<Option<Instant>>,
     running: Mutex<Option<Shared<BoxFuture<'static, Value>>>>,
     question_wake: Arc<tokio::sync::Notify>,
+    peer_event: tokio::sync::watch::Sender<u64>,
+    ui_event: tokio::sync::watch::Sender<u64>,
+    pass_wake: Arc<tokio::sync::Notify>,
     weak: Mutex<Weak<Sync>>,
 }
 
@@ -226,18 +248,7 @@ impl Sync {
     /// ready: at least one screen, every one on home or sync. busy: one is
     /// elsewhere. none: no screen open.
     fn screen_state(&self) -> &'static str {
-        let ttl = env_num(&self.state, "POCKETRISU_SYNC_PRESENCE_TTL_MS").filter(|n| *n > 0.0).unwrap_or(DEFAULT_PRESENCE_TTL_MS);
-        let now = now_ms();
-        let mut vol = self.vol.lock_or_recover();
-        vol.presence.retain(|_, (screen, at)| now - *at <= ttl && screen != "hidden");
-        if vol.presence.is_empty() {
-            return "none";
-        }
-        if vol.presence.values().all(|(screen, _)| screen == "home" || screen == "sync") {
-            "ready"
-        } else {
-            "busy"
-        }
+        self.availability().0
     }
 
     fn change_margin(&self) -> f64 {
@@ -334,8 +345,19 @@ impl Sync {
             if rank(incoming) <= rank(&old) { return old; }
             rank(incoming)
         };
-        let next = jsobj! {"counter" => counter as f64, "id" => id};
+        let mut next = jsobj! {"counter" => counter as f64, "id" => id.as_str()};
+        if let Some(from) = incoming.get("from").as_str().filter(|f| !f.is_empty() && f.len() <= 128 && *f != id) {
+            next.set("from", from.into());
+        }
         self.set_meta("activeDevice", &next);
+        {
+            let mut v = self.vol.lock_or_recover();
+            v.received = None;
+            v.activate_draft(&self.device_id, &next);
+        }
+        self.notify_peers();
+        self.notify_ui();
+        self.pass_wake.notify_one();
         next
     }
 
@@ -345,16 +367,15 @@ impl Sync {
         vol.active_probe = Some(Instant::now());
         drop(vol);
         if let Some(map) = peers.as_obj() {
-            for peer in map.values().cloned() {
+            for (pid, peer) in map.iter() {
+                if !force && self.vol.lock_or_recover().watching.contains_key(pid.as_str()) { continue; }
+                let peer = peer.clone();
                 let s = self.me();
                 tokio::spawn(async move {
                     let active = s.blocking(|s| s.meta("activeDevice").unwrap_or(Value::Null)).await;
-                    for url in urls_of(&peer) {
-                        if let Ok(answer) = s.remote_for(&peer, &url).question(jsobj! {"activation" => active.clone()}).await {
-                            if answer.has("activation") {
-                                s.blocking(move |s| s.activation(answer.get("activation"), None)).await;
-                            }
-                            break;
+                    if let Ok(answer) = s.signal_peer(&peer, jsobj! {"activation" => active}).await {
+                        if answer.has("activation") {
+                            s.blocking(move |s| s.activation(answer.get("activation"), None)).await;
                         }
                     }
                 });
@@ -387,6 +408,9 @@ impl Sync {
         self.set_meta("devices", &rows);
         let n = self.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
         self.set_meta("devicesEpoch", &Value::Num(n + 1.0));
+        self.notify_ui();
+        self.notify_peers();
+        self.pass_wake.notify_one();
     }
 
     fn with_other_rows(&self, mut db: Value) -> Value {
@@ -434,6 +458,9 @@ impl Sync {
         let _g = self.meta_lock.lock_or_recover();
         let n = self.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
         self.set_meta("epoch", &Value::Num(n + 1.0));
+        self.notify_ui();
+        self.notify_peers();
+        self.pass_wake.notify_one();
     }
 
     fn record_history(&self, entry: Value) {
@@ -461,10 +488,23 @@ impl Sync {
         let _g = self.meta_lock.lock_or_recover();
         let mut peers = self.get_peers();
         let id = peer.get("id").as_str().unwrap_or("").to_string();
-        if peers.has(&id) {
-            peers.set(&id, peer.clone());
+        let current = peers.get(&id);
+        if current.is_obj() && current.get("token").as_str() == peer.get("token").as_str() {
+            let mut next = peer.clone();
+            if !current.has("firstSync") { next.delete("firstSync"); }
+            let mut urls = str_vals(&urls_of(&next));
+            urls.extend(str_vals(&urls_of(current)));
+            next.set("urls", Value::from(str_vals(&unique(urls))));
+            peers.set(&id, next);
             self.set_meta("peers", &peers);
         }
+    }
+
+    /// Device pointers live outside undo snapshots but do affect a peer's
+    /// index. A hub must forward a pointer even when no chat body changed.
+    fn sync_version(&self) -> String {
+        let epoch = self.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        format!("{}|{epoch}", self.data_version())
     }
 
     /// dataVersion(): database.bin's version plus the plugin rows (written apart from it).
@@ -490,15 +530,7 @@ impl Sync {
 
     /// Plugin storage rows: (key, size, updated_at).
     fn plugin_rows(&self) -> Vec<(String, i64, Option<i64>)> {
-        self.kv()
-            .tx(|c| crate::plugin_storage::list(c))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(k, size)| {
-                let upd = self.kv().updated_at(&crate::plugin_storage::kv_key_for(&k)).ok().flatten();
-                (k, size as i64, upd)
-            })
-            .collect()
+        crate::plugin_storage::list_versioned(&self.kv().lock()).unwrap_or_default()
     }
 
 
@@ -567,7 +599,12 @@ macro_rules! check_auth {
 }
 
 mod host;
+mod chat_blocks;
+mod projected;
 mod remote;
+mod connect;
+mod handoff;
+mod draft;
 mod report;
 mod passes;
 mod peer_routes;

@@ -7,29 +7,78 @@
 //
 // No static import of globalApi: globalApi reads isScreenResting().
 
+import { writable } from 'svelte/store'
+import type { SyncStatus } from './deviceSyncStatus.svelte'
+import type { DraftOffer } from './handoffDraft'
+
 const KEY = 'risu-screen-resting'
 export const SCREEN_REST_EVENT = 'risu-screen-rest'
+export const editingTurns = writable(0)
+export const pendingAttachments = writable(0)
 
 export function isScreenResting(): boolean {
     try { return sessionStorage.getItem(KEY) === '1' } catch { return false }
 }
 
-export const screenRest = $state({ resting: typeof window !== 'undefined' && isScreenResting() })
+type Ticket = NonNullable<SyncStatus['activeDevice']>
+type Destination = { deviceId: string, chaId: string, chatId: string }
+type SwitchIssue = 'handoffOffline' | 'handoffWaiting' | 'handoffNewer' | 'handoffError' | 'handoffQuestion'
+export const screenRest = $state({
+    resting: typeof window !== 'undefined' && isScreenResting(),
+    draft: '' as '' | 'sending' | 'offered' | 'failed',
+    switching: false, issue: null as SwitchIssue | null,
+    ticket: null as Ticket | null, target: null as Destination | null,
+})
 
-export async function restThisScreen() {
-    const { flushSaves, forageStorage } = await import('../globalApi.svelte')
-    // What was typed so far reaches the server first.
-    if (!await flushSaves().catch(() => false)) return
-    try { sessionStorage.setItem(KEY, '1') } catch { /* then only until a reload */ }
+let releasing: Promise<boolean> | undefined
+
+async function release(offer?: () => DraftOffer | undefined) {
+    const [{ checkpointScreen }, { forageStorage }, { NodeStorage }] = await Promise.all([
+        import('./screenPresence.svelte'), import('../globalApi.svelte'), import('../storage/nodeStorage'),
+    ])
+    if (!await checkpointScreen()) return false
+    // Recheck the selected chat, recipient and exact text after the last write.
+    const draft = offer?.()
+    if (offer && !draft) return false
+    screenRest.draft = draft ? 'sending' : ''
+    try { sessionStorage.setItem(KEY, '1') } catch { /* only until a reload */ }
     screenRest.resting = true
-    window.dispatchEvent(new Event(SCREEN_REST_EVENT))
+    // Announce readiness after the optional offer has reached this server.
+    if (!draft) window.dispatchEvent(new Event(SCREEN_REST_EVENT))
     try {
-        const { NodeStorage } = await import('../storage/nodeStorage')
-        await fetch('/api/session/release', {
-            method: 'POST',
-            headers: { 'risu-auth': await forageStorage.createAuth(), 'x-session-id': NodeStorage.currentSessionId() },
-        })
-    } catch { /* the lock moves with the other screen's next action anyway */ }
+        const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth(), 'x-session-id': NodeStorage.currentSessionId() }
+        if (draft) {
+            headers['x-risu-handoff-draft'] = '1'
+            headers['content-type'] = 'application/json'
+        }
+        const ctrl = new AbortController()
+        const timeout = setTimeout(() => ctrl.abort(), 10_000)
+        try {
+            const res = await fetch('/api/session/release', {
+                method: 'POST', headers, signal: ctrl.signal, body: draft ? JSON.stringify(draft) : undefined,
+            })
+            if (draft) screenRest.draft = res.ok && (await res.json()).offered ? 'offered' : 'failed'
+        } finally {
+            clearTimeout(timeout)
+        }
+    } catch {
+        if (draft) screenRest.draft = 'failed'
+    } finally {
+        if (draft) window.dispatchEvent(new Event(SCREEN_REST_EVENT))
+    }
+    return true
+}
+
+export async function restThisScreen(quiet = false, offer?: () => DraftOffer | undefined) {
+    if (screenRest.resting) return true
+    if (offer && releasing) return false
+    releasing ??= release(offer).catch(() => false).finally(() => { releasing = undefined })
+    const ok = await releasing
+    if (!ok && !quiet) {
+        const [{ notifyWarning }, { language }] = await Promise.all([import('../alert'), import('../../lang')])
+        notifyWarning(language.deviceSync.handoffUnsaved)
+    }
+    return ok
 }
 
 const screenId = (() => {
@@ -43,37 +92,97 @@ const screenId = (() => {
     return id
 })()
 
-let switching = false
-export async function followActivation(status: import('./deviceSyncStatus.svelte').SyncStatus) {
-    if (!status.activeDevice || switching || screenRest.resting) return
+export async function followActivation(status: SyncStatus) {
+    if (!status.activeDevice || screenRest.switching || screenRest.resting) return
     if (status.activeDevice.id === status.deviceId && status.activeScreen === screenId) return
-    const { isAnyGenerating } = await import('../process/generationState')
-    const { get } = await import('svelte/store')
-    // Never suspend a running reply. Recheck on the next status poll.
-    if (!get(isAnyGenerating) && !switching && !screenRest.resting) await restThisScreen()
+    // The next status wake retries after a generation, open editor or failed save.
+    await restThisScreen(true)
 }
 
-export async function activateDevice() {
-    if (switching) return
-    switching = true
+export function switchResult(status: SyncStatus, ticket: Ticket, owner: string): SwitchIssue | 'ready' | 'pending' {
+    if (!status.activeDevice || status.activeDevice.counter < ticket.counter) return 'pending'
+    if (status.activeDevice.id !== ticket.id || status.activeScreen !== owner || status.activeDevice.counter !== ticket.counter) return 'handoffNewer'
+    if (status.questions?.some(q => !q.answered)) return 'handoffQuestion'
+    if (status.canSync === false) return 'pending'
+    if (!ticket.from || status.handoffReady === true) return 'ready'
+    return 'pending'
+}
+
+async function openHere(status: SyncStatus, useLocal = false) {
+    const [{ forageStorage }, { suppressUnloadPrompt }, { rememberDestination }] = await Promise.all([
+        import('../globalApi.svelte'), import('../../preload'), import('./continueElsewhere.svelte'),
+    ])
+    if (!await forageStorage.claimWriterLock()) throw Error('Writer lock unavailable')
+    // Resolve by stable ids against the newly loaded list, never by a
+    // pre-merge array position. A deleted destination falls back to home.
+    const dest = screenRest.target
+    const source = status.activeDevice?.from
+    const last = source ? status.devices?.[source] : null
+    if (dest) rememberDestination(dest)
+    else if (!useLocal && last?.chaId && last.chatId) rememberDestination({ chaId: last.chaId, chatId: last.chatId })
+    try { sessionStorage.removeItem(KEY) } catch { /* unavailable */ }
+    suppressUnloadPrompt()
+    location.reload()
+}
+
+/** Do not take the write lock or load a stale copy on an unanswered switch.
+ * Retrying after a conflict keeps the same ticket and its completed work. */
+export async function activateDevice(target?: Destination, localOnly = false) {
+    if (screenRest.switching) return
+    screenRest.switching = true
+    screenRest.issue = null
+    if (target) screenRest.target = target
+    let opening = false
     try {
-        const { syncApi, refreshDeviceSync } = await import('./deviceSyncStatus.svelte')
-        const result = await syncApi('/api/sync/pause', { paused: false, activate: screenId })
-        if (!result.ok) throw Error('Activation failed')
-        if (screenRest.resting) {
-            const { forageStorage } = await import('../globalApi.svelte')
-            if (!await forageStorage.claimWriterLock()) throw Error('Writer lock unavailable')
-            try { sessionStorage.removeItem(KEY) } catch { /* unavailable */ }
-            location.reload()
-        } else {
-            await refreshDeviceSync()
-            const [{ notifyInfo }, { language }] = await Promise.all([import('../alert'), import('../../lang')])
-            notifyInfo(language.deviceSync.pauseDesc)
+        const { syncApi, refreshDeviceSync, deviceSyncState } = await import('./deviceSyncStatus.svelte')
+        if (!await restThisScreen()) return
+        let ticket = screenRest.ticket
+        if (!ticket || target || localOnly) {
+            const result = await syncApi('/api/sync/pause', {
+                paused: false, activate: screenId, awaitSync: !localOnly, from: screenRest.target?.deviceId,
+            })
+            if (!result.ok) throw Error('Activation failed')
+            ticket = result.data.activeDevice
+            if (!ticket && localOnly) {
+                const status = await refreshDeviceSync()
+                if (!status) throw Error('No local status')
+                await openHere(status, true)
+                opening = true
+                return
+            }
+            if (!ticket?.id) throw Error('Activation not confirmed')
+            screenRest.ticket = ticket
         }
-    } catch (error) {
-        const { alertError } = await import('../alert')
-        alertError(String(error))
+        const started = performance.now()
+        let delay = 75
+        while (true) {
+            const status = await refreshDeviceSync()
+            if (!status || deviceSyncState.unreachable) throw Error('Device server unavailable')
+            const outcome = switchResult(status, ticket, screenId)
+            if (outcome === 'ready') {
+                await openHere(status, localOnly)
+                opening = true
+                return
+            }
+            if (outcome !== 'pending') {
+                screenRest.issue = outcome
+                if (outcome === 'handoffNewer') screenRest.ticket = null
+                return
+            }
+            if (performance.now() - started > (status.progress ? 120_000 : 12_000)) {
+                const peer = status.peers.find(p => p.id === ticket.from)
+                screenRest.issue = peer?.state === 'offline' || peer?.state === 'paused' ? 'handoffOffline' : 'handoffWaiting'
+                // A retry should also reprobe a previously unreachable peer.
+                screenRest.ticket = null
+                return
+            }
+            await new Promise(resolve => setTimeout(resolve, delay))
+            delay = Math.min(Math.round(delay * 1.6), 700)
+        }
+    } catch {
+        screenRest.issue = 'handoffError'
+        screenRest.ticket = null
     } finally {
-        switching = false
+        if (!opening) screenRest.switching = false
     }
 }

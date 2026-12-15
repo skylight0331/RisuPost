@@ -664,6 +664,66 @@ mod persist {
     }
 
     #[test]
+    fn lazy_reads_and_saves_match_full_hydration_including_renames() {
+        let lazy = ctx();
+        let full = ctx();
+        let initial = start_doc();
+        for db in [&lazy, &full] { db.doc.write(&db.doc.prepare(&initial)).unwrap(); }
+        let (mut a, mut b) = (DbState::default(), DbState::default());
+        lazy.load_cache_if_missing(&mut a, false).unwrap();
+        full.load_cache_if_missing(&mut b, false).unwrap();
+        full.ensure_chat_store(&mut b).unwrap();
+        assert!(lazy.claim_warm(&mut a).is_none());
+        for n in 0..40 {
+            let ci = n % 6;
+            let index = n % 3;
+            let cha = format!("c{ci}");
+            let id = format!("{cha}-{index}");
+            let mut chat = lazy.deferred_chat(&a, &cha, &id).unwrap().unwrap();
+            assert_eq!(enc(&chat), enc(&b.chat_store.as_ref().unwrap()[&cha][&id]));
+            chat.set("message", arr((0..10 + n).map(msg).collect()));
+            chat.set("note", Value::from(format!("save {n}")));
+            for (db, st) in [(&lazy, &mut a), (&full, &mut b)] {
+                db.stage_chat(st, cha.clone(), id.clone(), chat.clone());
+                let mut view = st.cache.clone().unwrap();
+                view.set("temperature", Value::Num(n as f64));
+                // Change the name of another chat in the same character row.
+                let mut chars = view.get("characters").clone();
+                let mut rooms = chars.at(ci).get("chats").clone();
+                rooms.arr_mut().unwrap()[(index + 1) % 3].set("name", format!("new {n}").into());
+                chars.arr_mut().unwrap()[ci].set("chats", rooms);
+                view.set("characters", chars);
+                db.set_cache(st, view, None);
+                db.persist_cache_with_chats(st).unwrap();
+            }
+            assert!(a.chat_store.is_none());
+            assert_eq!(lazy.doc.read_encoded().unwrap(), full.doc.read_encoded().unwrap(), "edit {n}");
+        }
+    }
+
+    #[test]
+    fn structural_fallback_includes_pending_writes_before_materializing() {
+        let db = ctx();
+        let mut st = DbState::default();
+        db.doc.write(&db.doc.prepare(&start_doc())).unwrap();
+        db.load_cache_if_missing(&mut st, false).unwrap();
+        let mut chat = db.deferred_chat(&st, "c2", "c2-1").unwrap().unwrap();
+        chat.set("note", "fresh".into());
+        db.stage_chat(&mut st, "c2".into(), "c2-1".into(), chat.clone());
+        assert_eq!(db.deferred_chat(&st, "c2", "c2-1").unwrap().unwrap().get("note").as_str(), Some("fresh"));
+        let mut view = st.cache.clone().unwrap();
+        let mut chars = view.get("characters").clone();
+        chars.arr_mut().unwrap().pop();
+        view.set("characters", chars);
+        db.set_cache(&mut st, view, None);
+        db.persist_cache_with_chats(&mut st).unwrap();
+        let loaded = db.doc.load_full_value(true).unwrap().unwrap();
+        assert_eq!(loaded.get("characters").as_arr().unwrap().len(), 5);
+        assert_eq!(enc(loaded.get("characters").at(2).get("chats").at(1)), enc(&chat));
+        assert!(st.chat_store.is_some());
+    }
+
+    #[test]
     fn random_edits_write_the_same_document_as_a_full_write() {
         for seed in [0xDEADBEEFu64, 0x5EED_0001, 0x5EED_0002] {
             random_edits(seed);
@@ -901,7 +961,11 @@ mod persist {
     #[test]
     fn view_only_load_and_background_chat_bodies() {
         let ctx = ctx();
-        ctx.doc.write(&ctx.doc.prepare(&start_doc())).unwrap();
+        let mut small = start_doc();
+        let mut chars = small.get("characters").clone();
+        chars.arr_mut().unwrap().truncate(4);
+        small.set("characters", chars);
+        ctx.doc.write(&ctx.doc.prepare(&small)).unwrap();
         let mut st = DbState::default();
         assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
         assert!(st.chat_store.is_none(), "view-only load from the character rows");
@@ -911,8 +975,18 @@ mod persist {
         assert!(rx.blocking_recv().unwrap());
         ctx.install_warm(&mut st).unwrap();
         let store = st.chat_store.as_ref().expect("installed");
-        assert_eq!(store.len(), 6);
+        assert_eq!(store.len(), 4);
         assert_eq!(store["c3"]["c3-1"].get("message").as_arr().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn verify_mode_still_loads_all_bodies_for_large_documents() {
+        let ctx = ctx_with(true);
+        ctx.doc.write(&ctx.doc.prepare(&start_doc())).unwrap();
+        let mut st = DbState::default();
+        ctx.load_cache_if_missing(&mut st, false).unwrap();
+        assert!(!ctx.has_deferred_chat(&st, "c1", "c1-2"));
+        assert!(ctx.claim_warm(&mut st).is_some());
     }
 
     #[test]

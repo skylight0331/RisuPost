@@ -1617,10 +1617,9 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
             setVar: (key:string, value:string) => setChatVarOf(displayChat, key, value),
         } : {}
 
-        const triggers = char.triggerscript.map((v) => {
-            v.lowLevelAccess = false
-            return v
-        }).concat(display ? withShownScope(() => getModuleTriggers()) : owner ? withSendScope(owner, () => getModuleTriggers()) : getModuleTriggers())
+        // Permissions are passed explicitly to runScripted. Never write
+        // runtime flags back into the stored character during rendering.
+        const triggers = (char.triggerscript ?? []).concat(display ? withShownScope(() => getModuleTriggers()) : owner ? withSendScope(owner, () => getModuleTriggers()) : getModuleTriggers())
     
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){

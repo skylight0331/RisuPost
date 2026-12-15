@@ -1,10 +1,13 @@
 <script lang="ts">
+    import { openPostPanel } from 'src/ts/postTools/panel'
+    import { BotIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, openCharacterManager } from 'src/ts/stores.svelte'
     import { changeChar, addCharacter } from 'src/ts/characters'
     import { makeAgoText } from 'src/ts/util'
     import Avatar from './Avatar.svelte'
     import SyncStatus from './SyncStatus.svelte'
+    import HomeContinueElsewhere from '../UI/HomeContinueElsewhere.svelte'
     import { recentCharacters } from './data.svelte'
     import { nuState } from './nav.svelte'
     import UpdateCard from './UpdateCard.svelte'
@@ -48,7 +51,11 @@
 <div class="nu-scroll nu-chrome" style="flex:1" use:contextMenu={{ items: cardMenu, itemSelector: '[data-cha-id]', label: language.contextMenu.characterMenu }}>
     <div class="nu-page">
         <section class="nu-section" aria-labelledby="nu-continue-h">
-            <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
+            <div class="flex justify-between items-center gap-2">
+                <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
+                <button class="nu-btn" onclick={() => openPostPanel('assistant')}><BotIcon size={16} />{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}</button>
+            </div>
+            <HomeContinueElsewhere />
             {#if first}
                 <div class="nu-continue" data-cha-id={first.chaId} data-name={first.name}>
                     <Avatar image={first.image} name={first.name} size="xl" />

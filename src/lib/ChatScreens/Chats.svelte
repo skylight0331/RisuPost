@@ -36,13 +36,12 @@
     // (markdown, display scripts, sanitizing) before any of them shows: with
     // messages of tens of KB the newest one appeared only after all of them
     // were done. A fresh render mounts the newest messages first, up to a text
-    // budget, and the older ones in at most three further batches after each
-    // paint (every batch also re-lays-out the messages on screen, so many
-    // small batches cost more in total than they win).
+    // budget, and the older ones in bounded batches after each paint.
     const REVEAL_FIRST_CHARS = 30_000;
     const REVEAL_STEP_CHARS = 300_000;
-    const REVEAL_MAX_BATCHES = 3;
-    let revealStep = REVEAL_STEP_CHARS;
+    // Also cap by row count. Even tiny lines each mount their own Svelte
+    // root, so measuring text alone can admit thousands in a single frame.
+    const REVEAL_BATCH_ROWS = 48;
     /** Oldest message index mounted while a fresh render is staged; -1 when not staging. */
     let revealUntil = -1;
     /** Where the batch being mounted starts: indices below it are the newly revealed (older) range. */
@@ -64,6 +63,7 @@
     };
     /** Oldest index to mount so that the messages from `from` down hold about `budget` characters. */
     const revealBoundary = (from: number, floor: number, budget: number) => {
+        floor = Math.max(floor, from - REVEAL_BATCH_ROWS + 1)
         let chars = 0;
         let i = from;
         for (; i > floor; i--) {
@@ -81,7 +81,7 @@
             handle.timer = setTimeout(() => {
                 if (revealHandle !== handle) return;
                 revealHandle = null;
-                const next = revealBoundary(revealUntil - 1, floor, revealStep);
+                const next = revealBoundary(revealUntil - 1, floor, REVEAL_STEP_CHARS);
                 revealBatchFrom = revealUntil;
                 revealUntil = next <= floor ? -1 : next;
                 if (revealUntil !== -1) scheduleReveal(floor);
@@ -110,6 +110,7 @@
         currentUsername,
         userIcon,
         loadPages,
+        range,
         userIconPortrait,
         hasNewUnreadMessage = $bindable(false),
         staging = $bindable(false)
@@ -123,6 +124,7 @@
         currentUsername: string
         userIcon: string
         loadPages: number
+        range?: import('src/ts/chatWindow').MessageRange
         userIconPortrait?: boolean
         hasNewUnreadMessage?: boolean
         /** A fresh render is still mounting older messages in batches. */
@@ -228,7 +230,10 @@
             lastRealCharIdx = lastNonDisabledIdx;
         }
 
-        if(chatFoldedStateMessageIndex.index !== -1){
+        if (range) {
+            loadStart = range.end - 1
+            loadEnd = range.start
+        } else if(chatFoldedStateMessageIndex.index !== -1){
             loadStart = chatFoldedStateMessageIndex.index
             loadEnd = Math.max(0, chatFoldedStateMessageIndex.index - loadPages)
         }
@@ -240,7 +245,9 @@
         // A whole chat mounting at once (opened, switched to): messages beyond
         // the first text budget, counted from the newest, land outside the
         // visible part. A chat within the budget starts with nothing skipped.
-        const freshRender = rows.size === 0 || getCurrentChatRoomId() !== previousChatRoomId;
+        const freshRender = rows.size === 0 || getCurrentChatRoomId() !== previousChatRoomId
+            || (range && previousRange && (range.end <= previousRange.start || range.start >= previousRange.end));
+        previousRange = range;
         let charsFromNewest = 0;
         // Older messages of a staged render land above what is on screen:
         // only the range this batch reveals, not a message re-mounted in the
@@ -255,17 +262,11 @@
         }
         if (freshRender) {
             cancelReveal();
-            const first = revealBoundary(loadStart, floor, REVEAL_FIRST_CHARS);
+            const first = untrack(() => revealBoundary(loadStart, floor, REVEAL_FIRST_CHARS));
             if (first > floor) {
                 revealUntil = first;
                 revealLoadPages = loadPages;
                 setStaging(true);
-                let rest = 0;
-                for (let k = first - 1; k >= floor; k--) {
-                    const d = messages[k]?.data;
-                    rest += typeof d === 'string' ? d.length : 0;
-                }
-                revealStep = Math.max(REVEAL_STEP_CHARS, Math.ceil(rest / REVEAL_MAX_BATCHES));
                 scheduleReveal(floor);
             }
         }
@@ -279,11 +280,14 @@
             // A hole in the array (an entry gone while switching): skip it.
             if (!message) continue;
             const charsBefore = charsFromNewest;
-            charsFromNewest += typeof message.data === 'string' ? message.data.length : 0;
+            // Only the separate streaming effect subscribes to the growing
+            // text. All other fields (swipes, edits, flags) remain tracked.
+            const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
+            const text = activeStreamingMessage ? untrack(() => message.data) : message.data
+            charsFromNewest += typeof text === 'string' ? text.length : 0;
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
             const isRerollTarget = i === lastRealCharIdx;
-            const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
             visibleCount++
             const swipe = message.swipeId ?? 0
             const swipeCount = message.swipes?.length ?? 0
@@ -292,17 +296,18 @@
                 row.comment !== message.isComment || row.large !== messageLargePortrait ||
                 row.disabled !== message.disabled || row.reload !== reloadPointer ||
                 row.swipe !== swipe || row.swipeCount !== swipeCount || row.active !== activeStreamingMessage ||
-                (!activeStreamingMessage && row.text !== message.data)) {
+                (!activeStreamingMessage && row.text !== text)) {
                 const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`
                 const replaces = freshRender ? null : byKey.get(messageKey) ?? null
                 const b = document.createElement('div');
                 b.setAttribute('x-hashed', String(++serial));
                 b.classList.add('chat-message-container');
                 b.setAttribute(MESSAGE_KEY_ATTR, messageKey);
+                b.dataset.risuRow = String(i);
                 const inst = mount(ChatRoot, {
                     target: b,
                     props: {
-                        message: message.data,
+                        message: text,
                         isLastMemory: false,
                         idx: i,
                         totalLength: messages.length,
@@ -319,14 +324,14 @@
                         disabled: message.disabled ?? false,
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
-                        rawStreamingText: message.data,
+                        rawStreamingText: text,
                     },
 
                 })
                 chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild)
                 previous = b
                 byKey.set(messageKey, b)
-                rows.set(i, { element: b, inst, key: messageKey, text: message.data,
+                rows.set(i, { element: b, inst, key: messageKey, text,
                     id: message.chatId, role: message.role, comment: message.isComment, disabled: message.disabled,
                     large: messageLargePortrait, reload: reloadPointer, swipe, swipeCount, seen: pass,
                     mode: performanceMode, active: activeStreamingMessage, reroll: isRerollTarget })
@@ -338,13 +343,13 @@
             else{
                 previous = row.element
                 row.seen = pass
-                if (row.text !== message.data || row.mode !== performanceMode) {
-                    row.text = message.data
+                if (row.text !== text || row.mode !== performanceMode) {
+                    row.text = text
                     row.mode = performanceMode
                     row.inst.updateStreamingDisplay?.({
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
-                        rawStreamingText: message.data,
+                        rawStreamingText: text,
                     })
                 }
                 if (row.reroll || isRerollTarget) {
@@ -408,6 +413,7 @@
     });
 
     let previousLength = 0;
+    let previousRange: import('src/ts/chatWindow').MessageRange | undefined;
     let previousChatRoomId: string | null = null;
 
     $effect(() => {
@@ -425,7 +431,9 @@
 
         // Only auto-scroll if it's the same chat and new messages were added
         if (!isSameChat || messages.length !== previousLength) clearTimeout(autoScrollTimer)
-        if(isSameChat && messages.length > previousLength){
+        if (range && range.end < messages.length) {
+            clearTimeout(autoScrollTimer)
+        } else if(isSameChat && messages.length > previousLength){
             const lastMsg = messages[messages.length - 1];
             if(lastMsg && lastMsg.role === 'char' && DBState.db.autoScrollToNewMessage){
                 if(wasAtBottom || DBState.db.alwaysScrollToNewMessage){
@@ -439,6 +447,23 @@
         }
         previousLength = messages.length;
         previousChatRoomId = currentChatRoomId;
+    })
+
+    $effect(() => {
+        const room = currentCharacter.chats?.[currentCharacter.chatPage]
+        if (!room?.isStreaming) return
+        const i = messages.length - 1
+        const msg = messages[i]
+        if (msg?.role !== 'char') return
+        const text = msg.data
+        const row = rows.get(i)
+        if (!row?.active || row.id !== msg.chatId || row.text === text) return
+        row.text = text
+        row.inst.updateStreamingDisplay?.({
+            isOptimizedStreamingMessage: true,
+            streamingOptimizationMode: row.mode,
+            rawStreamingText: text,
+        })
     })
 
 </script>

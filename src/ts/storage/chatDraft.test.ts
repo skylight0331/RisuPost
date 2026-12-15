@@ -6,7 +6,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest'
 // commits but whose response is lost.
 const { mockStore, mockState } = vi.hoisted(() => ({
     mockStore: new Map<string, Uint8Array>(),
-    mockState: { setItemDelay: 0, setItemThrowsAfterStore: false },
+    mockState: { setItemDelay: 0, setItemThrowsAfterStore: false, writes: 0, failReads: false },
 }))
 
 vi.mock('../globalApi.svelte', () => ({
@@ -16,10 +16,12 @@ vi.mock('../globalApi.svelte', () => ({
         },
         async setItem(key: string, value: Uint8Array) {
             if (mockState.setItemDelay) await new Promise((r) => setTimeout(r, mockState.setItemDelay))
+            mockState.writes++
             mockStore.set(key, value) // server commits
             if (mockState.setItemThrowsAfterStore) throw new Error('response lost') // ...but the response is dropped
         },
         async getItem(key: string) {
+            if (mockState.failReads) throw Error('read failed')
             return mockStore.get(key) ?? null
         },
         async removeItem(key: string) {
@@ -29,6 +31,7 @@ vi.mock('../globalApi.svelte', () => ({
 }))
 
 const {
+    checkpointChatDraft, registerDraftCheckpoint, appendDraftFiles, afterSend,
     loadChatDraft,
     flushChatDraft,
     removeChatDraft,
@@ -38,6 +41,8 @@ const {
 
 beforeEach(() => {
     mockStore.clear()
+    mockState.writes = 0
+    mockState.failReads = false
     mockState.setItemDelay = 0
     mockState.setItemThrowsAfterStore = false
 })
@@ -46,6 +51,16 @@ beforeEach(() => {
 // between cases.
 
 describe('chatDraft write ordering', () => {
+    test('a handoff waits for the current draft and can retry after a lost response', async () => {
+        const detach = registerDraftCheckpoint(() => flushChatDraft('handoff', 'c1', { m: 'unsent', t: '' }))
+        try {
+            mockState.setItemThrowsAfterStore = true
+            expect(await checkpointChatDraft()).toBe(false)
+            mockState.setItemThrowsAfterStore = false
+            expect(await checkpointChatDraft()).toBe(true)
+            expect((await loadChatDraft('handoff', 'c1'))?.m).toBe('unsent')
+        } finally { detach() }
+    })
     test('a delayed save cannot resurrect a draft a later remove deleted', async () => {
         mockState.setItemDelay = 50 // make the save land well after the remove would
         flushChatDraft('ser', 'c1', { m: 'hello', t: '' })
@@ -84,6 +99,52 @@ describe('sweepOrphanDrafts', () => {
         await loadChatDraft('keep', 'c1') // drain the sweep removes
         expect(mockStore.has(chatDraftKey('keep', 'c1'))).toBe(true)
         expect(mockStore.has(chatDraftKey('gone', 'c1'))).toBe(false)
+    })
+})
+
+describe('draft attachments and handoff', () => {
+    test('persists a stable snapshot of ids, recognized by inlay retention, without file bodies', async () => {
+        const files = ['png-1','video_2', '../foo', 'invalid}}']
+        const write = flushChatDraft('image','c1', { m:'', t:'', files })
+        files.length = 0
+        expect(await write).toBe(true)
+        const raw = new TextDecoder().decode(mockStore.get(chatDraftKey('image','c1')))
+        expect(JSON.parse(raw).refs).toEqual(['{{inlay::png-1}}','{{inlay::video_2}}'])
+        expect(await loadChatDraft('image','c1')).toEqual({ m:'', t:'', files:['png-1','video_2'] })
+    })
+    test('blur, hiding and a checkpoint with identical data perform one write', async () => {
+        const save = () => flushChatDraft('same','c1', { m:'typing', t:'', files:['abc'] })
+        expect(await Promise.all([save(),save(),save()])).toEqual([true,true,true])
+        expect(mockState.writes).toBe(1)
+    })
+    test('late files go to their originating draft without erasing newer text', async () => {
+        mockState.setItemDelay = 10
+        void flushChatDraft('late','c1',{ m:'keep me', t:'', files:['a'] })
+        expect(await appendDraftFiles('late','c1',['b'])).toBe(true)
+        expect(await loadChatDraft('late','c1')).toEqual({ m:'keep me', t:'', files:['a','b'] })
+    })
+    test('preserves the next input and attachments if a queued send completes in a different room', async () => {
+        const sent = { m:'first', t:'uno', files:['old'] }
+        expect(afterSend({m:'first and next', t:'uno', files:['old','new']}, sent)).toEqual({ m:' and next', t:'', files:['new'] })
+        await flushChatDraft('next','c1',{ m:'second', t:'', files:['new'] })
+        removeChatDraft('next','c1',sent)
+        expect(await loadChatDraft('next','c1')).toEqual({ m:'second', t:'', files:['new'] })
+    })
+    test('a failed read is never a reason to discard an existing draft', async () => {
+        await flushChatDraft('offline','c1',{ m:'retry', t:'' })
+        mockState.failReads = true
+        expect(await loadChatDraft('offline','c1')).toBeNull()
+        await flushChatDraft('offline','c1',{ m:'', t:'' })
+        mockState.failReads = false
+        expect((await loadChatDraft('offline','c1'))?.m).toBe('retry')
+    })
+    test('handoff also retries a write that failed during an earlier unmount', async () => {
+        mockState.setItemThrowsAfterStore = true
+        expect(await flushChatDraft('retry','c1',{ m:'recover', t:'' })).toBe(false)
+        expect(await checkpointChatDraft()).toBe(false)
+        mockState.setItemThrowsAfterStore = false
+        expect(await checkpointChatDraft()).toBe(true)
+        expect((await loadChatDraft('retry','c1'))?.m).toBe('recover')
     })
 })
 
