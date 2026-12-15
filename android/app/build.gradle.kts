@@ -37,8 +37,8 @@ android {
         // The native server is built with `cargo ndk --platform 24` (stage.py).
         minSdk = 24
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.0.0-beta"
+        versionCode = 38
+        versionName = "1.0.0"
         // ABIs are chosen by `splits.abi` below.
         testVersion?.let { (code, name) ->
             versionCode = code
@@ -64,6 +64,16 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            // Existing sideloaded installations used this workstation's
+            // Android signing identity. Reuse it only for explicit upgrades.
+            // prepare-release also verifies the previous APK's certificate.
+            if (project.findProperty("risupost.signUpgrade") == "true") {
+                require(updateTestManifest == null && testVersion == null) { "Cannot publish a test update" }
+                val existing = signingConfigs.getByName("debug")
+                require(existing.storeFile?.isFile == true) { "The original Android signing keystore is missing" }
+                signingConfig = existing
+            }
         }
     }
 

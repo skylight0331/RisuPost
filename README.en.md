@@ -161,6 +161,8 @@ cd android
 
 An APK you build yourself is signed differently from the released ones, so it will not install over a released copy on the same phone.
 
+Public APKs use the non-debuggable `assembleRelease` variant. Maintainers with the original publishing keystore can run `./gradlew assembleRelease -Prisupost.signUpgrade=true` and pass the previous public APK to `scripts/release/prepare-release.mjs` with `--previous-apk` to verify upgrade compatibility. Keep signing keys outside the repository.
+
 </details>
 
 ## Upstream projects and license

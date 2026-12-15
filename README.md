@@ -161,6 +161,8 @@ cd android
 
 직접 빌드한 APK는 배포본과 서명이 달라서, 배포본이 설치된 폰에는 위에 덮어 설치되지 않습니다.
 
+공개용 APK는 디버깅을 끈 `assembleRelease`로 만듭니다. 기존 배포용 서명 키를 보유한 관리자는 `./gradlew assembleRelease -Prisupost.signUpgrade=true`로 기존 인증서를 유지하고, `scripts/release/prepare-release.mjs`의 `--previous-apk`에 직전 공개 APK를 지정해 업데이트 호환성을 검사합니다. 키 파일은 저장소에 넣지 마세요.
+
 </details>
 
 ## 원본 프로젝트와 라이선스

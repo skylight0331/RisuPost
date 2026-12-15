@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Lays out one RisuPost release for GitHub, from files that are already built:
 //   the Windows installer (tauri build, createUpdaterArtifacts) and its .sig,
-//   the two Android APKs (android/scripts/stage.py + gradlew assembleDebug).
+//   the two Android APKs (android/scripts/stage.py + gradlew assembleRelease -Prisupost.signUpgrade=true).
 // It uploads nothing. It writes <out>/ with:
 //   RisuPost_<v>_windows_x64-setup.exe (+ .sig)
 //   RisuPost_<v>_android_arm64.apk, RisuPost_<v>_android_x86_64-emulator.apk
@@ -25,7 +25,7 @@
 //     [--out <dir>] [--repo owner/name] [--allow-version-mismatch]
 //     [--desktop-zip src-tauri/bundle-root/app/dist.zip]
 // Defaults: the build outputs (src-tauri/target/release/bundle/nsis/RisuPost_<v>_x64-setup.exe(.sig),
-// android/app/build/outputs/apk/debug/app-<abi>-debug.apk) and release/<v>-publish/.
+// android/app/build/outputs/apk/release/app-<abi>-release.apk) and release/<v>-publish/.
 
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -119,13 +119,17 @@ function apkInfo(aapt2, apk) {
     const pkg = /package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/.exec(out)
     const abis = /native-code: (.+)/.exec(out)
     if (!pkg) fail(`cannot read ${apk}`)
-    return { name: pkg[1], versionCode: Number(pkg[2]), versionName: pkg[3], abis: abis ? [...abis[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : [] }
+    return { name: pkg[1], versionCode: Number(pkg[2]), versionName: pkg[3],
+        debuggable: /^application-debuggable\b/m.test(out), abis: abis ? [...abis[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : [] }
 }
 
 function apkCertDigest(apk) {
     // The certificate the APK is signed with (apksigner, from the same build-tools).
     const aapt2 = findAapt2()
     const jar = path.join(path.dirname(aapt2), 'lib', 'apksigner.jar')
+    if (process.platform === 'win32' && !fs.existsSync(jar)) {
+        fail(`missing ${jar}. Reinstall the Android SDK build-tools to verify APK signatures.`)
+    }
     const args = ['verify', '--print-certs', apk]
     const out = fs.existsSync(jar)
         ? execFileSync('java', ['-Xmx256m', '-jar', jar, ...args], { encoding: 'utf8' })
@@ -155,8 +159,8 @@ function main() {
 
     const win = a.win || path.join(repoRoot, 'src-tauri', 'target', 'release', 'bundle', 'nsis', `RisuPost_${version}_x64-setup.exe`)
     const sigFile = a.sig || `${win}.sig`
-    const apkArm = a['apk-arm64'] || path.join(repoRoot, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-arm64-v8a-debug.apk')
-    const apkX86 = a['apk-x86_64'] || path.join(repoRoot, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-x86_64-debug.apk')
+    const apkArm = a['apk-arm64'] || path.join(repoRoot, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-arm64-v8a-release.apk')
+    const apkX86 = a['apk-x86_64'] || path.join(repoRoot, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-x86_64-release.apk')
     for (const f of [win, sigFile, apkArm, apkX86]) if (!fs.existsSync(f)) fail(`missing ${f}`)
 
     // Windows: the signature must verify and name this version.
@@ -172,6 +176,7 @@ function main() {
     const arm = apkInfo(aapt2, apkArm)
     const x86 = apkInfo(aapt2, apkX86)
     for (const [info, abi, file] of [[arm, 'arm64-v8a', apkArm], [x86, 'x86_64', apkX86]]) {
+        if (info.debuggable) fail(`${file} has Android debugging enabled. Build assembleRelease for publication.`)
         if (info.name !== 'dev.risupost.local') fail(`${file} is ${info.name}`)
         if (info.versionName !== version) fail(`${file} is versionName ${info.versionName}, not ${version}`)
         if (info.abis.length !== 1 || info.abis[0] !== abi) fail(`${file} has native code ${info.abis.join(',')}, not ${abi}`)
