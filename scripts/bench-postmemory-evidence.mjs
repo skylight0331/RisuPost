@@ -11,6 +11,8 @@ const hook = registerHooks({
 })
 const { planRecall } = await import('../src/ts/process/memory/recallPlan.ts')
 const { sourceOf } = await import('../src/ts/process/memory/memoryBook.ts')
+const { compress, prepareCorpus, nearest } = await import('../src/ts/process/memory/semantic/vectors.ts')
+const { turnStamp, turnKey, strongClues } = await import('../src/ts/process/memory/semantic/documents.ts')
 hook.deregister()
 
 // Historical fact, question reusing a clue, indirect question, manual indexing terms.
@@ -74,4 +76,67 @@ for (const [label, query, withCards] of [
         if (result.selected.some(row => !isTarget(row))) withOtherSources++
     }
     console.log(label, { hits: cases.length - misses.length, total: cases.length, misses, withOtherSources })
+}
+
+// Optional: --semantic <directory containing Xenova/multilingual-e5-small>.
+// Reads a local q8 model only. Separate the vocabulary and paraphrase tasks
+// from controls where the conversation never answers the question.
+const flag = process.argv.indexOf('--semantic')
+if (flag !== -1) {
+    const { resolve, sep } = await import('node:path')
+    const { env, pipeline } = await import('@huggingface/transformers')
+    env.allowRemoteModels = false
+    env.useFSCache = false
+    env.localModelPath = resolve(process.argv[flag + 1]) + sep
+    const start = performance.now()
+    const engine = await pipeline('feature-extraction', 'Xenova/multilingual-e5-small', {
+        device: 'cpu', dtype: 'q8', local_files_only: true, session_options: { intraOpNumThreads: 2 },
+    })
+    const encode = async items => (await engine(items, { pooling: 'mean', normalize: true })).data
+    try {
+        const docs = []
+        for (let i = 0; i < options.cut; i += 6) {
+            const block = history.slice(i, Math.min(i + 6, options.cut))
+            const vectors = await encode(block.map(m => 'passage: ' + m.content))
+            for (const [j, m] of block.entries()) {
+                const v = compress(vectors.subarray(j * 384, (j + 1) * 384))
+                docs.push({ key: turnKey(m.memo), stamp: turnStamp(m.role, m.content),
+                    parts: [{ start: 0, end: m.content.length, v }] })
+            }
+        }
+        const corpus = prepareCorpus(docs)
+        console.log('Local E5', { indexed: docs.length, ms: Math.round(performance.now() - start) })
+        const absent = [
+            '오늘 저녁 달은 떴나요?', '함대의 마지막 함장은 누구인가?', '내가 그 사람을 사랑했을까?',
+            '어젯밤에 어떤 꿈을 꿨지?', '여기 어디야?', '누가 범인이었어?',
+            '부장님과 면담하기로 한 시간이 언제였더라?', '친구의 전화번호를 알려 줘.',
+            '미술 전시회 입장은 무료인 거 맞지?', '막차는 몇 번 승강장에서 출발할까?',
+            '두 사람은 언제 처음 결혼을 약속했지?', '할아버지가 나한테 남겨주신 물건 이름은?',
+        ]
+        const marks = { message: turns }
+        for (const [label, questions] of [
+            ['Same wording', cases.map(c => c[1])], ['Indirect', cases.map(c => c[2])], ['No answer', absent],
+        ]) {
+            const times = []
+            const modes = ['Words', 'Strong clues', 'Broad']
+            const rows = modes.map(mode => ({ mode, target: 0, total: questions.length, extra: 0, semanticExtra: 0 }))
+            for (const [i, text] of questions.entries()) {
+                history.at(-1).content = turns.at(-1).data = text
+                const started = performance.now()
+                const hits = nearest(corpus, await encode(['query: ' + text]))
+                times.push(performance.now() - started)
+                const target = row => questions !== absent && row.at === positions[i] && row.text.includes(cases[i][0])
+                for (const [j, r] of rows.entries()) {
+                    const semantic = j ? async () => ({ state: 'ready', hits: j === 1 ? strongClues(hits) : hits }) : undefined
+                    const result = await planRecall({ ...options, marks, semantic })
+                    assert.ok(result.tokens <= result.profile.cap)
+                    if (result.selected.some(target)) r.target++
+                    if (result.selected.some(row => !target(row))) r.extra++
+                    if (result.selected.some(row => row.reason === 'semantic' && !target(row))) r.semanticExtra++
+                }
+            }
+            console.log(label, 'median query ms', Math.round(times.sort((a,b) => a-b)[Math.floor(times.length / 2)]))
+            console.table(rows)
+        }
+    } finally { await engine.dispose() }
 }

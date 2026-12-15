@@ -1,3 +1,4 @@
+import { maskedSources } from '../process/memory/memoryStory'
 import { v4 } from 'uuid'
 import type { RisuModule } from '../process/modules'
 import type { Database, character, Chat, loreBook, Message } from '../storage/databaseTypes'
@@ -339,7 +340,7 @@ function proposal(s: AssistantSnapshot, p: Proposal, blank?: () => character): A
         if (!target?.id) return null
         const { row, text, id } = target
         const valid = () => chat.message[index - 1] === row && row.chatId === id && !row.disabled && !row.isComment &&
-            !chat.postMemory?.excluded?.includes(id) && !chat.message.some((m, i) => i >= index && m.disabled === 'allBefore')
+            !maskedSources(chat.postMemory).has(id) && !chat.message.some((m, i) => i >= index && m.disabled === 'allBefore')
         if (action === 'bookmark') {
             return {
                 key: 'bookmark.' + index, label: t('북마크 추가', 'Add bookmark'), before: '', after: '#' + index + ' ' + text.slice(0, 160),
@@ -394,7 +395,7 @@ function proposal(s: AssistantSnapshot, p: Proposal, blank?: () => character): A
             c.current = undo => check(undo) && (undo || turns.every(i => {
                 const turn = s.turns.get(i)
                 return chat.message[i - 1] === turn.row && turn.text === turn.row.data &&
-                    turn.id === turn.row.chatId && !turn.row.disabled && !chat.postMemory?.excluded?.includes(turn.id)
+                    turn.id === turn.row.chatId && !turn.row.disabled && !maskedSources(chat.postMemory).has(turn.id)
             }))
             c.write = undo => {
                 const cards = undo ? items().filter(m => m.id !== card.id) : [...items(), card]
@@ -411,7 +412,7 @@ function proposal(s: AssistantSnapshot, p: Proposal, blank?: () => character): A
 function currentSources(s: AssistantSnapshot, changes: AssistantChange[]) {
     const cards = changes.flatMap(c => c.memory?.turns.length ? [c.memory.card] : [])
     if (!cards.length) return changes
-    const found = locateSources(s.chat.message, cards, s.chat.postMemory?.excluded)
+    const found = locateSources(s.chat.message, cards, [...maskedSources(s.chat.postMemory)])
     return changes.filter(c => !c.memory || sourcesCurrent(c.memory.card, found))
 }
 

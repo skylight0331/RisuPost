@@ -1,3 +1,4 @@
+import { maskedSources, visibleNote, storyText } from '../process/memory/memoryStory'
 import { risupostVer } from '../appVersion'
 import type { OpenAIChat } from '../process/index.svelte'
 import { cleanMemory, locateSources, memoryTimeline, readBook, sourcesCurrent } from '../process/memory/memoryBook'
@@ -103,14 +104,15 @@ async function lookup(s: AssistantSnapshot, r: Read, kit: Toolkit, signal: Abort
         }
         case 'memories': {
             const book = readBook(chat.postMemory)
-            const active = [...memoryTimeline(book.cards).current.values()]
+            const muted = maskedSources(chat.postMemory)
+            const active = [...memoryTimeline(book.cards).current.values()].filter(c => visibleNote(c, book, muted))
             const found = locateSources(chat.message, active, book.excluded)
             return active.filter(c => sourcesCurrent(c, found) &&
                 has(c.title + ' ' + c.text + ' ' + c.keywords.join(' '))).slice(skip, skip + 8)
-                .map(c => ({ title: c.title, kind: c.kind, text: asText(c.text, 520), state: c.state }))
+                .map(c => ({ title: c.title, kind: c.kind, text: asText(storyText(c, c.text), 520), state: c.state }))
         }
         case 'messages': {
-            const muted = new Set(chat.postMemory?.excluded ?? [])
+            const muted = maskedSources(chat.postMemory)
             const rows = []
             let size = 0
             let until = performance.now() + 8

@@ -1,3 +1,6 @@
+import type { RecallIntent } from './memoryStory'
+import type { RecallReason } from './recall'
+import type { SemanticResult } from './semantic/documents'
 import { writable } from 'svelte/store'
 
 // Keep receipts for recent chats separately, without saving dialogue.
@@ -12,7 +15,13 @@ export type RecallReceipt = {
     candidates: number
     extra: number
     elapsed: number
-    hits: { source?: string, card?: string, keys: string[], marked: boolean }[]
+    budget?: number
+    intent?: RecallIntent
+    meaning?: SemanticResult['state']
+    paused?: number
+    outside?: number
+    archived?: number
+    hits: { source?: string, card?: string, earlier?: string, keys: string[], marked: boolean, reason?: RecallReason }[]
 }
 export const lastRecall = writable<RecallReceipt | null>(null)
 export const recallReceipts = writable(new Map<string, RecallReceipt>())

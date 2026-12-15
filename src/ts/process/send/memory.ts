@@ -9,6 +9,7 @@ import { hypaMemoryV3 } from "../memory/hypav3";
 import { clearPendingSend } from "../request/pendingSends";
 import { language } from "../../../lang";
 import { recallMode, recallStart } from '../memory/recallProfiles'
+import { semanticFor } from '../memory/semantic/client'
 import { recordRecall } from '../memory/recallTrace'
 import { getModelInfo } from '../../model/modellist'
 import type { OpenAIChat } from '../index.svelte'
@@ -107,7 +108,7 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
     const memory = (content: string): OpenAIChat => ({ role: 'user', memo: 'hypaMemory', content })
     const started = performance.now()
     const packet = await ctx.owned(planRecall({
-        history, costs, model, mode,
+        history, costs, model, mode, semantic: semanticFor(ctx.currentChat),
         cut: Math.max(0, dropped - offset),
         remaining: ctx.maxContextTokens - ctx.currentTokens,
         context: ctx.maxContextTokens, inputEstimate: ctx.currentTokens - ctx.maxResponseTokens, marks: ctx.currentChat,
@@ -127,13 +128,14 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
     }
     if (ctx.currentChat.id) recordRecall({
         chatId: ctx.currentChat.id, presetId: preset.id, model: packet.profile.label,
-        tokens: packet.tokens, cap: packet.profile.cap,
+        tokens: packet.tokens, cap: packet.profile.cap, budget: packet.budget, intent: packet.intent,
+        meaning: packet.meaning, paused: packet.paused, outside: packet.outside, archived: packet.archived,
         sources: packet.selected.filter(r => !r.cardId).map(row => history[row.at].memo!),
         cards: packet.selected.flatMap(r => r.cardId ? [r.cardId] : []),
         candidates: packet.candidates, extra: packet.extra, elapsed: Math.round(performance.now() - started),
         hits: packet.selected.map(r => ({
             ...(r.cardId ? { card: r.cardId } : { source: history[r.at].memo! }),
-            marked: r.marked, keys: r.keys.slice(0, 6),
+            marked: r.marked, keys: r.keys.slice(0, 6), reason: r.reason, earlier: r.earlier,
         })),
     })
 }

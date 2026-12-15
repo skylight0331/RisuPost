@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import type { Chat, character, Database } from '../storage/databaseTypes'
 import { assistantSnapshot, commitChanges, conflictingSource, noAccess, prepareChanges, safeProse, type Access } from './assistantActions'
 import { readForAssistant, runAssistant } from './assistant'
+import { sourceOf } from '../process/memory/memoryBook'
+import { embeddedScenes } from './artStudio'
 import { findGuides, queryTerms } from './guide'
 
 const all: Access = { settings: true, history: true, character: true, library: true }
@@ -49,6 +51,22 @@ describe('assistant context', () => {
         expect([...s.turns.keys()]).toEqual([5])
         expect(JSON.stringify(await readForAssistant(s, { tool: 'messages', index: 1 }, kit, signal))).not.toContain('below cutoff')
     })
+    it('keeps restricted notes and their turns out of message reads and illustration prompts', async () => {
+        const s = setup()
+        const row = s.chat.message[4]
+        row.data = 'Sealed diary {{illustration::sunrise}}'
+        s.chat.postMemory.cards.push({ id: 'entry', title: 'secret', text: 'Restricted memo', kind: 'fact',
+            sources: [sourceOf(row)], state: 'pinned', updated: 1, knownBy: ['Kite'], keywords: [] })
+        const read = async () => JSON.stringify(await Promise.all(['memories','messages'].map(tool =>
+            readForAssistant(s, { tool }, kit, signal))))
+        expect(await read()).not.toMatch(/Sealed diary|sunrise|Restricted memo/)
+        expect(embeddedScenes(s.chat, 4, () => 'first')).toEqual([])
+        s.chat.postMemory.viewpoint = 'Kite'
+        expect(await read()).toContain('Restricted memo')
+        expect(await read()).toContain('Sealed diary')
+        expect(embeddedScenes(s.chat, 4, () => 'second')[0].scene).toBe('sunrise')
+    })
+
     it('reads app manuals locally, batches model lookups, limits rounds and handles plain text', async () => {
         expect((await findGuides('PostMemory', true)).length).toBeGreaterThan(0)
         expect(queryTerms('폰에서 렉 봇을')).toEqual(['휴대폰', '성능', '캐릭터'])

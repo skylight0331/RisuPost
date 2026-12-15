@@ -1,11 +1,12 @@
 import type { Chat, Message } from '../../storage/databaseTypes'
+import { maskedSources, storyFields, storyLabel, type StoryFields } from './memoryStory'
 import { hash64 } from '../../storage/chatFingerprint'
 
 export const memoryKinds = ['fact', 'person', 'relationship', 'scene', 'event', 'promise'] as const
 export type MemoryKind = typeof memoryKinds[number]
 export type MemoryState = 'related' | 'pinned' | 'archived'
-export type Source = { id: string, hash: string }
-export type MemoryCard = {
+export type Source = { id: string, hash: string, span?: [number, number] }
+export type MemoryCard = StoryFields & {
     id: string
     kind: MemoryKind
     title: string
@@ -20,6 +21,12 @@ export type MemoryCard = {
 export type MemoryBook = {
     cards: MemoryCard[]
     excluded?: string[]
+    /** Suggestions await explicit approval and are never used for retrieval. */
+    pending?: MemoryCard[]
+    /** Optional, offline suggestions on new replies. Never auto-approve. */
+    collectLocal?: boolean
+    /** A specific story point of view. Unset means shared notes only. */
+    viewpoint?: string
     reviewed?: import('./memoryReview').ReviewCursor
     /** Optional tighter limit. Never raises a model's own limit. */
     budget?: number
@@ -102,12 +109,23 @@ export function normalizeCard(value: unknown): MemoryCard | null {
         !Array.isArray(c.sources) || c.sources.length > 24 ||
         c.sources.some(s => !s || typeof s.id !== 'string' || !s.id || s.id.length > 256 || typeof s.hash !== 'string' || !/^[a-f0-9]{16}$/.test(s.hash)) ||
         !Array.isArray(c.keywords) || c.keywords.some(k => typeof k !== 'string')) return null
+    const hasStory = c.phase !== undefined || c.people !== undefined || c.knownBy !== undefined || c.storyTime !== undefined
+    const story = hasStory ? storyFields(c) : undefined
+    if (story === null) return null
     const series = typeof c.series === 'string' && c.series.length <= 160 && c.series !== c.id ? c.series : ''
     return {
+        ...story,
         ...(series ? { series } : {}),
         id: c.id, kind: c.kind!, title: c.title.trim(), text: c.text.trim(), state: c.state!,
         keywords: [...new Set(c.keywords.map(k => k.trim().slice(0, 64)).filter(Boolean))].slice(0, 16),
-        sources: c.sources.map(s => ({ id: s.id, hash: s.hash })),
+        sources: c.sources.map(s => {
+            const { id, hash, span } = s
+            if (Array.isArray(span) && span.length === 2 && span.every(Number.isSafeInteger) &&
+                span[0] >= 0 && span[1] > span[0] && span[1] - span[0] <= 1600) {
+                return { id, hash, span: [span[0], span[1]] as [number, number] }
+            }
+            return { id, hash }
+        }),
         updated: Number.isFinite(c.updated) ? c.updated : 0,
     }
 }
@@ -116,12 +134,39 @@ export function readBook(value?: MemoryBook): MemoryBook {
     return complete(scanBook(value))
 }
 
-export function* scanBook(value?: MemoryBook): Generator<void, MemoryBook> {
+// The send path treats normalized cards as read-only. Reuse a validated
+// snapshot only when every field still matches, including in-place plugin
+// changes that didn't bump updated. The editable notebook still returns copies.
+const snapshots = new WeakMap<MemoryCard, MemoryCard>()
+function sameNames(a?: string[], b?: string[]) {
+    if (a === undefined) return b === undefined
+    if (!b || !Array.isArray(a) || a.length !== b.length) return false
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
+    return true
+}
+function recallCard(raw: MemoryCard) {
+    if (!raw || typeof raw !== 'object') return null
+    const c = snapshots.get(raw)
+    if (c && c.id === raw.id && c.kind === raw.kind && c.updated === raw.updated && c.title === raw.title &&
+        c.text === raw.text && c.state === raw.state && c.series === raw.series && c.phase === raw.phase &&
+        c.storyTime === raw.storyTime && sameNames(raw.keywords, c.keywords) && sameNames(raw.people, c.people) &&
+        sameNames(raw.knownBy, c.knownBy) && Array.isArray(raw.sources) && c.sources.length === raw.sources.length &&
+        c.sources.every((s,i) => {
+            const r = raw.sources[i]
+            return s.id === r?.id && s.hash === r.hash && s.span?.[0] === r.span?.[0] && s.span?.[1] === r.span?.[1]
+        })) return c
+    const next = normalizeCard(raw)
+    if (next) snapshots.set(raw, next)
+    else snapshots.delete(raw)
+    return next
+}
+
+export function* scanBook(value?: MemoryBook, pending = true): Generator<void, MemoryBook> {
     const cards: MemoryCard[] = []
     const ids = new Set<string>()
     if (Array.isArray(value?.cards)) for (let i = 0; i < value.cards.length; i++) {
         if (i && i % 64 === 0) yield
-        const card = normalizeCard(value.cards[i])
+        const card = pending ? normalizeCard(value.cards[i]) : recallCard(value.cards[i])
         if (!card || ids.has(card.id)) continue
         ids.add(card.id)
         cards.push(card)
@@ -131,7 +176,16 @@ export function* scanBook(value?: MemoryBook): Generator<void, MemoryBook> {
     const cursor = value?.reviewed
     const reviewed = cursor && typeof cursor.id === 'string' && typeof cursor.hash === 'string' &&
         Number.isSafeInteger(cursor.offset) && cursor.offset >= 0 ? { id: cursor.id, hash: cursor.hash, offset: cursor.offset } : undefined
-    return { cards, excluded, ...(budget ? { budget } : {}), ...(reviewed ? { reviewed } : {}) }
+    const drafts: MemoryCard[] = []
+    if (pending && Array.isArray(value?.pending)) for (const raw of value.pending.slice(0, 64)) {
+        const c = normalizeCard(raw)
+        if (!c?.sources.length || ids.has(c.id)) continue
+        ids.add(c.id)
+        const { series: _series, ...draft } = c
+        drafts.push({ ...draft, state: 'related' })
+    }
+    const viewpoint = storyLabel(value?.viewpoint)
+    return { cards, excluded, ...(value?.collectLocal === true ? { collectLocal: true } : {}), ...(drafts.length ? { pending: drafts } : {}), ...(viewpoint ? { viewpoint } : {}), ...(budget ? { budget } : {}), ...(reviewed ? { reviewed } : {}) }
 }
 
 /** Order comes from explicit revisions, not a device clock. Editing or
@@ -166,6 +220,10 @@ export function putCard(chat: Chat, value: MemoryCard) {
     const at = book.cards.findIndex(c => c.id === card.id)
     if (at === -1) book.cards.push(card)
     else book.cards[at] = card
+    if (book.pending) {
+        book.pending = book.pending.filter(c => c.id !== card.id)
+        if (!book.pending.length) delete book.pending
+    }
     chat.postMemory = book
     return true
 }
@@ -173,8 +231,8 @@ export function putCard(chat: Chat, value: MemoryCard) {
 // Whether the source may enter a request is independent of the memory
 // preset. This helper also supplies the assistant and illustration editor.
 export function recentScenes(chat: Chat, end = chat.message.length - 1, limit = 12, maxChars = 8000) {
-    const lines: { at: number, role: Message['role'], text: string, source?: Source }[] = []
-    const muted = new Set(Array.isArray(chat.postMemory?.excluded) ? chat.postMemory.excluded : [])
+    const lines: { at: number, role: Message['role'], text: string, source?: Source, offset?: number, continues?: boolean }[] = []
+    const muted = maskedSources(chat.postMemory)
     let left = maxChars
     let barrier = -1
     for (let i = chat.message.length - 1; i > end; i--) {
@@ -183,11 +241,12 @@ export function recentScenes(chat: Chat, end = chat.message.length - 1, limit = 
     for (let i = Math.min(end, chat.message.length - 1); i > barrier && left > 0 && lines.length < limit; i--) {
         const m = chat.message[i]
         if (m.disabled === 'allBefore') break
-        if (m.disabled || m.isComment || muted.has(m.chatId)) continue
-        const text = cleanMemory(m.data).slice(-Math.min(left, 3000))
+        if (m.disabled || m.isComment || muted.has(m.chatId) || (m.role !== 'char' && m.role !== 'user')) continue
+        const full = cleanMemory(m.data)
+        const text = full.slice(-Math.min(left, 3000))
         if (!text) continue
         left -= text.length
-        lines.push({ at: i, role: m.role, text, source: m.chatId ? sourceOf(m) : undefined })
+        lines.push({ at: i, role: m.role, text, source: m.chatId ? sourceOf(m) : undefined, offset: full.length - text.length })
     }
     return lines.reverse()
 }
@@ -202,6 +261,7 @@ export function parseCardSuggestions(raw: unknown, scenes: ReturnType<typeof rec
         const card = normalizeCard({
             id: uuid(), kind: item.kind, title: item.title, text: item.text, keywords: item.keywords ?? [],
             state: 'related', sources, updated: Date.now(),
+            people: item.people, storyTime: item.storyTime, phase: item.phase, knownBy: item.knownBy,
         })
         if (card && !cards.some(c => c.text === card.text)) cards.push(card)
     }

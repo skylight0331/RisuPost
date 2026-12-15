@@ -22,6 +22,7 @@
     import ShDropdownMenuContent from 'src/lib/UI/GUI/ShDropdownMenuContent.svelte';
     import ShDropdownMenuItem from 'src/lib/UI/GUI/ShDropdownMenuItem.svelte';
     import { selectedCharID, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, chatDeselected, chatPanelStore, alertStore, holdChatEditorOverlay } from "../../ts/stores.svelte";
+    import { enterMeaning, scheduleMeaning } from 'src/ts/process/memory/semantic/client'
     import { tick, untrack } from 'svelte';
     import Chat from "./Chat.svelte";
     import { getAdditionalChatLoadPages, getInitialChatLoadPages } from 'src/ts/chatLoadPages';
@@ -906,6 +907,19 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     // Send pressed here and still being prepared (it may wait for another
     // chat's send to let go of the send lock): shown as working, Stop cancels it.
     let currentChatPreparing = $derived($preparingGenerations.has(currentChatGenKey()))
+    $effect(() => {
+        if (!currentChatReady || !currentChatSlot.id) return
+        const chat = currentChatSlot
+        return untrack(() => enterMeaning(chat))
+    })
+    $effect(() => {
+        if (!currentChatReady || !currentChatSlot.id || currentChatGenerating || currentChatPreparing || screenRest.resting || screenRest.switching) return
+        const chat = currentChatSlot
+        // A completed reply and a notebook edit can both change the index.
+        // Don't subscribe the chat screen to each individual message.
+        void chat.postMemory
+        return untrack(() => scheduleMeaning(chat))
+    })
     const draftBlocked = $derived(draftLoading || currentChatGenerating || currentChatPreparing ||
         $editingTurns > 0 || $pendingAttachments > 0 || screenRest.resting || screenRest.switching)
 

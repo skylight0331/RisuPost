@@ -1,3 +1,4 @@
+import { maskedSources } from '../process/memory/memoryStory'
 import type { Illustration, IllustrationLook } from './illustrations'
 import { artId, imageSeed, normalizeLook } from './illustrations'
 import { sourceOf } from '../process/memory/memoryBook'
@@ -54,9 +55,13 @@ export function variationSeed(seed: string, offset: number, random: () => number
 export function embeddedScenes(chat: Chat, end: number, uuid: () => string): Scene[] {
     const found: Scene[] = []
     if (!Number.isInteger(end) || end < 0 || end >= chat.message.length) return found
-    const excluded = new Set(chat.postMemory?.excluded ?? [])
+    const excluded = maskedSources(chat.postMemory)
+    for (let i = chat.message.length - 1; i > end; i--) {
+        if (chat.message[i].disabled === 'allBefore') return found
+    }
     for (let at = end; at >= Math.max(0, end - 11) && found.length < maxScenes; at--) {
         const row = chat.message[at]
+        if (row?.disabled === 'allBefore') break
         if (!row?.chatId || excluded.has(row.chatId) || row.disabled || row.isComment || typeof row.data !== 'string') continue
         const text = row.data.slice(-32000)
         let first = true

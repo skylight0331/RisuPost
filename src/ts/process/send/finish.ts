@@ -2,6 +2,8 @@
 // Moved from src/ts/process/index.svelte.ts (sendChatPinned) without other
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
 // stage returns undefined to go on or the value the send returns.
+import { collectReply } from "../memory/memorySuggestions";
+import { v4 } from "uuid";
 import { tokenize, tokenizeNum } from "../../tokenizer";
 import { DBState, CharEmotion } from "../../stores.svelte";
 import { isLastCharPunctuation } from "../../util";
@@ -444,6 +446,11 @@ export function sendFinish(ctx: SendContext): boolean {
     }
 
     if (ctx.realChatId) clearPendingSend(ctx.realChatId)
+    const chat = ctx.target().chat
+    if (ctx.realChatId && chat.id === ctx.realChatId && !ctx.abortSignal?.aborted && chat.postMemory?.collectLocal === true) {
+        // Optional notes must never turn a completed reply into a failed send.
+        try { collectReply(chat, v4) } catch { /* Malformed imported notebook. */ }
+    }
     if (mobileShell() && replyAlerts(DBState.db) && !ctx.abortSignal?.aborted) {
         const endedAt = Date.now()
         const reply = ctx.target().chat.message[lastMessageIndex]?.data ?? String(ctx.result ?? '')

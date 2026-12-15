@@ -26,6 +26,12 @@ Use a new revision for a changed fact. The history keeps earlier versions. Shelv
 
 Try a recall locally and check the last selection after a real request. Tokenization, prompt formatting and plugins can affect the final request. Local recall needs no extra model call. Included material still uses input tokens. Combining it with HypaV3 can also use summarization and embedding services.
 
+The following additions are in the development version after 1.1.0. In **Story**, filter notes by person or review open threads and changes. Enter **Only known to** on a card to restrict recall to an exact matching viewpoint. A blank viewpoint uses shared notes. The same source is skipped by the assistant, the scene picker and memory suggestions. Ordinary dialogue, HypaV3 summaries and plugin prompts can still include these facts.
+
+**Local or AI review** lets you find passages locally. Optionally collect up to two per new response in this chat. This costs no extra API calls. The review queue holds up to 64 proposals, which are never recalled as notes before approval. Check quotes, numbers and negations. Approve eligible suggestions together, undo the last batch, or review conflicting titles and restricted or uncertain facts individually.
+
+**Try recall & meaning → On-device meaning search** offers an optional 135.4 MB multilingual E5 model from Hugging Face. It starts in preview mode. Test paraphrases before enabling strong or broad retrieval in chat. Broad retrieval often includes unrelated material. A worker processes passages locally. Selected results in live chat still go to the chat provider. The model and indexes stay on this device. Clear one index or remove the model and all indexes under **Storage and removal**.
+
 For assisted review, select recent messages or work forward from a saved position. Inspect the input first. Each run sends up to five batches of at most 8,000 characters each to your auxiliary model. Review the suggested cards and mark your place when done. Exported memory files contain plain-text notes and source references. Review additions before importing a file of up to 32 MB. Keep a full backup for the chat itself.
 
 ## Illustrations

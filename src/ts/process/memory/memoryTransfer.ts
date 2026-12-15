@@ -22,7 +22,8 @@ export function parseCards(json: string) {
 // order of changes. A repeated import should be a no-op. An unrelated
 // series in a different notebook must never update an existing card by id.
 function signature(group: MemoryCard[]) {
-    return JSON.stringify(group.map(c => [c.kind, c.title, c.text, c.state, c.keywords, c.sources]))
+    return JSON.stringify(group.map(c => [c.kind, c.title, c.text, c.state, c.keywords, c.sources,
+        c.phase, c.storyTime, c.people, c.knownBy]))
 }
 export function importCards(existing: MemoryBook, incoming: MemoryCard[], uuid: () => string) {
     const groups = memoryTimeline(existing.cards).groups

@@ -57,8 +57,8 @@ const errors = []
 const current = 'globalThis.__risupostTest.DBState.db'
 const room = current + '.characters[0].chats[0]'
 const visible = 'document.querySelector(".rp-panel:not([hidden])")'
-async function ready(condition) {
-    for (let i = 0; i < 180; i++) {
+async function ready(condition, attempts = 180) {
+    for (let i = 0; i < attempts; i++) {
         if (await page.evaluate(condition, 5000).catch(() => false)) return
         await sleep(100)
     }
@@ -195,7 +195,11 @@ try {
     await new Promise((resolve,reject) => imageServer.once('error',reject).listen(port+2,'127.0.0.1',resolve))
     server = await startServer({port, data: path.join(temp, 'db'), appRoot})
     await writeDb(port, await shellLogin(port, server.shellToken), Buffer.concat([RISUSAVE_MAGIC, packr().pack(db)]))
-    browser = await startBrowser({cdpPort: port+1, profile: path.join(temp, 'profile')})
+    browser = await startBrowser({cdpPort: port+1, profile: path.join(temp, 'profile'),
+        // Only --meaning exercises the explicit public download button.
+        extraArgs: flag('meaning') ? [
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE huggingface.co, EXCLUDE *.huggingface.co, EXCLUDE *.hf.co',
+        ] : [] })
     page = await connect((await browser.pageTarget()).webSocketDebuggerUrl)
     await page.send('Runtime.enable')
     page.on('Runtime.exceptionThrown', ({exceptionDetails:e}) => errors.push(e.exception?.description ?? e.text))
@@ -339,7 +343,70 @@ try {
     assert.equal(await page.evaluate(current+'.characters.length'), 1)
     assert.equal(await page.evaluate(current+'.characterOrder.includes('+JSON.stringify(createdId)+')'), false)
     assert.equal(await page.evaluate(room+'.postMemory.reviewed.id'), 'mid-23')
+    await viewport(...(smallPhone ? [320,568] : [390,844]))
+    await button('기기·AI로 정리')
+    await check('최근 대화')
+    const proposal = [{ kind: 'promise', title: '기다릴 곳', text: '해 질 무렵 서쪽 문 앞에서 기다린다.',
+        keywords: ['만날 곳'], people: ['은서'], phase: 'open', evidence: [{ turn: 80, quote: source }] }]
+    await page.evaluate(current + '.echoMessage = ' + JSON.stringify(JSON.stringify(proposal)))
+    await button('기억 후보 찾기')
+    await check('일괄 승인')
+    await shot('review')
+    assert.equal(await page.evaluate(room+'.postMemory.pending[0].sources[0].span[1]'),source.length)
+    await button('일괄 승인')
+    await check('되돌리기')
+    assert.equal(await page.evaluate(room+'.postMemory.cards.length'), 3)
+    await button('방금 승인한 항목')
+    await check('일괄 승인')
+    assert.equal(await page.evaluate(room+'.postMemory.cards.length'), 2)
+    await button('일괄 승인')
+    await button('직접 쓰기')
+    await fill('input[aria-label=제목]', '편지')
+    await fill('textarea', '당근색 우표가 붙어 있었다.')
+    await press(textButton('등장인물 · 시간', '.rp-tools summary'))
+    await fill('input[placeholder*="비우면"]', '은서')
+    await fill('details input[maxlength="100"]','봄비가 내린 날')
+    await shot('editor')
+    await button('기억 저장')
+    await check('현재 시점에서는')
+    await button('흐름')
+    await check('누구의 시점')
+    await shot('story')
+    const select = async (name, value) => page.evaluate('(() => {const el=' + visible + '.querySelector(' +
+        JSON.stringify('select[aria-label="' + name + '"]') + '); el.value=' + JSON.stringify(value) +
+        '; el.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await select('시점 선택', '은서')
+    await ready(room+'.postMemory.viewpoint === "은서"')
     await button('회상 연습')
+    await fill('input[aria-label="회상 질문"]', '편지')
+    await button('미리 보기')
+    await check('당근색')
+    await button('공유 기억만')
+    await ready('!' + room + '.postMemory.viewpoint')
+    await button('미리 보기')
+    await ready('!' + visible+'.innerText.includes("당근색")')
+    if (flag('meaning')) {
+        // Explicit opt-in: downloads and verifies the pinned public model.
+        await press(textButton('기기 내 의미 검색', '.rp-tools summary'))
+        assert.equal(await page.evaluate(visible + '.querySelector(\'select[aria-label="의미 검색 범위"]\').value'), 'preview')
+        await button('모델 받기')
+        await ready(visible + '.innerText.includes("준비됨") || ' + visible + '.innerText.includes("일반 검색 사용 중")', 3600)
+        await shot('meaning')
+        await check('준비됨')
+        assert.equal(await page.evaluate('Object.values(JSON.parse(localStorage.getItem("risupost.postmemory.meaning.v1")))[0]'), 'preview')
+        await fill('input[aria-label="회상 질문"]', '어느 방향의 입구에서 만날까?')
+        await button('미리 보기')
+        await check('의미가 비슷함')
+        await shot('meaning-results')
+        await press(textButton('저장 위치와 삭제', '.rp-tools summary'))
+        await button('모델과 전체 색인 삭제')
+        await button('삭제 확인')
+        await ready('!localStorage.getItem("risupost.postmemory.meaning.v1")')
+        await check('모델 받기')
+        assert.equal(await page.evaluate(room+'.postMemory.cards.length'), 4)
+        console.log('On-device multilingual search: model, preview and removal OK')
+    }
+    console.log('Review queue, atomic approval/undo, story, viewpoint and preview OK')
     await fill('input[aria-label="회상 질문"]', '열쇠')
     await button('미리 보기')
     await check('경비에게 맡겼다')
