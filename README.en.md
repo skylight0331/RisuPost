@@ -39,7 +39,7 @@ Yesterday you made plans with Haram, the lighthouse keeper, on your PC. Today yo
 </p>
 
 - **[AI assistant](docs/en/post-tools.md)** · Ask “Can I open chats with just the last 20 messages?” Compare the proposal with the current value and apply the changes you want. You can undo them while the panel stays open. **Search app** looks up settings and [CBS syntax](docs/en/bot-writing.md) locally.
-- **[PostMemory](docs/en/post-tools.md#postmemory)** · Link the plan to messages 6–8. Ask “What do I bring at dawn?” in **Try recall** to see the note and matching lines. You promised hot tea. Haram is bringing a telescope. If a linked message changes, recall pauses for that note.
+- **[PostMemory](docs/en/post-tools.md#postmemory)** · Link the plan to messages 6–8. Ask “What do I bring at dawn?” in **Try recall** to see the note and matching lines. You promised hot tea. Haram is bringing a telescope. If a linked message changes, recall pauses for that note. Add keywords to important clues, as local recall [can miss paraphrases](docs/ko/long-memory.md#같은-단서와-다른-표현으로-물었을-때).
 - **[Illustrate](docs/en/post-tools.md#illustrations)** · Add the lighthouse at dawn and the two cups of tea to a storyboard. Set a consistent look, review the prompts, then generate up to six images in order. Show them below the original messages or keep them in the gallery.
 
 ## Install and start a chat
@@ -53,8 +53,11 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 | Android x86_64 emulator | `android_x86_64-emulator.apk` |
 | iPhone or iPad, iOS 18+ | [Experimental unsigned IPA](ios/README.md). Requires personal signing. Tested in the simulator. |
 
+> [!WARNING]
+> Keep a separate backup of the original data when moving from another app. **Group chats are unsupported** and are removed from the imported data.
+
 1. **Start fresh, import from another device, or restore a local `.bin` backup** from RisuAI or PocketRisu. Encrypted backups exported by risuai.xyz cannot be opened directly. If your data is saved to your RisuAI account, use the account import option in the migration settings.
-2. **Connect a model.** Open **Settings → Model Preset**, choose a provider and model, and enter the required credentials. Bind a main model to your chat. You can use a separate auxiliary model for tasks like scene descriptions. Existing setups can keep using the legacy **Chat Bot** mode.
+2. **Connect a model.** Open **Settings → Model Preset**, choose a provider and model, and enter the required credentials. Once a chat is open, choose its main model under **Chat panel → This chat → Model binding**. You can use a separate auxiliary model for tasks like scene descriptions. Existing setups can keep using the legacy **Chat Bot** mode.
 3. **Create a character or drop in a card** in PNG or `.charx` format. You can also drop in `.risum` modules and `.risup` presets. Windows can open associated files with a double-click.
 4. **Send a message.** You can visit another chat or the home screen during generation. The floating card shows progress and a word count. Move it, collapse it, or use it to stop generation.
 
@@ -105,7 +108,7 @@ These tests used synthetic data. Eight plugins still took about 1.24 seconds to 
 <details>
 <summary>Character creation, customization and storage</summary>
 
-- **Write a world.** Combine personas, lorebooks, alternate greetings, group chats, prompt and model presets, and [CBS expressions](docs/en/bot-writing.md).
+- **Write a world.** Combine personas, lorebooks, alternate greetings, prompt and model presets, and [CBS expressions](docs/en/bot-writing.md).
 - **Follow a story.** Keep per-chat notes and bookmarks, branch a conversation, and review the history of a memory.
 - **Customize the experience.** Configure modules, regex scripts, triggers, plugins, translation, text-to-speech, inlay images and themes. Only install extensions you trust.
 - **Manage storage.** [Deactivate characters](docs/en/deactivate-characters.md) you rarely use, or check [plugin storage](docs/en/plugin-storage.md), backups, request logs and disk usage in **Settings → System**.
