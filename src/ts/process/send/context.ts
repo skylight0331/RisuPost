@@ -104,6 +104,7 @@ export interface SendContext {
     applyPromptBlockRole: (chats: OpenAIChat[], role?: 'user' | 'bot' | 'system') => void
     getDescriptionPrompts: (role?: 'user' | 'bot' | 'system') => OpenAIChat[]
     chats: OpenAIChat[]
+    historyCosts?: number[]
     triggerResult: Awaited<ReturnType<typeof runTrigger>>
     depthPrompts: LorebookPrompt['actives']
 

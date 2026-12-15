@@ -5,7 +5,8 @@
     import { notifySuccess } from "src/ts/alert";
     import ShButton from "../UI/GUI/ShButton.svelte";
     import Help from "../Others/Help.svelte";
-    import { MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryBinding, getMemoryPreset, setChatMemoryPreset } from "src/ts/process/memory/memoryPresets";
+    import { lastRecall } from "src/ts/process/memory/recallTrace";
+    import { resolveMemoryPresetId, MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryBinding, getMemoryPreset, setChatMemoryPreset } from "src/ts/process/memory/memoryPresets";
 
     let char = $derived(DBState.db.characters[$selectedCharID])
     let chat = $derived(char?.chats?.[char?.chatPage])
@@ -48,3 +49,17 @@
         <span class="truncate">{label}</span>
     </ShButton>
 </div>
+
+{#if $lastRecall && chat?.id === $lastRecall.chatId && $lastRecall.presetId === resolveMemoryPresetId(DBState.db, char, chat)}
+    <details class="text-xs text-textcolor2 mt-2">
+        <summary class="cursor-pointer">PostMemory β · {DBState.db.language === 'ko' ? '직전 원문 회상' : 'Last recall'} · {$lastRecall.tokens}/{$lastRecall.cap} · {$lastRecall.model}</summary>
+        {#each $lastRecall.sources as id}
+            {@const at = chat.message.findIndex(m => m.chatId === id)}
+            {#if at >= 0 && !chat.message[at].disabled}
+                <p class="mt-1 break-words">#{at + 1} {chat.bookmarkNames?.[id] ?? chat.message[at].data.slice(0, 78)}</p>
+            {/if}
+        {:else}
+            <p>{DBState.db.language === 'ko' ? '원문 추가 없음' : 'No excerpts added'}</p>
+        {/each}
+    </details>
+{/if}

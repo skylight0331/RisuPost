@@ -394,6 +394,61 @@ describe('G17 send pipeline (real sendChat, recording request layer)', () => {
         await record('fail-inlay', () => sendChat())
     })
 
+    test.each([false, true])('local recall reaches the final prompt exactly once (memory slot %s)', async slot => {
+        const db = stores.DBState.db
+        db.maxContext = 4096
+        if (slot) db.promptTemplate = promptTemplate
+        const { recallBlock } = await import('./memory/recallProfiles')
+        db.memoryPresets.push({ id: 'local', name: 'Local', blocks: [recallBlock('balanced')] })
+        const room = db.characters[0].chats[0]
+        room.memoryPresetId = 'local'
+        room.message = [
+            { role: 'char', data: 'vault code HIDDEN', chatId: 'removed' },
+            { role: 'user', disabled: 'allBefore', data: 'boundary', chatId: 'cut' },
+            { role: 'char', data: 'vault code DISABLED', disabled: true, chatId: 'excluded' },
+            { role: 'user', data: 'I gave the vault code 9071 to Nina.', chatId: 'remember' },
+            ...Array.from({ length: 100 }, (_, i) => ({
+                role: i % 2 ? 'user' as const : 'char' as const,
+                data: 'The sea rolled past the window and the wind blew through the eaves. ' + i,
+                chatId: 'filler-' + i,
+            })),
+            { role: 'user', data: 'What was the vault code?', chatId: 'latest' },
+        ]
+        await sendChat(-1, { preview: true })
+        const body = indexModule.previewFormated.map(m => m.content).join(' ')
+        expect(body.match(/9071/g)).toHaveLength(1)
+        expect(body).toContain('What was the vault code?')
+        expect(body).not.toMatch(/HIDDEN|DISABLED/)
+        expect(h.requests).toHaveLength(0)
+        expect(h.calls.some(c => c.hypaMemoryV3)).toBe(false)
+    })
+
+    test('economy mode reduces a long prompt even on a large context model', async () => {
+        const db = stores.DBState.db
+        db.maxContext = 65536
+        const { recallBlock } = await import('./memory/recallProfiles')
+        db.memoryPresets.push({ id: 'short', name: 'Economy', blocks: [recallBlock('economy')] })
+        const room = db.characters[0].chats[0]
+        room.memoryPresetId = 'short'
+        room.message = [
+            { role: 'user', data: 'The amber compass is in the cradle.', chatId: 'a1' },
+            { role: 'char', data: 'irrelevant sentence 6020', chatId: 'a2' },
+            ...Array.from({ length: 150 }, (_, i) => ({
+                role: i % 2 ? 'user' as const : 'char' as const,
+                data: 'The silver river was quiet beneath the crossing. ' + i, chatId: 'long-' + i,
+            })),
+            { role: 'user', data: 'Where is the amber compass?', chatId: 'now' },
+        ]
+        await sendChat(-1, { preview: true })
+        const body = indexModule.previewFormated.map(m => m.content).join(' ')
+        expect(body).toContain('cradle')
+        expect(body).not.toContain('6020')
+        expect(body).toContain('crossing. 149')
+        expect(body.length).toBeLessThan(6000)
+        expect(room.message.length).toBe(153)
+        expect(h.requests).toHaveLength(0)
+    })
+
     test('too many tokens: error before any request', async () => {
         stores.DBState.db.maxContext = 50
         stores.DBState.db.maxResponse = 10

@@ -4,7 +4,7 @@
 // Shape (kept from day one so later stages add blocks without a re-migration):
 //   { id, name, folderId?, canon?: { source: 'hypaV3', budget, settings }, blocks: [] }
 // `canon` is the single source allowed to trim old messages (HypaV3 today);
-// `blocks` are text-only sources and stay empty in this stage.
+// Blocks can add local verbatim recall, alone or alongside a HypaV3 canon.
 //
 // `db.memoryPresets` is the truth. The legacy fields `hypaV3Presets`,
 // `hypaV3PresetId`, `hypaV3` and `chat.supaMemory` are kept only as a mirror so

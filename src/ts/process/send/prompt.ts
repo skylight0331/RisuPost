@@ -538,9 +538,9 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
                 msReseted = true
                 break
             }
-            mss.unshift(d)
+            mss.push(d)
         }
-        return mss
+        return mss.reverse()
     }
 
     let ms:Message[] = makeMs(ctx.currentChat)
@@ -563,7 +563,7 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
         ctx.currentTokens += await ctx.owned(ctx.tokenizer.tokenizeChat(chat))
     }
     
-    console.log('Prepared messages for token calculation:', ms)
+
 
     ctx.triggerResult = await ctx.owned(runTrigger(ctx.currentChar, 'start', {chat: ctx.currentChat, owner: ctx.hold}))
     if(ctx.triggerResult){
@@ -584,6 +584,7 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
     }
 
     let index = 0
+    ctx.historyCosts = []
     for(const msg of ms){
         // risuChatParser here runs right after the previous message's await,
         // which owned() checked; this send holds the lock.
@@ -740,10 +741,12 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
             delete chat.multimodals
         }
         ctx.chats.push(chat)
-        ctx.currentTokens += await ctx.owned(ctx.tokenizer.tokenizeChat(chat))
+        const cost = await ctx.owned(ctx.tokenizer.tokenizeChat(chat))
+        ctx.historyCosts.push(cost)
+        ctx.currentTokens += cost
         index++
     }
-    console.log(JSON.stringify(ctx.chats, null, 2))
+
 
     ctx.depthPrompts = ctx.lorepmt.actives.filter(v => {
         return (v.pos === 'depth' && v.depth > 0) || v.pos === 'reverse_depth'
