@@ -114,6 +114,9 @@ mod imp {
     pub fn start(app: &AppHandle, launch: &Launch) -> Result<Running, String> {
         let app_root = super::app_root(app, &[DIST_ZIP, "dist/index.html"]).ok_or("The bundled app files are missing.")?;
         let log = super::open_log(launch.data_dir)?;
+        // Linux inherits stderr from the launcher. Only the Windows GUI
+        // subsystem needs a replacement handle.
+        #[cfg(windows)]
         panics_to_log(&log)?;
         risupost_server::logging::init_with(Box::new(log));
         let app_zip = dist_zip(&app_root);
@@ -251,6 +254,7 @@ Connection: close
 
     /// A panic (one request's bug; see Cargo.toml `panic`) prints to stderr,
     /// which this GUI process does not have: point it at logs/server.log too.
+    #[cfg(windows)]
     fn panics_to_log(log: &std::fs::File) -> Result<(), String> {
         use std::os::windows::io::IntoRawHandle;
         const STD_ERROR_HANDLE: u32 = -12i32 as u32;
