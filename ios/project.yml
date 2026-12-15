@@ -27,8 +27,10 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
     ENABLE_USER_SCRIPT_SANDBOXING: NO
-    # The Rust library exists for arm64 only (device, Apple Silicon simulator).
-    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    # A device build is always ARM. Simulator jobs link a library for the host CPU.
+    ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]: YES
+    RISUPOST_SIM_TRIPLE: aarch64-apple-ios-sim
+    RISUPOST_SIM_TRIPLE[arch=x86_64]: x86_64-apple-ios
   configs:
     Debug:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
@@ -53,7 +55,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: RisuPost/RisuPost-Bridging-Header.h
         HEADER_SEARCH_PATHS: $(SRCROOT)/../server/rust/crates/ios/include
         LIBRARY_SEARCH_PATHS[sdk=iphoneos*]: $(SRCROOT)/build/rust/aarch64-apple-ios
-        LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]: $(SRCROOT)/build/rust/aarch64-apple-ios-sim
+        LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]: $(SRCROOT)/build/rust/$(RISUPOST_SIM_TRIPLE)
         # librisupost_ios.a and the system parts its crates use
         # (iana-time-zone: CoreFoundation; the rest only libSystem).
         OTHER_LDFLAGS: -lrisupost_ios -framework CoreFoundation -framework Security -framework SystemConfiguration

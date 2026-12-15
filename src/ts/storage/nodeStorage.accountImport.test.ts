@@ -166,6 +166,25 @@ describe('NodeStorage authentication with no answer', () => {
         ;(NodeStorage as any).sessionPending = null
     })
 
+    test.each([true, false])('direct auth and storage share the first login (shell=%s)', async shell => {
+        if (shell) vi.stubGlobal('__RISUPOST_SHELL__', {token: 'startup'})
+        const login = shell ? '/api/shell-login' : '/api/test_auth'
+        const requests = stubAuthFetch({
+            [login]: () => new Response(JSON.stringify({ status: 'success', token: 'boot-token' })),
+            '/api/session': () => new Response('', { status: 200 }),
+        })
+        const storage = freshStorage()
+        const [status, read, second] = await Promise.all([
+            storage.createAuth(), storage.getRisuAccountImportStatus(), storage.createAuth(),
+        ])
+        expect(status).toBe('boot-token')
+        expect(second).toBe(status)
+        expect(read).toMatchObject({state: 'idle'})
+        expect(requests.calls(login)).toHaveLength(1)
+        expect(requests.calls('/api/session')).toHaveLength(1)
+        expect(requests.calls('/api/token/refresh')).toHaveLength(0)
+    })
+
     test('a session request with no answer at boot is dropped, and the read sends a new one', async () => {
         let sessionAnswers = false
         const requests = stubAuthFetch({

@@ -60,7 +60,7 @@ Android 껍데기(`android/`)와 같은 모양입니다: 서버(`server/rust/cra
 - 번들 ID: `dev.risupost.ios`.
 
 ## 빌드 (GitHub Actions)
-1. 저장소 Actions → **iOS (experimental)** → *Run workflow* (수동 실행만, 읽기 권한만, 비밀 값 없음).
+1. 저장소 Actions → **iOS (experimental)** → *Run workflow*에서 실행합니다. Apple Silicon을 배정받기 어려우면 **macos-15-intel**을 선택하세요. 시뮬레이터는 실행 기기의 아키텍처에 맞추고, 배포 IPA는 항상 ARM64로 빌드합니다. 작업은 읽기 권한만 사용합니다.
 2. 단계: `pnpm build`(동봉 플러그인 없이) → `stage-payload.py` → Rust(`aarch64-apple-ios-sim`, `aarch64-apple-ios`) → XcodeGen → 시뮬레이터 빌드 → XCUITest → 스모크 확인(`sim-smoke.sh`) → 기기용 서명 없는 빌드 → IPA → AltStore source.
 3. 산출물: `RisuPost-<버전>-ios-unsigned-experimental`(IPA + sha256 + `altstore-source.json`), `ios-simulator-results`(스크린샷, server.log, 빌드·시험 로그, xcresult).
 
@@ -68,8 +68,10 @@ Mac이 있으면 같은 순서를 손으로 할 수 있습니다:
 ```sh
 pnpm install && pnpm build
 python3 ios/scripts/stage-payload.py
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-FAST=1 ios/scripts/build-rust.sh aarch64-apple-ios-sim
+sim=aarch64-apple-ios-sim
+if [ "$(uname -m)" = x86_64 ]; then sim=x86_64-apple-ios; fi
+rustup target add aarch64-apple-ios "$sim"
+FAST=1 ios/scripts/build-rust.sh "$sim"
 ios/scripts/build-rust.sh aarch64-apple-ios
 (cd ios && xcodegen generate) && open ios/RisuPost.xcodeproj
 ```

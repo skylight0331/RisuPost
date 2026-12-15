@@ -4,6 +4,7 @@
 #
 #   ios/scripts/build-rust.sh aarch64-apple-ios        # device
 #   ios/scripts/build-rust.sh aarch64-apple-ios-sim    # simulator (Apple Silicon)
+#   ios/scripts/build-rust.sh x86_64-apple-ios         # simulator (Intel)
 #
 # Needs macOS with Xcode (the C parts: sqlite, ring, zstd, libwebp are built
 # with the iOS SDK's clang through the cc crate) and `rustup target add <target>`.

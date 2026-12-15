@@ -1,0 +1,85 @@
+# Manual integration test. An ephemeral debug identity signs both the app
+# and its instrumentation. No signing keys or existing profiles are needed.
+name: Android emulator checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NODE_OPTIONS: --max-old-space-size=6144
+      CARGO_BUILD_JOBS: "3"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      RISUPOST_BUNDLE_YUMI: "0"
+      VITE_RISUPOST_TEST_HOOKS: "0"
+      SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Set up the test host
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          rustup default stable
+          rustup target add x86_64-linux-android
+          corepack enable
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.PNPM_STORE }}
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cargo/registry
+            ~/.cargo/bin/cargo-ndk
+            server/rust/target-android/x86_64-linux-android/release
+          key: android-smoke-ndk-4.1.2-${{ hashFiles('pnpm-lock.yaml', 'server/rust/Cargo.lock', 'android/app/build.gradle.kts') }}
+      - name: Build the app for the emulator
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "emulator" "$SYSTEM_IMAGE"
+          pnpm install --frozen-lockfile
+          f=src/ts/plugins/bundled/provider-manager.plugin.txt
+          [ -f "$f" ] || : > "$f"
+          pnpm build
+          if ! cargo ndk --version 2>/dev/null | grep -Fq '4.1.2'; then
+            cargo install --locked cargo-ndk --version 4.1.2
+          fi
+          python3 android/scripts/stage.py x86_64
+          bash android/gradlew -p android --no-daemon --max-workers=3 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check WebView and reply alerts on Android 15
+        run: |
+          echo no | avdmanager create avd -n risupost-check -k "$SYSTEM_IMAGE" --device pixel_6
+          emulator -avd risupost-check -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/boot.log" 2>&1 &
+          export ANDROID_SERIAL=emulator-5554
+          trap 'adb emu kill || true' EXIT
+          timeout 140 adb wait-for-device
+          timeout 250 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb shell wm dismiss-keyguard
+          adb shell 'dumpsys webviewupdate | head -n 6'
+          adb install -g android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+          adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          timeout 340 adb shell am instrument -w dev.risupost.local.test/dev.risupost.local.ReplyAlertsProbe | tee "$RUNNER_TEMP/result"
+          grep -q 'result=PASS' "$RUNNER_TEMP/result"

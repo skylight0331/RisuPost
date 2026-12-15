@@ -317,6 +317,10 @@ export class NodeStorage{
     ) {}
 
     async createAuth(){
+        // Sync indicators can mount before the first storage read. Join the
+        // same login instead of refreshing with an empty token. initSession
+        // calls back here only once runAuthCheck has marked us authenticated.
+        if (!this.authChecked && !this.cachedJwt) await this.checkAuth()
         const now = Date.now()
         if (this.cachedJwt && this.cachedJwt.expiresAt - now > 30_000) {
             return this.cachedJwt.token

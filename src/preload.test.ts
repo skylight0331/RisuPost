@@ -13,16 +13,39 @@ function firstPaint(language: string, userAgent: string) {
     const script = doc.querySelector('#preloading + script')!
     const reload = vi.fn()
     const later = vi.fn<(fn: () => void, delay: number) => void>()
+    const origin = 'http://127.0.0.1:6117'
+    const events = new EventTarget()
+    const fail = (file: string) => events.dispatchEvent(new ErrorEvent('error', {filename: origin + file, message: 'Uncaught SyntaxError: Unexpected token'}))
     runInNewContext(script.textContent!, {
-        document: doc, navigator: { language, userAgent }, setTimeout: later, window: { location: { reload } },
+        document: doc, navigator: { language, userAgent }, setTimeout: later, location: {origin},
+        window: {location: {reload}, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events)},
     })
     expect(later).toHaveBeenCalledOnce()
     const [timeout, delay] = later.mock.calls[0]
     expect(delay).toBeGreaterThanOrEqual(10_000)
-    return { doc, timeout, reload, button: doc.getElementById('startup-retry') as HTMLButtonElement }
+    return { doc, timeout, reload, fail, button: doc.getElementById('startup-retry') as HTMLButtonElement }
 }
 
 describe('startup recovery', () => {
+    it('shows Android update options on an old engine when the application cannot be parsed', () => {
+        const { doc, button, fail, reload } = firstPaint('ko-KR', 'Android 11; wv Chrome/83.0.4103.120')
+        fail('/other.js')
+        expect(button.hidden).toBe(true)
+        fail('/assets/index-app.js')
+        expect(button.hidden).toBe(false)
+        expect(doc.getElementById('startup-help')?.textContent).toContain('83')
+        expect(doc.getElementById('startup-update')?.hidden).toBe(false)
+        expect(doc.querySelectorAll('#startup-update a[href^="https://play.google.com/"]')).toHaveLength(2)
+        expect(reload).not.toHaveBeenCalled()
+    })
+
+    it('does not suggest a store update just because current Android starts slowly', () => {
+        const { doc, timeout, fail } = firstPaint('ko-KR', 'Android 14; wv Chrome/131.0.0.0')
+        fail('/assets/index-app.js')
+        timeout()
+        expect(doc.getElementById('startup-update')?.hidden).toBe(true)
+    })
+
     it('keeps a normally mounted app untouched', () => {
         const { doc, button, timeout, reload } = firstPaint('ko-KR', 'Android')
         expect(button.hidden).toBe(true)

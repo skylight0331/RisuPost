@@ -58,7 +58,7 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 | Device | Download |
 | --- | --- |
 | Windows x64 | `windows_x64-setup.exe` |
-| Android 7.0+, 64-bit ARM phones | `android_arm64.apk` |
+| Android 7.0+, 64-bit ARM phones with up-to-date System WebView | `android_arm64.apk` |
 | Android x86_64 emulator | `android_x86_64-emulator.apk` |
 | iPhone or iPad, iOS 18+ | [Experimental unsigned IPA](ios/README.md). Requires personal signing. Tested in the simulator. |
 | Linux x86_64 | `linux_amd64.deb` for installation, or `linux_x86_64.AppImage` |

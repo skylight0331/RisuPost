@@ -58,7 +58,7 @@
 | 기기 | 고를 파일 |
 | --- | --- |
 | Windows x64 | `windows_x64-setup.exe`로 끝나는 설치 파일 |
-| Android 7.0 이상, 64비트 ARM 폰 | `android_arm64.apk`로 끝나는 파일 |
+| Android 7.0 이상, 64비트 ARM 폰, 최신 System WebView | `android_arm64.apk`로 끝나는 파일 |
 | Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk`로 끝나는 파일 |
 | iPhone·iPad, iOS 18 이상 | [개인 서명이 필요한 실험용 IPA](ios/README.md). 시뮬레이터에서 검증했습니다. |
 | Linux x86_64 | 설치는 `linux_amd64.deb`, 한 파일로 실행하려면 `linux_x86_64.AppImage` |

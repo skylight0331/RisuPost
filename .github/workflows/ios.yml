@@ -9,6 +9,13 @@ name: iOS (experimental)
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Simulator host (Intel is an alternative when ARM runners are at capacity)"
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+        default: macos-15
       ui_tests:
         description: "Run the XCUITest checks on the simulator"
         type: boolean
@@ -24,8 +31,8 @@ concurrency:
 jobs:
   ios:
     name: Build, simulator checks, unsigned IPA
-    # arm64 (Apple Silicon) runner: Xcode 16.x and iOS 18.x simulators.
-    runs-on: macos-15
+    # Both standard runners provide Xcode 16.4 and the iOS 18 simulator.
+    runs-on: ${{ inputs.runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -101,7 +108,13 @@ jobs:
 
       - name: Rust toolchain and iOS targets
         run: |
-          rustup toolchain install stable --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          case "$(uname -m)" in
+            arm64) sim_target=aarch64-apple-ios-sim ;;
+            x86_64) sim_target=x86_64-apple-ios ;;
+            *) echo "Unsupported simulator architecture" >&2; exit 1 ;;
+          esac
+          echo "SIM_TARGET=$sim_target" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal --target "aarch64-apple-ios,$sim_target"
           rustup default stable
           rustc -V
           cargo -V
@@ -114,11 +127,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             server/rust/target-ios
-          key: ios-cargo-${{ runner.os }}-${{ hashFiles('server/rust/Cargo.lock') }}-v1
-          restore-keys: ios-cargo-${{ runner.os }}-
+          key: ios-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/rust/Cargo.lock') }}-v1
+          restore-keys: ios-cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Rust library (simulator)
-        run: FAST=1 ios/scripts/build-rust.sh aarch64-apple-ios-sim
+        run: FAST=1 ios/scripts/build-rust.sh "$SIM_TARGET"
 
       - name: Rust library (device)
         run: ios/scripts/build-rust.sh aarch64-apple-ios
@@ -146,6 +159,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing \
             -project ios/RisuPost.xcodeproj -scheme RisuPost -configuration Debug \
+            RISUPOST_SIM_TRIPLE="$SIM_TARGET" ARCHS="$(uname -m)" \
             -sdk iphonesimulator -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath ios/DerivedData \
             MARKETING_VERSION=${{ steps.version.outputs.build }} \
@@ -167,6 +181,7 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building \
             -project ios/RisuPost.xcodeproj -scheme RisuPost -configuration Debug \
+            RISUPOST_SIM_TRIPLE="$SIM_TARGET" ARCHS="$(uname -m)" \
             -sdk iphonesimulator -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath ios/DerivedData \
             -resultBundlePath ios/out/UITests.xcresult \
