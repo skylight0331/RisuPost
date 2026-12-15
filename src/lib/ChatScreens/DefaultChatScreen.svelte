@@ -1914,8 +1914,10 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         padding-bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
     }
     .rp-thread .rp-over-composer { bottom: calc(var(--composer-height) + .5rem); }
-    @media (pointer: coarse) {
-        .rp-thread :global(textarea.text-input-area) { font-size: max(16px, 1em); }
+    /* Match both chat layouts, including New UI's denser 14px composer.
+       iOS zooms smaller fields on focus, pushing Send off the right edge. */
+    @media (pointer: coarse), (any-pointer: coarse) {
+        .rp-thread [data-composer] textarea.text-input-area { font-size: max(16px, 1em); }
     }
 
     .chat-process-stage-1{

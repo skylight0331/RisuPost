@@ -473,7 +473,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         const row = await until(() => box.querySelector('.risu-chat'), 'no greeting')
         await wait(700)
         const spacer = document.createElement('div')
-        spacer.style.height = '2800px'
+        spacer.style.cssText = 'white-space:pre-line;line-height:28px;overflow-wrap:anywhere'
+        const greeting = row.innerText.trim().split('\n').find(s => s.trim())?.slice(0, 42) || 'RisuPost'
+        spacer.textContent = Array.from({length:100}, (_, i) => (i+1) + ' · ' + greeting).join('\n')
         spacer.setAttribute('aria-hidden', 'true')
         row.appendChild(spacer)
         await wait(500)
@@ -483,6 +485,17 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
           const f = field.closest('.rp-thread').getBoundingClientRect()
           const vv = window.visualViewport
           const bottom = vv ? vv.height + vv.offsetTop : innerHeight
+          const left = vv?.offsetLeft || 0
+          const right = left + (vv?.width || innerWidth)
+          const send = field.closest('[data-composer]').querySelector('.button-icon-send')?.getBoundingClientRect()
+          const head = [...document.querySelectorAll('[data-post-assistant]')]
+            .find(el => el.getClientRects().length)?.getBoundingClientRect()
+          const contains = r => r && r.left >= left-2 && r.right <= right+2 && r.width >= 20 &&
+            r.top >= (vv?.offsetTop || 0)-2 && r.bottom <= bottom+2 && r.height >= 20
+          const font = getComputedStyle(field).fontSize
+          if (!contains(send) || !contains(head) || (vv && Math.abs(vv.scale - 1) > 0.01) || parseFloat(font) < 16) {
+            throw Error('control clipped: ' + JSON.stringify({send, head, left, right, bottom, font, scale:vv?.scale}))
+          }
           if (!field.isConnected || t.width < 24 || t.height < 16 || t.top < (vv?.offsetTop || 0) ||
               t.bottom > bottom + 2 || Math.abs(f.bottom - c.bottom) > 2 || box.getBoundingClientRect().bottom > c.top + 2) {
             throw Error('composer clipped: ' + JSON.stringify({t,c,f,bottom,innerHeight}))
@@ -510,7 +523,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         await until(() => document.activeElement === field, 'input did not focus')
         await wait(1300)
         const focused = await checkScroll()
-        return 'focused ' + Math.round(focused.bottom) + '/' + innerHeight
+        return 'focused ' + Math.round(focused.bottom) + '/' + innerHeight +
+          ', scale ' + window.visualViewport.scale + ', ' + getComputedStyle(field).fontSize + ', Send and assistant visible'
         """#
         webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self = self else { return }

@@ -13,11 +13,17 @@ async function scrollWorkload() {
     const composer = document.querySelector('[data-composer][data-pinned=true]')
     const input = composer?.querySelector('.text-input-area')
     if (!input || container.contains(input)) throw Error('Expected pinned composer outside the scroller')
+    const send = composer.querySelector('.button-icon-send')
+    if (matchMedia('(pointer: coarse), (any-pointer: coarse)').matches && parseFloat(getComputedStyle(input).fontSize) < 16) {
+        throw Error('Small touch input triggers focus zoom')
+    }
     const checkPin = () => {
         const frame = container.closest('.rp-thread').getBoundingClientRect()
         const c = composer.getBoundingClientRect()
         const t = input.getBoundingClientRect()
-        if (Math.abs(frame.bottom - c.bottom) > 2 || t.top < c.top - 1 || t.bottom > c.bottom + 1 ||
+        const action = send?.getBoundingClientRect()
+        if (!action || action.width < 20 || action.right > innerWidth + 1 || action.left < -1 ||
+            Math.abs(frame.bottom - c.bottom) > 2 || t.top < c.top - 1 || t.bottom > c.bottom + 1 ||
             c.bottom > innerHeight + 1 || t.width < 20 || container.getBoundingClientRect().bottom > c.top + 1) {
             throw Error('Composer moved out of place: ' + JSON.stringify({frame, c, t, height: innerHeight}))
         }

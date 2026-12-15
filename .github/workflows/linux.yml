@@ -30,8 +30,14 @@ jobs:
           persist-credentials: false
       - name: Build and test dependencies
         run: |
-          sudo apt-get update -q
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+          # All build dependencies come from Ubuntu. A failing optional
+          # vendor feed on a runner must not block the signed Ubuntu index.
+          apt_sources=()
+          if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+            apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          fi
+          sudo apt-get "${apt_sources[@]}" -o Acquire::Retries=3 update -q
+          sudo apt-get "${apt_sources[@]}" install --no-install-recommends -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2t64 pkg-config build-essential \
             xdotool openbox dbus-x11 imagemagick fonts-noto-cjk xvfb xauth
           rustup default stable
