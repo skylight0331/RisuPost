@@ -6,7 +6,7 @@
         type MeaningMode } from 'src/ts/process/memory/semantic/client'
     import { canUseMeaning, modelBytes, modelReady } from 'src/ts/process/memory/semantic/modelFiles'
 
-    let { chat, ko }: { chat: Chat, ko: boolean } = $props()
+    let { chat, ko, expanded = $bindable(false) }: { chat: Chat, ko: boolean, expanded?: boolean } = $props()
     const t = (a:string,b:string) => ko ? a : b
     const supported = canUseMeaning()
     const local = $derived($meaningStatus.room === meaningRoom(chat) ? $meaningStatus : undefined)
@@ -67,7 +67,7 @@
     }
 </script>
 
-<details class="meaning">
+<details class="meaning" bind:open={expanded}>
     <summary><ScanSearchIcon size={17} />{t('기기 내 의미 검색', 'On-device meaning search')}<span>{label}</span></summary>
     <div class="rp-stack">
         <p class="rp-muted">{t('다른 말로 물어봐도 비슷한 장면을 찾습니다. 이 기기에서만 켜지고, 기본 검색과 함께 작동해요.',

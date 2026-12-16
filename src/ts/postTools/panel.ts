@@ -2,21 +2,30 @@ import { get, writable } from 'svelte/store'
 import { closeWarning, toolsBusy } from './activity'
 
 export type PostTab = 'assistant' | 'memory' | 'illustration' | 'offline'
-export type PostPanel = { tab: PostTab, turn?: number, prompt?: string }
+export type PostPanel = { tab: PostTab, turn?: number, prompt?: string, receipt?: boolean }
 
 export const postPanel = writable<PostPanel | null>(null)
-export function openPostPanel(tab: PostTab, turn?: number, prompt?: string) {
-    postPanel.set({ tab, turn, prompt })
+// Shared by Escape, the header and the Android back handler. Keep the
+// contents in the mounted editor, never in this navigation store.
+export const memoryEditorDirty = writable(false)
+function protectedOperation() {
+    return get(toolsBusy) || (get(postPanel)?.tab === 'memory' && get(memoryEditorDirty))
+}
+export function openPostPanel(tab: PostTab, turn?: number, prompt?: string, receipt = false) {
+    if (get(postPanel) && protectedOperation()) { closeWarning.set(true); return }
+    closeWarning.set(false)
+    postPanel.set({ tab, turn, prompt, ...(receipt ? { receipt } : {}) })
 }
 export function requestPostClose() {
     if (!get(postPanel)) return false
-    if (get(toolsBusy)) { closeWarning.update(value => !value); return true }
+    if (protectedOperation()) { closeWarning.update(value => !value); return true }
     return closePostPanel()
 }
 export function closePostPanel(force = false) {
     if (!get(postPanel)) return false
-    if (get(toolsBusy) && !force) { closeWarning.set(true); return false }
+    if (!force && protectedOperation()) { closeWarning.set(true); return false }
     closeWarning.set(false)
+    memoryEditorDirty.set(false)
     postPanel.set(null)
     return true
 }

@@ -43,12 +43,12 @@
 .rp-head h2 { font-size: 16px; font-weight: 600 }
 .rp-head span { color: var(--soft); font-size: 13px }
 .rp-head button { margin-left: auto }
-.rp-tools .rp-tabs { display: flex; padding: 0 16px; gap: 4px; border-bottom: 1px solid var(--edge) }
-.rp-tools .rp-tabs button { border: 0; border-radius: 6px 6px 0 0; color: var(--soft); padding: 12px; min-height: 44px }
-.rp-tools .rp-tabs button[aria-busy=true]::after {
-    content: ""; width: 8px; height: 8px; background: var(--accent-ink); border-radius: 50%;
-}
-.rp-tools .rp-tabs button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent); color: var(--ink); font-weight: 600 }
+.rp-tools .rp-head { padding-block: 12px; border-bottom: 1px solid var(--edge); flex-shrink: 0 }
+.rp-tool-title { display: flex; align-items: center; gap: 10px; flex: none }
+.rp-tool-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: var(--accent-ink); background: var(--tint) }
+.rp-room { min-width: 0; border-left: 1px solid var(--edge); padding-left: 12px }
+.rp-tools.rp-tool-assistant { width: min(740px, 95vw) }
+.rp-tools.rp-tool-illustration { width: min(980px, 95vw); height: min(830px, 92dvh) }
 .rp-tools .rp-panel { flex: 1; min-height: 0; padding: 20px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable }
 /* Keep the save/stop notice in its own row. It must never cover gallery controls. */
 .rp-tools .rp-art-panel { display: flex; flex-direction: column; gap: 10px; overflow: hidden; scrollbar-gutter: auto }
@@ -73,15 +73,13 @@
 .rp-tools .rp-empty > svg { color: var(--accent-ink) }
 .rp-tools svg { flex-shrink: 0 }
 @media (max-width: 650px) {
-    .rp-tools { width: 100%; height: 100vh; height: 100dvh; border: 0; border-radius: 0;
+    .rp-tools[data-tool] { width: 100%; height: 100vh; height: 100dvh; border: 0; border-radius: 0;
         padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom) }
-    .rp-tools .rp-head { padding: 8px 10px 0 16px }
-    .rp-tools .rp-tabs { padding: 0 8px }
-    .rp-tools .rp-tabs button { flex: 1 1 auto; padding: 10px 4px; font-size: 13px; gap: 4px }
+    .rp-tools .rp-head { padding: 6px 10px 6px 16px }
     .rp-tools .rp-panel { padding: 16px }
     .rp-tools button { min-height: 42px }
     .rp-tools .rp-icon { min-width: 42px }
     .rp-tools :is(input, textarea, select) { font-size: 16px }
 }
-@media (max-width: 350px) { .rp-tools .rp-tabs svg { display: none } }
+
 @media (prefers-reduced-motion: reduce) { .rp-tools * { transition: none } }

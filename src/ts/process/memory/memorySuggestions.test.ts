@@ -34,6 +34,27 @@ describe('checked memory proposals', () => {
         expect(() => verifiedSuggestions('not an array', [], uuid)).toThrow()
     })
 
+    it('holds beliefs, dropped negations and intent promoted to action out of bulk approval', () => {
+        const cases = [
+            ['제인은 문을 열었다는 소문이 돌았다.', '제인은 문을 열었다', '제인은 문을 열었다.'],
+            ['열쇠를 맡기지 않았다.', '열쇠를 맡기지 않았다.', '열쇠를 맡겼다.'],
+            ['미아는 돌아오려고 했다.', '돌아오려고 했다.', '미아는 돌아왔다.'],
+            ['He never delivered the letter.', 'delivered the letter', 'He delivered the letter.'],
+            ['She promised to return.', 'She promised to return.', 'She returned.'],
+            ['She denied taking the key.', 'She denied taking the key.', 'She took the key.'],
+        ]
+        for (const [data, quote, text] of cases) {
+            const chat = room(line(data))
+            const note = verified(chat, { ...proposal, phase: 'resolved', text, evidence: [{ turn: 1, quote }] })
+            expect(note.phase, data).toBe('uncertain')
+            expect(enqueueSuggestions(chat, [note]).added).toBe(1)
+            expect(approveDrafts(chat.postMemory, locateSources(chat.message, [note])).accept).toEqual([])
+        }
+        const chat = room(line('떠났다는 소문이 있었다. 열쇠를 찾았다. 문이 열리지 않았다.'))
+        const fact = verified(chat, { ...proposal, text: '열쇠를 찾았다.', phase: 'resolved', evidence: [{ turn: 1, quote: '열쇠를 찾았다.' }] })
+        expect(fact.phase).toBe('resolved')
+    })
+
     it('keeps exact offsets from multiple citations and split or cropped turns', () => {
         const chat = room(line('x'.repeat(3600) + ' <think>hidden</think> ' + promise))
         const lines = recentScenes(chat)
@@ -81,6 +102,26 @@ describe('checked memory proposals', () => {
         expect(JSON.stringify(next.cards.slice(-1))).toBe(JSON.stringify(result.accept))
     })
 
+    it('holds near-identical statements with differing numbers or negation, even with different titles', () => {
+        const chat = room(line(promise))
+        const draft = (text: string): MemoryCard => ({ ...verified(chat), title: uuid(), text })
+        const current = [
+            draft('금고의 암호는 0103이다.'), draft('북쪽에 통로가 있다.'),
+            draft('The courier is a witness.'), draft('창문을 확인했다.'),
+        ]
+        const pending = [
+            draft('금고의 암호는 ０１０８이다!'), draft('북쪽에 통로가 없다.'),
+            draft('The courier is not a witness.'), draft('창문을 확인하지 않았다.'),
+            draft('도착 시각은 10:30이다.'), draft('도착 시각은 11:50이다.'),
+            draft('서랍의 암호는 0108이다.'), draft('열쇠는 현관에 뒀다.'),
+        ]
+        const result = approveDrafts({ cards: current, pending }, locateSources(chat.message, pending))
+        expect(result.accept).toEqual(pending.slice(6))
+        expect(result.contrasts.get(pending[0].id)).toEqual({ other: current[0], reason: 'number' })
+        expect(result.contrasts.get(pending[2].id)?.reason).toBe('negation')
+        expect(result.contrasts.size).toBe(6)
+    })
+
     it('keeps source references intact on a branch and drops the truncated future', () => {
         const chat = room(line(promise), line('계약을 지켰다.', 'later'))
         const first = verified(chat)
@@ -108,6 +149,19 @@ describe('local-only collection', () => {
         const split = planReview(room(line(promise)), 0, 2, 1, 22)
         expect(localSuggestions(split.flatMap(b => b.lines), ['a'], uuid)).toEqual([])
         expect(localSuggestions(recentScenes(chat), [], uuid, 0)).toEqual([])
+    })
+
+    it('avoids local false resolutions and skips out-of-character replies, even with a bookmark', () => {
+        const chat = room({ ...line('(OOC: 약속을 정리해줘)', 'q'), role: 'user' }, line('마중 약속을 취소했다.'))
+        chat.bookmarks = ['a', 'q']
+        chat.postMemory.collectLocal = true
+        expect(collectReply(chat, uuid)).toBe(0)
+        expect(planReview(chat)).toEqual([])
+        chat.message.shift()
+        expect(collectReply(chat, uuid)).toBe(1)
+        expect(chat.postMemory.pending[0].phase).toBe('uncertain')
+        const rows = localSuggestions(recentScenes(room(line('약속을 지켰다는 소문이 돌았다.'))), [], uuid)
+        expect(rows[0].phase).toBe('uncertain')
     })
 
     it('queues only a completed new reply and its user turn, with a strict cap and no automatic approval', () => {

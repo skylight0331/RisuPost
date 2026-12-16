@@ -1,31 +1,40 @@
 <script lang="ts">
+    import { revealInPanel } from './revealInPanel'
     import { yieldTask } from 'src/ts/gui/yieldTask'
-    import { onDestroy, onMount } from 'svelte'
+    import { onDestroy, onMount, untrack } from 'svelte'
     import RecallPreview from './RecallPreview.svelte'
+    import MemoryReceipt from './MemoryReceipt.svelte'
     import MemoryBoard from './MemoryBoard.svelte'
     import MemoryReview from './MemoryReview.svelte'
     import { reviewCurrent, type ReviewBatch } from 'src/ts/process/memory/memoryReview'
-    import MemoryTransfer from './MemoryTransfer.svelte'
+    import MemoryShell, { type MemoryPage } from './MemoryShell.svelte'
+    import MemoryHome from './MemoryHome.svelte'
+    import MemoryChapters from './MemoryChapters.svelte'
+    import MemoryPeople from './MemoryPeople.svelte'
+    import MemoryPreferences from './MemoryPreferences.svelte'
+    import { storyBoard } from 'src/ts/process/memory/storyBoard'
+    import { beatCurrent, outline, type Beat, type Outline } from 'src/ts/process/memory/storyOutline'
+    import { beatCard } from 'src/ts/process/memory/storyChapter'
     import { v4 } from 'uuid'
     import { ArchiveIcon, BookOpenIcon, CheckIcon, CornerUpRightIcon, HistoryIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SparklesIcon, XIcon } from '@lucide/svelte'
     import { DBState, ScrollToMessageStore } from 'src/ts/stores.svelte'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
-    import { closePostPanel } from 'src/ts/postTools/panel'
+    import { closeWarning } from 'src/ts/postTools/activity'
+    import { closePostPanel, memoryEditorDirty } from 'src/ts/postTools/panel'
     import { isShown } from 'src/ts/postTools/model'
     import { sourceLinks } from 'src/ts/process/memory/sourceLinks.svelte'
     import { activeMessageRevision, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
-    import { kindName, memoryKinds, memoryTimeline, putCard, readBook, recentScenes,
+    import { kindName, memoryKinds, normalizeQuestions, memoryTimeline, putCard, readBook, recentScenes,
         sourcesCurrent, cleanMemory, type MemoryCard, type MemoryKind, type MemoryState } from 'src/ts/process/memory/memoryBook'
     import { createMemoryPreset, getResolvedMemoryPreset, setChatMemoryPreset, syncMemoryMirror } from 'src/ts/process/memory/memoryPresets'
-    import { ceilings, recallBlock, recallLabel, recallMode, recallModes, type RecallMode } from 'src/ts/process/memory/recallProfiles'
+    import { recallBlock, recallLabel, recallMode, type RecallMode } from 'src/ts/process/memory/recallProfiles'
     import { approveDrafts, citationExcerpt, matchingTopics, topicKey } from 'src/ts/process/memory/memorySuggestions'
-    import { reasonName, intentName, storyPhases, storyNames, storyLabel, phaseName, inView, maskedSources, visibleNote } from 'src/ts/process/memory/memoryStory'
+    import { storyPhases, storyNames, storyLabel, phaseName, inView, maskedSources, visibleNote } from 'src/ts/process/memory/memoryStory'
     import { recallReceipts } from 'src/ts/process/memory/recallTrace'
 
-    let { char, chat, ko, turn, visible }: { char: character, chat: Chat, ko: boolean, turn?: number, visible: boolean } = $props()
+    let { char, chat, ko, turn, visible, showReceipt = false }: { showReceipt?: boolean, char: character, chat: Chat, ko: boolean, turn?: number, visible: boolean } = $props()
     const t = (a: string, b: string) => ko ? a : b
     const preset = $derived(getResolvedMemoryPreset(DBState.db, char, chat))
-    const inherited = $derived(getResolvedMemoryPreset(DBState.db, char, { memoryPresetId: 'default' }))
     const mode = $derived(recallMode(preset))
     const book = $derived(readBook(chat.postMemory))
     const timeline = $derived(memoryTimeline(book.cards))
@@ -34,7 +43,13 @@
     let sourceNumber = $state<number | undefined>()
     let replacing = $state('')
     const receipt = $derived($recallReceipts.get(chat.id))
-    let view = $state<'cards' | 'search' | 'receipt' | 'preview' | 'story'>('cards')
+    let view = $state<MemoryPage>(untrack(() => showReceipt ? 'receipt' : 'home'))
+    let reviewMode = $state<'events' | 'sweep' | 'recent'>('recent')
+    let openMeaning = $state(false)
+    let passage = $state.raw<Beat>()
+    let chapters = $state.raw<Outline>()
+    let chapterPage = $state<number>()
+    let failed = $state(false)
     let filter = $state<MemoryKind | 'all' | 'archived' | 'pending' | 'previous'>('all')
     let query = $state('')
     let results = $state<number[]>([])
@@ -47,24 +62,64 @@
     let limit = $state(30)
     let editing = $state<MemoryCard | null>(null)
     let tags = $state('')
+    let questions = $state('')
     let people = $state('')
     let known = $state('')
+    let initialEditor = $state('')
+    let initialNote: string | undefined, initialParent: string | undefined
+    let discard = $state(false)
+    function editorValue() {
+        return JSON.stringify([editing, tags, questions, people, known])
+    }
+    function storedNote(id: string) {
+        return JSON.stringify(book.cards.find(c => c.id === id) ?? book.pending?.find(c => c.id === id))
+    }
+    $effect(() => {
+        const dirty = !!editing && initialEditor !== editorValue()
+        if (!dirty && untrack(() => $memoryEditorDirty)) closeWarning.set(false)
+        memoryEditorDirty.set(dirty)
+        if (!dirty) discard = false
+    })
     let error = $state('')
     let status = $state('')
-    let inspecting = $state(false)
     let working = $state(false)
     let reviewed = $state.raw<ReviewBatch>()
     const proposals = $derived(book.pending ?? [])
     let confirmDismiss = $state(false)
     let approved = $state.raw<MemoryCard[]>([])
     const readLinks = sourceLinks(() => {
-        if (!visible || (view !== 'cards' && view !== 'story') || chat.isStreaming) return
+        if (!visible || (!editing && !['home','cards','story','chapters','people','review','receipt'].includes(view)) || chat.isStreaming) return
         // Track only the source list during an edit, not every keystroke in a note.
-        const cards = editing ? [{ sources: editing.sources.slice() }] : [...book.cards, ...proposals]
+        const cards: Pick<MemoryCard, 'sources'>[] = editing ? [{ sources: editing.sources.slice() }] : [...book.cards, ...proposals]
+        if (!editing && view === 'receipt' && receipt) {
+            const sources = receipt.hits.filter(h => h.source && h.stamp).map(h => ({ id: h.source, hash: h.stamp }))
+            cards.push({ sources })
+        }
         return { rows: chat.message, cards, excluded: book.excluded, revision: activeMessageRevision.value }
     })
     const found = $derived(readLinks())
-    const bundle = $derived(proposals.length && found && !editing ? approveDrafts(book, found) : undefined)
+    const board = $derived(storyBoard(book, found, timeline))
+    // The overview and chapter reader share one outline. Never subscribe
+    // the UI to every character of every turn while streaming.
+    $effect(() => {
+        chapters = undefined
+        failed = false
+        if (!visible || editing || chat.isStreaming || (view !== 'home' && view !== 'chapters')) return
+        const tail = view === 'home'
+        const currentBook = book, links = found
+        if (!links) return
+        void activeMessageRevision.value
+        void chat.message.length
+        void chat.bookmarks?.length
+        let live = true
+        untrack(() => outline(chat, currentBook, links, () => live, tail)).then(result => {
+            if (!live) return
+            chapters = result
+            failed = !result
+        }).catch(() => { if (live) failed = true })
+        return () => { live = false }
+    })
+    const bundle = $derived(view === 'review' && proposals.length && found && !editing ? approveDrafts(book, found) : undefined)
     const filtered = $derived.by(() => {
         const needle = query.trim().toLocaleLowerCase()
         return book.cards.filter(c => {
@@ -73,7 +128,7 @@
             if (filter !== 'previous' && filter !== 'archived' && timeline.previous.has(c.id)) return false
             if (filter === 'pending' && (!found || sourcesCurrent(c, found))) return false
             if (!['pending', 'all', 'archived', 'previous'].includes(filter) && c.kind !== filter) return false
-            return !needle || [c.title, c.text, c.storyTime ?? '', ...c.keywords, ...(c.people ?? []), ...(c.knownBy ?? [])].some(k => k.toLocaleLowerCase().includes(needle))
+            return !needle || [c.title, c.text, c.storyTime ?? '', c.place ?? '', c.feeling ?? '', c.cause ?? '', c.chapter ?? '', ...c.keywords, ...c.recallQuestions ?? [], ...(c.people ?? []), ...(c.knownBy ?? [])].some(k => k.toLocaleLowerCase().includes(needle))
         }).sort((a,b) => Number(b.state === 'pinned') - Number(a.state === 'pinned') || b.updated - a.updated)
     })
     let removeId = $state('')
@@ -81,6 +136,55 @@
         trackChatForSave(char.chaId, chat.id)
         status = t('이 대화에 반영했습니다.', 'Updated this chat.')
         error = ''
+    }
+    function go(next: MemoryPage, mode: typeof reviewMode = 'recent') {
+        if (working || editing || !isShown(char, chat)) return
+        request++
+        openMeaning = view === 'settings' && next === 'preview'
+        view = next
+        reviewMode = mode
+        query = status = error = removeId = ''
+        confirmDismiss = false
+        limit = 30
+        if (next === 'search') { mutedOnly = false; searched = false; search() }
+    }
+    function apply(key: RecallMode) {
+        const existing = DBState.db.memoryPresets?.find(p => recallMode(p) === key)
+        selectMode(existing?.id ?? 'new:' + key)
+    }
+    function record(beat: Beat) {
+        if (!isShown(char, chat) || working) return
+        if (!beatCurrent(chat, beat)) {
+            error = t('원문이 바뀌었습니다. 목록에서 다시 확인해 주세요.', 'The source changed. Check the list again.')
+            return
+        }
+        edit(beatCard(beat, v4))
+        passage = beat
+    }
+    function changePassage(past: boolean) {
+        if (!passage || !editing || past === !!editing.pastEvent) return
+        const draft = beatCard(passage, () => editing.id, past)
+        editing.kind = draft.kind
+        editing.pastEvent = draft.pastEvent
+        if (past) {
+            editing.sources = draft.sources
+            if (editing.phase === 'open') editing.phase = undefined
+            if (editing.state === 'pinned') editing.state = 'related'
+        }
+    }
+    function createPerson(name?: string) {
+        edit()
+        if (!editing) return
+        if (name) {
+            people = name
+            editing.kind = 'relationship'
+        } else editing.kind = 'person'
+    }
+    function cancel() {
+        if ($memoryEditorDirty && !discard) { discard = true; return }
+        discard = false
+        replacing = error = status = ''
+        editing = null
     }
     function selectMode(value: string) {
         if (!isShown(char, chat)) return
@@ -102,27 +206,45 @@
             error = t('비활성화했거나 제외한 메시지입니다.', 'This message is disabled or excluded.')
             return
         }
+        passage = undefined
         editing = card ? { ...card } : {
             id: v4(), kind: 'fact', state: 'related', title: '', text: line?.text.slice(0, 1600) ?? '',
             keywords: [], sources: line?.source ? [line.source] : [], updated: Date.now(),
         }
         replacing = ''
         sourceNumber = undefined
+        questions = editing.recallQuestions?.join('\n') ?? ''
         tags = editing.keywords.join(', ')
         people = editing.people?.join(', ') ?? ''
         known = editing.knownBy?.join(', ') ?? ''
+        initialNote = storedNote(editing.id)
+        initialEditor = editorValue()
+        discard = false
         removeId = ''
         error = status = ''
-        view = 'cards'
-        inspecting = false
+    }
+    function linkQuestion(question: string, card?: MemoryCard, at?: number, excerpt?: string) {
+        if (!isShown(char, chat) || chat.isStreaming) return
+        const linked = normalizeQuestions([...(card?.recallQuestions ?? []), question])
+        if (!linked) {
+            error = t('질문은 한 줄에 200자, 기억마다 8개까지 연결할 수 있어요. 태그는 빼 주세요.', 'Use up to eight plain questions, at most 200 characters each.')
+            return
+        }
+        edit(card, at)
+        if (!editing) return
+        if (!card && excerpt) editing.text = excerpt
+        questions = linked.join('\n')
     }
     function revise(prior: MemoryCard, suggestion?: MemoryCard) {
         edit({
             ...(suggestion ?? { ...prior, id: v4(), text: '', sources: [] }),
             series: prior.series || prior.id, updated: Date.now(), state: prior.state,
-            knownBy: suggestion?.knownBy ?? prior.knownBy, people: suggestion?.people ?? prior.people,
+            recallQuestions: prior.recallQuestions, knownBy: suggestion?.knownBy ?? prior.knownBy, people: suggestion?.people ?? prior.people,
             storyTime: suggestion?.storyTime, phase: suggestion ? suggestion.phase : prior.phase,
+            feeling: suggestion?.feeling, cause: suggestion?.cause, place: suggestion?.place,
+            chapter: suggestion?.chapter ?? prior.chapter,
         })
+        initialParent = storedNote(prior.id)
         replacing = prior.id
         filter = 'all'
         query = ''
@@ -140,10 +262,17 @@
         sourceNumber = undefined
     }
     onMount(() => { if (turn != null) edit(undefined, turn) })
-    onDestroy(() => { request++ })
+    onDestroy(() => {
+        request++
+        if ($memoryEditorDirty) {
+            memoryEditorDirty.set(false)
+            closeWarning.set(false)
+        }
+    })
     function save(card: MemoryCard) {
         if (!isShown(char, chat)) return
-        if (replacing && timeline.current.get(card.series)?.id !== replacing) {
+        if (editing && storedNote(card.id) !== initialNote || replacing &&
+            (timeline.current.get(card.series)?.id !== replacing || storedNote(replacing) !== initialParent)) {
             error = t('원래 기억이 바뀌었습니다. 목록에서 다시 확인해 주세요.', 'The original note changed. Review the current version again.')
             return
         }
@@ -152,18 +281,44 @@
             return
         }
         replacing = ''
+        if (editing && !['review', 'people', 'story'].includes(view)) {
+            view = 'cards'
+            filter = 'all'
+            query = ''
+        }
         editing = null
         changed()
     }
     function submit() {
         if (!editing) return
+        if (editing.sources.length && (!found || !sourcesCurrent(editing, found))) {
+            error = !found ? t('원문을 확인하고 있어요. 잠시 후 다시 저장해 주세요.', 'Sources are still being checked. Please wait.')
+                : t('연결한 원문이 바뀌었어요. 아래에서 확인 후 다시 연결해 주세요.', 'Check the changed sources and relink them below.')
+            return
+        }
+        if (passage && !beatCurrent(chat, passage)) {
+            error = t('선택한 장면이 바뀌었어요. 원문을 다시 골라 주세요.', 'The selected passage changed. Choose it again.')
+            return
+        }
         const names = (text: string) => storyNames(text.split(/[,，]/).map(n => n.trim()).filter(Boolean))
         const cast = names(people), allowed = names(known)
         if (!cast || !allowed || editing.storyTime?.trim() && !storyLabel(editing.storyTime, 100)) {
             error = t('이름은 64자 이내로 16명까지 입력하고 시간과 이름에는 태그를 빼 주세요.', 'Use up to 16 names of 64 characters each. Leave markup out of names and time.')
             return
         }
-        save({ ...editing, keywords: tags.split(/[,，]/), people: cast, knownBy: allowed, storyTime: editing.storyTime?.trim() })
+        if ([editing.place, editing.chapter, editing.feeling].some(s => s?.trim() && !storyLabel(s, 100)) ||
+            editing.cause?.trim() && !storyLabel(editing.cause, 160)) {
+            error = t('장면 정보에 태그나 특수 문자를 넣을 수 없어요.', 'Remove markup from scene details.')
+            return
+        }
+        const recallQuestions = normalizeQuestions(questions.split(/\r?\n/).map(s => s.trim()).filter(Boolean))
+        if (!recallQuestions) {
+            error = t('질문은 한 줄에 200자, 기억마다 8개까지 연결할 수 있어요. 태그는 빼 주세요.', 'Use up to eight plain questions, at most 200 characters each.')
+            return
+        }
+        save({ ...editing, recallQuestions: recallQuestions.length ? recallQuestions : undefined, keywords: tags.split(/[,，]/), people: cast, knownBy: allowed,
+            storyTime: editing.storyTime?.trim(), place: editing.place?.trim(), feeling: editing.feeling?.trim(),
+            chapter: editing.chapter?.trim(), cause: editing.cause?.trim() })
     }
     function dismiss(id?: string) {
         if (!isShown(char, chat) || working) return
@@ -261,72 +416,37 @@
         }
         chat.postMemory = { ...book, reviewed: reviewed.end }
         reviewed = undefined
-        inspecting = false
         changed()
         status = t('정리한 위치를 저장했습니다.', 'Saved your review position.')
     }
 </script>
 
 {#snippet storyTags(c: MemoryCard)}
-    {#if c.phase || c.storyTime || c.people?.length || c.knownBy?.length}
+    {#if c.pastEvent || c.phase || c.storyTime || c.people?.length || c.knownBy?.length || c.chapter || c.feeling || c.place || c.cause || c.recallQuestions?.length}
         <div class="story-tags">
+            {#if c.pastEvent}<span>{t('과거 사건', 'Past event')}</span>{/if}
             {#if c.phase}<span>{phaseName(c.phase, ko)}</span>{/if}
+            {#if c.chapter}<span>{c.chapter}</span>{/if}
+            {#if c.feeling}<span>{c.feeling}</span>{/if}
+            {#if c.place}<span>{c.place}</span>{/if}
+            {#if c.recallQuestions?.length}<span>{t('연결 질문', 'Questions')} · {c.recallQuestions.length}</span>{/if}
             {#if c.storyTime}<span>{c.storyTime}</span>{/if}
             {#if c.people?.length}<span>{c.people.join(' · ')}</span>{/if}
             {#if c.knownBy?.length}<span>{t('아는 사람', 'Known to')} · {c.knownBy.join(', ')}</span>{/if}
         </div>
     {/if}
+    {#if c.cause}<p class="rp-muted">{t('계기', 'Reason')} · {c.cause}</p>{/if}
     {#if !inView(c, book.viewpoint) || (visibleNote(c, book, mutedSources) === false && c.sources.some(s => !book.excluded.includes(s.id) && mutedSources.has(s.id)))}
         <span class="rp-muted">{t('현재 시점에서는 회상하지 않아요.', 'Hidden from this viewpoint.')}</span>
     {/if}
 {/snippet}
 
-<div class="rp-stack">
-    <div class="rp-row rp-spread">
-        <div>
-            <h3>{t('이 대화의 기억', 'Chat memories')}</h3>
-            <div class="rp-muted">{mode ? t('회상 상한 ', 'Recall limit ') + Math.min(ceilings[mode], book.budget ?? Infinity) + t(' 토큰', ' tokens') : t('저장한 기억은 PostMemory를 선택하면 사용합니다.', 'Select PostMemory to use these notes.')}</div>
-        </div>
-        <select aria-label={t('기억 프리셋', 'Memory preset')} value={chat.memoryPresetId ?? 'default'}
-            onchange={e => selectMode(e.currentTarget.value)}>
-            <option value="default">{t('기본값 따르기', 'Inherit')} · {inherited?.name ?? t('꺼짐', 'Off')}</option>
-            <option value="off">{t('장기기억 끄기', 'Memory off')}</option>
-            {#each DBState.db.memoryPresets ?? [] as p}<option value={p.id}>{p.name}</option>{/each}
-            <optgroup label={t('새 프리셋 만들고 적용', 'Create and apply')}>
-                {#each recallModes as key}<option value={'new:' + key}>＋ {recallLabel(key, ko)}</option>{/each}
-            </optgroup>
-        </select>
-    </div>
-    {#if !mode}
-        <div class="rp-hint rp-row rp-spread">
-            <span class="rp-grow">{t('균형 모드는 추가 모델 호출 없이 관련 원문과 기억을 찾습니다.', 'Balanced retrieves related quotes and notes without extra model calls.')}</span>
-            <button class="rp-primary" onclick={() => selectMode(DBState.db.memoryPresets?.find(p => recallMode(p) === 'balanced')?.id ?? 'new:balanced')}>{t('이 채팅에 균형 적용', 'Use Balanced')}</button>
-        </div>
-    {:else}
-        <details>
-            <summary>{t('회상 예산과 비용', 'Budget and cost')} · {recallLabel(mode, ko)}</summary>
-            <div class="rp-row">
-                <select aria-label={t('회상 상한', 'Recall cap')} value={book.budget ?? 0} onchange={e => {
-                    chat.postMemory = { ...book, budget: Number(e.currentTarget.value) || undefined }
-                    changed()
-                }}>
-                    <option value={0}>{t('모델에 맞춤', 'Auto')}</option>
-                    {#each [128,256,384,512,768,1024].filter(n => n < ceilings[mode]) as n}<option value={n}>{n} {t('토큰', 'tokens')}</option>{/each}
-                </select>
-                <span class="rp-muted rp-grow">{mode === 'hybrid' ? t('HypaV3 요약과 임베딩 비용이 발생할 수 있습니다.', 'HypaV3 summaries and embeddings can cost extra.') : t('별도 호출 없음. 회상한 내용은 채팅 모델의 입력 토큰에 포함됩니다.', 'No extra requests. Recalled content counts toward model input.')}</span>
-            </div>
-        </details>
-    {/if}
-    {#if !editing && book.viewpoint}
-        <div class="rp-row rp-hint">
-            <span class="rp-grow">{t('현재 시점', 'Viewpoint')} · <strong>{book.viewpoint}</strong></span>
-            <button class="rp-link" onclick={() => { view = 'story'; query = '' }}>{t('시점 관리', 'Manage viewpoint')}</button>
-            <button class="rp-link" onclick={() => chooseView('')}>{t('공유 기억만', 'Shared only')}</button>
-        </div>
-    {/if}
-    {#if error}<p class="rp-error" role="alert">{error}</p>{:else if status}<p class="rp-muted" role="status">{status}</p>{/if}
+
+<MemoryShell {ko} {view} {go} {working} {mode} {cancel} {status} {error} pending={proposals.length} viewpoint={book.viewpoint}
+    editing={!editing ? '' : replacing ? t('변경 기록', 'Record a change') : editing.pastEvent ? t('과거 사건 기록', 'Record a past event')
+        : timeline.groups.has(editing.series || editing.id) ? t('기억 수정', 'Edit note') : t('기억 쓰기', 'New note')}>
     {#if editing}
-        <form class="rp-stack" onsubmit={e => { e.preventDefault(); submit() }}>
+        <form use:revealInPanel class="rp-stack pm-editor" onsubmit={e => { e.preventDefault(); submit() }}>
             {#if replacing}
                 <div class="rp-stack rp-hint">
                     <strong>{t('변경 전', 'Before')}</strong>
@@ -334,14 +454,28 @@
                     <span>{t('수정 이력에 남기고 새 내용만 회상합니다. 새 기록을 보관하면 이전 기록이 다시 적용됩니다.', 'Only the new version will be recalled. Archive it to restore the earlier version.')}</span>
                 </div>
             {/if}
+            {#if passage}
+                <div class="rp-row pm-scope">
+                    <button type="button" aria-pressed={!!editing.pastEvent} onclick={() => changePassage(true)}>{t('그때의 사건','Past event')}</button>
+                    <button type="button" aria-pressed={!editing.pastEvent} onclick={() => changePassage(false)}>{t('지금도 유효한 기억','Still applies')}</button>
+                </div>
+            {/if}
             <div class="rp-row">
-                <select aria-label={t('분류', 'Category')} bind:value={editing.kind}>
+                <select aria-label={t('분류', 'Category')} disabled={editing.pastEvent} bind:value={editing.kind}>
                     {#each memoryKinds as kind}<option value={kind}>{kindName(kind, ko)}</option>{/each}
                 </select>
                 <input class="rp-grow" maxlength="100" placeholder={t('제목', 'Title')} aria-label={t('제목', 'Title')} bind:value={editing.title} />
             </div>
             <label>{t('기억할 내용', 'What to remember')}<textarea rows="5" required maxlength="1600" bind:value={editing.text} placeholder={t('예: 유리 온실 열쇠는 은서가 보관한다.', 'Eunseo keeps the greenhouse key.')}></textarea></label>
             <label>{editing.kind === 'person' ? t('별명 · 쉼표로 구분, 다른 기억에서 본명도 검색', 'Aliases · comma separated, also match this name in other notes') : t('검색어 · 쉼표로 구분, 모델에 보내지 않음', 'Keywords · comma separated, kept local')}<input bind:value={tags} maxlength="1024" placeholder={t('은서, 정원사, 온실', 'Eunseo, gardener, greenhouse')} /></label>
+            <details class="rp-hint" open={!!questions}>
+                <summary>{t('이 기억에 질문 연결', 'Link questions to this note')}</summary>
+                <label>{t('한 줄에 한 질문 · 최대 8개', 'One question per line · up to 8')}
+                    <textarea bind:value={questions} rows="2" maxlength="1607" aria-label={t('연결할 질문', 'Linked questions')}></textarea>
+                </label>
+                <p class="rp-muted">{t('같은 질문을 하면 이 기억을 우선 찾아요. 질문 목록은 카드와 함께 저장하고 모델에 보내지 않아요.',
+                    'Prioritize this note for the same question. Saved questions stay with the note and are omitted from model input.')}</p>
+            </details>
             <details class="rp-hint" open={!!(editing.people?.length || editing.phase || editing.knownBy?.length || editing.storyTime)}>
                 <summary>{t('등장인물 · 시간 · 진행 상태 · 아는 사람', 'People, time, status and who knows')}</summary>
                 <div class="rp-stack">
@@ -351,24 +485,36 @@
                         <label class="rp-grow">{t('진행 상태', 'Status')}
                             <select bind:value={editing.phase}>
                                 <option value={undefined}>{t('지정 안 함', 'None')}</option>
-                                {#each storyPhases as phase}<option value={phase}>{phaseName(phase, ko)}</option>{/each}
+                                {#each storyPhases as phase}<option value={phase} disabled={editing.pastEvent && phase === 'open'}>{phaseName(phase, ko)}</option>{/each}
                             </select>
                         </label>
                     </div>
                     <label>{t('이 사실을 아는 사람만 · 쉼표로 구분', 'Only known to · comma separated')}
                         <input bind:value={known} maxlength="1056" placeholder={t('비우면 모든 시점에서 회상', 'Leave empty for shared knowledge')} />
                     </label>
-                    <p class="rp-muted">{t('이름을 적으면 흐름 탭에서 같은 이름을 시점으로 선택할 때만 회상합니다. 일반 채팅 본문이나 HypaV3 요약은 가리지 않습니다.', 'Only matching viewpoints on the Story tab will recall a restricted note. Regular dialogue and HypaV3 summaries remain visible.')}</p>
+                    <p class="rp-muted">{t('이름을 적으면 흐름·시점에서 같은 이름을 선택할 때만 회상합니다. 일반 채팅 본문이나 HypaV3 요약은 가리지 않습니다.', 'Only matching viewpoints in Timeline will recall a restricted note. Regular dialogue and HypaV3 summaries remain visible.')}</p>
                 </div>
             </details>
+            <details class="rp-hint" open={!!(editing.chapter || editing.place || editing.feeling || editing.cause)}>
+                <summary>{t('장 제목 · 장소 · 감정 · 계기', 'Chapter, place, feeling and cause')}</summary>
+                <div class="pm-field-grid">
+                    <label>{t('장 제목','Chapter')}<input bind:value={editing.chapter} maxlength="100"/></label>
+                    <label>{t('장소','Place')}<input bind:value={editing.place} maxlength="100"/></label>
+                    <label>{t('누구의 어떤 감정인지','Whose feeling')}<input bind:value={editing.feeling} maxlength="100"/></label>
+                    <label>{t('직접 확인한 이유나 계기','Stated cause')}<input bind:value={editing.cause} maxlength="160"/></label>
+                </div>
+            </details>
+            {#if editing.pastEvent}
+                <p class="rp-hint">{t('과거 사건으로 기록합니다. 현재 설정이나 미해결 약속으로 쓰지 않아요.', 'Historical event only. It will not update a current fact or an open thread.')}</p>
+            {/if}
             <label>{t('회상 방식', 'When to recall')}
                 <select bind:value={editing.state}>
                     <option value="related">{t('관련 있을 때', 'When relevant')}</option>
-                    <option value="pinned">{t('우선 포함 · 예산 안에서', 'Pinned · within budget')}</option>
+                    <option value="pinned" disabled={editing.pastEvent}>{t('우선 포함 · 예산 안에서', 'Pinned · within budget')}</option>
                     <option value="archived">{t('보관만', 'Archive only')}</option>
                 </select>
             </label>
-            {#if editing.sources.length < 24 && chat.message.length}
+            {#if !passage && !editing.pastEvent && editing.sources.length < 24 && chat.message.length}
                 <div class="rp-row">
                     <input type="number" min="1" max={chat.message.length} bind:value={sourceNumber} class="rp-grow"
                         aria-label={t('원문 번호', 'Source number')} placeholder={t('원문 번호', 'Source number') + ' · 1–' + chat.message.length} />
@@ -391,240 +537,217 @@
                         {#if links && !sourcesCurrent(editing, links) && editing.sources.every(s => links.has(s.id))}
                             <button type="button" onclick={() => editing.sources = editing.sources.map(s => ({ id: s.id, hash: links.get(s.id).hash }))}>{t('확인한 원문에 다시 연결', 'Relink reviewed sources')}</button>
                         {/if}
-                        <button type="button" onclick={() => editing.sources = []}>{t('출처 연결 해제', 'Detach sources')}</button>
+                        {#if !passage && !editing.pastEvent}<button type="button" onclick={() => editing.sources = []}>{t('출처 연결 해제', 'Detach sources')}</button>{/if}
                     </div>
                 </div>
             {/if}
-            <div class="rp-row rp-spread">
-                <button type="button" onclick={() => { replacing = ''; editing = null }}>{t('취소', 'Cancel')}</button>
-                <button type="submit" class="rp-primary" disabled={!editing.text.trim()}><CheckIcon size={16} />{t('기억 저장', 'Save memory')}</button>
+            <div class="rp-row rp-spread pm-submit">
+                {#if discard}
+                    <span class="rp-grow" role="alert">{t('수정한 내용을 버릴까요?', 'Discard your changes?')}</span>
+                    <button type="button" onclick={cancel}>{t('버리기', 'Discard')}</button>
+                    <button type="button" class="rp-primary" onclick={() => discard = false}>{t('계속 쓰기', 'Keep editing')}</button>
+                {:else}
+                    <button type="button" onclick={cancel}>{t('취소', 'Cancel')}</button>
+                    <button type="submit" class="rp-primary" disabled={!editing.text.trim()}><CheckIcon size={16} />{t('기억 저장', 'Save memory')}</button>
+                {/if}
             </div>
         </form>
-    {:else}
-        <div class="rp-row memory-tabs">
-            <button class:rp-picked={view === 'cards'} onclick={() => { view = 'cards'; query = '' }}>{t('기억', 'Notes')} {book.cards.length}</button>
-            <button class:rp-picked={view === 'story'} onclick={() => { view = 'story'; query = '' }}>{t('흐름', 'Story')}</button>
-            <button class:rp-picked={view === 'search'} onclick={() => { view = 'search'; query = ''; search() }}>{t('원문 찾기', 'Sources')}</button>
-            <button class:rp-picked={view === 'preview'} onclick={() => view = 'preview'}>{t('회상 연습·의미 검색', 'Try recall & meaning')}</button>
-            <button class:rp-picked={view === 'receipt'} onclick={() => view = 'receipt'}>{t('직전 회상', 'Last recall')}</button>
-        </div>
-        {#if view === 'story'}
-            <MemoryBoard {chat} {book} {timeline} {ko} {found} {chooseView} {jump} {edit} {revise} />
-        {:else if view === 'cards'}
+
+    {:else if view === 'home'}
+        <MemoryHome {ko} {book} {board} sweep={() => go('review', 'sweep')} checking={!found} {chapters} {mode} {go} {edit} {record} {jump}
+            receipt={receipt?.presetId === preset?.id ? receipt : undefined}
+            turns={chat.message.length} scanning={!chapters && !failed} enable={() => apply('balanced')} shared={() => chooseView('')} />
+    {:else if view === 'settings'}
+        <MemoryPreferences {chat} {char} {ko} {book} {mode} {go} {apply} {selectMode} {changed} />
+    {:else if view === 'chapters'}
+        <MemoryChapters {char} {chat} {ko} data={chapters} bind:page={chapterPage} bind:working {record} {jump} {edit} {failed} review={() => go('review', 'events')}/>
+    {:else if view === 'people'}
+        <MemoryPeople {ko} {board} {chooseView} {jump} {edit} create={createPerson} viewpoint={book.viewpoint} pending={!found} />
+    {:else if view === 'story'}
+        <MemoryBoard {chat} {book} {timeline} {ko} {found} {chooseView} {jump} {edit} {revise}/>
+    {:else if view === 'review'}
+        <MemoryReview {chat} {char} {ko} {turn} {changed} {reviewMode} bind:reviewed bind:working />
+        {#if !working && reviewed}
             <div class="rp-row">
-                <button class="rp-primary" disabled={working} onclick={() => edit()}><PlusIcon size={16} />{t('직접 쓰기', 'New note')}</button>
-                <button disabled={working} onclick={() => inspecting = !inspecting}><SparklesIcon size={16} />{t('기기·AI로 정리', 'Local or AI review')}</button>
+                <button disabled={!!proposals.length} onclick={markReviewed}>
+                    #{reviewed.lines.at(-1).at+1}{reviewed.end.offset ? t(' 일부', ' (partial)') : ''} · {t('여기까지 확인', 'Mark reviewed')}
+                </button>
+                <button class="rp-link" onclick={() => reviewed = undefined}>{t('위치 유지', 'Keep old position')}</button>
+                {#if proposals.length}<span class="rp-muted">{t('남은 후보를 저장하거나 제외하면 위치를 기록할 수 있습니다.', 'Save or dismiss suggestions before marking your place.')}</span>{/if}
             </div>
-            <label class="rp-row">
-                <input type="checkbox" checked={book.collectLocal === true} disabled={working}
-                    onchange={e => {
-                        if (!isShown(char, chat)) return
-                        chat.postMemory = { ...book, collectLocal: e.currentTarget.checked || undefined }
-                        changed()
-                    }} />
-                <span class="rp-grow">{t('새 답변에서 기억 후보 자동 수집', 'Collect suggestions from new replies')}
-                    <small class="rp-muted block">{t('이 대화에서만 · 추가 호출 없이 최대 두 문장씩 검토함에 넣어요.', 'This chat only. Queue up to two passages for review without extra requests.')}</small>
-                </span>
-            </label>
-            {#if inspecting}
-                <MemoryReview {chat} {char} {ko} {turn} {changed} bind:reviewed bind:working />
-            {/if}
-            {#if !working && reviewed}
-                <div class="rp-row">
-                    <button disabled={!!proposals.length} onclick={markReviewed}>
-                        #{reviewed.lines.at(-1).at+1}{reviewed.end.offset ? t(' 일부', ' (partial)') : ''} · {t('여기까지 확인', 'Mark reviewed')}
-                    </button>
-                    <button class="rp-link" onclick={() => reviewed = undefined}>{t('위치 유지', 'Keep old position')}</button>
-                    {#if proposals.length}<span class="rp-muted">{t('남은 후보를 저장하거나 제외하면 위치를 기록할 수 있습니다.', 'Save or dismiss suggestions before marking your place.')}</span>{/if}
-                </div>
-            {/if}
-            {#if !found && (proposals.length || book.cards.length)}
-                <p class="rp-muted" role="status">{chat.isStreaming ? t('응답이 끝나면 출처를 확인합니다.', 'Sources will be checked after the reply.') :
-                    t('연결한 원문을 확인하고 있어요.', 'Checking sources…')}</p>
-            {/if}
-            {#if approved.length && !working}
-                <button class="rp-link" onclick={undoApproval}>{t('방금 승인한 항목 검토함으로 되돌리기', 'Return last approval to review')}</button>
-            {/if}
-            {#if proposals.length && !working}
-                <div class="rp-hint rp-stack">
-                    <strong>{t('검토함', 'Review queue')} · {proposals.length}</strong>
-                    <p class="rp-muted">{t('숫자와 부정 표현을 원문과 대조해 주세요. 제목이 겹치거나 시점 제한·미확인인 항목은 하나씩 검토합니다.', 'Only approved notes are recalled. Verify names, numbers and negation. Review matching titles, restricted and uncertain notes individually.')}</p>
-                    <div class="rp-row">
-                        {#if bundle?.accept.length}
-                            <button class="rp-primary" onclick={approve}>{t('일괄 승인', 'Approve eligible')} · {bundle.accept.length}</button>
-                        {/if}
-                        {#if confirmDismiss}
-                            <button onclick={() => confirmDismiss = false}>{t('취소', 'Cancel')}</button>
-                            <button onclick={() => dismiss()}>{t('후보 전체 비우기 확인', 'Clear all suggestions')}</button>
-                        {:else}
-                            <button class="rp-link" onclick={() => confirmDismiss = true}>{t('검토함 비우기', 'Clear queue')}</button>
-                        {/if}
-                    </div>
-                </div>
-            {/if}
-            {#each (working ? [] : proposals) as c (c.id)}
-                {@const valid = found && sourcesCurrent(c, found) && !c.sources.some(s => mutedSources.has(s.id))}
-                {@const matches = topics.get(topicKey(c))}
-                {@const related = matches?.length === 1 ? matches[0] : undefined}
-                <div class="rp-rule">
-                    <h4>{t('후보', 'Suggestion')} · {c.title || kindName(c.kind, ko)}</h4><p class="rp-copy">{c.text}</p>
-                    {@render storyTags(c)}
-                    {#if related}<p class="rp-muted">{t('같은 제목의 현재 기억', 'Current note with the same title')} · {related.text}</p>{/if}
-                    {#if valid}
-                        {#each c.sources as source}
-                            {@const at = found.get(source.id)?.at}
-                            <details><summary>{t('인용 원문', 'Quoted passage')} · #{at+1}</summary>
-                                <p class="rp-copy">{citationExcerpt(chat.message[at], source)}</p></details>
-                        {/each}
-                    {:else if found}
-                        <p class="rp-error">{t('원문이 바뀌었거나 제외된 후보입니다.', 'The source changed or is excluded.')}</p>
-                    {/if}
-                    <div class="rp-row">
-                        <button class="rp-link" disabled={!valid} onclick={() => save(c)}>{t('저장', 'Save')}</button>
-                        {#if related}<button class="rp-link" disabled={!valid} onclick={() => revise(related, c)}>{t('같은 제목의 기억 갱신', 'Update matching note')}</button>{/if}
-                        <button class="rp-link" onclick={() => edit(c)}>{t('원문 확인·수정', 'Review and edit')}</button>
-                        <button class="rp-icon" aria-label={t('제외', 'Dismiss')} onclick={() => dismiss(c.id)}><XIcon size={15} /></button>
-                    </div>
-                </div>
-            {/each}
-            {#if book.cards.length}
-                <div class="rp-row">
-                    <input type="search" class="rp-grow" placeholder={t('제목, 내용, 별명 검색', 'Search notes and aliases')} bind:value={query} />
-                    <select aria-label={t('필터', 'Filter')} bind:value={filter}>
-                        <option value="all">{t('전체', 'All')}</option>
-                        {#each memoryKinds as k}<option value={k}>{kindName(k, ko)}</option>{/each}
-                        <option value="pending">{t('출처 확인 필요', 'Review sources')}</option>
-                        <option value="previous">{t('이전 기록', 'Earlier versions')} · {timeline.previous.size}</option>
-                        <option value="archived">{t('보관함', 'Archive')}</option>
-                    </select>
-                </div>
-            {/if}
-            <div>
-                {#each filtered.slice(0, limit) as c (c.id)}
-                    {@const revisions = timeline.groups.get(c.series || c.id)}
-                    <article class="rp-rule rp-stack">
-                        <div class="rp-row rp-spread">
-                            <strong>{c.title || kindName(c.kind, ko)}</strong>
-                            <span class="rp-muted">{kindName(c.kind, ko)}{c.state === 'pinned' ? t(' · 고정', ' · Pinned') : ''}</span>
-                        </div>
-                        <p class="rp-copy">{c.text}</p>
-                        {@render storyTags(c)}
-                        {#if revisions.length > 1}
-                            <details class="rp-hint">
-                                <summary>{t('변경 이력', 'Version history')} · {revisions.length}</summary>
-                                {#each revisions as v (v.id)}
-                                    <div class="rp-rule">
-                                        <span class="rp-muted">{v.state === 'archived' ? t('보관함', 'Archived') : timeline.previous.has(v.id) ? t('이전', 'Earlier') : t('현재', 'Current')}</span>
-                                        <p class="rp-copy">{v.text}</p>
-                                        {#each v.sources as s}
-                                            {@const link = found?.get(s.id)}
-                                            {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}</button>{/if}
-                                        {/each}
-                                    </div>
-                                {/each}
-                            </details>
-                        {/if}
-                        {#if timeline.previous.has(c.id)}<p class="rp-muted">{t('지난 기록이나 변화를 물을 때 현재 내용과 함께 참조합니다.', 'Only consulted alongside the current note for past events or changes.')}</p>{/if}
-                        {#if found && !sourcesCurrent(c, found)}<p class="rp-error">{t('원문 변경 또는 제외 · 회상 일시 중지', 'Source changed or excluded · not recalled')}</p>{/if}
-                        <div class="rp-row">
-                            {#each c.sources as s}
-                                {@const link = found?.get(s.id)}
-                                {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}<CornerUpRightIcon size={14} /></button>{/if}
-                            {/each}
-                            <span class="spacer"></span>
-                            {#if c.state !== 'archived' && !timeline.previous.has(c.id)}
-                                <button class="rp-link" onclick={() => revise(c)}><HistoryIcon size={16} />{t('변경 기록', 'New version')}</button>
-                            {/if}
-                            {#if !timeline.previous.has(c.id) && c.state !== 'archived'}
-                            <button class="rp-icon" class:rp-picked={c.state === 'pinned'} aria-label={t('고정 전환', 'Toggle pin')} aria-pressed={c.state === 'pinned'} onclick={() => setState(c, c.state === 'pinned' ? 'related' : 'pinned')}><PinIcon size={16} /></button>
-                            {/if}
-                            <button class="rp-icon" aria-label={t('수정', 'Edit')} onclick={() => edit(c)}><PencilIcon size={16} /></button>
-                            <button class="rp-link" onclick={() => setState(c, c.state === 'archived' ? 'related' : 'archived')}><ArchiveIcon size={16} />{c.state === 'archived' ? t('복원', 'Restore') : t('보관', 'Archive')}</button>
-                            {#if c.state === 'archived'}
-                                <button class="rp-error rp-link" onclick={() => removeId === c.id ? remove(c) : removeId = c.id}>{removeId === c.id ? t('삭제 확인', 'Confirm deletion') : t('삭제', 'Delete')}</button>
-                            {/if}
-                        </div>
-                    </article>
-                {:else}
-                    {#if filter !== 'pending' || found}
-                    <div class="rp-empty rp-stack">
-                        <BookOpenIcon size={30} />
-                        <h3>{book.cards.length ? t('조건에 맞는 기억이 없습니다.', 'No matching notes.') : t('어떤 이야기를 남길까요?', 'What should stay in the story?')}</h3>
-                        <p class="rp-muted">{t('메시지 메뉴에서 원문을 연결하거나 인물, 약속, 장면을 직접 기록하세요.', 'Link a message from its menu, or add a person, promise or scene.')}</p>
-                    </div>
-                    {/if}
-                {/each}
-                {#if filtered.length > limit}<button class="rp-link" onclick={() => limit += 30}>{t('더 보기', 'More')}</button>{/if}
-            </div>
-            <MemoryTransfer {book} {chat} {char} {ko} {changed} />
-        {:else if view === 'search'}
-            <form class="rp-row" onsubmit={e => { e.preventDefault(); search() }}>
-                <input type="search" class="rp-grow" placeholder={t('대화 원문 검색', 'Search messages')} bind:value={query} />
-                <button type="submit" aria-label={t('검색', 'Search')}><SearchIcon size={17} /></button>
-                <button type="button" class:rp-picked={mutedOnly} aria-pressed={mutedOnly} onclick={() => { mutedOnly = !mutedOnly; search() }}>{t('제외 목록', 'Excluded')} · {book.excluded.length}</button>
-            </form>
-            <p class="rp-muted">{t('최신순으로 표시합니다. 회상에서 제외해도 일반 대화 문맥에는 남습니다.', 'Newest first. Exclusions only affect recall. Messages stay in ordinary chat context.')}</p>
-            {#each results as at}
-                {@const m = chat.message[at]}
-                {#if m}
-                    <div class="rp-rule">
-                        <p>#{at+1} · {excerpt(m.data)}</p>
-                        <div class="rp-row">
-                            <button class="rp-link" onclick={() => jump(at)}>{t('이동', 'Jump')}</button>
-                            <button class="rp-link" onclick={() => edit(undefined, at)}>{t('기억으로 남기기', 'Create note')}</button>
-                            {#if m.chatId}<button class="rp-link" onclick={() => mute(m.chatId)}>{book.excluded.includes(m.chatId) ? t('회상 허용', 'Allow recall') : t('회상 제외', 'Exclude')}</button>{/if}
-                        </div>
-                    </div>
-                {/if}
-            {:else}
-                {#if searched && !searching}<p class="rp-muted">{t('표시할 원문이 없습니다.', 'No matching messages.')}</p>{/if}
-            {/each}
-            {#if searching}<p role="status">{t('찾는 중…', 'Searching…')}</p>
-            {:else if more >= 0}<button onclick={() => search(true)}>{t('더 보기', 'Load more')}</button>{/if}
-        {:else if view === 'preview'}
-            <RecallPreview {chat} {ko} cards={book.cards} {jump} {edit} />
-        {:else if receipt && receipt.presetId === preset?.id}
-            <div class="rp-hint">
-                <strong>{receipt.tokens} / {receipt.budget ?? receipt.cap} {t('토큰', 'tokens')}</strong> · {receipt.model} · {receipt.elapsed} ms
-                <p>{t('후보', 'Candidates')} {receipt.candidates} · {t('선택', 'Selected')} {receipt.hits.length} · {t('추가로 줄인 대화', 'Extra turns trimmed')} {receipt.extra}</p>
-                {#if receipt.intent}<p>{t('질문', 'Question')} · {intentName(receipt.intent, ko)}</p>{/if}
-                {#if receipt.paused || receipt.outside || receipt.archived}
-                    <p class="rp-muted">{t('출처 확인 필요', 'Source changed')} {receipt.paused} · {t('시점 밖', 'Out of view')} {receipt.outside} · {t('이전·보관', 'Older or archived')} {receipt.archived}</p>
-                {/if}
-                {#if receipt.meaning}
-                    <p class="rp-muted">{t('의미 검색', 'Meaning search')} · {({
-                        ready: t('완료', 'Ready'), building: t('완성된 구간만 확인', 'Indexed passages only'),
-                        timeout: t('시간 제한으로 기본 검색 사용', 'Timed out · keyword search'),
-                        unavailable: t('준비 중이거나 사용할 수 없어 기본 검색 사용', 'Not ready · keyword search'),
-                    })[receipt.meaning]}</p>
-                {/if}
-            </div>
-            {#each receipt.hits as hit}
-                {@const at = hit.source ? chat.message.findIndex(m => m.chatId === hit.source) : -1}
-                {@const note = hit.card && book.cards.find(c => c.id === hit.card)}
-                <div class="rp-rule">
-                    <p>{note ? note.title + ' · ' + note.text : at >= 0 ? '#' + (at+1) + ' ' + cleanMemory(chat.message[at].data).slice(0, 260) : t('출처 없음', 'Source unavailable')}</p>
-                    <span class="rp-muted">{[reasonName(hit.reason, ko), ...hit.keys].join(' · ')}</span>
-                    {#if at >= 0}<button class="rp-link" onclick={() => jump(at)}>{t('원문으로', 'Jump')}</button>{/if}
-                </div>
-            {:else}
-                <p>{receipt.budget < 64 ? t('회상에 쓸 남은 문맥이 부족했습니다.', 'Not enough context remained for recall.') :
-                    receipt.candidates ? t('후보가 토큰 상한에 맞지 않아 건너뛰었습니다.', 'Candidates did not fit the token budget.') :
-                    t('추가할 기억이 없습니다. 이미 포함된 원문은 반복하지 않아요.', 'No extra matches. Dialogue already in context is not repeated.')}</p>
-            {/each}
-        {:else}
-            <p class="rp-muted">{t('PostMemory로 메시지를 보내면 선택한 기억과 토큰 사용량이 표시됩니다.', 'Send a message using PostMemory to see sources and token usage.')}</p>
         {/if}
+        {#if !found && (proposals.length || book.cards.length)}
+            <p class="rp-muted" role="status">{chat.isStreaming ? t('응답이 끝나면 출처를 확인합니다.', 'Sources will be checked after the reply.') :
+                t('연결한 원문을 확인하고 있어요.', 'Checking sources…')}</p>
+        {/if}
+        {#if approved.length && !working}
+            <button class="rp-link" onclick={undoApproval}>{t('방금 승인한 항목 검토함으로 되돌리기', 'Return last approval to review')}</button>
+        {/if}
+        {#if proposals.length && !working}
+            <div class="rp-hint rp-stack">
+                <strong>{t('검토함', 'Review queue')} · {proposals.length}</strong>
+                <p class="rp-muted">{t('숫자와 부정 표현을 원문과 대조해 주세요. 제목이 겹치거나 시점 제한·미확인인 항목은 하나씩 검토합니다.', 'Only approved notes are recalled. Verify names, numbers and negation. Review matching titles, restricted and uncertain notes individually.')}</p>
+                <div class="rp-row">
+                    {#if bundle?.accept.length}
+                        <button class="rp-primary" onclick={approve}>{t('일괄 승인', 'Approve eligible')} · {bundle.accept.length}</button>
+                    {/if}
+                    {#if confirmDismiss}
+                        <button onclick={() => confirmDismiss = false}>{t('취소', 'Cancel')}</button>
+                        <button onclick={() => dismiss()}>{t('후보 전체 비우기 확인', 'Clear all suggestions')}</button>
+                    {:else}
+                        <button class="rp-link" onclick={() => confirmDismiss = true}>{t('검토함 비우기', 'Clear queue')}</button>
+                    {/if}
+                </div>
+            </div>
+        {/if}
+        {#each (working ? [] : proposals) as c (c.id)}
+            {@const valid = found && sourcesCurrent(c, found) && !c.sources.some(s => mutedSources.has(s.id))}
+            {@const contrast = bundle?.contrasts.get(c.id)}
+            {@const matches = topics.get(topicKey(c))}
+            {@const related = matches?.length === 1 ? matches[0] : undefined}
+            <div class="rp-rule rp-stack">
+                <h4>{t('후보', 'Suggestion')} · {c.title || kindName(c.kind, ko)}</h4><p class="rp-copy">{c.text}</p>
+                {@render storyTags(c)}
+                {#if contrast}
+                    <div class="rp-hint">
+                        <strong>{contrast.reason === 'number' ? t('숫자가 다른 기억이 있어요', 'Different numbers') : t('반대 표현을 확인해 주세요', 'Check opposite wording')}</strong>
+                        <p class="rp-copy">{contrast.other.text}</p>
+                        <p class="rp-muted">{t('일괄 승인에서 뺐어요. 두 문장과 인용 원문을 비교해 주세요.', 'Held from bulk approval. Compare both statements with the source.')}</p>
+                    </div>
+                {/if}
+                {#if related && related.id !== contrast?.other.id}<p class="rp-muted">{t('같은 제목의 현재 기억', 'Current note with the same title')} · {related.text}</p>{/if}
+                {#if valid}
+                    {#each c.sources as source}
+                        {@const at = found.get(source.id)?.at}
+                        <details><summary>{t('인용 원문', 'Quoted passage')} · #{at+1}</summary>
+                            <p class="rp-copy">{citationExcerpt(chat.message[at], source)}</p></details>
+                    {/each}
+                {:else if found}
+                    <p class="rp-error">{t('원문이 바뀌었거나 제외된 후보입니다.', 'The source changed or is excluded.')}</p>
+                {/if}
+                <div class="rp-row">
+                    <button class="rp-link" disabled={!valid} onclick={() => save(c)}>{t('저장', 'Save')}</button>
+                    {#if related}<button class="rp-link" disabled={!valid} onclick={() => revise(related, c)}>{t('같은 제목의 기억 갱신', 'Update matching note')}</button>{/if}
+                    <button class="rp-link" onclick={() => edit(c)}>{t('원문 확인·수정', 'Review and edit')}</button>
+                    <button class="rp-icon" aria-label={t('제외', 'Dismiss')} onclick={() => dismiss(c.id)}><XIcon size={15} /></button>
+                </div>
+            </div>
+        {/each}
+
+    {:else if view === 'cards'}
+        <div class="rp-row">
+            <button class="rp-primary" onclick={() => edit()}><PlusIcon size={16}/>{t('직접 쓰기', 'New note')}</button>
+            <button onclick={() => go('review')}><SparklesIcon size={16}/>{t('기기·AI로 정리','Review dialogue')}{proposals.length ? ' · '+proposals.length : ''}</button>
+        </div>
+        {#if !found && book.cards.length}<p class="rp-muted" role="status">{t('출처를 확인하고 있어요.', 'Checking sources…')}</p>{/if}
+        {#if book.cards.length}
+            <div class="rp-row">
+                <input type="search" class="rp-grow" placeholder={t('제목, 내용, 별명 검색', 'Search notes and aliases')} bind:value={query} />
+                <select aria-label={t('필터', 'Filter')} bind:value={filter}>
+                    <option value="all">{t('전체', 'All')}</option>
+                    {#each memoryKinds as k}<option value={k}>{kindName(k, ko)}</option>{/each}
+                    <option value="pending">{t('출처 확인 필요', 'Review sources')}</option>
+                    <option value="previous">{t('이전 기록', 'Earlier versions')} · {timeline.previous.size}</option>
+                    <option value="archived">{t('보관함', 'Archive')}</option>
+                </select>
+            </div>
+        {/if}
+        <div class="pm-note-list">
+            {#each filtered.slice(0, limit) as c (c.id)}
+                {@const revisions = timeline.groups.get(c.series || c.id)}
+                <article class="rp-rule rp-stack">
+                    <div class="rp-row rp-spread">
+                        <strong>{c.title || kindName(c.kind, ko)}</strong>
+                        <span class="rp-muted">{kindName(c.kind, ko)}{c.state === 'pinned' ? t(' · 고정', ' · Pinned') : ''}</span>
+                    </div>
+                    <p class="rp-copy">{c.text}</p>
+                    {@render storyTags(c)}
+                    {#if revisions.length > 1}
+                        <details class="rp-hint">
+                            <summary>{t('변경 이력', 'Version history')} · {revisions.length}</summary>
+                            {#each revisions as v (v.id)}
+                                <div class="rp-rule">
+                                    <span class="rp-muted">{v.state === 'archived' ? t('보관함', 'Archived') : timeline.previous.has(v.id) ? t('이전', 'Earlier') : t('현재', 'Current')}</span>
+                                    <p class="rp-copy">{v.text}</p>
+                                    {#each v.sources as s}
+                                        {@const link = found?.get(s.id)}
+                                        {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}</button>{/if}
+                                    {/each}
+                                </div>
+                            {/each}
+                        </details>
+                    {/if}
+                    {#if timeline.previous.has(c.id)}<p class="rp-muted">{t('지난 기록이나 변화를 물을 때 현재 내용과 함께 참조합니다.', 'Only consulted alongside the current note for past events or changes.')}</p>{/if}
+                    {#if found && !sourcesCurrent(c, found)}<p class="rp-error">{t('원문 변경 또는 제외 · 회상 일시 중지', 'Source changed or excluded · not recalled')}</p>{/if}
+                    <div class="rp-row">
+                        {#each c.sources as s}
+                            {@const link = found?.get(s.id)}
+                            {#if link}<button class="rp-link" onclick={() => jump(link.at)}>#{link.at + 1}<CornerUpRightIcon size={14} /></button>{/if}
+                        {/each}
+                        <span class="spacer"></span>
+                        {#if !c.pastEvent && c.state !== 'archived' && !timeline.previous.has(c.id)}
+                            <button class="rp-link" onclick={() => revise(c)}><HistoryIcon size={16} />{t('변경 기록', 'New version')}</button>
+                            <button class="rp-icon" class:rp-picked={c.state === 'pinned'} aria-label={t('고정 전환', 'Toggle pin')} aria-pressed={c.state === 'pinned'} onclick={() => setState(c, c.state === 'pinned' ? 'related' : 'pinned')}><PinIcon size={16} /></button>
+                        {/if}
+                        <button class="rp-icon" aria-label={t('수정', 'Edit')} onclick={() => edit(c)}><PencilIcon size={16} /></button>
+                        <button class="rp-link" onclick={() => setState(c, c.state === 'archived' ? 'related' : 'archived')}><ArchiveIcon size={16} />{c.state === 'archived' ? t('복원', 'Restore') : t('보관', 'Archive')}</button>
+                        {#if c.state === 'archived'}
+                            <button class="rp-error rp-link" onclick={() => removeId === c.id ? remove(c) : removeId = c.id}>{removeId === c.id ? t('삭제 확인', 'Confirm deletion') : t('삭제', 'Delete')}</button>
+                        {/if}
+                    </div>
+                </article>
+            {:else}
+                {#if filter !== 'pending' || found}
+                <div class="rp-empty rp-stack">
+                    <BookOpenIcon size={30} />
+                    <h3>{book.cards.length ? t('조건에 맞는 기억이 없습니다.', 'No matching notes.') : t('어떤 이야기를 남길까요?', 'What should stay in the story?')}</h3>
+                    <p class="rp-muted">{t('메시지 메뉴에서 원문을 연결하거나 인물, 약속, 장면을 직접 기록하세요.', 'Link a message from its menu, or add a person, promise or scene.')}</p>
+                </div>
+                {/if}
+            {/each}
+            {#if filtered.length > limit}<button class="rp-link" onclick={() => limit += 30}>{t('더 보기', 'More')}</button>{/if}
+        </div>
+    {:else if view === 'search'}
+        <form class="rp-row" onsubmit={e => { e.preventDefault(); search() }}>
+            <input type="search" class="rp-grow" placeholder={t('대화 원문 검색', 'Search messages')} bind:value={query} />
+            <button type="submit" aria-label={t('검색', 'Search')}><SearchIcon size={17} /></button>
+            <button type="button" class:rp-picked={mutedOnly} aria-pressed={mutedOnly} onclick={() => { mutedOnly = !mutedOnly; search() }}>{t('제외 목록', 'Excluded')} · {book.excluded.length}</button>
+        </form>
+        <p class="rp-muted">{t('최신순으로 표시합니다. 회상에서 제외해도 일반 대화 문맥에는 남습니다.', 'Newest first. Exclusions only affect recall. Messages stay in ordinary chat context.')}</p>
+        {#each results as at}
+            {@const m = chat.message[at]}
+            {#if m}
+                <div class="rp-rule">
+                    <p>#{at+1} · {excerpt(m.data)}</p>
+                    <div class="rp-row">
+                        <button class="rp-link" onclick={() => jump(at)}>{t('이동', 'Jump')}</button>
+                        <button class="rp-link" onclick={() => edit(undefined, at)}>{t('기억으로 남기기', 'Create note')}</button>
+                        {#if m.chatId}<button class="rp-link" onclick={() => mute(m.chatId)}>{book.excluded.includes(m.chatId) ? t('회상 허용', 'Allow recall') : t('회상 제외', 'Exclude')}</button>{/if}
+                    </div>
+                </div>
+            {/if}
+        {:else}
+            {#if searched && !searching}<p class="rp-muted">{t('표시할 원문이 없습니다.', 'No matching messages.')}</p>{/if}
+        {/each}
+        {#if searching}<p role="status">{t('찾는 중…', 'Searching…')}</p>
+        {:else if more >= 0}<button onclick={() => search(true)}>{t('더 보기', 'Load more')}</button>{/if}
+    {:else if view === 'preview'}
+        {#if book.viewpoint}
+            <div class="rp-row rp-spread pm-lens">
+                <span class="rp-muted">{book.viewpoint} · {t('시점 적용 중','Viewpoint')}</span>
+                <button class="rp-link" onclick={() => chooseView('')}>{t('공유 기억만','Shared only')}</button>
+            </div>
+        {/if}
+        <RecallPreview {char} {chat} {ko} {openMeaning} cards={book.cards} {jump} {edit} {linkQuestion} {changed} {visible} />
+    {:else if receipt && receipt.presetId === preset?.id}
+        <MemoryReceipt {char} {chat} {ko} {receipt} {book} {found} {timeline} blocked={mutedSources} {changed} {edit} {jump} />
+    {:else}
+        <p class="rp-muted">{t('PostMemory로 메시지를 보내면 선택한 기억과 토큰 사용량이 표시됩니다.', 'Send a message using PostMemory to see sources and token usage.')}</p>
     {/if}
-</div>
+</MemoryShell>
 <style>
     .story-tags { display: flex; flex-wrap: wrap; gap: 5px; font-size: 12px; overflow-wrap: anywhere }
     .story-tags span { background: var(--tint); border-radius: 9px; padding: 3px 8px; color: var(--accent-ink) }
-    .memory-tabs { gap: 5px; padding-bottom: 4px; border-bottom: 1px solid var(--edge) }
-    .memory-tabs button { flex: 1 0 auto; padding-inline: 8px; white-space: nowrap }
-    @media(max-width: 540px) {
-        .memory-tabs button { font-size: 13px; padding: 5px 7px }
-    }
     .spacer { flex: 1 }
     .rp-row > select { max-width: min(100%, 300px) }
     article.rp-stack { gap: 6px }

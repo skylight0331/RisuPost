@@ -4,7 +4,7 @@ import type { Chat } from '../../../storage/databaseTypes'
 import { canUseMeaning, modelBytes } from './modelFiles'
 import { clearIndex, clearModelFiles } from './storage'
 import type { Job, Reply, WorkerResult } from './protocol'
-import { maxDocumentsPerBatch, strongClues, type SemanticResult, type SemanticSearch } from './documents'
+import { maxDocumentsPerBatch, broadClues, strongClues, type SemanticResult, type SemanticSearch } from './documents'
 
 export type MeaningMode = 'off' | 'preview' | 'careful' | 'wide'
 type State = 'off' | 'download' | 'load' | 'scan' | 'index' | 'ready' | 'error' | 'paused'
@@ -197,8 +197,9 @@ class LocalSearch {
         try {
             const res = await this.request({ type: 'query', text }, preview ? 15_000 : 350)
             const hits = res.hits ?? []
-            return { state: this.busy ? 'building' : 'ready', hits: !preview && this.status.mode === 'careful'
-                ? strongClues(hits) : hits }
+            const scope = preview ? 'preview' : this.status.mode === 'careful' ? 'careful' : 'wide'
+            return { state: this.busy ? 'building' : 'ready', scope,
+                hits: preview ? hits : scope === 'careful' ? strongClues(hits) : broadClues(hits) }
         } catch (err) {
             return { state: err instanceof Error && err.message === 'timeout' ? 'timeout' : 'unavailable', hits: [] }
         }

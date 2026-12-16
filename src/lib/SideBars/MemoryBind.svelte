@@ -7,11 +7,12 @@
     import { notifySuccess } from "src/ts/alert";
     import ShButton from "../UI/GUI/ShButton.svelte";
     import Help from "../Others/Help.svelte";
-    import { lastRecall } from "src/ts/process/memory/recallTrace";
+    import { recallReceipts } from "src/ts/process/memory/recallTrace";
     import { resolveMemoryPresetId, MEMORY_PRESET_DEFAULT, MEMORY_PRESET_OFF, getMemoryBinding, getMemoryPreset, setChatMemoryPreset } from "src/ts/process/memory/memoryPresets";
 
     let char = $derived(DBState.db.characters[$selectedCharID])
     let chat = $derived(char?.chats?.[char?.chatPage])
+    let receipt = $derived($recallReceipts.get(chat?.id))
     // Highlighted only when this chat picked something itself; chats on the
     // default (or legacy chats with no value) read as unbound, like the other bindings.
     let active = $derived(chat?.memoryPresetId !== undefined && chat.memoryPresetId !== MEMORY_PRESET_DEFAULT)
@@ -57,20 +58,9 @@
     <BookOpenIcon size={15} /> PostMemory · {DBState.db.language === 'ko' ? '기억 관리' : 'Manage memories'}
 </button>
 
-{#if $lastRecall && chat?.id === $lastRecall.chatId && $lastRecall.presetId === resolveMemoryPresetId(DBState.db, char, chat)}
-    <details class="text-xs text-textcolor2 mt-2">
-        <summary class="cursor-pointer">PostMemory · {DBState.db.language === 'ko' ? '직전 회상' : 'Last recall'} · {$lastRecall.tokens}/{$lastRecall.cap} · {$lastRecall.model}</summary>
-        {#each $lastRecall.cards ?? [] as id}
-            {@const note = chat.postMemory?.cards?.find(card => card.id === id)}
-            {#if note}<p class="mt-1 break-words">{note.title || note.text.slice(0, 78)}</p>{/if}
-        {/each}
-        {#each $lastRecall.sources as id}
-            {@const at = chat.message.findIndex(m => m.chatId === id)}
-            {#if at >= 0 && !chat.message[at].disabled}
-                <p class="mt-1 break-words">#{at + 1} {chat.bookmarkNames?.[id] ?? chat.message[at].data.slice(0, 78)}</p>
-            {/if}
-        {:else}
-            <p>{DBState.db.language === 'ko' ? '원문 추가 없음' : 'No excerpts added'}</p>
-        {/each}
-    </details>
+{#if receipt && receipt.presetId === resolveMemoryPresetId(DBState.db, char, chat)}
+    <button type="button" class="text-xs text-textcolor2 hover:text-textcolor py-2 w-full cursor-pointer text-left"
+        disabled={!!chat._placeholder} onclick={() => openPostPanel('memory', undefined, undefined, true)}>
+        {DBState.db.language === 'ko' ? '직전 회상' : 'Last recall'} · {receipt.hits.length} · {receipt.tokens}/{receipt.budget ?? receipt.cap} {DBState.db.language === 'ko' ? '토큰' : 'tokens'} →
+    </button>
 {/if}

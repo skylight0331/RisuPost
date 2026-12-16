@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { sourceOf, type MemoryCard } from '../memoryBook'
 import type { Chat, Message } from '../../../storage/databaseTypes'
-import { strongClues, dimensions, maxPerDocument, noteInput, noteKey, semanticQuery, splitPassages, turnKey, turnStamp } from './documents'
+import { broadClues, strongClues, dimensions, maxPerDocument, noteInput, noteKey, semanticQuery, splitPassages, turnKey, turnStamp } from './documents'
 import { planIndex } from './indexPlan'
 import { compress, nearest, prepareCorpus, validateDocs } from './vectors'
 import { planRecall } from '../recallPlan'
@@ -62,8 +62,16 @@ describe('device-only indexing', () => {
         expect(strongClues(hits())).toEqual([])
         expect(strongClues(hits(.28))).toEqual([])
         expect(strongClues(hits(.37,.36))).toEqual([])
+        expect(strongClues(hits(.47,.44,.43))).toEqual([])
+        expect(strongClues(hits(.33))).toEqual([])
+        expect(strongClues(hits(.33,.29))).toEqual([])
+        expect(strongClues(hits(.33,.20))).toHaveLength(1)
         expect(strongClues(hits(.41,.36))).toHaveLength(1)
         expect(strongClues(hits(.55,.54,.53))).toHaveLength(2)
+        expect(broadClues(hits(.21,.2,.19))).toEqual([])
+        expect(broadClues(hits(.42,.41,.41,.41,.4,.4,.39,.39))).toEqual([])
+        expect(broadClues(hits(.31,.29,.28,.21))).toHaveLength(3)
+        expect(broadClues(hits(.72,.6,.35))).toHaveLength(1)
     })
 
     it('uses compact vectors and rejects damaged or missing data without returning text', () => {

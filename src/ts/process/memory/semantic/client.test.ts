@@ -9,6 +9,7 @@ const room = (id: string) => ({ id, message: [] } as Chat)
 const jobs: Job[] = []
 let stopped = 0
 let block = false
+let score = .26
 class TestWorker {
     onmessage: (e: { data: WorkerResult }) => void
     terminate() { stopped++ }
@@ -16,7 +17,7 @@ class TestWorker {
         jobs.push(job)
         if (job.type === 'query' && block) return
         this.onmessage({ data: { seq, reply: { count: 0, entries: [], passages: 0,
-            hits: [{ key: 'turn', stamp: '', start: 0, end: 5, score: .22 }] } } })
+            hits: [{ key: 'turn', stamp: '', start: 0, end: 5, score }] } } })
     }
 }
 const a = room('room-a')
@@ -30,6 +31,7 @@ beforeEach(() => {
     jobs.length = 0
     stopped = 0
     block = false
+    score = .26
 })
 afterEach(() => {
     pauseMeaning(a)
@@ -62,6 +64,12 @@ describe('local model lifetime', () => {
         await buildMeaning(a, 'wide')
         expect(jobs.at(-1)).toEqual({ type: 'open', room: meaningRoom(a), install: false })
         expect((await semanticFor(a)('other')).hits).toHaveLength(1)
+    })
+    it('shows a weak result during rehearsal but omits it from live wide mode', async () => {
+        score = .22
+        await buildMeaning(a, 'wide', true)
+        expect(await semanticFor(a)('other')).toMatchObject({ hits: [], state: 'ready', scope: 'wide' })
+        expect((await semanticFor(a, true)('other')).hits).toHaveLength(1)
     })
     it('bounds the live wait and releases the worker after leaving a chat', async () => {
         await buildMeaning(a, 'wide', true)

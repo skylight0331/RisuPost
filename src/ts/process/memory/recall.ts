@@ -1,17 +1,21 @@
 import { yieldTask } from '../../gui/yieldTask'
 import type { OpenAIChat } from '../index.svelte'
 import type { recallProfile } from './recallProfiles'
-import { cleanMemory as clean, scanSources, memoryTimeline, scanBook, sourcesCurrent, type MemoryBook, type MemoryCard } from './memoryBook'
-import { inView, maskedSources, recallIntent, storyText, type RecallIntent } from './memoryStory'
+import { cleanMemory as clean, questionKey, sameNotebook, sourceOf, scanSources, memoryTimeline, scanBook, sourcesCurrent, type MemoryBook, type MemoryCard } from './memoryBook'
+import { inView, scanMaskedSources, recallIntent, storyText, type RecallIntent } from './memoryStory'
 import type { Message } from '../../storage/databaseTypes'
+import { arcRequest } from './storyArc'
+import { namedArc, type NamedArc, matchesPassage } from './storyFocus'
+import { connectPeople, followUp, sceneChange, type Connection } from './memoryConnections'
 import { recallDocument, recallIndex, matchColumns } from './recallIndex'
 
 type Profile = ReturnType<typeof recallProfile>
 export type Marks = { bookmarks?: string[], bookmarkNames?: Record<string, string>, postMemory?: MemoryBook, message?: Message[] }
-export type RecallReason = 'pinned' | 'match' | 'alias' | 'bookmark' | 'reply' | 'thread' | 'change' | 'source' | 'semantic'
+export type RecallReason = 'pinned' | 'match' | 'alias' | 'bookmark' | 'reply' | 'thread' | 'change' | 'source' | 'semantic' | 'connection' | 'question' | 'episode' | 'throughline'
 export type Evidence = { at: number, role: string, text: string, score: number, keys: string[], marked: boolean,
-    cardId?: string, kind?: MemoryCard['kind'], reason?: RecallReason, earlier?: string }
-const noise = new Set('the and you your was were are have had this that what when with for from about would could there then how where remember again does did just she his her him into they their who why now please said 나는 너는 내가 너를 우리 그때 지금 기억 다시 말했 그는 그녀 우리들 이건 그건 어떤 어디 뭐야 정말 조금 그냥 그리고 하지만 한다 했다 하는 있는 없는 뭐였지 어떻게 무슨 대체 user assistant system message 좀 알려 알려줘 알려줄래 모르겠어 어느 나를 그는 누가 무엇 뭐지 한번 대해 있나 하지 같은 아까 그러면 했지 있어 아직'.split(' '))
+    cardId?: string, kind?: MemoryCard['kind'], reason?: RecallReason, earlier?: string, first?: string, pair?: string, sourceCard?: string, exact?: boolean }
+const noise = new Set('is at in of to an do on me be my its has which than then by the and you your was were are have had this that what when with for from about would could there then how where remember again does did just she his her him into they their who why now please said 나는 너는 내가 너를 우리 그때 지금 기억 다시 말했 그는 그녀 우리들 이건 그건 어떤 어디 뭐야 정말 조금 그냥 그리고 하지만 한다 했다 하는 있는 없는 뭐였지 어떻게 무슨 대체 user assistant system message 좀 알려 알려줘 알려줄래 모르겠어 어느 나를 그는 누가 무엇 뭐지 한번 대해 있나 하지 같은 아까 그러면 했지 있어 아직'.split(' '))
+const questionWord = /^(?:(?:뭐|누구|어디|언제|얼마|무엇|어떻|어땠|왜)(?:야|지|였지|였어|였죠|였더라|였을까|인가|인가요|일까|이야|이었어|이었지|이었나|죠|에|서|로|라고|지요)?|있지|있어|했어|하던|할까|뒀지|뒀더라|했더라|했던가|했을까|있었지|알려줘|어느|말해줘|말해봐|생각나|기억나|알려주세요)$/u
 const word = /[\p{L}\p{N}]+/gu
 // Stem the query and the indexed note the same way. Probe full Latin
 // words and Korean stem prefixes in the conversation without pre-tokenizing it.
@@ -28,7 +32,7 @@ function words(text: string) {
     for (const raw of text.normalize('NFKC').toLowerCase().match(word) ?? []) {
         if (noise.has(raw) || raw.length > 48) continue
         const stem = koreanStem(raw)
-        if ((stem.length < 2 && !/^\d$/.test(stem)) || noise.has(stem)) continue
+        if ((stem.length < 2 && !/^\d$/.test(stem)) || noise.has(stem) || questionWord.test(stem)) continue
         if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(stem) && stem.length > 3) {
             for (let i = 0; i < stem.length - 1; i++) out.add(stem.slice(i, i + 2))
         } else out.add(stem)
@@ -67,7 +71,9 @@ function cardTerms(owner: Marks, card: MemoryCard) {
     }
     // Validate every lexical input, including edits by plugins which may
     // preserve the card id, object identity and updated timestamp.
-    const aliases = card.keywords.join(' ') + (card.people ? ' ' + card.people.join(' ') : '') + (card.storyTime ? ' ' + card.storyTime : '')
+    const aliases = card.keywords.join(' ') + (card.people ? ' ' + card.people.join(' ') : '') +
+        (card.storyTime ? ' ' + card.storyTime : '') + (card.place ? ' ' + card.place : '') +
+        (card.feeling ? ' ' + card.feeling : '') + (card.cause ? ' ' + card.cause : '') + (card.chapter ? ' ' + card.chapter : '')
     const hit = cache.terms.get(card.id)
     if (hit && hit.title === card.title && hit.text === card.text && hit.aliases === aliases) return hit
     if (hit) { cache.terms.delete(card.id); cache.bytes -= hit.bytes }
@@ -95,11 +101,28 @@ function* scanNotes(marks: Marks) {
     const book = yield* scanBook(marks.postMemory, false)
     const { current, retired, previous } = memoryTimeline(book.cards)
     // Hidden or invalid latest versions never revive superseded facts.
-    const hidden = maskedSources(marks.postMemory)
+    const hidden = yield* scanMaskedSources(marks.postMemory)
     const active = [...current.values()].filter(c => inView(c, book.viewpoint))
     yield
     const found = yield* scanSources(marks.message ?? [], previous.size ? book.cards : active, [...hidden])
     const cards = active.filter(c => sourcesCurrent(c, found)).sort((a,b) => b.updated - a.updated)
+    const eventAt = new Map<string, number>()
+    const eventSources = new Set<string>()
+    const settledSources = new Set<string>()
+    for (const c of cards) if (c.phase === 'resolved' || c.phase === 'uncertain') {
+        for (const ref of c.sources) settledSources.add(ref.id)
+    }
+    if (settledSources.size) for (const c of cards) if (c.phase === 'open') {
+        for (const ref of c.sources) settledSources.delete(ref.id)
+    }
+    for (const c of cards) if (c.pastEvent) {
+        eventAt.set(c.id, Math.max(...c.sources.map(ref => found.get(ref.id)!.at)))
+        for (const ref of c.sources) eventSources.add(ref.id)
+    }
+    // A turn supporting a verified current fact is not exclusively historical.
+    if (eventSources.size) for (const c of cards) if (!c.pastEvent) {
+        for (const ref of c.sources) eventSources.delete(ref.id)
+    }
     const earlier = new Map<string, MemoryCard[]>()
     if (previous.size) for (let i = 0; i < book.cards.length; i++) {
         if (i % 64 === 0) yield
@@ -129,8 +152,30 @@ function* scanNotes(marks: Marks) {
             }
         }
     }
-    return { cards, muted: new Set([...hidden, ...retired]), aliases, earlier, until: 0,
+    return { cards, snapshot: book, found, muted: new Set([...hidden, ...retired]), aliases, earlier, eventAt, eventSources, settledSources, named: undefined as NamedArc | undefined, until: 0,
         paused: active.length - cards.length, outside: current.size - active.length, archived: book.cards.length - current.size }
+}
+
+export function evidenceCurrent(marks: Marks, notes: ReturnType<typeof prepareNotes>, rows: Evidence[]) {
+    if (!sameNotebook(marks.postMemory, notes.snapshot)) return false
+    const needed = new Set<string>()
+    for (const row of rows) {
+        if (row.cardId) needed.add(row.cardId)
+        if (row.earlier) needed.add(row.earlier)
+        if (row.first) needed.add(row.first)
+        if (row.sourceCard) needed.add(row.sourceCard)
+    }
+    if (!needed.size) return true
+    for (const card of notes.snapshot.cards) {
+        if (!needed.delete(card.id)) continue
+        for (const ref of card.sources) {
+            const pos = notes.found.get(ref.id)
+            const m = pos && marks.message?.[pos.at]
+            if (m?.chatId !== ref.id || m.disabled || m.isComment || sourceOf(m).hash !== ref.hash) return false
+        }
+        if (!needed.size) return true
+    }
+    return false
 }
 
 export function prepareNotes(marks: Marks) {
@@ -174,6 +219,11 @@ export function recallQuestion(history: OpenAIChat[], muted: Set<string>) {
     return row ? clean(row.content).slice(-1200) : ''
 }
 
+function currentScene(recent: OpenAIChat[]) {
+    const scene = recent.findLastIndex(m => sceneChange.test(m.content.slice(0, 100)))
+    return scene < 1 ? recent : recent.slice(scene)
+}
+
 function previousFor(card: MemoryCard, intent: RecallIntent, versions: Map<string, MemoryCard[]>) {
     if (intent !== 'past' && intent !== 'change') return
     const list = versions.get(card.series || card.id)
@@ -181,14 +231,34 @@ function previousFor(card: MemoryCard, intent: RecallIntent, versions: Map<strin
 }
 
 function* scoreCards(history: OpenAIChat[], marks: Marks, summary: string, notes: ReturnType<typeof prepareNotes>) {
-    const { cards, muted, aliases } = notes
+    const { cards, muted, aliases, eventAt } = notes
     if (!cards.length) return [] as Evidence[]
-    const recent = history.slice(-4).filter(m => eligible(m) && !muted.has(m.memo))
-    const intent = recallIntent(recallQuestion(history, muted))
+    const question = recallQuestion(history, muted)
+    const recent = currentScene(history.slice(-4).filter(m => eligible(m) && !muted.has(m.memo)))
+    const intent = recallIntent(question)
+    const follow = followUp.test(question)
+    const useScenes = notes.snapshot.sceneRecall !== false && intent !== 'current' && intent !== 'verbatim'
+    const generic = useScenes ? arcRequest(question) : undefined
+    const target = notes.named = useScenes && !generic ? yield* namedArc(question, cards) : undefined
+    const arc = generic ?? target?.mode
+    const seeksReason = /이유|때문|계기|어쩌다|왜|\b(?:cause|why|reason)\b/iu.test(question)
+    const seeksFeeling = /심정|감정|마음|기분|\b(?:feel|felt|feelings?|emotion)\b/iu.test(question)
+    const explicit = question.length <= 220 ? questionKey(question) : ''
+    const conflict = referenceGuard(question)
+    const previous = new Set<string>()
+    const connections: Connection[] = []
     const focus = new Map<string, number>()
     for (const m of recent) {
         const weight = m === recent.at(-1) ? 1 : m.role === 'user' ? .5 : .25
         for (const k of [...words(clean(m.content).slice(-800))].slice(-32)) focus.set(k, Math.max(focus.get(k) ?? 0, weight))
+    }
+    const focused = [...focus.values()].some(weight => weight === 1)
+    if (follow && recent.length > 1) {
+        const last = clean(recent.at(-2).content.slice(-800))
+        for (const word of words(last)) {
+            previous.add(word)
+            if (aliases.get(word)) previous.add(aliases.get(word))
+        }
     }
     const expanded = expandNames(focus, aliases)
     const rows: Evidence[] = []
@@ -196,13 +266,15 @@ function* scoreCards(history: OpenAIChat[], marks: Marks, summary: string, notes
     let index = 0
     for (const card of cards) {
         if (++index % 32 === 0) yield
+        if (card.pastEvent && (intent === 'current' || intent === 'threads')) continue
         const { body, label: title, keys, textKeys } = cardTerms(marks, card)
         if (!body || seen.has(body)) continue
         const before = previousFor(card, intent, notes.earlier)
         const past = before && cardTerms(marks, before)
         if (summary.includes(body) && !past?.body) continue
         const marked = card.state === 'pinned'
-        let score = marked ? 1000 : 0
+        const taught = !!explicit && card.recallQuestions?.some(q => questionKey(q) === explicit)
+        let score = marked ? 1000 : taught ? 200 : 0
         const hits: string[] = []
         for (const [key, weight] of focus) {
             const primary = keys.has(key)
@@ -211,24 +283,56 @@ function* scoreCards(history: OpenAIChat[], marks: Marks, summary: string, notes
             score += weight * (primary ? 3 : 1)
         }
         const alias = hits.some(k => expanded.has(k))
-        const open = intent === 'threads' && card.phase === 'open'
+        // Keep a pair-specific request away from the other promises,
+        // breakups or emotions of either person. Never use knownBy as cast.
+        const subject = !target || target.matches([title, body, ...card.people ?? [], card.feeling, card.cause].join(' '))
+        const open = intent === 'threads' && card.phase === 'open' && subject
         if (open) score += 2
+        const facet = arc && subject && card.phase !== 'uncertain' && (arc === 'relationship' && card.kind === 'relationship'
+            || arc === 'promise' && card.kind === 'promise' && card.phase !== 'resolved'
+            || arc === 'feeling' && !!card.feeling || arc === 'cause' && !!card.cause || arc === 'recap' && (card.chapter || card.kind === 'event'))
+        if (facet) score += target ? 9 : 4
+        if (!subject && !marked && !taught) continue
+        if (score && ((seeksReason && card.cause) || (seeksFeeling && card.feeling))) score += 2
         if (!marked && score < 1 && !alias) continue
-        if (!marked && card.phase === 'resolved' && intent === 'threads') continue
-        const change = !!past?.body && (alias || hits.some(k => focus.get(k) === 1))
+        if (!marked && !taught && conflict?.(title + ' ' + body)) continue
+        if (!marked && (card.phase === 'resolved' || card.phase === 'uncertain') && intent === 'threads') continue
+        const direct = hits.filter(k => focus.get(k) === 1)
+        if (!facet && !taught && focused && !follow && !marked && !alias && !open && !direct.length) continue
+        const change = !!past?.body && (taught || alias || !!direct.length)
         if (change) score += 2
         if (intent === 'current' && card.kind === 'scene') score += 1
+        if (card.pastEvent) {
+            if (!facet && !taught && !alias && !direct.length) continue
+            const order = ((eventAt.get(card.id) ?? 0) + 1) / Math.max(1, marks.message?.length ?? 1)
+            // The insertion timestamp is irrelevant to an event from an old
+            // reply. Prefer the right end of the story for the question.
+            score *= intent === 'past' ? 1.25 - .25 * order : .85 + .15 * order
+        }
         const current = storyText(card, title ? title + ' — ' + body : body)
         // One atomic item: the obsolete value cannot be included on its
         // own if the current version doesn't fit in the remaining budget.
-        const text = change ? '[Earlier, superseded] ' + storyText(before, past.body) + '\n[Current] ' + current : current
+        const pair = change ? '[Earlier, superseded] ' + storyText(before, past.body) + '\n[Current] ' + current : current
+        // A long arc often has a beginning and an intermediate state.
+        // Keep those transitions together with the current version. Under
+        // pressure the earliest section can drop out as one complete unit.
+        const start = change && intent === 'change' ? notes.earlier.get(card.series || card.id)?.[0] : undefined
+        const opening = start && start !== before && start.phase !== 'uncertain' ? cardTerms(marks, start).body : ''
+        const first = opening && opening !== past.body && opening !== body ? start : undefined
+        const text = first ? '[First known, superseded] ' + storyText(first, opening) + '\n' + pair : pair
         seen.add(body)
         rows.push({
             at: -1, role: 'note', kind: card.kind, cardId: card.id, marked, keys: hits, score, text,
-            ...(change ? { earlier: before.id } : {}),
-            reason: change ? 'change' : marked ? 'pinned' : open ? 'thread' : alias ? 'alias' : 'match',
+            ...(change ? { earlier: before.id } : {}), ...(first ? { first: first.id, pair } : {}),
+            reason: change ? 'change' : marked ? 'pinned' : taught ? 'question' : open ? 'thread' : facet ? 'throughline' : alias ? 'alias' : 'match',
         })
+        if (connections.length <= 96 && !marked && !change && !card.pastEvent && card.phase !== 'uncertain'
+            && (card.people?.length || card.kind === 'person')) {
+            const clues = direct.filter(k => !weakClue.test(k))
+            if (clues.length) connections.push({ row: rows.at(-1), card, clues })
+        }
     }
+    connectPeople(connections, previous, follow)
     return rows.sort((a, b) => b.score - a.score)
 }
 
@@ -254,43 +358,110 @@ export async function searchCards(history: OpenAIChat[], marks: Marks, summary: 
     }
 }
 
+// Treat grammatical endings as a boundary, not arbitrary Korean
+// continuations. In particular an object and a longer compound beginning
+// with it need not describe the same thing. Also handles codes like AB-42는.
+const koreanEnding = /(?:은|는|을|를|이|가|의|와|과|도|로|랑|과의|와의|만|만의|보다|처럼|마다|부터|까지|에[서도는만]*|에게[서도는]*|에서도|으로[도는]*|한테[서도는]*|께서|께|이[가도는를의랑며고]|이나|인|인데|이다|였다|였어|이었[다어지]|이라고|이라는|이란|이라|이야|입니다|[하했한해할된됩됐되][가-힣]*)(?![\p{L}\p{N}])/uy
+const weakClue = /^(?:처음|사람|친구|오늘|어제|하나|이번|당시|이전|예전|다음|작은|잠시|사이|함께|아직|언제|매일|매주|매달|매년|여기|저기|first|last|time|today|someone|something|person)$/u
+
+// Reuse two sticky patterns. Building a new Unicode expression for each
+// query term made the first search pay compilation costs on the UI thread.
+const alphanumeric = /[\p{L}\p{N}]/uy
+function includesTerm(text: string, term: string, cjk: boolean) {
+    if (cjk) return text.includes(term)
+    for (let at = text.indexOf(term); at !== -1; at = text.indexOf(term, at + 1)) {
+        if (at) {
+            const prev = text.charCodeAt(at - 1)
+            alphanumeric.lastIndex = at - (at > 1 && prev >= 0xdc00 && prev <= 0xdfff ? 2 : 1)
+            if (alphanumeric.test(text)) continue
+        }
+        const end = at + term.length
+        alphanumeric.lastIndex = end
+        if (end === text.length || !alphanumeric.test(text)) return true
+        koreanEnding.lastIndex = end
+        if (koreanEnding.test(text)) return true
+    }
+    return false
+}
+
+// Similarity can be dominated by an exact subject while a different
+// attribute is being requested. Check this only for the few admitted hits.
+// Never let a nearby reference number stand in for the requested one.
+const reference = /(?:^|[^\p{L}\p{N}])([a-z]{1,12})[-_#](\d{2,12})(?!\d)/gu
+export function referenceGuard(question: string) {
+    const q = question.normalize('NFKC').toLowerCase()
+    if (!/[-_#]\d/.test(q)) return
+    const ids = [...q.matchAll(reference)]
+    if (!ids.length) return
+    return (text: string) => {
+        const refs = [...text.normalize('NFKC').toLowerCase().matchAll(reference)]
+        return refs.some(([,prefix]) => ids.some(([,name]) => name === prefix))
+            && !refs.some(([,prefix,number]) => ids.some(([,name,value]) => name === prefix && value === number))
+    }
+}
+export function topicOnly(question: string, excerpt: string) {
+    const terms = [...words(question)].filter(k => !weakClue.test(k)).slice(-20)
+    if (terms.length < 2) return false
+    const target = excerpt.normalize('NFKC').toLowerCase()
+    let seen = false
+    for (const key of terms) {
+        if (!includesTerm(target, key, /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(key))) continue
+        if (seen) return false
+        seen = true
+    }
+    return seen
+}
+
+const bitIndex = (bits: number) => 31 - Math.clz32(bits & -bits)
+function matchedKeys(mask: number, terms: string[]) {
+    const keys: string[] = []
+    for (let bits = mask; bits; bits &= bits - 1) keys.push(terms[bitIndex(bits)])
+    return keys
+}
+
 // Work only on the filtered, scripted view of this branch. Never persist a second
 // copy of a chat. Store match positions rather than the body of every candidate.
 export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Marks, limit: number,
-    alive: () => boolean = () => true, excluded = '', notes?: ReturnType<typeof prepareNotes>): Promise<Evidence[]> {
+    alive: () => boolean = () => true, excluded = '', notes?: ReturnType<typeof prepareNotes>, offsets?: number[]): Promise<Evidence[]> {
     if (cut <= 0 || history.length <= cut || !alive()) return []
     notes ??= await prepareRecall(marks, alive)
     if (!notes) return []
-    const { muted, aliases } = notes
-    const allowed = (m: OpenAIChat) => eligible(m) && !muted.has(m.memo)
-    const recent = history.slice(Math.max(cut, history.length - 4)).filter(allowed)
+    const { muted, aliases, eventSources } = notes
+    const intent = recallIntent(recallQuestion(history, muted))
+    const current = intent === 'current' || intent === 'threads'
+    const allowed = (m: OpenAIChat) => eligible(m) && !muted.has(m.memo) && !(current && eventSources.has(m.memo))
+        && !(intent === 'threads' && notes.settledSources.has(m.memo))
+    const recent = currentScene(history.slice(Math.max(cut, history.length - 4)).filter(allowed))
     if (!recent.length) return []
     const query = new Map<string, number>()
     const last = recent.at(-1)!
-    const focus = clean(last.content.slice(-1200))
-    const focusKeys = words(focus)
-    const historic = recallIntent(focus) === 'past'
+    const historic = intent === 'past'
+    const conflict = referenceGuard(clean(last.content.slice(-1200)))
     for (const m of [...recent].reverse()) {
         const weight = m === last ? 1 : m.role === 'user' ? .42 : .23
         for (const key of [...words(clean(m.content.slice(-720)))].slice(-20)) {
-            if (!query.has(key) && query.size < 32) query.set(key, weight)
+            if (!query.has(key) && query.size < 28) query.set(key, weight)
         }
     }
     if (!query.size) return []
     const expanded = expandNames(query, aliases)
     const ids = new Set(marks.bookmarks ?? [])
-    const df = new Map<string, number>()
-    const matches: { at: number, keys: string[], marked: boolean }[] = []
+    // 20 current terms, 8 context terms and at most 4 verified aliases.
+    // Store one 32-bit mask per row. Allocate lists only for the final
+    // shortlist, even if every turn repeats a word from the current scene.
+    const matches = new Uint32Array(cut)
     let nextYield = notes.until || performance.now() + SLICE_MS
     const terms = [...query.keys()]
+    const df = new Uint32Array(terms.length)
+    let focusMask = 0, aliasMask = 0, focusSize = 0
+    for (let i = 0; i < terms.length; i++) {
+        if (query.get(terms[i]) === 1) { focusMask |= 1 << i; focusSize++ }
+        if (expanded.has(terms[i])) aliasMask |= 1 << i
+    }
     // Query keys contain letters and digits only. Match full Latin words,
     // Korean stems before particles and CJK substrings without tokenizing
     // every unrelated document or allocating vocabulary sets.
-    const probes = terms.map(key => {
-        if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(key)) return null
-        const prefix = /[가-힣]/.test(key)
-        return new RegExp('(?:^|[^\\p{L}\\p{N}])' + key + (prefix ? '' : '(?![\\p{L}\\p{N}])'), 'u')
-    })
+    const cjk = terms.map(key => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(key))
     const index = recallIndex(marks, cut)
     const columns = matchColumns(index, terms, cut)
     let count = 0
@@ -306,35 +477,75 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
         const marked = ids.has(m.memo!)
         const name = marked ? marks.bookmarkNames?.[m.memo!] ?? '' : ''
         const doc = recallDocument(index, at, m.content, name)
-        const hits: string[] = []
+        let mask = 0
         for (let i = 0; i < terms.length; i++) {
             const col = doc.bytes ? columns[i] : null
             const cached = col?.active ? col.rows[at] : 0
             if (cached === 1) continue
-            if (cached === 2) { hits.push(terms[i]); continue }
-            const hit = doc.lower.includes(terms[i]) && (!probes[i] || probes[i].test(doc.lower))
-            if (col?.active) col.rows[at] = hit ? 2 : 1
-            if (hit) hits.push(terms[i])
+            if (cached !== 2) {
+                const hit = includesTerm(doc.lower, terms[i], cjk[i])
+                if (col?.active) col.rows[at] = hit ? 2 : 1
+                if (!hit) continue
+            }
+            df[i]++
+            mask |= 1 << i
         }
-        if (!hits.length) continue
-        let direct = false
-        for (const key of hits) {
-            df.set(key, (df.get(key) ?? 0) + 1)
-            if (query.get(key) === 1 || expanded.has(key)) direct = true
-        }
-        if (direct || (hits.length >= 2 && focusKeys.size < 2)) matches.push({ at, keys: hits, marked })
+        // Previous turns are useful to disambiguate, never sufficient to
+        // answer a different, concrete question by themselves.
+        if (mask & (focusMask | aliasMask) || (!focusMask && (mask & (mask - 1)))) matches[at] = mask
     }
-    const pool: (typeof matches[number] & { score: number })[] = []
-    const weights = new Map(terms.map(k => [k, query.get(k)! * Math.log(1 + (count + 1) / ((df.get(k) ?? 0) + .5))]))
-    for (let i = 0; i < matches.length; i++) {
-        if (i % 128 === 0 && performance.now() >= nextYield) {
+    const pool: { at: number, mask: number, marked: boolean, score: number }[] = []
+    const weights = terms.map((k, i) => query.get(k)! * Math.log(1 + (count + 1) / (df[i] + .5)))
+    let common = 0, incidental = 0
+    for (let i = 0; i < terms.length; i++) {
+        if (count >= 8 && df[i] > count * .45) common |= 1 << i
+        if (df[i] > Math.max(3, count * .04) || weakClue.test(terms[i]) ||
+            (terms[i].length <= 2 && /^[a-z]+$/.test(terms[i]))) incidental |= 1 << i
+    }
+    // One-syllable nouns with a subject/object particle (e.g. 책을,
+    // 책은) are too ambiguous to retrieve by themselves. They can still
+    // confirm a second match. Check the final consonant before stripping.
+    const shortNouns = terms.flatMap((k, i) => {
+        if (!(focusMask & (1 << i)) || !/^[가-힣][은는이가을를]$/u.test(k)) return []
+        const final = (k.charCodeAt(0) - 0xac00) % 28 !== 0
+        return final === /[은이을]/.test(k[1]) ? [k[0]] : []
+    })
+    // A compound in a question may be written as separate noun phrases in
+    // dialogue. Only let both halves corroborate an existing rare hit.
+    const compounds = terms.flatMap((k, i) => {
+        if (!(focusMask & (1 << i)) || df[i] || !/^[가-힣]{4,10}$/u.test(k)) return []
+        const split = Math.floor(k.length / 2)
+        return [[k.slice(0, split), k.slice(split)]]
+    })
+    for (let at = 0; at < cut; at++) {
+        if (at % 128 === 0 && performance.now() >= nextYield) {
             await yieldTask()
             if (!alive()) return []
             nextYield = performance.now() + SLICE_MS
         }
-        const { at, keys, marked } = matches[i]
-        if (!marked && count >= 8 && keys.every(k => df.get(k)! > count * .45)) continue
-        const relevance = keys.reduce((s, k) => s + weights.get(k)!, 0)
+        const mask = matches[at]
+        if (!mask) continue
+        const marked = ids.has(history[at].memo!)
+        const direct = mask & focusMask
+        if (!marked && !(mask & aliasMask)) {
+            if (!(mask & ~common)) continue
+            if (count >= 32 && focusSize >= 2 && direct && !(direct & (direct - 1))) {
+                if (direct & incidental) continue
+                if (focusSize >= 3 && !/^(?:\d{3,}|[a-z]+\d+|\d+[a-z]+)$/u.test(terms[bitIndex(direct)])) {
+                    if (!compounds.length && !shortNouns.length) continue
+                    const text = recallDocument(index, at, history[at].content, '').lower
+                    if (!compounds.some(([a,b]) => a !== b && text.includes(a) && text.includes(b)) &&
+                        !shortNouns.some(noun => includesTerm(text, noun, false))) continue
+                }
+            }
+        }
+        let relevance = 0, context = 0
+        for (let bits = mask; bits; bits &= bits - 1) {
+            const i = bitIndex(bits)
+            if ((1 << i) & (focusMask | aliasMask)) relevance += weights[i]
+            else context += weights[i]
+        }
+        relevance += relevance ? Math.min(context, relevance * .35) : context
         const freshness = historic ? 1 - at / cut : at / cut
         const score = relevance * (1 + .24 * freshness + (marked ? .55 : 0))
         // Only the best 48 are examined below. Bound both the sort and its
@@ -347,19 +558,28 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
             if (pool[mid].score > score) lo = mid + 1
             else hi = mid
         }
-        pool.splice(lo, 0, { at, keys, marked, score })
+        pool.splice(lo, 0, { at, mask, marked, score })
         if (pool.length > 48) pool.pop()
     }
     const seen = new Set<string>()
     const options: Evidence[] = []
     const cap = limit <= 2 ? 240 : 470
-    for (const hit of pool) {
+    let leadingTerms = 0
+    for (const { mask, ...row } of pool) {
+        const primary = mask & focusMask
+        // Repeated scene-setting words alone add nothing when a better
+        // passage already contains every one of them and another clue.
+        if (!row.marked && !(mask & aliasMask) && primary && !(primary & ~incidental)
+            && (primary & leadingTerms) === primary && (leadingTerms & ~primary)) continue
+        const hit = { ...row, keys: matchedKeys(mask, terms) }
         const m = history[hit.at]
         const text = excerpt(clean(m.content), hit.keys, cap)
+        if (conflict?.(text) || notes.named && !matchesPassage(notes.named, text)) continue
         const core = text.replace(/^…|…$/g, '')
         const signature = text.toLowerCase().replace(/\s+/g, '')
         if (!signature || !core || seen.has(signature) || excluded.includes(core) || recent.some(r => r.content.includes(core))) continue
         seen.add(signature)
+        if (!options.length) leadingTerms = primary
         options.push({ ...hit, role: m.role, text, reason: hit.marked ? 'bookmark' :
             hit.keys.some(k => expanded.has(k)) ? 'alias' : 'match' })
     }
@@ -389,11 +609,12 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
         // A question can be the only mention of an object; its answer often
         // consists of a date or a name and would be missed by lexical search.
         const next = history[item.at + 1]
-        if (item.at + 1 < cut && selected.length < limit && /[?？]/.test(item.text) &&
+        if (!notes.named && item.at + 1 < cut && selected.length < limit && /[?？]/.test(item.text) &&
+            (!offsets || offsets[item.at + 1] === offsets[item.at] + 1) &&
             allowed(next) && next.role !== item.role && !selected.some(r => r.at === item.at + 1)) {
             const text = excerpt(clean(next.content), [], cap)
             const core = text.replace(/^…|…$/g, '')
-            if (text && core && !excluded.includes(core) && !recent.some(r => r.content.includes(core))) {
+            if (text && core && !conflict?.(text) && !excluded.includes(core) && !recent.some(r => r.content.includes(core))) {
                 selected.push({ at: item.at + 1, role: next.role, text, marked: false, score: item.score, keys: [], reason: 'reply' })
             }
         }
@@ -441,7 +662,12 @@ export async function packEvidence(rows: Evidence[], profile: Profile, budget: n
                 selected.push(candidate)
                 break
             }
-            if (row.cardId) break // A partial fact can invert its meaning.
+            if (candidate.first && candidate.pair) {
+                const { first: _first, pair, ...rest } = candidate
+                candidate = { ...rest, text: pair }
+                continue
+            }
+            if (row.cardId || row.exact) break // A partial fact or citation can invert its meaning.
             const size = Math.floor(candidate.text.length * (budget - tokens) / Math.max(1, cost - tokens) * .82)
             if (size < 20 || size >= candidate.text.length) break
             candidate = { ...candidate, text: excerpt(candidate.text, row.keys, size) }

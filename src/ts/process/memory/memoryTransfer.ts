@@ -23,7 +23,7 @@ export function parseCards(json: string) {
 // series in a different notebook must never update an existing card by id.
 function signature(group: MemoryCard[]) {
     return JSON.stringify(group.map(c => [c.kind, c.title, c.text, c.state, c.keywords, c.sources,
-        c.phase, c.storyTime, c.people, c.knownBy]))
+        c.phase, c.storyTime, c.people, c.knownBy, c.pastEvent, c.recallQuestions, c.place, c.feeling, c.cause, c.chapter]))
 }
 export function importCards(existing: MemoryBook, incoming: MemoryCard[], uuid: () => string) {
     const groups = memoryTimeline(existing.cards).groups

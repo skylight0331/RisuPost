@@ -77,6 +77,7 @@
             <article class="rp-stack" class:open={c.phase === 'open'} class:warn={r.overlap || r.stale}>
                 <div class="rp-row">
                     <strong class="rp-grow">{c.title || kindName(c.kind,ko)}</strong>
+                    {#if c.pastEvent}<small class="rp-muted">{t('과거 사건','Past event')}</small>{/if}
                     {#if r.at >= 0}<button class="rp-link" onclick={() => jump(r.at)}>#{r.at + 1}</button>{/if}
                 </div>
                 {#if c.storyTime || c.phase || c.people?.length}
@@ -97,7 +98,7 @@
                 {/if}
                 <div class="rp-row">
                     <button class="rp-link" onclick={() => edit(c)}><PencilIcon size={14}/>{t('수정', 'Edit')}</button>
-                    <button class="rp-link" onclick={() => revise(c)}><GitBranchIcon size={14}/>{t('변경 기록', 'Record change')}</button>
+                    {#if !c.pastEvent}<button class="rp-link" onclick={() => revise(c)}><GitBranchIcon size={14}/>{t('변경 기록', 'Record change')}</button>{/if}
                 </div>
             </article>
         {:else}

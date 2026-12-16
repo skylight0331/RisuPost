@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { previewRecall } from './previewRecall'
+import { previewRecall, currentPreviewRow, excludePreviewRow, undoExclusion } from './previewRecall'
 import { rankCards } from './recall'
 import { sourceOf, type MemoryCard } from './memoryBook'
 import type { Chat, Message } from '../../storage/databaseTypes'
@@ -40,4 +40,73 @@ describe('local recall rehearsal', () => {
         expect(rankCards(history, chat)[0].cardId).toBe('b')
         expect(await previewRecall(chat, '저녁', () => false)).toEqual([])
     })
+})
+
+describe('reviewing the exact source of a rehearsal hit', () => {
+    it('excludes without deleting messages, restores just that exclusion and refuses a changed room', async () => {
+        const chat = room()
+        const original = structuredClone(chat.message)
+        const row = (await previewRecall(chat, '윤하', yes)).find(r => r.at === 3)
+        expect(currentPreviewRow(chat, row)).toBe(true)
+        const undo = excludePreviewRow(chat, row)
+        expect(chat.postMemory.excluded).toEqual(['4','3'])
+        expect((await previewRecall(chat, '윤하', yes)).some(r => r.at === 3)).toBe(false)
+        expect(chat.message).toEqual(original)
+        expect(undoExclusion(chat, undo)).toBe(true)
+        expect(undoExclusion(chat, undo)).toBe(false)
+        expect(chat.postMemory.excluded).toEqual(['4'])
+        const later = excludePreviewRow(chat, row)
+        chat.postMemory.excluded.push('5')
+        expect(undoExclusion(chat, later)).toBe(false)
+        expect(chat.postMemory.excluded).toEqual(['4','3','5'])
+    })
+    it('does not act on changed text, duplicate ids, new viewpoint restrictions or shifted positions', async () => {
+        const chat = room()
+        const row = (await previewRecall(chat, '윤하', yes)).find(r => r.at === 3)
+        chat.message.push({ ...chat.message[3] })
+        expect(excludePreviewRow(chat, row)).toBeUndefined()
+        expect((await previewRecall(chat, '윤하', yes)).some(r => r.original?.id === '3')).toBe(false)
+        chat.message.pop()
+        chat.postMemory.cards[0].knownBy = ['Mark']
+        chat.postMemory.cards[0].sources = [sourceOf(chat.message[3])]
+        expect(currentPreviewRow(chat, row)).toBe(false)
+        chat.postMemory.viewpoint = 'Mark'
+        expect(currentPreviewRow(chat, row)).toBe(true)
+        chat.message[3].data += 'changed'
+        expect(excludePreviewRow(chat, row)).toBeUndefined()
+        chat.message.splice(0, 1)
+        expect(excludePreviewRow(chat, row)).toBeUndefined()
+    })
+    it('never attaches a reply across a disabled message and reports a semantic fallback', async () => {
+        const chat = room()
+        chat.message[3].role = 'user'
+        chat.message[3].data = 'Where is the diary?'
+        chat.message[4].disabled = true
+        const states = []
+        const rows = await previewRecall(chat, 'diary', yes, async () => { throw Error() }, state => states.push(state))
+        expect(states).toEqual(['unavailable'])
+        expect(rows.map(row => row.at)).toEqual([3])
+        chat.message[4].disabled = false
+        chat.postMemory.excluded = []
+        expect((await previewRecall(chat, 'diary', yes)).map(row => row.at)).toEqual([3,4])
+    })
+})
+
+it('keeps exploratory matches out of the live broad scope on a topic-only collision', async () => {
+    const chat = room()
+    chat.postMemory = { cards:[] }
+    chat.message[3].data = 'Noel lives by the shore.'
+    chat.message[5].data = 'The school is closed.'
+    chat.message.push(...Array.from({ length: 50 }, (_, i): Message => ({
+        chatId: 'background' + i, data:'Street lights ' + i, role:'char',
+    })))
+    const { turnKey } = await import('./semantic/documents')
+    const hits = [3,5].map((at,i) => {
+        const m = chat.message[at]
+        return { key:turnKey(m.chatId), stamp:sourceOf(m).hash, start:0, end:m.data.length, score:i ? .31 : .38 }
+    })
+    const q = 'What degree did Noel obtain?'
+    const search = (scope: 'wide' | 'preview') => previewRecall(chat, q, yes, async () => ({ state:'ready', scope, hits }))
+    expect((await search('preview')).some(r => r.reason === 'semantic')).toBe(true)
+    expect((await search('wide')).filter(r => r.reason === 'semantic')).toEqual([])
 })

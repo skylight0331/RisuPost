@@ -108,7 +108,7 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
     const memory = (content: string): OpenAIChat => ({ role: 'user', memo: 'hypaMemory', content })
     const started = performance.now()
     const packet = await ctx.owned(planRecall({
-        history, costs, model, mode, semantic: semanticFor(ctx.currentChat),
+        history, costs, model, mode, origins: ctx.historyOrigins, semantic: semanticFor(ctx.currentChat),
         cut: Math.max(0, dropped - offset),
         remaining: ctx.maxContextTokens - ctx.currentTokens,
         context: ctx.maxContextTokens, inputEstimate: ctx.currentTokens - ctx.maxResponseTokens, marks: ctx.currentChat,
@@ -133,9 +133,6 @@ export async function sendMemory(ctx: SendContext): Promise<boolean | undefined>
         sources: packet.selected.filter(r => !r.cardId).map(row => history[row.at].memo!),
         cards: packet.selected.flatMap(r => r.cardId ? [r.cardId] : []),
         candidates: packet.candidates, extra: packet.extra, elapsed: Math.round(performance.now() - started),
-        hits: packet.selected.map(r => ({
-            ...(r.cardId ? { card: r.cardId } : { source: history[r.at].memo! }),
-            marked: r.marked, keys: r.keys.slice(0, 6), reason: r.reason, earlier: r.earlier,
-        })),
+        hits: packet.hits,
     })
 }

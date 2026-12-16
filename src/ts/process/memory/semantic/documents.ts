@@ -6,7 +6,7 @@ import { cleanMemory, type MemoryCard } from '../memoryBook'
 export type DocRef = { key: string, stamp: string }
 export type Passage = { start: number, end: number }
 export type SemanticHit = DocRef & Passage & { score: number }
-export type SemanticResult = { hits: SemanticHit[], state: 'ready' | 'building' | 'unavailable' | 'timeout' }
+export type SemanticResult = { hits: SemanticHit[], scope?: 'careful' | 'wide' | 'preview', state: 'ready' | 'building' | 'unavailable' | 'timeout' }
 export type SemanticSearch = (query: string) => Promise<SemanticResult>
 export type SemanticInput = DocRef & { text: string }
 
@@ -19,7 +19,7 @@ export const noteKey = (id: string) => 'n' + hash64(id)
 export const turnStamp = (role: string, text: string) => hash64((role === 'assistant' ? 'char' : role) + '\n' + text)
 
 export function noteInput(card: MemoryCard): SemanticInput {
-    const text = cleanMemory([card.title, card.storyTime, ...(card.people ?? []), card.text].filter(Boolean).join(' · '))
+    const text = cleanMemory([card.title, card.chapter, card.storyTime, card.place, card.feeling, card.cause, ...(card.people ?? []), card.text].filter(Boolean).join(' · '))
     return { key: noteKey(card.id), stamp: hash64(text), text }
 }
 
@@ -75,7 +75,24 @@ export function semanticQuery(value: string) {
  * near-ties are often a repeated phrase or setting, not a specific event. */
 export function strongClues(hits: SemanticHit[]) {
     const top = hits[0]?.score ?? 0
-    if (top < .34) return []
+    // In repetitive scenes several neighbour turns can all score quite
+    // highly from a single name. A crowded top three needs stronger evidence.
+    if (top < .30 || (top < .5 && hits[2] && top - hits[2].score < .06)) return []
     if (top >= .46) return hits.filter(h => h.score >= .46 && h.score >= top * .9).slice(0, 2)
+    // Conversely a paraphrase can have little surface overlap and still
+    // stand out clearly. Require a runner-up to measure that separation.
+    if (top < .34 && (!hits[1] || hits[1].score > top * .8)) return []
     return hits[1] && top - hits[1].score < .02 ? [] : hits.slice(0, 1)
+}
+
+/** A rehearsal may show weak alternatives. When adding material to a
+ * real prompt, do not spend the budget on a flat cluster of lookalike
+ * passages. Keep close alternatives even when their absolute score is
+ * below the careful threshold. */
+export function broadClues(hits: SemanticHit[]) {
+    const top = hits[0]?.score ?? 0
+    if (top < .23 || (top < .5 && hits[7] && hits[7].score >= top * .9)) return []
+    if (top < .25 && (!hits[1] || top - hits[1].score < .025)) return []
+    const floor = top * (top >= .35 ? .85 : .8)
+    return hits.filter(h => h.score >= floor)
 }

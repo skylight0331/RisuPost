@@ -1,10 +1,11 @@
 import { cleanMemory } from './memoryBook'
+import { highlight, type Highlight, type SceneKind } from './sceneSignals'
 
 // The same filtered, scripted history is assembled on each send. Keep a
 // bounded session index for only the current branch. Each entry is validated
 // against the entire immutable input and bookmark title, never just a turn id.
 // No chat data goes into persistent storage or an embedding service.
-type Document = { raw: string, name: string, lower: string, bytes: number }
+type Document = { raw: string, name: string, lower: string, bytes: number, scene?: { kind?: SceneKind, hit?: Highlight } }
 type Column = { active: boolean, rows: Uint8Array }
 type Index = { docs: Document[], columns: Map<string, Column>, bytes: number }
 let owners = new WeakMap<object, Index>()
@@ -78,4 +79,19 @@ export function recallDocument(index: Index | null, at: number, raw: string, nam
     index.docs[at] = doc
     index.bytes += bytes
     return doc
+}
+
+// Keep just offsets for the most recent scene request, inside the same
+// per-dialogue memory limit. Recheck the complete scripted value even if
+// the row position hasn't changed. Never cache a viewer or a name filter.
+export function rememberedHighlight(index: Index | null, at: number, raw: string, kind?: SceneKind) {
+    const current = index?.docs[at]
+    const doc = current?.raw === raw ? current : recallDocument(index, at, raw, '')
+    if (doc.scene && doc.scene.kind === kind) return doc.scene.hit
+    const hit = highlight(cleanMemory(raw), kind)
+    if (doc.bytes && (doc.scene || index.bytes + 144 <= LIMIT)) {
+        if (!doc.scene) { doc.bytes += 144; index.bytes += 144 }
+        doc.scene = { kind, hit }
+    }
+    return hit
 }

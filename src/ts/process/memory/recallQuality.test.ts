@@ -47,3 +47,59 @@ it('looks across ten thousand messages and suppresses a common-term miss', async
     history[10000].content = '시장 골목을 지나가는 사람들'
     expect(await rankEvidence(history, 10000, {}, 5)).toEqual([])
 })
+
+it('does not satisfy a new question with a prior topic, common actor or one fragment of a different identifier', async () => {
+    const history: OpenAIChat[] = Array.from({ length: 300 }, (_, i) => ({
+        role: 'assistant', memo: String(i), content: i % 10 ? '복도에서 마주 보고 웃었다. ' + i : '태윤은 교실에서 분필 가루를 털었다. ' + i,
+    }))
+    history[8].content = '소풍 계획은 연기되었다.'
+    history[14].content = '전산실 교대 코드 KL-318은 폐기되었다.'
+    history[22].content = '사과문을 받은 뒤 돌아갔어요.'
+    history.push({ role: 'assistant', memo: 'prev', content: '태윤은 교실에서 분필 가루를 털었다.' },
+        { role: 'user', memo: 'q', content: '' })
+    const owner = {}
+    const ask = async (q: string) => {
+        history.at(-1)!.content = q
+        return rankEvidence(history, 300, owner, 3)
+    }
+    for (const question of ['급식표는?', '태윤이 다니는 학원은 어디야?', 'KL-941', '사과를 어디에 뒀지?']) {
+        expect((await ask(question)).map(r => r.at), question).toEqual([])
+    }
+    expect((await ask('소풍은?'))[0]?.at).toBe(8)
+    expect((await ask('KL-318'))[0]?.at).toBe(14)
+    expect((await ask('태윤이 교실에서 뭐 했지?'))[0]?.at).toBe(290)
+    history[3].content = '과일 바구니에 사과를 넣었다.'
+    expect((await ask('사과를 어디에 뒀지?'))[0]?.at).toBe(3)
+})
+
+it('keeps an explicit person alias even in the last bit of the bounded search mask', async () => {
+    const rows: OpenAIChat[] = Array.from({ length: 140 }, (_, i) => ({
+        role: 'assistant', memo: String(i), content: 'ordinary text ' + i,
+    }))
+    rows[3].content = 'Delta found a treasure.'
+    rows.push({ role: 'assistant', memo: 'prev', content: 'one two three four five six seven eight nine ten' },
+        { role: 'user', memo: 'q', content: 'AA1 AA2 AA3 AA4 ' + Array.from({length:16}, (_,i) => 'name' + i).join(' ') })
+    const cards = ['Alpha','Beta','Gamma','Delta'].map((title, i) => ({
+        id:'id' + i, title, text: 'identity', kind:'person' as const, state:'related' as const, sources: [], keywords:['AA' + (i+1)], updated:i,
+    }))
+    expect(await rankEvidence(rows, 140, { postMemory: { cards } }, 4)).toMatchObject([{ at:3, reason:'alias' }])
+})
+
+it('uses a single-syllable noun to corroborate a rare topic without arbitrary prefix matches', async () => {
+    const rows: OpenAIChat[] = Array.from({ length: 180 }, (_, i) => ({
+        role: 'assistant', memo: String(i), content: 'hallway scene ' + i,
+    }))
+    rows[32].content = '도서관에서 책을 대출했다.'
+    rows[41].content = '도서관에서 책상에 앉았다.'
+    rows.push({ role: 'user', memo:'q', content: '도서관에서 빌렸던 책은 어디에 있어?' })
+    expect((await rankEvidence(rows, 180, {}, 4)).map(r => r.at)).toEqual([32])
+})
+
+it('never substitutes a different reference number in a tempting match', async () => {
+    const rows: OpenAIChat[] = [
+        { role:'assistant', memo:'a', content:'Case RN-527 was dismissed on Friday.' },
+        { role:'assistant', memo:'b', content:'Case RN-531 was rescheduled on Wednesday.' },
+        { role:'user', memo:'q', content:'When was case RN-527 handled?' },
+    ]
+    expect((await rankEvidence(rows, 2, {}, 3)).map(r => r.at)).toEqual([0])
+})

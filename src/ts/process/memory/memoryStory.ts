@@ -1,4 +1,16 @@
+import type { Message } from '../../storage/databaseTypes'
 import type { MemoryBook, MemoryCard } from './memoryBook'
+
+// Explicit story-external turns and a direct reply to such a request must
+// not become events, even if that reply mentions a date or a promise.
+export const outsideStory = /^\s*(?:[\[(（【*#]+\s*)?(?:ooc\b|out of character\b|오너(?:님)?\s*[:：]|시스템\s*[:：]|system\s*[:：])/iu
+export function storyTurn(messages: Message[], at: number) {
+    const row = messages[at]
+    if (!row?.chatId || row.disabled || row.isComment || !row.data?.trim() || outsideStory.test(row.data)) return false
+    if (row.role !== 'char') return row.role === 'user'
+    const before = messages[at - 1]
+    return !(before?.role === 'user' && !before.disabled && !before.isComment && outsideStory.test(before.data))
+}
 
 /** Optional, per-note story annotations. Keywords and aliases stay local.
  * An empty viewpoint only recalls shared facts. Never guess a character's
@@ -8,6 +20,10 @@ export type StoryPhase = typeof storyPhases[number]
 export type StoryFields = {
     people?: string[]
     storyTime?: string
+    place?: string
+    feeling?: string
+    cause?: string
+    chapter?: string
     phase?: StoryPhase
     knownBy?: string[]
 }
@@ -46,10 +62,11 @@ export function storyFields(value: StoryFields): StoryFields | null {
         if (!storyPhases.includes(value.phase)) return null
         out.phase = value.phase
     }
-    if (value.storyTime) {
-        const time = storyLabel(value.storyTime, 100)
-        if (!time) return null
-        out.storyTime = time
+    for (const key of ['storyTime', 'place', 'feeling', 'cause', 'chapter'] as const) {
+        if (value[key] === undefined || value[key] === '') continue
+        const label = storyLabel(value[key], key === 'cause' ? 160 : 100)
+        if (!label) return null
+        out[key] = label
     }
     for (const key of ['people', 'knownBy'] as const) {
         if (value[key] === undefined) continue
@@ -66,16 +83,57 @@ export function inView(c: StoryFields, viewpoint?: string) {
     return !!key && Array.isArray(c.knownBy) && c.knownBy.some(n => storyKey(n) === key)
 }
 
-/** A restricted source must not come back through a raw quote, another
- * card citing that turn, or a tool's scene picker. This applies to memory
- * retrieval, not to the ordinary dialogue already in the context window. */
-export function maskedSources(book?: MemoryBook): Set<string> {
-    const ids = new Set<string>(Array.isArray(book?.excluded) ? book.excluded : [])
-    if (Array.isArray(book?.cards)) for (const card of book.cards) {
-        if (!card || card.knownBy === undefined || inView(card, book.viewpoint) || !Array.isArray(card.sources)) continue
-        for (const s of card.sources) if (s?.id) ids.add(s.id)
+// A note can combine two sources, one of which reveals a secret. Follow
+// joint citations as an undirected graph. Each source and group is visited
+// once, including cycles and diamonds. No text/name similarity edges.
+// Unapproved suggestions cannot change the visibility of a conversation.
+export function* scanMaskedSources(book?: MemoryBook): Generator<void, Set<string>> {
+    const ids = new Set<string>()
+    const cards = Array.isArray(book?.cards) ? book.cards : []
+    let joint = false
+    for (let i = 0; i < cards.length; i++) {
+        if (i && i % 128 === 0) yield
+        const c = cards[i]
+        if (!Array.isArray(c?.sources)) continue
+        if (c.sources.length > 1) joint = true
+        if (c.knownBy === undefined || inView(c, book.viewpoint)) continue
+        for (const ref of c.sources) if (ref?.id) ids.add(ref.id)
     }
+    if (joint && ids.size) {
+        const edges = new Map<string, MemoryCard[]>()
+        for (let i = 0; i < cards.length; i++) {
+            if (i && i % 128 === 0) yield
+            const c = cards[i]
+            if (!Array.isArray(c?.sources) || c.sources.length < 2) continue
+            for (const s of c.sources) {
+                if (!s?.id) continue
+                const linked = edges.get(s.id)
+                if (linked) linked.push(c)
+                else edges.set(s.id, [c])
+            }
+        }
+        const visited = new Set<MemoryCard>()
+        let steps = 0
+        // Set iteration includes items appended while walking the graph.
+        for (const id of ids) for (const c of edges.get(id) ?? []) {
+            if (++steps % 256 === 0) yield
+            if (visited.has(c)) continue
+            visited.add(c)
+            for (const s of c.sources) if (s?.id) ids.add(s.id)
+        }
+    }
+    // A manual exclusion targets just that message, not every message
+    // cited alongside it. A note still requires all its own sources.
+    if (Array.isArray(book?.excluded)) for (const id of book.excluded) ids.add(id)
     return ids
+}
+
+export function maskedSources(book?: MemoryBook): Set<string> {
+    const task = scanMaskedSources(book)
+    for (;;) {
+        const result = task.next()
+        if (result.done) return result.value
+    }
 }
 
 export function visibleNote(card: MemoryCard, book: MemoryBook, muted: Set<string>) {
@@ -85,10 +143,15 @@ export function visibleNote(card: MemoryCard, book: MemoryBook, muted: Set<strin
 /** Make status explicit. "Resolved" must not read as another task, and a
  * rumour should never become an objective fact on a later turn. */
 export function storyText(card: MemoryCard, text: string) {
-    if (!card.phase && !card.storyTime && !card.knownBy?.length && !card.people?.length) return text
+    if (!card.pastEvent && !card.phase && !card.storyTime && !card.place && !card.feeling && !card.cause && !card.chapter && !card.knownBy?.length && !card.people?.length) return text
     const tags: string[] = []
+    if (card.pastEvent) tags.push('past event, not current state')
     if (card.phase) tags.push(card.phase === 'uncertain' ? 'unconfirmed' : card.phase)
+    if (card.chapter) tags.push('chapter ' + card.chapter)
     if (card.storyTime) tags.push(card.storyTime)
+    if (card.place) tags.push('at ' + card.place)
+    if (card.feeling) tags.push(text.includes(card.feeling) ? 'emotion' : 'feeling ' + card.feeling)
+    if (card.cause) tags.push(text.includes(card.cause) ? 'stated reason' : 'reason ' + card.cause)
     if (card.people?.length) tags.push('involving ' + card.people.join(', '))
     if (card.knownBy?.length) tags.push('known only to ' + card.knownBy.join(', '))
     return '[' + tags.join(' · ') + '] ' + text
@@ -120,6 +183,10 @@ export function reasonName(reason: import('./recall').RecallReason | undefined, 
     if (!reason) return ko ? '근거' : 'Evidence'
     return {
         pinned: ko ? '고정한 기억' : 'Pinned',
+        question: ko ? '직접 연결한 질문' : 'Saved question',
+        episode: ko ? '장면 원문' : 'Scene passage',
+        throughline: ko ? '이야기 흐름' : 'Story arc',
+        connection: ko ? '같은 인물의 단서' : 'Shared participant',
         alias: ko ? '별명 연결' : 'Alias',
         bookmark: ko ? '북마크' : 'Bookmark',
         match: ko ? '단어 일치' : 'Matched words',

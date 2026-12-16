@@ -15,6 +15,10 @@ export type MemoryCard = StoryFields & {
     state: MemoryState
     sources: Source[]
     updated: number
+    /** User supplied lookups. Excluded from prompts, aliases and embeddings. */
+    recallQuestions?: string[]
+    /** Source-bound event added out of sequence, never a current revision. */
+    pastEvent?: true
     /** First card's id. Later entries in this series supersede it. */
     series?: string
 }
@@ -25,6 +29,8 @@ export type MemoryBook = {
     pending?: MemoryCard[]
     /** Optional, offline suggestions on new replies. Never auto-approve. */
     collectLocal?: boolean
+    /** Set to false to restrict recall to explicit keywords, notes and semantic hits. */
+    sceneRecall?: boolean
     /** A specific story point of view. Unset means shared notes only. */
     viewpoint?: string
     reviewed?: import('./memoryReview').ReviewCursor
@@ -67,7 +73,7 @@ function complete<T>(task: Generator<void, T>): T {
 
 /** Never trust a persisted position. Swipes keep chatId, so also check
  * the text at that id. A branch can remove the original turn entirely. */
-export function locateSources(messages: Message[], cards: MemoryCard[], excluded: string[] = []) {
+export function locateSources(messages: Message[], cards: Pick<MemoryCard, 'sources'>[], excluded: string[] = []) {
     return complete(scanSources(messages, cards, excluded))
 }
 
@@ -98,6 +104,24 @@ export function sourcesCurrent(card: MemoryCard, found: ReturnType<typeof locate
     return card.sources.every(s => found.has(s.id) && found.get(s.id)!.hash === s.hash)
 }
 
+// An explicit correction must never fire on partial overlap, names alone
+// or a changed number. Only presentation differences are insignificant.
+export function questionKey(s: string) {
+    return s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim().replace(/[.!?。！？\s]+$/u, '')
+}
+
+export function normalizeQuestions(items: unknown) {
+    if (!Array.isArray(items) || items.length > 8) return null
+    const questions = new Map<string,string>()
+    for (const item of items) {
+        if (typeof item !== 'string' || item.length > 200 || /[\r\n\u0000-\u001f]/u.test(item)) return null
+        const key = questionKey(item)
+        if (!/[\p{L}\p{N}]/u.test(key) || cleanMemory(item) !== item.trim().replace(/\s+/gu, ' ')) return null
+        if (!questions.has(key)) questions.set(key, item.trim())
+    }
+    return [...questions.values()]
+}
+
 /** Shared limits for manual entries, agent proposals and imported chats. */
 export function normalizeCard(value: unknown): MemoryCard | null {
     if (!value || typeof value !== 'object') return null
@@ -109,12 +133,19 @@ export function normalizeCard(value: unknown): MemoryCard | null {
         !Array.isArray(c.sources) || c.sources.length > 24 ||
         c.sources.some(s => !s || typeof s.id !== 'string' || !s.id || s.id.length > 256 || typeof s.hash !== 'string' || !/^[a-f0-9]{16}$/.test(s.hash)) ||
         !Array.isArray(c.keywords) || c.keywords.some(k => typeof k !== 'string')) return null
-    const hasStory = c.phase !== undefined || c.people !== undefined || c.knownBy !== undefined || c.storyTime !== undefined
+    if (c.pastEvent !== undefined && (c.pastEvent !== true || c.kind !== 'event' || c.series ||
+        !c.sources.length || c.state === 'pinned' || c.phase === 'open')) return null
+    const questions = c.recallQuestions === undefined ? undefined : normalizeQuestions(c.recallQuestions)
+    if (questions === null) return null
+    const hasStory = c.chapter !== undefined || c.place !== undefined || c.feeling !== undefined || c.cause !== undefined ||
+        c.phase !== undefined || c.people !== undefined || c.knownBy !== undefined || c.storyTime !== undefined
     const story = hasStory ? storyFields(c) : undefined
     if (story === null) return null
     const series = typeof c.series === 'string' && c.series.length <= 160 && c.series !== c.id ? c.series : ''
     return {
         ...story,
+        ...(questions?.length ? { recallQuestions: questions } : {}),
+        ...(c.pastEvent ? { pastEvent: true as const } : {}),
         ...(series ? { series } : {}),
         id: c.id, kind: c.kind!, title: c.title.trim(), text: c.text.trim(), state: c.state!,
         keywords: [...new Set(c.keywords.map(k => k.trim().slice(0, 64)).filter(Boolean))].slice(0, 16),
@@ -148,8 +179,9 @@ function recallCard(raw: MemoryCard) {
     if (!raw || typeof raw !== 'object') return null
     const c = snapshots.get(raw)
     if (c && c.id === raw.id && c.kind === raw.kind && c.updated === raw.updated && c.title === raw.title &&
-        c.text === raw.text && c.state === raw.state && c.series === raw.series && c.phase === raw.phase &&
-        c.storyTime === raw.storyTime && sameNames(raw.keywords, c.keywords) && sameNames(raw.people, c.people) &&
+        c.text === raw.text && c.state === raw.state && c.pastEvent === raw.pastEvent && c.series === raw.series && c.phase === raw.phase &&
+        c.storyTime === raw.storyTime && c.place === raw.place && c.feeling === raw.feeling &&
+        c.cause === raw.cause && c.chapter === raw.chapter && sameNames(raw.recallQuestions, c.recallQuestions) && sameNames(raw.keywords, c.keywords) && sameNames(raw.people, c.people) &&
         sameNames(raw.knownBy, c.knownBy) && Array.isArray(raw.sources) && c.sources.length === raw.sources.length &&
         c.sources.every((s,i) => {
             const r = raw.sources[i]
@@ -159,6 +191,21 @@ function recallCard(raw: MemoryCard) {
     if (next) snapshots.set(raw, next)
     else snapshots.delete(raw)
     return next
+}
+
+// Requests can await a worker, a tokenizer, or the next frame. Check
+// in-place changes too. The fast path shares immutable normalized cards,
+// without serializing the entire notebook every time.
+export function sameNotebook(value: MemoryBook | undefined, snapshot: MemoryBook) {
+    const excluded = Array.isArray(value?.excluded) ? value.excluded : []
+    if ((value?.sceneRecall === false) !== (snapshot.sceneRecall === false) || !sameNames(excluded, snapshot.excluded) || storyLabel(value?.viewpoint) !== (snapshot.viewpoint ?? '')) return false
+    const cards = Array.isArray(value?.cards) ? value.cards : []
+    if (cards.length !== snapshot.cards.length) return false
+    for (let i = 0; i < cards.length; i++) {
+        const before = snapshot.cards[i], now = recallCard(cards[i])
+        if (before !== now && (!now || before.id !== now.id || JSON.stringify(before) !== JSON.stringify(now))) return false
+    }
+    return true
 }
 
 export function* scanBook(value?: MemoryBook, pending = true): Generator<void, MemoryBook> {
@@ -185,7 +232,8 @@ export function* scanBook(value?: MemoryBook, pending = true): Generator<void, M
         drafts.push({ ...draft, state: 'related' })
     }
     const viewpoint = storyLabel(value?.viewpoint)
-    return { cards, excluded, ...(value?.collectLocal === true ? { collectLocal: true } : {}), ...(drafts.length ? { pending: drafts } : {}), ...(viewpoint ? { viewpoint } : {}), ...(budget ? { budget } : {}), ...(reviewed ? { reviewed } : {}) }
+    return { cards, excluded, ...(value?.sceneRecall === false ? { sceneRecall: false } : {}),
+        ...(value?.collectLocal === true ? { collectLocal: true } : {}), ...(drafts.length ? { pending: drafts } : {}), ...(viewpoint ? { viewpoint } : {}), ...(budget ? { budget } : {}), ...(reviewed ? { reviewed } : {}) }
 }
 
 /** Order comes from explicit revisions, not a device clock. Editing or
@@ -209,7 +257,7 @@ export function memoryTimeline(cards: MemoryCard[]) {
         for (const s of c.sources) retired.add(s.id)
     }
     // A shared turn may also be evidence for a current note.
-    for (const c of current.values()) for (const s of c.sources) retired.delete(s.id)
+    for (const c of current.values()) if (!c.pastEvent) for (const s of c.sources) retired.delete(s.id)
     return { previous, retired, groups, current }
 }
 

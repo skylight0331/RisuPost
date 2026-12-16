@@ -21,7 +21,8 @@ export type RecallReceipt = {
     paused?: number
     outside?: number
     archived?: number
-    hits: { source?: string, card?: string, earlier?: string, keys: string[], marked: boolean, reason?: RecallReason }[]
+    hits: { source?: string, stamp?: string, card?: string, earlier?: string, notes?: { id: string, hash: string }[],
+        keys: string[], marked: boolean, reason?: RecallReason }[]
 }
 export const lastRecall = writable<RecallReceipt | null>(null)
 export const recallReceipts = writable(new Map<string, RecallReceipt>())

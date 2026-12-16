@@ -105,6 +105,7 @@ export interface SendContext {
     getDescriptionPrompts: (role?: 'user' | 'bot' | 'system') => OpenAIChat[]
     chats: OpenAIChat[]
     historyCosts?: number[]
+    historyOrigins?: import('../memory/historyOrigins').HistoryOrigins
     triggerResult: Awaited<ReturnType<typeof runTrigger>>
     depthPrompts: LorebookPrompt['actives']
 

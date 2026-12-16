@@ -1,4 +1,4 @@
-import { maskedSources } from './memoryStory'
+import { maskedSources, storyTurn } from './memoryStory'
 import type { Chat } from '../../storage/databaseTypes'
 import { cleanMemory, sourceOf, type Source, type recentScenes } from './memoryBook'
 
@@ -13,7 +13,7 @@ export function reviewPosition(chat: Chat) {
     if (!cursor) return { floor, start: floor, offset: 0, changed: false }
     const at = messages.findLastIndex(m => m.chatId === cursor.id)
     const msg = messages[at]
-    if (at < floor || !msg?.chatId || msg.disabled || msg.isComment || sourceOf(msg).hash !== cursor.hash ||
+    if (at < floor || !storyTurn(messages, at) || sourceOf(msg).hash !== cursor.hash ||
         maskedSources(chat.postMemory).has(cursor.id) || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0 ||
         (cursor.offset && cursor.offset >= cleanMemory(msg.data).length))
         return { floor, start: floor, offset: 0, changed: true }
@@ -35,7 +35,7 @@ export function planReview(chat: Chat, from?: number, count = 1, maxTurns = 24, 
         let left = maxChars
         while (lines.length < Math.min(maxTurns, 24) && at < chat.message.length && left > 1) {
             const m = chat.message[at]
-            if (!m?.chatId || m.disabled || m.isComment || muted.has(m.chatId) || (m.role !== 'user' && m.role !== 'char')) {
+            if (!storyTurn(chat.message, at) || muted.has(m.chatId)) {
                 at++
                 offset = 0
                 continue
@@ -62,10 +62,16 @@ export function planReview(chat: Chat, from?: number, count = 1, maxTurns = 24, 
 export function reviewCurrent(chat: Chat, lines: ReviewBatch['lines']) {
     if (!lines.length) return false
     const muted = maskedSources(chat.postMemory)
-    const floor = chat.message.findLastIndex(m => m.disabled === 'allBefore') + 1
+    const wanted = new Set(lines.map(line => line.source?.id))
+    const unique = new Map<string, number>()
+    for (let i = chat.message.length - 1; i >= 0; i--) {
+        const row = chat.message[i]
+        if (row.disabled === 'allBefore') break
+        if (wanted.has(row.chatId)) unique.set(row.chatId, unique.has(row.chatId) ? -1 : i)
+    }
     return lines.every(line => {
         const row = chat.message[line.at]
-        return line.at >= floor && !!line.source?.id && row?.chatId === line.source.id && !row.disabled &&
-            !row.isComment && !muted.has(row.chatId) && sourceOf(row).hash === line.source.hash
+        return !!line.source?.id && unique.get(line.source.id) === line.at && row?.role === line.role &&
+            storyTurn(chat.message, line.at) && !muted.has(row.chatId) && sourceOf(row).hash === line.source.hash
     })
 }

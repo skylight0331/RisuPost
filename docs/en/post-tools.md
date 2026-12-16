@@ -1,6 +1,6 @@
 # RisuPost assistant and chat tools
 
-Open the assistant from Home, chat or settings. In the new layout, the Prompt shortcut sits between Home and Persona. In a chat, switch tabs to work with memories or illustrations. A message menu can also start a task at a particular turn. Save anything you want to keep before closing the panel.
+Open the assistant from Home, chat or settings. In the new layout, the Prompt shortcut sits between Home and Persona. In the chat menu, open **PostMemory** or the illustration studio directly. Each tool has its own window. A message menu can also start a task at a particular turn. Save anything you want to keep before closing the panel.
 
 ## Offline search and performance
 
@@ -26,11 +26,15 @@ Use a new revision for a changed fact. The history keeps earlier versions. Shelv
 
 Try a recall locally and check the last selection after a real request. Tokenization, prompt formatting and plugins can affect the final request. Local recall needs no extra model call. Included material still uses input tokens. Combining it with HypaV3 can also use summarization and embedding services.
 
-The following additions are in the development version after 1.1.0. In **Story**, filter notes by person or review open threads and changes. Enter **Only known to** on a card to restrict recall to an exact matching viewpoint. A blank viewpoint uses shared notes. The same source is skipped by the assistant, the scene picker and memory suggestions. Ordinary dialogue, HypaV3 summaries and plugin prompts can still include these facts.
+In the development build, open **Overview** to see the latest scene. Choose a passage and save it as a past event or mark that it still applies. **Chapters** organizes this branch on your device. Select the passages for an extractive draft or review what you would send before requesting one paid AI recap. Saving a chapter recap keeps the current state intact.
 
-**Local or AI review** lets you find passages locally. Optionally collect up to two per new response in this chat. This costs no extra API calls. The review queue holds up to 64 proposals, which are never recalled as notes before approval. Check quotes, numbers and negations. Approve eligible suggestions together, undo the last batch, or review conflicting titles and restricted or uncertain facts individually.
+On a phone, **Notes** includes Review and Sources, **Chapters** includes People and Timeline, and **Recall** includes the last selection. In **People**, shared appearances, relationships, feelings and explicit knowledge are separate. In **Timeline**, filter notes by person or review open threads and changes. Enter **Only known to** on a card to restrict recall to an exact matching viewpoint. A blank viewpoint uses shared notes. The same source is skipped by the assistant, the scene picker and memory suggestions. Ordinary dialogue, HypaV3 summaries and plugin prompts can still include these facts.
 
-**Try recall & meaning → On-device meaning search** offers an optional 135.4 MB multilingual E5 model from Hugging Face. It starts in preview mode. Test paraphrases before enabling strong or broad retrieval in chat. Broad retrieval often includes unrelated material. A worker processes passages locally. Selected results in live chat still go to the chat provider. The model and indexes stay on this device. Clear one index or remove the model and all indexes under **Storage and removal**.
+**Review → Whole chat** finds up to 6, 12 or 24 highlights across the current branch on your device. Choose which past events to send to the review queue. Scanning never calls the model. Choose **Backfill events** to review up to five unlinked replies as separate past events. Optionally collect up to two per new response in this chat. This costs no extra API calls. The review queue holds up to 64 proposals, which are never recalled as notes before approval. Check quotes, numbers and negations. Approve eligible suggestions together, undo the last batch, or review conflicting titles and restricted or uncertain facts individually.
+
+**Try recall → On-device meaning search** offers an optional 135.4 MB multilingual E5 model from Hugging Face. It starts in preview mode. Test paraphrases before enabling strong or broad retrieval in chat. Broad retrieval often includes unrelated material. A worker processes passages locally. Selected results in live chat still go to the chat provider. The model and indexes stay on this device. Clear one index or remove the model and all indexes under **Storage and removal**.
+
+Use **Link questions to this note** to prioritize it for up to eight specific questions. The list stays with the card and is left out of chat prompts. In **Settings** you can turn off story recall, enable optional on-device collection or transfer notes.
 
 For assisted review, select recent messages or work forward from a saved position. Inspect the input first. Each run sends up to five batches of at most 8,000 characters each to your auxiliary model. Review the suggested cards and mark your place when done. Exported memory files contain plain-text notes and source references. Review additions before importing a file of up to 32 MB. Keep a full backup for the chat itself.
 

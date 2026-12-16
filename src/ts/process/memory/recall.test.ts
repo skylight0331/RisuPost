@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { planRecall, type RecallRequest } from './recallPlan'
+import { historyOrigins } from './historyOrigins'
+import type { Message } from '../../storage/databaseTypes'
 import { rankEvidence, renderEvidence } from './recall'
 import { recallProfile, recallBlock, recallMode, recallModes, recallStart, ceilings } from './recallProfiles'
 import { createMemoryPreset, getResolvedMemoryPreset, migrateMemoryPresets } from './memoryPresets'
@@ -25,6 +27,32 @@ describe('evidence retrieval', () => {
         const r = await planRecall({ ...defaults, cut: 2, history: turns('What is the vault combination?', '0937.', 'vault combination') })
         expect(r.content).toContain('0937')
         expect(r.content.indexOf('What')).toBeLessThan(r.content.indexOf('0937'))
+    })
+    it('checks live positions across disabled turns and rejects a stale raw source or changed question', async () => {
+        const history = turns('What is the vault combination?', '0937.', 'vault combination')
+        const message: Message[] = history.map(m => ({
+            chatId: m.memo, data: m.content, role: m.role === 'assistant' ? 'char' : 'user',
+        }))
+        const origins = historyOrigins()
+        origins.data = message.map(m => m.data)
+        origins.roles = message.map(m => m.role)
+        origins.offsets = [0, 2, 3]
+        message.splice(1, 0, { role: 'user', chatId: 'disabled', data: '...', disabled: true })
+        const req = { ...defaults, history, cut: 2, origins, marks: { message } }
+        const packet = await planRecall(req)
+        expect(packet.content).toContain('vault')
+        expect(packet.content).not.toContain('0937')
+        for (const at of [0, 3]) {
+            const raw = message[at].data
+            const res = await planRecall({ ...req, measure: async () => {
+                message[at].data = 'different path'
+                return 10
+            } })
+            expect(res.content).toBe('')
+            message[at].data = raw
+        }
+        origins.ignored.add('m0')
+        expect((await planRecall(req)).content).toBe('')
     })
     it('prefers the latest update unless the query explicitly asks for the past', async () => {
         const search = (q: string) => rankEvidence(turns('Iris key was blue', 'Iris key is now red', q), 2, {}, 3)

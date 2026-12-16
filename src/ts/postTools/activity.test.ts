@@ -1,9 +1,19 @@
 import { describe, it, expect } from 'vitest'
 import { get } from 'svelte/store'
 import { beginTool, activeTools, toolsBusy, closeWarning } from './activity'
-import { openPostPanel, closePostPanel, requestPostClose, postPanel } from './panel'
+import { openPostPanel, closePostPanel, requestPostClose, postPanel, memoryEditorDirty } from './panel'
 
-describe('studio work across tabs', () => {
+describe('independent tool windows', () => {
+    it('keeps a changed memory mounted until save or explicit discard, including system back', () => {
+        openPostPanel('memory')
+        memoryEditorDirty.set(true)
+        expect(requestPostClose()).toBe(true)
+        expect(get(closeWarning)).toBe(true)
+        openPostPanel('illustration')
+        expect(get(postPanel)?.tab).toBe('memory')
+        expect(closePostPanel(true)).toBe(true)
+        expect(get(memoryEditorDirty)).toBe(false)
+    })
     it('keeps a native work lease until all requests and their nested saves finish', () => {
         const controller = new AbortController()
         const a = beginTool('assistant', controller.signal)

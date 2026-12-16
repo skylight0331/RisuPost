@@ -57,6 +57,8 @@
             { id: 'home', group: g.groupActions, label: g.home, run: () => { settingsOpen.set(false); deselectCharacter() } },
             { id: 'assistant', group: g.groupActions, label: DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant', run: () => openPostPanel('assistant') },
             ...(hasChar ? [
+                { id: 'post-memory', group: g.groupActions, label: 'PostMemory' + (DBState.db.language === 'ko' ? ' · 장기기억' : ' · Long-term memory'), run: () => openPostPanel('memory') },
+                { id: 'illustration', group: g.groupActions, label: DBState.db.language === 'ko' ? '삽화 만들기' : 'Illustrate scene', run: () => openPostPanel('illustration') },
                 { id: 'newchat', group: g.groupActions, label: g.newChat, run: () => createNewChat() },
                 { id: 'panel', group: g.groupActions, label: g.openPanel, run: () => { nuState.inspectorRequest++ } },
                 { id: 'edit', group: g.groupActions, label: g.editCharacter, run: () => { nuState.inspectorTab = 'character'; writePref('inspectorTab', 'character'); nuState.inspectorRequest++ } },

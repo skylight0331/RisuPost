@@ -1,0 +1,152 @@
+/* PostMemory has its own canvas and navigation. Keep the rest of the app
+   and the two other tools outside its color and layout rules. */
+.rp-tools-dim[data-tool=memory] { background: #0c080eaa; backdrop-filter: blur(4px) }
+.rp-tools.rp-tool-memory {
+    --accent: #c92c52; --accent-ink: #ff8fa8; --ink: #f9f3f5; --soft: #bfb5bf;
+    --base: #151318; --surface: #1c191f; --paper: #252128; --inset: #1b181e;
+    --edge: #ffffff17; --line: #ffffff25; --tint: #f6537a1c; --hover: #ffffff0b;
+    --good: #7cd7bc; --gold: #f0be85; --iris: #bcb3fa; --bad: #ff968a;
+    width: min(1130px, 95vw); height: min(850px, 92dvh); border-radius: 22px;
+    border-color: var(--line); box-shadow: 0 32px 110px #06030966, 0 6px 22px #06030933;
+    color-scheme: dark; font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+    letter-spacing: -.015em; text-rendering: optimizeLegibility; font-size: 14px;
+}
+.rp-tools.rp-tool-memory[data-theme=light] {
+    --accent-ink: #ac2146; --ink: #29222c; --soft: #685e69;
+    --base: #f6f4f6; --surface: #fffdfd; --paper: #fff; --inset: #f7f5f7;
+    --edge: #33111f18; --line: #33111f29; --tint: #c92c5210; --hover: #51112509;
+    --good: #157458; --gold: #925111; --iris: #6652b3; --bad: #b6352c; color-scheme: light;
+}
+.rp-tool-memory .rp-head { padding: 13px 22px; gap: 18px }
+.rp-tool-memory .rp-tool-mark {
+    background: linear-gradient(145deg, #ee5775, #bd214a 75%); color: #fff;
+    box-shadow: inset 0 1px #ffffff35, 0 3px 10px #c92c5230; border-radius: 10px;
+}
+.rp-tool-memory .rp-head h2 { font-size: 18px; font-weight: 720; letter-spacing: -.65px }
+.rp-tool-memory .rp-room { padding-left: 18px }
+.rp-tool-memory .rp-panel.pm-panel { padding: 0; overflow: hidden; scrollbar-gutter: auto; display: flex; flex-direction: column }
+.rp-tool-memory .pm-panel > p { margin: 20px }
+.pm-frame { min-height: 0; flex: 1; display: grid; grid-template-columns: 192px minmax(0,1fr); grid-template-rows: minmax(0,1fr) }
+.pm-frame * { box-sizing: border-box }
+.pm-frame .rp-muted, .pm-frame .rp-error { line-height: 1.6 }
+.pm-frame .rp-copy { line-height: 1.75; text-wrap: pretty }
+.pm-frame :where(strong, h3, h4) { color: var(--ink); font-weight: 650 }
+.pm-frame .rp-primary { background: var(--accent); color: white; padding-inline: 16px; box-shadow: 0 2px 5px #7302211b }
+.pm-frame button { font-size: 13px; font-weight: 560; border-radius: 10px; min-height: 38px }
+.pm-frame button, .pm-frame :where(input, select, textarea) { border-color: var(--line) }
+.pm-frame :where(input,select,textarea):not([type=checkbox]) { border-radius: 10px; padding: 10px 12px; background: var(--inset); color: var(--ink) }
+.pm-frame textarea { line-height: 1.7 }
+.pm-frame :where(label) { gap: 8px }
+.pm-frame summary { font-weight: 570; color: var(--ink); line-height: 1.6 }
+.pm-frame summary::marker { color: var(--accent-ink) }
+.pm-frame .rp-link { padding-inline: 8px }
+.pm-frame .rp-link.rp-error { color: var(--bad) }
+.pm-frame .rp-hint { border-radius: 13px; background: var(--paper); border: 1px solid var(--edge); padding: 15px 17px }
+.pm-frame .rp-hint .rp-hint { background: var(--inset) }
+.pm-frame .rp-picked { border-color: color-mix(in srgb, var(--accent) 78%, transparent); color: var(--accent-ink) }
+.pm-frame .rp-rule { border: 1px solid var(--edge); background: var(--paper); border-radius: 15px; padding: 16px 18px }
+.pm-frame .rp-rule + .rp-rule { margin-top: 10px }
+.pm-frame .rp-hint .rp-rule, .pm-frame .rp-rule .rp-hint { background: var(--inset); border-radius: 10px }
+.pm-frame .rp-empty { border: 1px dashed var(--line); border-radius: 15px; padding: 34px 18px }
+.pm-frame .rp-empty h3 { font-size: 17px }
+.pm-frame .rp-empty p { max-width: 34em }
+.pm-body, .pm-rail { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0 }
+.pm-body { background: var(--base); scroll-padding: 18px; min-width: 0; isolation: isolate }
+.pm-content { max-width: 940px; padding: clamp(20px,3.1vw,36px); margin: 0 auto; display: flex; flex-direction: column; gap: 18px }
+.pm-content > * { min-width: 0 }
+.pm-content:has(.pm-editor) { max-width: 810px }
+.pm-content > .rp-row, .pm-toolbar { gap: 10px }
+.pm-frame .pm-section-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap }
+.pm-frame .pm-section-head h3 { font-size: 24px; line-height: 1.4; font-weight: 710; letter-spacing: -.04em }
+.pm-section-head > svg { color: var(--soft) }
+.pm-section-head .pm-view { margin-left: auto; font-size: 12px; min-height: 30px; color: var(--accent-ink); background: var(--tint); border: 0; border-radius: 30px }
+.pm-notice, .pm-alert { background: var(--paper); padding: 10px 14px; font-size: 13px; color: var(--good); border-left: 3px solid currentColor; border-radius: 3px 11px 11px 3px }
+.pm-frame .pm-rail { border-right: 1px solid var(--edge); display: flex; flex-direction: column; gap: 20px; padding: 20px 13px 16px; background: var(--surface) }
+.pm-rail > div { display: grid; gap: 3px }
+.pm-rail > div:nth-last-child(2) { margin-top: auto; border-top: 1px solid var(--edge); padding-top: 12px }
+.pm-rail p { padding: 0 12px 5px; color: var(--soft); font-size: 11px; font-weight: 620; letter-spacing: .07em }
+.pm-frame .pm-rail button { justify-content: flex-start; gap: 12px; border: none; padding: 10px 12px; color: var(--soft); font-size: 14px; min-height: 40px }
+.pm-rail button:hover { color: var(--ink) }
+.pm-frame nav button[aria-current=page] { color: var(--accent-ink); background: var(--tint); font-weight: 650 }
+.pm-frame nav small { margin-left: auto; border-radius: 1em; background: var(--accent); min-width: 19px; padding: 2px 5px; font-size: 11px; line-height: 15px; color: white; font-weight: 650 }
+.pm-frame .pm-rail .pm-state { margin-top: -16px; border: 1px solid var(--edge); background: var(--base); font-size: 12px; gap: 8px; flex-shrink: 0 }
+.pm-state i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--soft) }
+.pm-state i.active { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 14%, transparent) }
+.pm-frame .pm-dock, .pm-frame .pm-segments { display: none }
+.pm-content .pm-box { display: flex; flex-direction: column; gap: 13px; padding: 18px; background: var(--paper); border: 1px solid var(--edge); border-radius: 16px; min-width: 0 }
+.pm-box .rp-hint { background: var(--inset) }
+.pm-box .rp-row.rp-spread > h4, .pm-frame .pm-box > h4 { font-size: 16px }
+.pm-box > p, .pm-box .rp-muted { text-wrap: pretty }
+.pm-content .pm-buttons { display: flex; gap: 7px; flex-wrap: wrap; align-items: center }
+.pm-content .pm-buttons > button { flex: 1; min-width: fit-content }
+.pm-frame .pm-body:has(.pm-editor) { scroll-padding-block: 18px 92px }
+.pm-frame .pm-editor { gap: 20px }
+.pm-frame .pm-editor :is(summary, textarea, input, select) { scroll-margin-block: 12px }
+.pm-editor details[open] > summary { margin-bottom: 12px }
+.pm-frame .pm-editor > .rp-hint { border-radius: 14px }
+.pm-editor .pm-submit { position: sticky; bottom: -1px; padding: 12px 2px; border-top: 1px solid var(--edge); background: var(--base); z-index: 2; box-shadow: 0 -8px 14px var(--base) }
+.pm-frame .pm-editor .pm-submit button { min-width: 86px }
+.pm-field-grid { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0,1fr)) }
+.pm-frame .pm-fields { display: flex; gap: 12px; flex-direction: column }
+.pm-frame .pm-note-list { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) }
+.pm-frame .pm-note-list .rp-rule + .rp-rule { margin-top: 0 }
+.pm-note-list article > .rp-row:last-child { padding-top: 8px; border-top: 1px solid var(--edge); gap: 4px }
+.pm-note-list article > .rp-row:first-child strong { font-size: 16px }
+.pm-note-list article .rp-row button { min-height: 32px }
+.pm-note-list article .rp-row .rp-icon { color: var(--soft) }
+.pm-frame .pm-note-list .rp-hint { padding-block: 5px }
+.pm-frame .pm-note-list .rp-rule .rp-rule { border: 0; padding: 10px; margin: 8px 0 }
+.pm-frame .pm-note-list .rp-rule .rp-row .rp-link { font-size: 12px }
+.pm-frame nav button > span { min-width: 0 }
+@media (max-width: 850px) {
+    .pm-frame { grid-template-columns: 162px minmax(0,1fr) }
+    .pm-frame .pm-rail { padding: 16px 8px }
+    .pm-frame .pm-rail button { padding-inline: 10px; gap: 8px; font-size: 13px }
+}
+@media (max-width: 730px) {
+    .rp-tools.rp-tool-memory { width: 100%; height: 100vh; height: 100dvh; border: none; border-radius: 0;
+        padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+    .rp-tool-memory .rp-head { padding: 7px max(10px, env(safe-area-inset-right)) 7px max(16px, env(safe-area-inset-left)); gap: 10px }
+    .rp-tool-memory .rp-tool-title { gap: 7px }
+    .rp-tool-memory .rp-tool-mark { width: 28px; height: 28px; border-radius: 9px }
+    .rp-tool-memory .rp-head h2 { font-size: 16px }
+    .rp-tool-memory .rp-room { padding-left: 10px; font-size: 12px }
+    .pm-frame { display: flex; flex-direction: column; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right) }
+    .pm-frame .pm-rail { display: none }
+    .pm-frame .pm-body { flex: 1; scroll-padding: 64px 0 24px }
+    .pm-frame .pm-content { gap: 14px; padding: 18px 16px 26px }
+    .pm-frame .pm-box, .pm-frame .rp-rule, .pm-frame .rp-hint { padding: 14px; border-radius: 14px }
+    .pm-frame .pm-section-head h3 { font-size: 21px }
+    .pm-frame .pm-segments { position: sticky; top: -1px; z-index: 4; display: flex; gap: 4px; padding: 8px 0; margin: -10px 0 -5px; background: var(--base); box-shadow: 0 1px var(--edge) }
+    .pm-frame .pm-segments button { flex: 1; font-size: 13px; padding: 6px 2px; border: none; color: var(--soft); min-height: 40px }
+    .pm-frame .pm-segments button svg { display: none }
+    .pm-frame .pm-segments small { margin: 0 }
+    .pm-frame .pm-dock { display: flex; flex: none; border-top: 1px solid var(--edge); background: var(--surface); padding: 5px max(6px, 3vw) 4px; gap: 4px }
+    .pm-frame .pm-dock button { flex: 1; position: relative; border: none; flex-direction: column; gap: 5px; color: var(--soft); font-size: 11px; padding: 6px 0; line-height: 14px; min-height: 51px }
+    .pm-frame .pm-dock button[aria-current=page] { background: transparent }
+    .pm-dock button[aria-current=page]::before { content:''; position: absolute; top: -6px; background: var(--accent); height: 3px; width: 24px; border-radius: 0 0 6px 6px }
+    .pm-frame .pm-dock small { position: absolute; top: 0; left: 56%; min-width: 17px; font-size: 10px; padding: 1px 4px }
+    .pm-frame button, .pm-frame .pm-note-list article button { min-height: 42px }
+    .pm-field-grid { grid-template-columns: minmax(0,1fr) }
+    .pm-frame .pm-editor { gap: 16px }
+    .pm-frame .pm-editor .pm-submit { bottom: -2px }
+    .pm-frame input:not([type=checkbox]), .pm-frame select, .pm-frame textarea { font-size: 16px }
+}
+@media (max-width: 360px) {
+    .pm-frame .pm-content { padding: 14px 12px 22px }
+    .pm-frame .pm-box, .pm-frame .rp-rule, .pm-frame .rp-hint { padding: 12px }
+    .pm-frame .pm-segments button { font-size: 12px }
+    .pm-frame .pm-segments { margin-top: -6px }
+    .pm-frame .pm-dock { padding-inline: 4px }
+}
+@media (max-height: 500px) {
+    .pm-frame .pm-dock button { min-height: 34px; flex-direction: row }
+    .pm-frame .pm-dock svg { display: none }
+    .pm-frame .pm-dock small { position: static; margin: 0 }
+    .pm-frame .pm-segments, .pm-frame .pm-editor .pm-submit { position: static }
+    .rp-tool-memory .rp-head { padding-block: 3px }
+}
+
+.pm-frame .pm-scope { gap: 4px; padding: 4px; background: var(--base); border-radius: 14px }
+.pm-frame .pm-scope button { flex: 1 1 108px; background: transparent; color: var(--soft); border-color: transparent }
+.pm-frame .pm-scope button[aria-pressed=true] { color: var(--accent-ink); background: var(--tint); border-color: var(--line) }

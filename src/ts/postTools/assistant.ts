@@ -108,7 +108,7 @@ async function lookup(s: AssistantSnapshot, r: Read, kit: Toolkit, signal: Abort
             const active = [...memoryTimeline(book.cards).current.values()].filter(c => visibleNote(c, book, muted))
             const found = locateSources(chat.message, active, book.excluded)
             return active.filter(c => sourcesCurrent(c, found) &&
-                has(c.title + ' ' + c.text + ' ' + c.keywords.join(' '))).slice(skip, skip + 8)
+                has(storyText(c, c.title + ' ' + c.text) + ' ' + c.keywords.join(' '))).slice(skip, skip + 8)
                 .map(c => ({ title: c.title, kind: c.kind, text: asText(storyText(c, c.text), 520), state: c.state }))
         }
         case 'messages': {

@@ -67,6 +67,75 @@ describe('story viewpoints and status', () => {
         expect((await planRecall({ ...request(book, '방랑자 암호를 그대로 말해줘'), semantic })).content).toBe('')
     })
 
+    it('carries a viewpoint boundary across joint citations without recursion or muting unrelated messages', async () => {
+        const turns: Message[] = Array.from({ length: 1501 }, (_, i) => ({
+            role: 'char', chatId: 's' + i, data: 'clue ' + i,
+        }))
+        const ref = (n: number) => sourceOf(turns[n])
+        const link = (a: number, b: number): MemoryCard => ({
+            ...note, id: a + '-' + b, knownBy: undefined, text: 'shared ' + a + '-' + b,
+            sources: [ref(a), ref(b)], state: 'pinned',
+        })
+        const cards = Array.from({ length: 1499 }, (_, i) => link(i, i + 1)).reverse()
+        cards.push(link(200, 10), link(400, 1000), link(1300, 999), { ...note, sources: [ref(0)] })
+        const book: MemoryBook = { cards }
+        const chat = { message: turns, postMemory: book } as Chat
+        expect(maskedSources(book).size).toBe(1500)
+        expect(recentScenes(chat).map(m => m.at)).toEqual([1500])
+        expect(planReview(chat)[0].lines.map(m => m.at)).toEqual([1500])
+        expect(prepareNotes(chat).cards).toHaveLength(0)
+        const last = turns[1499]
+        const req = request(book, 'clue')
+        const res = await planRecall({ ...req, marks: chat, history: [{ role: 'assistant', memo: last.chatId,
+            content: last.data }, ...req.history.slice(1)], semantic: async () => ({ state: 'ready', hits: [
+                { key: turnKey(last.chatId), stamp: ref(1499).hash, start: 0, end: 9, score: .95 },
+            ] }) })
+        expect(res.content).toBe('')
+        book.viewpoint = 'Ann'
+        expect(maskedSources(book).size).toBe(0)
+        book.excluded = ['s3']
+        expect([...maskedSources(book)]).toEqual(['s3'])
+        expect(prepareNotes(chat).cards).toHaveLength(cards.length - 2)
+    })
+
+    it('anchors exact wording at the verified span, never at a repeated name or a filtered-out position', async () => {
+        const quote = '지후가 남긴 암호는 바꾼 적이 없다.'
+        const data = '비가 그쳤다. ' + quote + ' 나무가 자랐다.'.repeat(150) + ' 지후가 남긴 암호는 0981이라는 소문.'
+        const turn: Message = { ...message, data }
+        const at = data.indexOf(quote)
+        const precise: MemoryCard = { ...note, text: '지후가 남긴 암호', knownBy: undefined,
+            sources: [{ ...sourceOf(turn), span: [at, at + quote.length] }] }
+        const req = request({ cards: [precise] }, '지후의 암호 대사 그대로')
+        req.marks.message = [turn]
+        req.history[0].content = data
+        const packet = await planRecall(req)
+        expect(packet.selected[0]).toMatchObject({ reason: 'source', exact: true, sourceCard: note.id })
+        expect(packet.content).toContain(quote)
+        expect(packet.content).not.toContain('0981')
+        req.history[0].content = '지후가 남긴 암호는 편집으로 가렸다.'
+        const filtered = await planRecall(req)
+        expect(filtered.content).not.toContain(quote)
+        expect(filtered.selected.some(r => r.exact)).toBe(false)
+    })
+
+    it('drops a packet when an edit, exclusion swap, reroll or viewpoint change lands during measurement', async () => {
+        for (const edit of ['knownBy', 'excluded', 'message', 'card', 'history']) {
+            const req = request({ cards: [structuredClone(note)], viewpoint: 'Ann', excluded: ['another'] }, '지후의 암호')
+            req.marks.message = [structuredClone(message)]
+            const result = await planRecall({ ...req, measure: async content => {
+                const book = req.marks.postMemory
+                if (edit === 'knownBy') book.cards[0].knownBy[0] = 'Other'
+                if (edit === 'excluded') book.excluded[0] = 'r'
+                if (edit === 'message') req.marks.message[0].data = '다른 장면'
+                if (edit === 'card') book.cards[0].text = '수정'
+                if (edit === 'history') req.history[0].content = '다른 선택'
+                return content.length
+            } })
+            expect(result.content, edit).toBe('')
+            expect(result.extra).toBe(0)
+        }
+    })
+
     it('invalidates cached annotations, sources, and access on an in-place edit without a timestamp', () => {
         const card = structuredClone(note)
         const book = { cards: [card], viewpoint: 'Ann' }
@@ -136,7 +205,8 @@ describe('recall intent', () => {
         expect(rank('지금 본부는 어디야?')).toMatchObject({ text: expect.stringContaining('해변'), cardId: '3' })
         expect(rank('지금 본부는 어디야?').earlier).toBeUndefined()
         expect(rank('처음 본부는 어디야?')).toMatchObject({ earlier: '1', reason: 'change' })
-        expect(rank('본부는 어떻게 바뀌었지?')).toMatchObject({ earlier: '2', reason: 'change' })
+        expect(rank('본부는 어떻게 바뀌었지?')).toMatchObject({ first: '1', earlier: '2', reason: 'change' })
+        expect(rank('본부는 어떻게 바뀌었지?').text).toMatch(/수도[\s\S]*마을[\s\S]*해변/u)
         const tiny = await planRecall(request({ ...postMemory, budget: 210 }, '본부는 어떻게 바뀌었지?'))
         expect(tiny.content).not.toContain('마을')
         current.sources = [sourceOf(message)]
