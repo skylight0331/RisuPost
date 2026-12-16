@@ -1,0 +1,103 @@
+# Only release the universal image if both native launch checks pass.
+name: macOS universal DMG
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build universal RisuPost.app and DMG
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NODE_OPTIONS: --max-old-space-size=5120
+      RISUPOST_BUNDLE_YUMI: "0"
+      VITE_RISUPOST_TEST_HOOKS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Set up build tools
+        run: |
+          sw_vers
+          xcodebuild -version
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+          echo "VERSION=$(python3 ios/scripts/app-version.py)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.PNPM_STORE }}
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            src-tauri/target/release
+            src-tauri/target/*-apple-darwin/release/deps
+            src-tauri/target/*-apple-darwin/release/build
+            src-tauri/target/*-apple-darwin/release/.fingerprint
+          key: macos-universal-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src-tauri/Cargo.lock') }}-v1
+      - name: Build production web assets
+        run: |
+          pnpm install --frozen-lockfile
+          f=src/ts/plugins/bundled/provider-manager.plugin.txt
+          [ -f "$f" ] || : > "$f"
+          pnpm build
+          node src-tauri/scripts/prepare-bundle.mjs
+      - name: Package both architectures in one ad hoc signed app
+        run: |
+          pnpm dlx @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+          mkdir artifacts
+          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "artifacts/RisuPost_${VERSION}_macos_universal.dmg"
+          (cd artifacts && shasum -a 256 *.dmg > SHA256SUMS.macos)
+          python3 scripts/release/verify_packages.py "$VERSION" --macos artifacts
+      - name: Save the image for both launch checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RisuPost-macos-universal
+          path: artifacts/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    name: Install and launch on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: RisuPost-macos-universal
+          path: artifacts
+      - name: Verify, mount, copy and launch the app from the DMG
+        run: |
+          sw_vers
+          uname -m
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python3 scripts/release/smoke_macos.py artifacts "$(python3 ios/scripts/app-version.py)"

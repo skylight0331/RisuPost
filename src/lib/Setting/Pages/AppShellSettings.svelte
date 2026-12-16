@@ -200,6 +200,8 @@
             <section class="flex flex-col gap-3">
                 <h3 class="font-semibold">{text.fileTypes}</h3>
                 <p class="text-sm text-textcolor2">{kind === 'android' ? text.fileTypesDescAndroid : kind === 'ios' ? text.fileTypesDescIOS :
+                    kind === 'macos' ? (DBState.db.language === 'ko' ? 'Finder에서 RisuPost로 열거나 앱으로 파일을 끌어오세요. 업데이트할 때는 릴리스에서 새 DMG를 받아 응용 프로그램 폴더의 RisuPost를 교체하세요.' :
+                    'Open files with RisuPost in Finder or drag them into the app. To update, download the new DMG and replace RisuPost in Applications.') :
                     kind === 'linux' ? (DBState.db.language === 'ko' ? '파일 관리자에서 RisuPost로 열거나 앱으로 파일을 끌어오세요. Linux 업데이트는 릴리즈에서 새 패키지를 설치하세요.' :
                     'Open with RisuPost from your file manager or drop files in the app. Install updates from the Linux release packages.') : text.fileTypesDescWindows}</p>
             </section>

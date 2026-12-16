@@ -6,6 +6,7 @@
 //   RisuPost_<v>_windows_x64-setup.exe (+ .sig)
 //   RisuPost_<v>_android_arm64.apk, RisuPost_<v>_android_x86_64-emulator.apk
 //   the optional unsigned IPA and altstore-source.json (--ios <artifact directory>)
+//   the optional universal DMG (--macos <artifact directory>)
 //   latest.json    the Windows app's update manifest (tauri-plugin-updater format)
 //   android.json   the Android app's update manifest (android AppUpdater.kt)
 //   SHA256SUMS.txt, release-notes.md, publish-commands.txt (the gh command to run)
@@ -21,7 +22,7 @@
 // Usage:
 //   node scripts/release/prepare-release.mjs --version 0.7.0 --notes notes.md
 //     [--win <setup.exe>] [--sig <setup.exe.sig>] [--apk-arm64 <apk>] [--apk-x86_64 <apk>]
-//     [--linux <artifact directory>] [--web-windows <zip>]
+//     [--linux <artifact directory>] [--macos <artifact directory>] [--web-windows <zip>]
 //     [--ios <artifact directory>] [--previous-apk <published ARM APK>]
 //     [--out <dir>] [--repo owner/name] [--allow-version-mismatch]
 //     [--desktop-zip src-tauri/bundle-root/app/dist.zip]
@@ -196,9 +197,13 @@ function main() {
         version, apkArm, apkX86, ...(a['desktop-zip'] ? ['--desktop-zip', a['desktop-zip']] : [])], { stdio: 'inherit' })
 
     const packages = new Map()
-    if (a.linux || a['web-windows']) {
+    if (a.linux || a.macos || a['web-windows']) {
         execFileSync(python, ['-B', path.join(repoRoot, 'scripts/release/verify_packages.py'), version,
-            ...['linux', 'web-windows', 'desktop-zip'].flatMap(k => a[k] ? ['--' + k, a[k]] : [])], { stdio: 'inherit' })
+            ...['linux', 'macos', 'web-windows', 'desktop-zip'].flatMap(k => a[k] ? ['--' + k, a[k]] : [])], { stdio: 'inherit' })
+        if (a.macos) {
+            const name = `RisuPost_${publicVersion}_macos_universal.dmg`
+            packages.set(name, path.join(a.macos, name))
+        }
         if (a.linux) {
             for (const suffix of ['linux_amd64.deb','linux_x86_64.AppImage','web_linux_x64.tar.gz']) {
                 const name = 'RisuPost_' + publicVersion + '_' + suffix

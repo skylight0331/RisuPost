@@ -97,7 +97,9 @@ fn main() {
         // The native navigation and popup handlers below open external links.
         // The plugin's default click interceptor would cancel target="_blank"
         // first, then try to invoke IPC from a page that has no IPC grants.
-        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+        .plugin(tauri_plugin_opener::Builder::new()
+            .open_js_links_on_click(false)
+            .build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
     // The signed updater channel contains only NSIS installers.
@@ -116,6 +118,10 @@ fn main() {
         .expect("failed to build the app");
 
     app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Opened { urls } = &event {
+            shell_events::queue_files(app, shell_events::finder_files(urls));
+        }
         if let RunEvent::Exit = event {
             app.state::<shell_events::Channel>().stopping.store(true, Ordering::SeqCst);
             server_host::stop(app);

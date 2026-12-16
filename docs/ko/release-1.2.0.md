@@ -21,7 +21,7 @@
 
 1. 휴대폰의 **설정 → 기기 동기화 → 휴대폰 서버**를 켭니다.
 2. 같은 Wi-Fi 또는 Tailscale에 연결한 Windows·Linux PC에서 같은 메뉴를 열고 폰 주소를 입력합니다.
-3. **앱에서 열기**를 누릅니다. 두 화면의 인증서 지문을 확인하고 일치하면 전용 창에 접속 비밀번호를 입력하세요.
+3. **앱에서 열기**를 누릅니다. 두 화면의 인증서 지문을 확인하고 일치하면 전용 창에 접속 비밀번호를 입력하세요. Mac에서는 **브라우저로 열기**를 사용하세요.
 
 전용 창은 휴대폰 서버의 대화를 읽고 그곳에 저장합니다. PC에 있던 대화는 그대로 남습니다. 폰 서버와 네트워크 연결을 유지하고, 편집은 활성 화면에서 하세요. 두 기기 각각에 사본이 필요하다면 **두 기기 동기화**를 선택하세요. [연결 방법 보기](https://github.com/skylight0331/RisuPost/blob/v1.2.0/docs/ko/phone-server.md)
 
@@ -35,6 +35,7 @@
 | 기기 | 받을 파일 |
 | --- | --- |
 | Windows x64 | `windows_x64-setup.exe` |
+| macOS 15 이상 | Apple Silicon·Intel 공용 `macos_universal.dmg` · Apple 공증을 받지 않은 임시 서명판 |
 | Android ARM64 | `android_arm64.apk` · 버전 코드 42 |
 | Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk` |
 | Linux x86_64 | `linux_amd64.deb` 또는 `linux_x86_64.AppImage` |

@@ -202,7 +202,7 @@ describe('native menu policy', () => {
         expect(contextMenuPointerType(ev)).toBe('keyboard')
     })
 
-    test('unhandled right-clicks: only the Windows app hides the WebView menu', () => {
+    test('desktop shells use the app link menu and preserve native text editing', () => {
         document.body.innerHTML = '<p id="p">x</p><a id="a" href="https://example.invalid/">l</a><input id="i">'
         const $ = (id: string) => document.getElementById(id)!
         expect(decideUnhandled(null, $('p'), null, 'mouse')).toBe('leave')
@@ -211,6 +211,9 @@ describe('native menu policy', () => {
         expect(decideUnhandled('linux', $('a'), null, 'mouse')).toBe('link-menu')
         expect(decideUnhandled('linux', $('p'), null, 'touch')).toBe('leave')
         expect(decideUnhandled('linux', $('i'), null, 'mouse')).toBe('leave')
+        expect(decideUnhandled('macos', $('a'), null, 'mouse')).toBe('link-menu')
+        expect(decideUnhandled('macos', $('i'), null, 'mouse')).toBe('leave')
+        expect(decideUnhandled('macos', $('p'), null, 'mouse')).toBe('suppress')
         expect(decideUnhandled('windows', $('a'), null, 'mouse')).toBe('link-menu')
         expect(decideUnhandled('windows', $('i'), null, 'mouse')).toBe('leave')
         expect(decideUnhandled('windows', $('p'), null, 'touch')).toBe('leave')

@@ -129,14 +129,24 @@ pub fn openable_files<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Ve
             let path = PathBuf::from(&arg);
             if path.is_absolute() { path } else { cwd.join(path) }
         })
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .map(|ext| OPENABLE_EXTENSIONS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
-                    .unwrap_or(false)
-        })
+        .filter(|path| is_openable_file(path))
         .collect()
+}
+
+/// Finder delivers file URLs on launch and while the app is open.
+#[cfg(any(target_os = "macos", test))]
+pub fn finder_files(urls: &[tauri::Url]) -> Vec<PathBuf> {
+    urls.iter()
+        .filter(|url| url.scheme() == "file" && !url.has_host())
+        .filter_map(|url| url.to_file_path().ok())
+        .filter(|path| is_openable_file(path))
+        .collect()
+}
+
+fn is_openable_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| OPENABLE_EXTENSIONS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
+        && path.is_file()
 }
 
 pub fn queue_files(app: &AppHandle, files: Vec<PathBuf>) {
@@ -162,6 +172,34 @@ fn flush_files(channel: &Channel) {
     let paths: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     if !sink(&paths) {
         channel.pending_files.lock().unwrap().extend(files);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tauri::Url;
+
+    #[test]
+    fn finder_decodes_local_documents_and_uses_the_desktop_allowlist() {
+        let root = std::env::temp_dir().join(format!("risupost-finder-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let card = root.join("테스트 #1.CHARX");
+        let other = root.join("other.txt");
+        fs::write(&card, b"card").unwrap();
+        fs::write(&other, b"other").unwrap();
+        let selected = finder_files(&[
+            Url::from_file_path(&card).unwrap(),
+            Url::from_file_path(&other).unwrap(),
+            Url::from_file_path(root.join("missing.risum")).unwrap(),
+            Url::parse("https://example.invalid/card.charx").unwrap(),
+            Url::parse("file://remote/preset.risup").unwrap(),
+        ]);
+        fs::remove_file(&other).unwrap();
+        fs::remove_file(&card).unwrap();
+        fs::remove_dir(&root).unwrap();
+        assert_eq!(selected, [card]);
     }
 }
 
