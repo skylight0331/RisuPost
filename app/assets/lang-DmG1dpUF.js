@@ -1,1 +1,0 @@
-export{t as applyEarlyLanguage,n as changeLanguage,r as getCurrentLocale,i as language}from"./lang-BXG6tg16.js";
