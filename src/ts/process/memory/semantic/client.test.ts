@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { get } from 'svelte/store'
-import { buildMeaning, enterMeaning, meaningMode, meaningRoom, meaningStatus, pauseMeaning, scheduleMeaning, semanticFor } from './client'
+import { buildMeaning, enterMeaning, enterMeaningPreview, meaningMode, meaningRoom, meaningStatus, pauseMeaning, scheduleMeaning, semanticFor } from './client'
 import type { Chat } from '../../../storage/databaseTypes'
 import type { Job, WorkerResult } from './protocol'
 
@@ -75,6 +75,74 @@ describe('local model lifetime', () => {
         await vi.advanceTimersByTimeAsync(20_000)
         expect(stopped).toBe(1)
         expect((await semanticFor(a)('meaning')).state).toBe('unavailable')
+    })
+    it('defers preview-only startup to the panel and frees idle memory after it closes', async () => {
+        await buildMeaning(a, 'preview', true)
+        vi.useFakeTimers()
+        const close = enterMeaningPreview(a)
+        close()
+        const leaveChat = enterMeaning(a)
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(stopped).toBe(1)
+        leaveChat()
+        expect(meaningMode(a)).toBe('preview')
+        expect(scheduleMeaning(a)).toBeUndefined()
+        const leave = enterMeaningPreview(a)
+        await vi.advanceTimersByTimeAsync(100)
+        expect(jobs.at(-1)).toMatchObject({ type: 'open', install: false })
+        expect((await semanticFor(a, true)('test')).state).toBe('ready')
+        leave()
+        await vi.advanceTimersByTimeAsync(15_000)
+        const again = enterMeaningPreview(a)
+        await vi.advanceTimersByTimeAsync(6000)
+        expect(stopped).toBe(1)
+        again()
+    })
+    it('releases on pagehide without clearing preferences or indexing again after a preview switch', async () => {
+        const target = new EventTarget()
+        vi.stubGlobal('addEventListener', target.addEventListener.bind(target))
+        vi.stubGlobal('removeEventListener', target.removeEventListener.bind(target))
+        await buildMeaning(a, 'wide', true)
+        vi.useFakeTimers()
+        const cancel = scheduleMeaning(a)
+        await buildMeaning(a, 'preview')
+        target.dispatchEvent(new Event('pagehide'))
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(meaningMode(a)).toBe('preview')
+        expect(semanticFor(a)).toBeUndefined()
+        expect((await semanticFor(a, true)('test')).state).toBe('unavailable')
+        expect(stopped).toBe(1)
+        expect(jobs.filter(j => j.type === 'open')).toHaveLength(1)
+        cancel()
+    })
+    it.each(['preview', 'careful'] as const)('waits for a manual retry after interrupted %s startup', async mode => {
+        const target = new EventTarget()
+        vi.stubGlobal('addEventListener', target.addEventListener.bind(target))
+        vi.stubGlobal('removeEventListener', target.removeEventListener.bind(target))
+        let flag = ''
+        vi.stubGlobal('sessionStorage', {
+            getItem: () => flag, setItem: (_: string, v: string) => { flag = v }, removeItem: () => { flag = '' },
+        })
+        await buildMeaning(a, mode, true)
+        target.dispatchEvent(new Event('pagehide'))
+        expect(flag).toBe('')
+        // A previous document was killed before its worker could finish.
+        flag = '1'
+        vi.useFakeTimers()
+        const cancel = scheduleMeaning(a)
+        const leave = enterMeaningPreview(a)
+        await vi.advanceTimersByTimeAsync(8000)
+        expect(get(meaningStatus)).toMatchObject({ state: 'error', error: 'interrupted' })
+        expect(jobs.filter(j => j.type === 'open')).toHaveLength(1)
+        expect(meaningMode(a)).toBe(mode)
+        expect((await semanticFor(a, true)('test')).state).toBe('unavailable')
+        await buildMeaning(a, 'wide')
+        expect(flag).toBe('')
+        expect(get(meaningStatus)).toMatchObject({ state: 'ready', mode: 'wide' })
+        expect(meaningMode(a)).toBe('wide')
+        expect(jobs.at(-1)).toMatchObject({ type: 'open', install: false })
+        leave()
+        cancel?.()
     })
     it('cancels an in-flight search immediately when paused or switched', async () => {
         await buildMeaning(b, 'wide', true)

@@ -50,6 +50,28 @@ async function readPack() {
     return at === bytes.length ? frames : null
 }
 
+// Carry forward optional tools the user already loaded (including the
+// offline inference runtime). Only copy exact, verified build entries.
+// Never fetch a large tool as a side effect of a shell update.
+async function keepOptional(cache, previous) {
+    if (!previous.length) return
+    const pending = new Set(Object.keys(files))
+    for (const name of core) pending.delete(name)
+    pending.delete(pack.name)
+    for (const old of previous) {
+        for (const request of await old.keys()) {
+            const name = addresses.get(request.url)
+            if (!name || !pending.has(name)) continue
+            try {
+                const response = await old.match(request)
+                if (!response) continue
+                await cache.put(request.url, await checked(response, name))
+                pending.delete(name)
+            } catch { /* A missing optional file can be requested on next use. */ }
+        }
+    }
+}
+
 async function installShell() {
     const previous = await Promise.all((await caches.keys()).filter(n => n.startsWith(prefix) && n !== current).map(k => caches.open(k)))
     const cache = await caches.open(current)
@@ -72,6 +94,7 @@ async function installShell() {
         }
     }
     await Promise.all(Array.from({ length: 6 }, fill))
+    await keepOptional(cache, previous).catch(() => {})
 }
 
 self.addEventListener('install', event => event.waitUntil(installShell()))

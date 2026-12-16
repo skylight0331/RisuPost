@@ -20,6 +20,10 @@ on:
         description: "Only test the standalone web app in iOS Safari, without building an IPA"
         type: boolean
         default: false
+      safari_meaning:
+        description: "In Safari-only testing, also install the public E5 model (135 MB) and check offline recall"
+        type: boolean
+        default: false
       ui_tests:
         description: "Run the XCUITest checks on the simulator"
         type: boolean
@@ -297,6 +301,8 @@ jobs:
           [ -f "$f" ] || : > "$f"
           node scripts/web/build.mjs --test
       - name: Open Safari, save a chat and disconnect the origin
+        env:
+          RISUPOST_TEST_MEANING: ${{ inputs.safari_meaning }}
         run: |
           udid="$(python3 ios/scripts/pick-simulator.py 18)"
           xcrun simctl boot "$udid" || true

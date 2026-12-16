@@ -31,8 +31,14 @@ async function transact<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) =>
     return new Promise<T>((resolve, reject) => {
         const tx = db.transaction(name, mode)
         tx.onabort = () => reject(tx.error || Error('storage'))
-        const value = run(tx.objectStore(name))
-        tx.oncomplete = () => resolve(value())
+        try {
+            const value = run(tx.objectStore(name))
+            tx.oncomplete = () => resolve(value())
+        } catch (error) {
+            // A synchronous put failure must roll back earlier deletes too.
+            tx.abort()
+            reject(error)
+        }
     })
 }
 
@@ -41,14 +47,14 @@ const slice = (room: string) => IDBKeyRange.bound([room, ''], [room, '\uffff'])
 export function readIndex(room: string) {
     return transact('readonly', s => {
         const rows = s.getAll(slice(room))
-        return () => rows.result as IndexedDoc[]
+        return () => rows.result as unknown[]
     })
 }
 
-export function updateIndex(room: string, docs: IndexedDoc[], remove: string[] = []) {
+export function updateIndex(room: string, records: IndexedDoc[][], remove: string[]) {
     return transact('readwrite', s => {
         for (const key of remove) s.delete([room, key])
-        for (const row of docs) s.put(row, [room, row.key])
+        for (const row of records) s.put(row.length === 1 ? row[0] : row, [room, row[0].key])
         return () => undefined
     })
 }

@@ -29,58 +29,69 @@ export async function modelReady() {
     return true
 }
 
-export async function installModel(progress: (bytes: number) => void) {
-    let saved = 0
-    for (const [name, size, expected] of files) {
-        const url = modelUrl(name)
-        if (await fileSize(expected) !== size) {
-            const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
-                .catch(() => { throw Error('download') })
-            if (!response.ok || !response.body) throw Error('download')
-            const reader = response.body.getReader()
-            const data = new Uint8Array(size)
-            let offset = 0, next = 0
-            while (true) {
-                const { done, value } = await reader.read().catch(() => { throw Error('download') })
-                if (done) break
-                if (offset + value.length > size) { await reader.cancel(); throw Error('integrity') }
-                data.set(value, offset)
-                offset += value.length
-                if (offset >= next) {
-                    progress(saved + offset)
-                    next = offset + 512_000
-                }
-            }
-            if (offset !== size) throw Error('integrity')
-            if (!await verify(data, expected)) throw Error('integrity')
-            await writeModelFile(expected, data)
+type ModelFile = typeof files[number]
+type Progress = (bytes: number) => void
+
+async function download([name, size, expected]: ModelFile, progress: Progress) {
+    const response = await fetch(modelUrl(name), { credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .catch(() => { throw Error('download') })
+    if (!response.ok || !response.body) throw Error('download')
+    const reader = response.body.getReader()
+    const data = new Uint8Array(size)
+    let offset = 0, next = 0
+    while (true) {
+        const { done, value } = await reader.read().catch(() => { throw Error('download') })
+        if (done) break
+        if (offset + value.length > size) { await reader.cancel(); throw Error('integrity') }
+        data.set(value, offset)
+        offset += value.length
+        if (offset >= next) {
+            progress(offset)
+            next = offset + 512_000
         }
-        saved += size
-        progress(saved)
     }
+    if (offset !== size || !await verify(data, expected)) throw Error('integrity')
+    await writeModelFile(expected, data)
+    return data
 }
 
-/** Resolve Transformers.js requests solely from the verified model cache.
- * Never fall back to a remote download on opening a chat or searching. */
-export async function localModelCache() {
-    if (!await modelReady()) throw Error('missing')
-    return {
-        match: async (request: string | URL) => {
-            const row = files.find(([name]) => String(request).endsWith('/' + modelId + '/' + name))
-            if (row) {
-                const [name, size, hash] = row
-                const data = await readModelFile(hash, size)
-                if (!await verify(data, hash)) {
-                    await invalidateFile(hash)
-                    throw Error('integrity')
-                }
-                return new Response(data, { headers: {
-                    'Content-Length': String(size),
-                    'Content-Type': name.endsWith('.json') ? 'application/json' : 'application/octet-stream',
-                } })
-            }
-            return new Response(null, { status: 404 })
-        },
-        put: async () => {},
+async function verified([, size, hash]: ModelFile) {
+    const bytes = await readModelFile(hash, size)
+    if (!await verify(bytes, hash)) {
+        await invalidateFile(hash)
+        throw Error('integrity')
+    }
+    return bytes
+}
+
+/** Only an explicit install gets a progress callback and permission to
+ * fetch missing files. Otherwise every byte must come from local storage.
+ * On WebKit the tokenizer needs to initialize before allocating the 118 MB
+ * weights. Hand the verified bytes directly to the consumer on first use. */
+export async function loadModel<T>(openTokenizer: (data: ArrayBuffer, settings: ArrayBuffer) => T | Promise<T>, install?: Progress) {
+    const [config, settings, tokenizerFile, weightsFile] = files
+    let saved = 0
+    async function load(file: ModelFile) {
+        const bytes = install && await fileSize(file[2]) !== file[1]
+            ? await download(file, offset => install(saved + offset)) : await verified(file)
+        saved += file[1]
+        install?.(saved)
+        return bytes
+    }
+    await load(config)
+    const options = await load(settings)
+    const tokenizer = await openTokenizer((await load(tokenizerFile)).buffer, options.buffer)
+    const weights = await load(weightsFile)
+    return { tokenizer, weights }
+}
+
+/** A live worker already has the model. Reuse it across rooms without
+ * reading 135 MB again, repairing evicted files only on an explicit install. */
+export async function ensureInstalled(progress: Progress) {
+    let saved = 0
+    for (const file of files) {
+        if (await fileSize(file[2]) !== file[1]) await download(file, offset => progress(saved + offset))
+        saved += file[1]
+        progress(saved)
     }
 }

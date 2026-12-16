@@ -4,6 +4,7 @@ import wasm from "vite-plugin-wasm";
 import strip from '@rollup/plugin-strip';
 import tailwindcss from '@tailwindcss/vite'
 import { readFileSync } from 'fs';
+import { fileURLToPath } from 'node:url';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 // RisuPost's own version (the installers' version); package.json stays PocketRisu's.
@@ -87,6 +88,9 @@ export default defineConfig(({command, mode}) => {
       alias:{
         'src':'/src',
         '$lib':'/src/lib',
+        // ORT's WASM-only entry resolves these two files by name at runtime.
+        // Let Vite fingerprint them and serve them from this build's own base.
+        'ort-dist': fileURLToPath(new URL('.', import.meta.resolve('onnxruntime-web/wasm'))),
       }
     },
     worker: {

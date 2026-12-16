@@ -138,6 +138,19 @@ try {
             if (!live && flag('update')) {
                 await test('storage-open').click()
                 await test('storage').waitFor()
+                // Preserve an unchanged optional module, refuse tampered
+                // bytes, and never preload a large unused runtime on update.
+                const service = await readFile(path.join(dir, 'app-worker.js'), 'utf8')
+                const optional = [/assets\/ort-wasm-simd-threaded-[\w-]+\.mjs/, /assets\/worker-[\w-]+\.js/,
+                    /assets\/ort-wasm-simd-threaded-[\w-]+\.wasm/].map(pattern => service.match(pattern)?.[0])
+                assert.ok(optional.every(Boolean))
+                await page.evaluate(async ([module, altered]) => {
+                    const cache = await caches.open((await caches.keys())[0])
+                    if (await cache.match(module) || await cache.match(altered)) throw Error('Optional asset in shell')
+                    const response = await fetch(module)
+                    if (!response.ok || !await cache.match(module)) throw Error('Module was not cached')
+                    await cache.put(altered, new Response('corrupted'))
+                }, optional)
                 revision++
                 await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update())
                 await test('update').waitFor({ timeout: 60000 })
@@ -147,7 +160,12 @@ try {
                 assert.equal(keys.length, 1)
                 assert.ok(keys[0].includes(':upgrade-'))
                 assert.equal(await test('start').count(), 0)
-                console.log(engine, 'update installed and first-run state retained')
+                const retained = await page.evaluate(async paths => {
+                    const cache = await caches.open((await caches.keys())[0])
+                    return Promise.all(paths.map(async p => !!(await cache.match(p))))
+                }, optional)
+                assert.deepEqual(retained, [true, false, false])
+                console.log(engine, 'update retained first-run state and only verified, previously used extras')
             }
             if (!prod && !fixture && flag('onboarding')) {
                 await page.evaluate(async () => {

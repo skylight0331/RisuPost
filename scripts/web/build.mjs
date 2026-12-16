@@ -54,7 +54,7 @@ for (const rel of (await readdir(out, { recursive: true })).sort()) {
     // Tokenizers, ML runtimes and advanced editors are cached on first use.
     if (mandatory.has(name) || /\.(?:html|css|woff2|svg)$/i.test(name) || /^logo_\d+\.png$/.test(name) ||
         ['manifest.json','none.webp','bg.webp','logo_typo_small.avif'].includes(name) ||
-        name.endsWith('.js') && !/(?:\.worker-|\.worker\.|\.worker\.js|translator-worker|^assets\/(?:ts\.|editor\.api|transformers|cl100k|o200k|lib-|protonDrive))/.test(name)) {
+        name.endsWith('.js') && !/(?:\.worker-|\.worker\.|\.worker\.js|translator-worker|^assets\/(?:ts\.|editor\.api|worker-|transformers|cl100k|o200k|lib-|protonDrive))/.test(name)) {
         core.push(name)
         offline += bytes.length
         // Avoid hundreds of round trips for tiny chunks on mobile. The

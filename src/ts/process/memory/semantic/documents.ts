@@ -12,6 +12,7 @@ export type SemanticInput = DocRef & { text: string }
 
 export const dimensions = 384
 export const maxPassages = 24_000
+export const maxDocumentsPerBatch = 32
 export const maxPerDocument = 20
 export const turnKey = (id: string) => 't' + hash64(id)
 export const noteKey = (id: string) => 'n' + hash64(id)

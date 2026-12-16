@@ -4,7 +4,7 @@ import type { Chat } from '../../../storage/databaseTypes'
 import { canUseMeaning, modelBytes } from './modelFiles'
 import { clearIndex, clearModelFiles } from './storage'
 import type { Job, Reply, WorkerResult } from './protocol'
-import { strongClues, type SemanticResult, type SemanticSearch } from './documents'
+import { maxDocumentsPerBatch, strongClues, type SemanticResult, type SemanticSearch } from './documents'
 
 export type MeaningMode = 'off' | 'preview' | 'careful' | 'wide'
 type State = 'off' | 'download' | 'load' | 'scan' | 'index' | 'ready' | 'error' | 'paused'
@@ -45,6 +45,22 @@ type Pending = { resolve: (reply: Reply) => void, reject: (error: Error) => void
 let session: LocalSearch | undefined
 let release: ReturnType<typeof setTimeout>
 
+// A phone can kill the tab while the model is opening without delivering
+// an error to the worker. On session restore don't loop through another
+// automatic startup. Keep the index and preferences, and allow a manual
+// retry in the panel. No room, user or chat information is recorded.
+const openingKey = storageKey + '.opening'
+function opening(value: boolean) {
+    try {
+        if (value) sessionStorage.setItem(openingKey, '1')
+        else sessionStorage.removeItem(openingKey)
+    } catch { /* Session storage may be unavailable. */ }
+}
+function interrupted() {
+    try { return !session && sessionStorage.getItem(openingKey) === '1' }
+    catch { return false }
+}
+
 // Only one model. An idle worker can be reused across rooms, but its
 // corpus, references and all live requests belong to a single room.
 class LocalSearch {
@@ -56,10 +72,14 @@ class LocalSearch {
     busy = false
     usable = false
     stopped = false
+    private readonly leavePage = () => this.stop()
 
     constructor(room: string, mode: MeaningMode) {
         this.status = initial(room, mode)
         this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+        // A navigation can keep the old document alive in the back/forward
+        // cache. Release the model there as well as on room changes.
+        globalThis.addEventListener?.('pagehide', this.leavePage, { once: true })
         this.worker.onerror = () => this.stop('engine')
         this.worker.onmessageerror = () => this.stop('engine')
         this.worker.onmessage = (event: MessageEvent<WorkerResult>) => {
@@ -111,13 +131,17 @@ class LocalSearch {
         if (this.stopped) return
         this.update({ state: error ? 'error' : 'paused', error })
         this.stopped = true
+        globalThis.removeEventListener?.('pagehide', this.leavePage)
         this.worker.terminate()
         for (const req of this.pending.values()) {
             clearTimeout(req.timer)
             req.reject(Error('closed'))
         }
         this.pending.clear()
-        if (this === session) session = undefined
+        if (this === session) {
+            if (error !== 'engine' && error !== 'timeout') opening(false)
+            session = undefined
+        }
     }
 
     async sync(chat: Chat, install: boolean) {
@@ -127,11 +151,13 @@ class LocalSearch {
         try {
             if (!this.usable) {
                 this.update({ state: install ? 'download' : 'load', total: modelBytes })
+                opening(true)
                 const res = await this.request({ type: 'open', room: this.status.room, install }, install ? 600_000 : 60_000)
                 if (!live()) return
+                opening(false)
                 this.refs = res.entries
                 this.usable = true
-                if (install) setMode(this.status.room, this.status.mode)
+                if (install || meaningMode(chat) !== this.status.mode) setMode(this.status.room, this.status.mode)
                 this.update({ passages: res.passages })
             }
             this.update({ state: 'scan', done: 0, total: 0 })
@@ -153,7 +179,7 @@ class LocalSearch {
                 const start = i
                 let chars = 0
                 do { chars += plan.inputs[i++].text.length }
-                while (i < plan.inputs.length && i - start < 32 && chars < 4000)
+                while (i < plan.inputs.length && i - start < maxDocumentsPerBatch && chars < 4000)
                 const batch = plan.inputs.slice(start, i)
                 const res = await this.request({ type: 'add', batch }, 120_000)
                 if (!live()) return
@@ -213,6 +239,7 @@ export async function deleteMeaning(chat?: Chat) {
         await clearIndex(room)
     } else {
         session?.stop()
+        opening(false)
         localStorage.removeItem(storageKey)
         await clearIndex()
         await clearModelFiles()
@@ -240,7 +267,8 @@ export function semanticFor(chat: Chat, preview = false): SemanticSearch | undef
 export function enterMeaning(chat: Chat) {
     const room = meaningRoom(chat)
     if (!room) return
-    if (session?.status.room === room) clearTimeout(release)
+    // Returning to the chat alone doesn't reopen the optional preview.
+    if (session?.status.room === room && session.status.mode !== 'preview') clearTimeout(release)
     return () => {
         if (session?.status.room !== room) return
         // Don't keep indexing an abandoned conversation. Keep a warm idle
@@ -253,20 +281,51 @@ export function enterMeaning(chat: Chat) {
     }
 }
 
+// Preview-only mode must not allocate a model every time a room opens.
+// The panel owns its warm-up. Its cleanup leaves the preference and index
+// intact. An idle worker stays reusable briefly when switching views.
+export function enterMeaningPreview(chat: Chat) {
+    const room = meaningRoom(chat)
+    if (!room) return
+    if (session?.status.room === room) clearTimeout(release)
+    const mode = meaningMode(chat)
+    if (mode !== 'off' && interrupted()) {
+        meaningStatus.set({ ...initial(room, mode), state: 'error', error: 'interrupted' })
+    } else if (mode === 'preview') void buildMeaning(chat, 'preview')
+    return () => {
+        if (session?.status.room !== room || session.status.mode !== 'preview') return
+        clearTimeout(release)
+        const releasePreview = () => {
+            if (session?.status.room !== room || session.status.mode !== 'preview') return
+            if (session.busy || session.pending.size) release = setTimeout(releasePreview, 5000)
+            else session.stop()
+        }
+        release = setTimeout(releasePreview, 20_000)
+    }
+}
+
+function chatMode(chat: Chat) {
+    const mode = meaningMode(chat)
+    return mode === 'careful' || mode === 'wide' ? mode : undefined
+}
+
 export function scheduleMeaning(chat: Chat) {
-    if (meaningMode(chat) === 'off') return
+    if (!chatMode(chat)) return
     let active = true
     let timer: ReturnType<typeof setTimeout>
     const run = async () => {
         if (!active) return
-        const mode = meaningMode(chat)
-        if (mode === 'off') return
+        const mode = chatMode(chat)
+        if (!mode || interrupted()) return
         if (chat.isStreaming || document.hidden || session?.busy) {
             timer = setTimeout(run, 2500)
             return
         }
         await buildMeaning(chat, mode)
     }
-    timer = setTimeout(run, 1500)
+    // Leave the first render, recovery and previous tab's teardown a
+    // little headroom. Regular incremental updates use the shorter delay.
+    const delay = session ? 1500 : Math.max(1500, 4000 - performance.now())
+    timer = setTimeout(run, delay)
     return () => { active = false; clearTimeout(timer) }
 }

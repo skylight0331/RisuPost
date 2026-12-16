@@ -2,7 +2,7 @@
     import { DownloadIcon, PauseIcon, RefreshCwIcon, Trash2Icon, ScanSearchIcon } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import type { Chat } from 'src/ts/storage/databaseTypes'
-    import { buildMeaning, deleteMeaning, meaningMode, meaningRoom, meaningStatus, pauseMeaning,
+    import { buildMeaning, deleteMeaning, enterMeaningPreview, meaningMode, meaningRoom, meaningStatus, pauseMeaning,
         type MeaningMode } from 'src/ts/process/memory/semantic/client'
     import { canUseMeaning, modelBytes, modelReady } from 'src/ts/process/memory/semantic/modelFiles'
 
@@ -28,6 +28,8 @@
         quota: t('기기 저장 공간이 부족해요.', 'Not enough storage on this device.'),
         integrity: t('파일 검증에 실패했어요. 다시 받아 주세요.', 'File verification failed. Download again.'),
         missing: t('저장한 모델이 사라졌어요. 다시 받아 주세요.', 'The model is missing. Download again.'),
+        interrupted: t('지난번 준비가 중단되어 자동 시작을 멈췄어요. 메모리를 확보한 뒤 직접 다시 시도하세요.',
+            'The previous setup was interrupted. Free some memory and retry manually.'),
         timeout: t('준비 시간이 길어 중단했어요.', 'Setup timed out.'),
         download: t('모델을 받지 못했어요. 네트워크를 확인해 주세요.', 'Could not download the model. Check your network.'),
     }[local.error] ?? t('모델을 열 수 없어요. 탭을 닫고 새로 열거나 메모리 여유가 있는 기기에서 이용하세요.',
@@ -41,6 +43,7 @@
         const stored = meaningMode(chat)
         mode = stored === 'off' ? 'preview' : stored
         void check()
+        return enterMeaningPreview(chat)
     })
     async function start() {
         if (busy || clearing || !supported || installed == null || !chat.id) return
