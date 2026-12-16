@@ -119,7 +119,7 @@
                     </header>
                 {/if}
                 {#if realmMode.enabled && ((layout === 'phone' && nuState.mobileTab === 'realm') || (layout !== 'phone' && nuState.realmOpen))}
-                    <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;padding:var(--nu-s-3);background:var(--nu-bg-1)">
+                    <div class="nu-chrome" style="flex:1;min-height:0;overflow-y:auto;background:var(--nu-bg-1)">
                         {#await import('../UI/Realm/RealmMain.svelte') then mod}
                             {@const RealmMain = mod.default}
                             <RealmMain />

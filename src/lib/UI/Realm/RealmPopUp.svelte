@@ -1,9 +1,8 @@
 <script lang="ts">
-    import { BanIcon, BookIcon, FlagIcon, ImageIcon, PaperclipIcon, SmileIcon, TrashIcon } from "@lucide/svelte";
+    import { BanIcon, BookIcon, DownloadIcon, FlagIcon, ImageIcon, PaperclipIcon, SmileIcon, TrashIcon, XIcon } from "@lucide/svelte";
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertNormal, notifyInfo } from "src/ts/alert";
     import { hubURL, type hubType, downloadRisuHub, getRealmInfo } from "src/ts/characterCards";
-    
     import { DBState } from 'src/ts/stores.svelte';
     import RealmLicense from "./RealmLicense.svelte";
     import MultiLangDisplay from "../GUI/MultiLangDisplay.svelte";
@@ -16,142 +15,347 @@
     }
 
     let { openedData = $bindable(), onBlock = () => {} }: Props = $props();
-
+    const ko = $derived(DBState.db.language === 'ko')
 </script>
 
-
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="top-0 left-0 z-50 fixed w-full h-full bg-black/50 flex justify-center items-center text-textcolor" role="button" tabindex="0" onclick={() => {
-    openedData = null
-}}>
-    <div class="p-6 max-w-full bg-darkbg rounded-md flex flex-col gap-4 w-2xl overflow-y-auto max-h-full">
-        <div class="w-full flex flex-col">
-            <h1 class="text-2xl font-bold max-w-full overflow-hidden whitespace-nowrap text-ellipsis">{openedData.name}</h1>
-            {#if openedData.authorname}
-                <span class="text-borderc">Made by {openedData.authorname}</span>
-            {/if}
-            {#if openedData.original}
-                <button class="text-link text-start" onclick={() => {
-                    const original = openedData.original
-                    openedData = null
-                    getRealmInfo(original)
-                }}>Forked</button>
-            {/if}
-            <div class="flex justify-start gap-4 mt-4">
-                {#if DBState.db.hideAllImages}
-                    <div class="h-36 w-36 rounded-md bg-darkbutton flex items-center justify-center text-textcolor2">
-                        <span class="text-4xl">?</span>
-                    </div>
-                {:else}
-                    <img class="h-36 w-36 rounded-md object-top object-cover" alt={openedData.name} src={`${hubURL}/resource/` + openedData.img}>
-                {/if}
-                <MultiLangDisplay value={openedData.desc} markdown={true} />
+<div class="rp-backdrop" role="button" tabindex="0" onclick={() => { openedData = null }}>
+    <div class="rp-dialog" role="dialog" aria-modal="true" tabindex="-1" aria-label={openedData.name} onclick={(e) => e.stopPropagation()}>
+        <div class="rp-head">
+            <div class="rp-title-wrap">
+                <h2 class="rp-title">{openedData.name}</h2>
+                <div class="rp-sub">
+                    {#if openedData.authorname}
+                        <span>{ko ? `제작: ${openedData.authorname}` : `Made by ${openedData.authorname}`}</span>
+                    {/if}
+                    {#if openedData.original}
+                        <button type="button" class="rp-fork" onclick={() => {
+                            const original = openedData.original
+                            openedData = null
+                            if (original) void getRealmInfo(original)
+                        }}>{ko ? '원본 보기' : 'Forked'}</button>
+                    {/if}
+                </div>
             </div>
-            <RealmLicense license={openedData.license}/>
-
-            <div class="flex justify-start gap-2  mt-2">
-                {#each openedData.tags as tag, i}
-                    <div class="text-xs p-1 text-link">{tag}</div>
-                {/each}
-            </div>
-            <div class="flex flex-wrap w-full flex-row gap-1 mt-2">
-                <span class="text-textcolor2" use:tooltip={language.popularityLevelDesc}>
-                    {language.popularityLevel.replace('{}', openedData.download.toString())}
-                </span>
-                
-                <div class="border-l-selected border-l ml-1 mr-1"></div>
-                {#if openedData.hasEmotion}
-                    <button class="text-textcolor2 hover:text-primary transition-colors" onclick={((e) => {
-                        notifyInfo("This character includes emotion images")
-                    })}><SmileIcon /></button>
-                {/if}
-                {#if openedData.hasAsset}
-                    <button class="text-textcolor2 hover:text-primary transition-colors" onclick={((e) => {
-                        notifyInfo("This character includes additional Assets")
-                    })}><ImageIcon /></button>
-                {/if}
-                {#if openedData.hasLore}
-                    <button class="text-textcolor2 hover:text-primary transition-colors" onclick={((e) => {
-                        notifyInfo("This character includes lorebook")
-                    })}><BookIcon /></button>
-                {/if}
-            </div>
-
+            <button type="button" class="rp-close" aria-label={ko ? '닫기' : 'Close'} onclick={() => { openedData = null }}>
+                <XIcon size={18} />
+            </button>
         </div>
 
-        <div class="flex flex-row-reverse gap-2">
-            {#if openedData.creator && (DBState.db.account?.token?.split('-') ?? [])[1] !== openedData.creator}
-                <button class="text-textcolor2 hover:text-red-500" use:tooltip={language.blockRealmCreator} onclick={async (e) => {
-                    e.stopPropagation()
-                    const creatorId = openedData.creator
-                    if(!creatorId){
-                        return
-                    }
-                    const creatorName = openedData.authorname ?? openedData.creatorName ?? creatorId
-                    const conf = await alertConfirm(language.blockRealmCreatorConfirm.replace('{{creator}}', creatorName))
-                    if(!conf){
-                        return
-                    }
-                    DBState.db.blockedRealmCreators = addBlockedRealmCreator(
-                        DBState.db.blockedRealmCreators,
-                        { id: creatorId, name: creatorName },
-                    )
-                    onBlock(creatorId)
-                    openedData = null
-                    alertNormal(language.realmCreatorBlockedSuccess)
-                }}>
-                    <BanIcon />
-                </button>
-            {/if}
-            <button class="text-textcolor2 hover:text-red-500" onclick={(async (e) => {
-                e.stopPropagation()
-                const conf = await alertConfirm('Report this character?')
-                if(conf){
-                    const report = await alertInput('Write a report text that would be sent to the admin (for copyright issues, use email)')
-                    const da = await fetch(hubURL + '/hub/report', {
-                        method: "POST",
-                        body: JSON.stringify({
-                            id: openedData.id,
-                            report: report
-                        })
-                    })
-                    alertNormal(await da.text())
-                }
-            })}>
-                <FlagIcon />
+        <div class="rp-content">
+            <div class="rp-thumb-box">
+                {#if DBState.db.hideAllImages}
+                    <div class="rp-thumb-fallback">?</div>
+                {:else}
+                    <img class="rp-thumb" alt={openedData.name} src={`${hubURL}/resource/` + openedData.img} />
+                {/if}
+            </div>
+            <div class="rp-desc">
+                <MultiLangDisplay value={openedData.desc} markdown={true} />
+            </div>
+        </div>
+
+        <RealmLicense license={openedData.license} />
+
+        {#if openedData.tags?.length}
+            <div class="rp-tags">
+                {#each openedData.tags as tag}
+                    <span class="rp-tag">{tag}</span>
+                {/each}
+            </div>
+        {/if}
+
+        <div class="rp-meta">
+            <span class="rp-pop" use:tooltip={language.popularityLevelDesc}>
+                {(language.popularityLevel || (ko ? '다운로드 {}' : 'Downloads {}')).replace('{}', openedData.download.toString())}
+            </span>
+            <span class="rp-meta-icons">
+                {#if openedData.hasEmotion}
+                    <button type="button" class="rp-meta-btn" onclick={() => notifyInfo(ko ? '감정 이미지가 포함된 캐릭터입니다.' : 'This character includes emotion images')}>
+                        <SmileIcon size={15} />
+                    </button>
+                {/if}
+                {#if openedData.hasAsset}
+                    <button type="button" class="rp-meta-btn" onclick={() => notifyInfo(ko ? '추가 에셋이 포함된 캐릭터입니다.' : 'This character includes additional assets')}>
+                        <ImageIcon size={15} />
+                    </button>
+                {/if}
+                {#if openedData.hasLore}
+                    <button type="button" class="rp-meta-btn" onclick={() => notifyInfo(ko ? '로어북이 포함된 캐릭터입니다.' : 'This character includes lorebook')}>
+                        <BookIcon size={15} />
+                    </button>
+                {/if}
+            </span>
+        </div>
+
+        <div class="rp-foot">
+            <button type="button" class="rp-primary" onclick={() => {
+                void downloadRisuHub(openedData.id, { creator: openedData.creator })
+                openedData = null
+            }}>
+                <DownloadIcon size={16} />
+                <span>{ko ? '캐릭터 가져오기' : 'Import Character'}</span>
             </button>
-            {#if (DBState.db.account?.token?.split('-') ?? [])[1] === openedData.creator}
-                <button class="text-textcolor2 hover:text-red-500" onclick={(async (e) => {
-                    e.stopPropagation()
-                    const conf = await alertConfirm('Do you want to remove this character from Realm?')
-                    if(conf){
-                        const da = await fetch(hubURL + '/hub/remove', {
-                            method: "POST",
-                            body: JSON.stringify({
-                                id: openedData.id,
-                                token: DBState.db.account?.token
+            <div class="rp-tools">
+                <button type="button" class="rp-tool" title={ko ? '링크 복사' : 'Copy link'} onclick={async () => {
+                    await navigator.clipboard.writeText(`https://realm.risuai.net/character/${openedData.id}`)
+                    notifyInfo(language.clipboardSuccess || (ko ? '링크를 복사했습니다.' : 'Copied link'))
+                }}>
+                    <PaperclipIcon size={16} />
+                </button>
+                {#if (DBState.db.account?.token?.split('-') ?? [])[1] === openedData.creator}
+                    <button type="button" class="rp-tool rp-tool-danger" title={ko ? '렐름에서 삭제' : 'Remove from Realm'} onclick={async () => {
+                        const conf = await alertConfirm(ko ? '이 캐릭터를 RisuRealm에서 삭제할까요?' : 'Do you want to remove this character from Realm?')
+                        if (conf) {
+                            const da = await fetch(hubURL + '/hub/remove', {
+                                method: 'POST',
+                                body: JSON.stringify({ id: openedData.id, token: DBState.db.account?.token })
                             })
+                            alertNormal(await da.text())
+                        }
+                    }}>
+                        <TrashIcon size={16} />
+                    </button>
+                {/if}
+                <button type="button" class="rp-tool rp-tool-danger" title={ko ? '신고' : 'Report'} onclick={async () => {
+                    const conf = await alertConfirm(ko ? '이 캐릭터를 신고할까요?' : 'Report this character?')
+                    if (conf) {
+                        const report = await alertInput(ko ? '신고 사유를 입력해 주세요' : 'Write a report text for admin')
+                        if (!report) return
+                        const da = await fetch(hubURL + '/hub/report', {
+                            method: 'POST',
+                            body: JSON.stringify({ id: openedData.id, report })
                         })
                         alertNormal(await da.text())
                     }
-                })}>
-                    <TrashIcon />
+                }}>
+                    <FlagIcon size={16} />
                 </button>
-            {/if}
-            <button class="text-textcolor2 hover:text-primary" onclick={(async (e) => {
-                e.stopPropagation()
-                await navigator.clipboard.writeText(`https://realm.risuai.net/character/${openedData.id}`)
-                notifyInfo(language.clipboardSuccess)
-            })}>
-                <PaperclipIcon />
-            </button>
-            <button class="bg-selected hover:ring-3 grow p-2 font-bold rounded-md mr-2" onclick={() => {
-                downloadRisuHub(openedData.id, { creator: openedData.creator })
-                openedData = null
-            }}>
-                Chat
-            </button>
-            
+                {#if openedData.creator && (DBState.db.account?.token?.split('-') ?? [])[1] !== openedData.creator}
+                    <button type="button" class="rp-tool rp-tool-danger" title={language.blockRealmCreator || (ko ? '제작자 차단' : 'Block creator')} onclick={async () => {
+                        const creatorId = openedData.creator
+                        if (!creatorId) return
+                        const creatorName = openedData.authorname ?? openedData.creatorName ?? creatorId
+                        const msg = (language.blockRealmCreatorConfirm || (ko ? '{{creator}} 제작자를 차단할까요?' : 'Block creator {{creator}}?')).replace('{{creator}}', creatorName)
+                        if (!await alertConfirm(msg)) return
+                        DBState.db.blockedRealmCreators = addBlockedRealmCreator(
+                            DBState.db.blockedRealmCreators,
+                            { id: creatorId, name: creatorName },
+                        )
+                        onBlock(creatorId)
+                        openedData = null
+                        alertNormal(language.realmCreatorBlockedSuccess || (ko ? '제작자를 차단했습니다.' : 'Creator blocked.'))
+                    }}>
+                        <BanIcon size={16} />
+                    </button>
+                {/if}
+            </div>
         </div>
     </div>
 </div>
+
+<style>
+    .rp-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        background: rgba(0, 0, 0, 0.62);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+    }
+    .rp-dialog {
+        width: 100%;
+        max-width: 640px;
+        max-height: 90vh;
+        overflow-y: auto;
+        border-radius: 16px;
+        border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc));
+        background: var(--nu-bg-0, var(--risu-theme-darkbg));
+        color: var(--nu-text-1, var(--risu-theme-textcolor));
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+    .rp-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .rp-title-wrap { min-width: 0; }
+    .rp-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 800;
+        line-height: 1.3;
+        word-break: break-word;
+    }
+    .rp-sub {
+        margin-top: 4px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+    }
+    .rp-fork {
+        border: 0;
+        background: transparent;
+        color: var(--nu-accent-text, var(--risu-theme-primary));
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 0;
+    }
+    .rp-close {
+        flex-shrink: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        border: 0;
+        background: transparent;
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+    .rp-close:hover {
+        background: var(--nu-bg-2, var(--risu-theme-selected));
+        color: var(--nu-text-1, var(--risu-theme-textcolor));
+    }
+    .rp-content {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: flex-start;
+    }
+    .rp-thumb-box {
+        flex-shrink: 0;
+        width: 132px;
+        height: 132px;
+        border-radius: 12px;
+        overflow: hidden;
+        background: var(--nu-bg-2, var(--risu-theme-darkbutton));
+    }
+    .rp-thumb {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top;
+        display: block;
+    }
+    .rp-thumb-fallback {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 36px;
+        color: var(--nu-text-3, var(--risu-theme-textcolor2));
+    }
+    .rp-desc {
+        flex: 1 1 240px;
+        min-width: 0;
+        max-height: 240px;
+        overflow-y: auto;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+    }
+    .rp-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+    .rp-tag {
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: var(--nu-accent-soft, color-mix(in srgb, var(--risu-theme-primary) 16%, transparent));
+        color: var(--nu-accent-text, var(--risu-theme-primary));
+        font-size: 11.5px;
+        font-weight: 600;
+    }
+    .rp-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--nu-line, var(--risu-theme-darkborderc));
+        font-size: 12.5px;
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+    }
+    .rp-meta-icons {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .rp-meta-btn {
+        border: 0;
+        background: transparent;
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+        cursor: pointer;
+        display: inline-flex;
+        padding: 4px;
+        border-radius: 6px;
+    }
+    .rp-meta-btn:hover {
+        background: var(--nu-bg-2, var(--risu-theme-selected));
+        color: var(--nu-accent-text, var(--risu-theme-primary));
+    }
+    .rp-foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-top: 6px;
+    }
+    .rp-primary {
+        flex: 1;
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 10px;
+        border: 0;
+        background: var(--nu-accent, var(--risu-theme-primary));
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        cursor: pointer;
+    }
+    .rp-primary:hover {
+        filter: brightness(1.08);
+    }
+    .rp-tools {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .rp-tool {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc));
+        background: var(--nu-bg-2, var(--risu-theme-darkbg));
+        color: var(--nu-text-2, var(--risu-theme-textcolor2));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+    .rp-tool:hover {
+        color: var(--nu-text-1, var(--risu-theme-textcolor));
+        border-color: var(--nu-accent, var(--risu-theme-primary));
+    }
+    .rp-tool-danger:hover {
+        color: #fb7185;
+        border-color: #fb7185;
+    }
+</style>
