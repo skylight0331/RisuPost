@@ -13,6 +13,7 @@ save/
 backups/
 .installed-version
 dist-web/
+dist-web-test/
 dist-ssr
 *.local
 test/test.ts
@@ -48,6 +49,7 @@ dist.zip
 /scripts/*
 !/scripts/check-help-keys.mjs
 !/scripts/release/
+!/scripts/web/
 !/scripts/bench-*.mjs
 .env
 /bin/

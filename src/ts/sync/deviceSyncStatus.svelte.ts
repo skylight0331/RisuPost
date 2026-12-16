@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 // One shared reader of /api/sync/status for the whole page: the sidebar icon,
 // the device sync settings page and the "changes arrived" handling in
 // globalApi all read from here instead of polling on their own.
@@ -120,6 +121,7 @@ export async function syncApi(path: string, body?: unknown, method = body === un
 }
 
 export function refreshDeviceSync(): Promise<SyncStatus | null> {
+    if (standaloneWeb) return Promise.resolve(null)
     if (inFlight) return inFlight
     inFlight = (async () => {
         try {
@@ -199,6 +201,7 @@ const onVisibility = () => {
 
 /** Idempotent. Polling pauses while the page is hidden. */
 export function startDeviceSyncPolling() {
+    if (standaloneWeb) return
     if (timer || unsupported || typeof window === 'undefined') return
     void import('./continueElsewhere.svelte').then(m => m.startContinueTracking()).catch(() => {})
     void import('./screenPresence.svelte').then(m => m.startScreenPresence()).catch(() => {})

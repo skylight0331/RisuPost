@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { publicResource } from 'src/ts/web/standalone'
     import {
     CharEmotion,
     DynamicGUI,
@@ -1025,7 +1026,7 @@
           >
           {#if char.type === 'normal'}
             <SidebarAvatar appMenu 
-              src={char.img ? getCharImage(char.img, "plain") : "/none.webp"} 
+              src={char.img ? getCharImage(char.img, "plain") : publicResource('none.webp')}
               size="56" 
               rounded={IconRounded} 
               name={char.name}
@@ -1034,7 +1035,7 @@
           {:else if char.type === 'archived'}
             <div class="relative">
               <SidebarAvatar appMenu 
-                src={char.img ? getCharImage(char.img, "plain") : "/none.webp"} 
+                src={char.img ? getCharImage(char.img, "plain") : publicResource('none.webp')}
                 size="56" 
                 rounded={IconRounded} 
                 name={`${char.name} (${language.deactivatedBadge})`}
@@ -1151,7 +1152,7 @@
                 {#if char2.type === 'archived'}
                   <div class="relative">
                     <SidebarAvatar appMenu 
-                      src={char2.img ? getCharImage(char2.img, "plain") : "/none.webp"} 
+                      src={char2.img ? getCharImage(char2.img, "plain") : publicResource('none.webp')}
                       size="56" 
                       rounded={IconRounded} 
                       name={`${char2.name} (${language.deactivatedBadge})`}
@@ -1163,7 +1164,7 @@
                   </div>
                 {:else}
                   <SidebarAvatar appMenu 
-                    src={char2.img ? getCharImage(char2.img, "plain") : "/none.webp"} 
+                    src={char2.img ? getCharImage(char2.img, "plain") : publicResource('none.webp')}
                     size="56" 
                     rounded={IconRounded} 
                     name={char2.name}
@@ -1372,7 +1373,7 @@
             >
               <div class="shrink-0">
                 <SidebarAvatar appMenu
-                  src={rc.image ? getCharImage(rc.image, "plain") : "/none.webp"}
+                  src={rc.image ? getCharImage(rc.image, "plain") : publicResource('none.webp')}
                   size="36"
                   rounded={IconRounded}
                   name={rc.name}

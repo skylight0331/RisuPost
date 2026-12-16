@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../../web/standalone'
 import { Ollama } from 'ollama/dist/browser.mjs';
 import { language } from "../../../lang";
 import { globalFetch, fetchNative } from "../../globalApi.svelte";
@@ -935,7 +936,7 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
     // (chat already generating) surfaces as an error instead, since falling
     // back would double-generate. All defaults off → proxiedFetch →
     // byte-identical to the previous behavior.
-    const useServerJob = getDatabase().nodeOnlyServerSideRequests === true
+    const useServerJob = !standaloneWeb && getDatabase().nodeOnlyServerSideRequests === true
         && !tools && !arg.previewBody
     const transportFetch = useServerJob
         ? makeJobFetch({

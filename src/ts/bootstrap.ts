@@ -1,3 +1,4 @@
+import { standaloneWeb } from './web/standalone'
 import { migrateLegacyTrash } from "./characterArchive";
 import { changeFullscreen, checkNullish } from "./util"
 import { v4 as uuidv4 } from 'uuid';
@@ -69,7 +70,7 @@ export async function loadData() {
             // app shows only its screen until it ends. When the status cannot
             // be read the boot goes on; the server still refuses every write.
             try {
-                if ((await forageStorage.getRisuAccountImportStatus()).blocking) {
+                if (!standaloneWeb && (await forageStorage.getRisuAccountImportStatus()).blocking) {
                     accountImportBlocking.set(true)
                     return
                 }
@@ -79,7 +80,15 @@ export async function loadData() {
             bootMark('import-status')
             bootMeasure('account-import-status', 'start', 'import-status')
             let createdFreshDatabase = false
-            {
+            if (standaloneWeb) {
+                await forageStorage.Init()
+                const { webLibrary } = await import('./web/library')
+                const data = await webLibrary.readDatabase()
+                createdFreshDatabase = data === null
+                setPatchSyncBaseline(data)
+                setDatabase(data ?? {} as ReturnType<typeof getDatabase>)
+                if (data?.didFirstSetup) characterURLImport()
+            } else {
                 await forageStorage.Init()
                 bootMark('storage-init')
                 bootMeasure('storage-init', 'import-status', 'storage-init')
@@ -179,9 +188,13 @@ export async function loadData() {
                 // reloading at the first-run choice brings the next load back
                 // to the raw defaults (English).
                 try {
-                    await forageStorage.setItem('database/database.bin', encodeRisuSaveLegacy(getDatabase()))
+                    if (standaloneWeb) {
+                        const { webLibrary } = await import('./web/library')
+                        await webLibrary.save(getDatabase())
+                    } else await forageStorage.setItem('database/database.bin', encodeRisuSaveLegacy(getDatabase()))
                     setPatchSyncBaseline(getDatabase())
                 } catch (error) {
+                    if (standaloneWeb) throw error
                     console.warn('[bootstrap] initial save failed:', error)
                 }
             }
@@ -260,7 +273,7 @@ export async function loadData() {
             // non-fatal — boot must always proceed even if the reminder fetch
             // or backup itself fails.
             try {
-                await maybeRunBootBackupReminder()
+                if (!standaloneWeb) await maybeRunBootBackupReminder()
             } catch (err) {
                 console.warn('[bootstrap] boot backup reminder failed:', err)
             }
@@ -282,8 +295,8 @@ export async function loadData() {
             if (skippedPlugins) notifyInfo(getDatabase().language === 'ko'
                 ? '이전 플러그인 로딩이 중단되어 이번에는 건너뛰었습니다. 설정에서 문제가 있는 플러그인을 끄거나 앱을 다시 시작하세요.'
                 : 'Plugin startup was interrupted. Plugins were skipped this time. Disable problematic plugins in settings or restart to retry.')
-            void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
-            void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
+            if (!standaloneWeb) void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
+            if (!standaloneWeb) void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
 
             selectedCharID.set(-1)
 
@@ -314,16 +327,16 @@ export async function loadData() {
             assignIds()
             registerModelDynamic()
             saveDb()
-            moduleUpdate()
+            if (!standaloneWeb) moduleUpdate()
             // Resolve ownership after the first status poll. A second screen may
             // have loaded the same data to browse or to request a handoff.
-            setTimeout(() => { void maintainLibrary().catch(console.error) }, 5_000)
-            checkRisuUpdate()
+            if (!standaloneWeb) setTimeout(() => { void maintainLibrary().catch(console.error) }, 5_000)
+            if (!standaloneWeb) checkRisuUpdate()
             // Server-side model-job recovery (jobRecovery.ts): slot journaled
             // responses from disconnected generations back into their chats.
             // Installs the return triggers (visibility / online) and runs the
             // first pass. Fire-and-forget — never throws, no-op without jobs.
-            initModelJobRecovery()
+            if (!standaloneWeb) initModelJobRecovery()
             bootMark('post-boot-sync')
             bootMeasure('post-boot-sync-work', 'loaded', 'post-boot-sync')
             // A reply this page was generating when it was last closed or
@@ -331,6 +344,11 @@ export async function loadData() {
             // say so instead of leaving the user's message unanswered.
             void import('./process/interruptedSends').then((m) => m.initInterruptedSendCheck()).catch(() => {})
         } catch (error) {
+            if (standaloneWeb && !get(loadedStore)) {
+                const { webBootProblem } = await import('./web/offline')
+                webBootProblem.set(true)
+                return
+            }
             alertError(error)
         }
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
     // Mounted once at the app root (App.svelte): the toast stack, the panel
     // and the services that feed the notification center.
     import './notifications.css'
@@ -21,6 +22,7 @@
         started = true
         try {
             void startTracker()
+            if (standaloneWeb) return
             void startSyncWatcher()
             startSystemWatch()
             // After the first screen: never competes with loading.

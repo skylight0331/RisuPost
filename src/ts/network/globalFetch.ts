@@ -1,3 +1,4 @@
+import { standaloneWeb, directHint } from '../web/standalone'
 // globalFetch: JSON requests to other hosts (plain fetch, userscript fetch or
 // the server's /proxy2), with the request log. Moved out of globalApi.svelte.ts
 // (0.9.0 R1), which re-exports it.
@@ -81,8 +82,8 @@ export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promi
         if (arg.abortSignal?.aborted) { return { ok: false, data: 'aborted', headers: {}, status: 400 }; }
 
         const urlHost = new URL(url).hostname
-        const useLocalNetworkRoute = arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
-        const forcePlainFetch = ((knownHostes.includes(urlHost)) || db.usePlainFetch || arg.plainFetchForce) && !arg.plainFetchDeforce && !useLocalNetworkRoute
+        const useLocalNetworkRoute = !standaloneWeb && arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
+        const forcePlainFetch = standaloneWeb || ((knownHostes.includes(urlHost)) || db.usePlainFetch || arg.plainFetchForce) && !arg.plainFetchDeforce && !useLocalNetworkRoute
 
         if(arg.interceptor){
             for (const interceptor of bodyIntercepterStore) {
@@ -184,13 +185,15 @@ async function fetchWithPlainFetch(url: string, arg: GlobalFetchArgs): Promise<G
     try {
         const started = Date.now();
         const headers = { 'Content-Type': 'application/json', ...arg.headers };
-        const response = await fetch(new URL(url), { body: JSON.stringify(arg.body), headers, method: arg.method ?? "POST", signal: arg.abortSignal });
+        const address = new URL(url)
+        if (standaloneWeb && (address.protocol !== 'https:' || address.origin === location.origin)) throw Error(directHint())
+        const response = await fetch(address, { body: JSON.stringify(arg.body), headers, method: arg.method ?? "POST", signal: arg.abortSignal });
         const data = arg.rawResponse ? new Uint8Array(await response.arrayBuffer()) : await response.json();
         const ok = response.ok && response.status >= 200 && response.status < 300;
         addFetchLogInGlobalFetch(data, ok, url, arg, response.status, started);
         return { ok, data, headers: Object.fromEntries(response.headers), status: response.status };
     } catch (error) {
-        return { ok: false, data: `${error}`, headers: {}, status: 400 };
+        return { ok: false, data: standaloneWeb && !arg.abortSignal?.aborted ? directHint() : String(error), headers: {}, status: 400 };
     }
 }
 

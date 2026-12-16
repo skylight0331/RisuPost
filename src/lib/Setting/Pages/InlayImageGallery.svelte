@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { standaloneWeb } from 'src/ts/web/standalone'
+  import { inlayUrl, loadThumbnail } from 'src/ts/web/media'
+
   import { onDestroy } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { Collapsible } from 'bits-ui'
@@ -187,6 +190,19 @@
     revokeViewerUrl()
     viewerLoading = false
     viewerError = ''
+    if (standaloneWeb) {
+      viewerLoading = true
+      void inlayUrl(id).then(asset => {
+        if (!viewerOpen || viewerId !== id) return
+        if (asset) viewerUrl = asset.url
+        else viewerError = 'Image unavailable'
+      }).catch(() => {
+        if (viewerOpen && viewerId === id) viewerError = 'Image unavailable'
+      }).finally(() => {
+        if (viewerOpen && viewerId === id) viewerLoading = false
+      })
+      return
+    }
     // Use direct /api/asset/ URL — browser handles caching via HTTP headers
     viewerUrl = `/api/asset/${Buffer.from('inlay/' + id, 'utf-8').toString('hex')}`
   }
@@ -508,7 +524,11 @@
               onkeydown={(event) => handleCardKeydown(event, item.id)}
             >
               {#if item.type === 'image'}
-                <img alt={item.name} class="w-full h-full object-cover" src={`/api/asset/${Buffer.from('inlay_thumb/' + item.id, 'utf-8').toString('hex')}`} loading="lazy" />
+                {#if standaloneWeb}
+                  {#key item.id}<img alt={item.name} class="w-full h-full object-cover" use:loadThumbnail={item.id}/>{/key}
+                {:else}
+                  <img alt={item.name} class="w-full h-full object-cover" src={`/api/asset/${Buffer.from('inlay_thumb/' + item.id, 'utf-8').toString('hex')}`} loading="lazy" />
+                {/if}
               {:else}
                 <div class="w-full h-full flex items-center justify-center text-textcolor2/40">
                   <ImageIcon size={28} />

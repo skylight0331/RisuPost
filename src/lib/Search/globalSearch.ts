@@ -1,3 +1,4 @@
+import { standaloneWeb } from 'src/ts/web/standalone'
 import { get, writable } from 'svelte/store'
 import { tick } from 'svelte'
 import { changeChar } from 'src/ts/characters'
@@ -34,6 +35,10 @@ export async function searchChats(
     q: string,
     opts: { cursor?: string | null, limit?: number, archived?: boolean, trash?: boolean, signal?: AbortSignal } = {},
 ): Promise<GlobalSearchPage> {
+    if (standaloneWeb) {
+        const { localSearch } = await import('src/ts/web/query')
+        return localSearch(getDatabase(), q, opts)
+    }
     const params = new URLSearchParams({ q })
     if (opts.cursor) params.set('cursor', opts.cursor)
     if (opts.limit) params.set('limit', String(opts.limit))

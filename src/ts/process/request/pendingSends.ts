@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../../web/standalone'
 import { writable } from 'svelte/store'
 import { getDatabase } from 'src/ts/storage/database.svelte'
 import { authHeader } from './jobFetch'
@@ -21,7 +22,7 @@ export const resumableSends = writable<Map<string, { generationId?: string }>>(n
 
 function enabled(): boolean {
     try {
-        return getDatabase()?.nodeOnlyServerSideRequests === true
+        return !standaloneWeb && getDatabase()?.nodeOnlyServerSideRequests === true
     } catch {
         return false
     }

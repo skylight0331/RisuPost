@@ -1,3 +1,5 @@
+import type { Chat } from './databaseTypes'
+
 /**
  * Stub-related types and predicates extracted out of `database.svelte.ts` so
  * they can be unit-tested without dragging in the Svelte runtime ($state,
@@ -37,4 +39,24 @@ export function isChatStub(chat: unknown): chat is ChatStub {
     if (chat == null || typeof chat !== 'object') return false
     const c = chat as Record<string, unknown>
     return c._stub === true && !Array.isArray(c.message)
+}
+
+/**
+ * Convert a Chat (or placeholder) to a ChatStub for database.bin encoding.
+ *
+ * Key presence is preserved even when the value is null/undefined so the
+ * stub round-trip distinguishes "user cleared" from "field absent". The
+ * server merge layer relies on `in` semantics — see mergeChatStubWithFullChat.
+ */
+export function chatToStub(chat: Chat | ChatStub): ChatStub {
+    if (isChatStub(chat)) return chat
+    const stub: ChatStub = {
+        id: chat.id ?? '',
+        name: chat.name ?? '',
+        _stub: true,
+    }
+    if ('lastDate' in chat) stub.lastDate = chat.lastDate
+    if ('folderId' in chat) stub.folderId = chat.folderId
+    if ('modules' in chat) stub.modules = chat.modules
+    return stub
 }

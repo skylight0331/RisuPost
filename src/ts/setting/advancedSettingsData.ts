@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 import type { SettingItem } from './types';
 import { loadPlugins } from '../plugins/plugins.svelte';
 
@@ -199,7 +200,7 @@ export const advancedUnrecommendedItems: SettingItem[] = [
     },
     {
         id: 'adv.plainFetch', type: 'check', labelKey: 'forcePlainFetch', bindKey: 'usePlainFetch',
-        condition: (ctx) => ctx.db.showUnrecommended, helpKey: 'forcePlainFetch', helpUnrecommended: true, classes: 'mt-4'
+        condition: (ctx) => !standaloneWeb && ctx.db.showUnrecommended, helpKey: 'forcePlainFetch', helpUnrecommended: true, classes: 'mt-4'
     },
     {
         id: 'adv.depTrig', type: 'check', labelKey: 'showDeprecatedTriggerV1', bindKey: 'showDeprecatedTriggerV1',

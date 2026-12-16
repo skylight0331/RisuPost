@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 // Client side of GET /api/chat-stats: per-character cache of the server's
 // chat counts, plus the device-local "show counts in the chat list" switch.
 // See chatManage.ts for why placeholders need these numbers.
@@ -17,6 +18,7 @@ const inflight = new Map<string, Promise<ChatStat[] | null>>()
 
 /** Fetch counts from the server (no cache). Null when the server cannot answer. */
 export async function fetchChatStats(chaId: string): Promise<ChatStat[] | null> {
+    if (standaloneWeb) return (await import('../web/query')).localStats(chaId)
     const { forageStorage } = await import('src/ts/globalApi.svelte')
     const res = await fetch(`/api/chat-stats?cha=${encodeURIComponent(chaId)}`, {
         headers: { 'risu-auth': await forageStorage.createAuth() },

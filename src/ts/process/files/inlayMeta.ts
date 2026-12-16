@@ -1,3 +1,5 @@
+import { standaloneWeb } from '../../web/standalone'
+import { forageStorage as sharedStorage } from '../../storage/forageStorage'
 import { getCurrentCharacter } from "../../storage/database.svelte";
 import { NodeStorage } from "../../storage/nodeStorage";
 import { activeChatIndexOf } from '../generationPin'
@@ -12,7 +14,8 @@ export type InlayAssetMeta = {
 }
 
 class NodeInlayMetaStorage {
-    private nodeStorage = new NodeStorage()
+    private server = new NodeStorage()
+    private get nodeStorage() { return standaloneWeb ? sharedStorage : this.server }
 
     private serverKey(id: string): string {
         return `${INLAY_META_PREFIX}${id}`

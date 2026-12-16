@@ -1,4 +1,5 @@
 <script lang="ts" module>
+    import { publicResource, standaloneWeb } from 'src/ts/web/standalone'
     // One lookup per image key for the whole page; lists re-render often.
     const cache = new Map<string, Promise<string | null>>()
 </script>
@@ -22,8 +23,8 @@
         if (!key) { src = null; return }
         let promise = cache.get(key)
         if (!promise) {
-            promise = getCharImage(key, 'plain').then(v => (typeof v === 'string' && v && v !== '/none.webp') ? v : null).catch(() => null)
-            cache.set(key, promise)
+            promise = getCharImage(key, 'plain').then(v => (typeof v === 'string' && v && v !== publicResource('none.webp')) ? v : null).catch(() => null)
+            if (!standaloneWeb) cache.set(key, promise)
         }
         let live = true
         promise.then(v => { if (live) src = v })

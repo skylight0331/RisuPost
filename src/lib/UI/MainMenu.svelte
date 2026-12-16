@@ -1,4 +1,7 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import WebGuide from "src/lib/Web/WebGuide.svelte"
+    import WebStatus from "src/lib/Web/WebStatus.svelte"
     import AssistantButton from '../PostTools/AssistantButton.svelte'
     import { DBState } from 'src/ts/stores.svelte';
     import { openCharacterManager } from "src/ts/stores.svelte";
@@ -88,8 +91,8 @@
       {/if}
       <div class="mt-4 w-full">
         <button type="button" class="mb-4 w-full flex items-center gap-2 rounded-md border border-darkborderc bg-darkbg px-3 py-2 text-textcolor2 hover:text-textcolor hover:bg-selected/50 transition-colors" onclick={() => globalSearchOpen.set(true)}><SearchIcon class="size-4" /><span class="flex-1 text-left text-sm">{language.globalSearch.open}</span><kbd class="hidden sm:inline text-xs">Ctrl+K</kbd></button>
-        <HomeRecentChats />
-        <HomeSyncCard />
+        {#if standaloneWeb && !DBState.db.characters.length}<WebGuide/>{:else}<HomeRecentChats />{/if}
+        {#if standaloneWeb}<WebStatus/>{:else}<HomeSyncCard />{/if}
       </div>
       <div class="mt-4 mb-4 w-full border-t border-t-selected"></div>
       <p class="text-sm text-textcolor2 text-center">

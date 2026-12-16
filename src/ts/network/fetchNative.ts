@@ -1,3 +1,4 @@
+import { standaloneWeb, directHint } from '../web/standalone'
 // fetchNative: streamed requests for model replies — direct fetch with a
 // fallback to the server's /proxy2, the local-network WebSocket proxy job, the
 // body interceptors and the stream watchdog. Moved out of globalApi.svelte.ts
@@ -259,11 +260,11 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
     // rewrote it — which is why it is reported from here rather than from the
     // wrapper's view of arg.body.
     hooks?.onRealBody?.(realBodyText ?? (realBody ? new TextDecoder().decode(realBody) : ''))
-    const useLocalNetworkRoute = arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
+    const useLocalNetworkRoute = !standaloneWeb && arg.networkRoute === 'local_network' && isLocalNetworkUrl(url)
     const timeoutSignal = buildTimeoutSignal(arg.signal, arg.requestTimeoutMs)
     const requestSignal = timeoutSignal.signal
     const db = getDatabase()
-    let throughProxy = !db.usePlainFetch
+    let throughProxy = !standaloneWeb && !db.usePlainFetch
     if (useLocalNetworkRoute) {
         throughProxy = true
     }
@@ -283,6 +284,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
         : res
 
     try {
+        if (standaloneWeb && (new URL(url).protocol !== 'https:' || new URL(url).origin === location.origin)) throw Error(directHint())
         if (window.userScriptFetch && !throughProxy) {
             hooks?.onRoute?.('direct')
             return watched(await window.userScriptFetch(url, {
@@ -337,6 +339,7 @@ async function fetchNativeRaw(url: string, arg: FetchNativeArgs, hooks?: {
             return watched(res)
         } catch (e) {
             if (requestSignal?.aborted) throw e
+            if (standaloneWeb) throw Error(directHint())
             // The route is only known once the direct attempt has failed, which
             // is why it is reported here rather than guessed up front.
             hooks?.onRoute?.('proxy')

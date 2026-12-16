@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { publicResource } from 'src/ts/web/standalone'
     import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon } from "@lucide/svelte";
     import { protonImportDialogOpen } from "src/ts/proton/protonImport";
     import { language } from "src/lang";
@@ -141,7 +142,7 @@
                 break;
             case 1:{
                 const a = document.createElement('a');
-                a.href = '/plugin_start.7z';
+                a.href = publicResource('plugin_start.7z');
                 a.download = 'plugin_starter.7z';
                 document.body.appendChild(a);
             }

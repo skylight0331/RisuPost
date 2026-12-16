@@ -1,6 +1,7 @@
+import { standaloneWeb } from '../web/standalone'
 import { forageStorage } from "./forageStorage"
 import type { Chat, ChatStub, ChatOrStub } from "./database.svelte"
-import { isChatStub } from "./chatStub"
+import { isChatStub, chatToStub } from "./chatStub"
 import { tick } from "svelte"
 import { writable } from "svelte/store"
 import { createChatDeltaSync, indexedDbChatCopies } from "./chatDeltaSync"
@@ -33,25 +34,7 @@ export function stubToPlaceholder(stub: ChatStub): Chat {
     return placeholder
 }
 
-/**
- * Convert a Chat (or placeholder) to a ChatStub for database.bin encoding.
- *
- * Key presence is preserved even when the value is null/undefined so the
- * stub round-trip distinguishes "user cleared" from "field absent". The
- * server merge layer relies on `in` semantics — see mergeChatStubWithFullChat.
- */
-export function chatToStub(chat: Chat | ChatStub): ChatStub {
-    if (isChatStub(chat)) return chat
-    const stub: ChatStub = {
-        id: chat.id ?? '',
-        name: chat.name ?? '',
-        _stub: true,
-    }
-    if ('lastDate' in chat) stub.lastDate = chat.lastDate
-    if ('folderId' in chat) stub.folderId = chat.folderId
-    if ('modules' in chat) stub.modules = chat.modules
-    return stub
-}
+export { chatToStub } from "./chatStub"
 
 /**
  * Replace all ChatStubs in a character's chats array with placeholder Chats.
@@ -122,6 +105,7 @@ const chatDeltaSync = createChatDeltaSync({
 }, indexedDbChatCopies)
 
 export async function saveChatToServer(chaId: string, chatIndex: number, chatId: string, chat: Chat): Promise<void> {
+    if (standaloneWeb) return forageStorage.realStorage.saveChatContent(chaId, chatIndex, chatId, chat)
     await chatDeltaSync.saveChat(chaId, chatIndex, chatId, chat)
 }
 
@@ -183,7 +167,8 @@ export async function ensureChatHydrated(
         try {
             let full: Chat | null
             try {
-                full = await chatDeltaSync.fetchChat(chaId, index, chatId)
+                full = standaloneWeb ? await fetchChatFromServer(chaId, index, chatId)
+                    : await chatDeltaSync.fetchChat(chaId, index, chatId)
             } catch (error) {
                 setChatLoadFailure(key, 'error')
                 throw error
@@ -209,6 +194,13 @@ export async function ensureChatHydrated(
             const currentSlot = chats[currentIndex]
             if (!currentSlot?._placeholder) {
                 return currentSlot
+            }
+
+            if (standaloneWeb) {
+                // Renames, folder moves and module choices can change while
+                // this body is still unloaded. The index owns these fields.
+                const { _stub, ...metadata } = chatToStub(currentSlot)
+                Object.assign(full, metadata)
             }
 
             // Yield one frame so loading overlay dismissal paints before heavy DOM work

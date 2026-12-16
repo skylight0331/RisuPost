@@ -1,3 +1,5 @@
+import { standaloneWeb } from '../../web/standalone'
+import { forageStorage as sharedStorage } from '../../storage/forageStorage'
 import { v4 } from "uuid";
 import { isMobile } from "src/ts/platform";
 import { getImageType } from "src/ts/media";
@@ -175,7 +177,8 @@ export function __resetInlayStorageForTest(): void {
 
 class NodeInlayStorage {
     private pending = new Map<string, Promise<InlayAsset | null>>()
-    private nodeStorage = new NodeStorage()
+    private server = new NodeStorage()
+    private get nodeStorage() { return standaloneWeb ? sharedStorage : this.server }
 
     private serverKey(id: string): string {
         return `${INLAY_PREFIX}${id}`
@@ -285,7 +288,8 @@ class NodeInlayStorage {
 // ── NodeInlayInfoStorage ──
 
 class NodeInlayInfoStorage {
-    private nodeStorage = new NodeStorage()
+    private server = new NodeStorage()
+    private get nodeStorage() { return standaloneWeb ? sharedStorage : this.server }
 
     private serverKey(id: string): string {
         return `${INLAY_INFO_PREFIX}${id}`

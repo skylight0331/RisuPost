@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --sourcemap",
+    "build:web": "node scripts/web/build.mjs",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "check:help": "node scripts/check-help-keys.mjs",

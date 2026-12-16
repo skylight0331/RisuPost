@@ -140,3 +140,28 @@ export function prefixFingerprint(fingerprints: readonly string[], count: number
     return hash64(`${count}|` + fingerprints.slice(0, count).join(''));
 }
 
+
+/** Same-document dirty check for browser-only IndexedDB blocks. Unlike a
+ * sync fingerprint this never crosses a session or device. Identical new
+ * objects and shapes too costly to check simply cause one extra write. */
+export function createLocalMessageVersions() {
+    const known = new WeakMap<object, { shape: Shape, version: number }>()
+    let next = 0
+    return (messages: readonly unknown[]) => {
+        const versions = new Array<number>(messages.length)
+        for (let i = 0; i < messages.length; i++) {
+            const row = messages[i]
+            if (!row || typeof row !== 'object') { versions[i] = ++next; continue }
+            const cached = known.get(row)
+            if (cached && stillMatches(row, cached.shape)) {
+                versions[i] = cached.version
+                continue
+            }
+            const shape = rememberShape(row, { left: 96 })
+            versions[i] = ++next
+            if (shape) known.set(row, { shape, version: next })
+            else known.delete(row)
+        }
+        return versions
+    }
+}

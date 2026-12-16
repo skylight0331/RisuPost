@@ -1,3 +1,5 @@
+import { standaloneWeb, publicResource } from '../web/standalone'
+import { inlayUrl } from '../web/media'
 import DOMPurify from 'dompurify';
 import markdownit from 'markdown-it'
 import { appVer, getCurrentCharacter, getDatabase, type Database, type character, type customscript, type triggerscript } from '../storage/database.svelte';
@@ -59,7 +61,7 @@ DOMPurify.addHook("uponSanitizeElement", (node: HTMLElement, data) => {
             const src = node.getAttribute("src") || "";
             // Replace with placeholder if it's an external/loaded image
             if(src && !src.startsWith('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP')){
-                node.setAttribute("src", "/none.webp");
+                node.setAttribute("src", publicResource("none.webp"));
                 node.setAttribute("alt", "?");
             }
             return;
@@ -502,6 +504,7 @@ function getEmoSrc(emoArr: string[][], emoPaths: AssetPaths) {
 const fileSrcCache = new Map<string, string>()
 
 async function getFileSrcCached(path:string){
+    if (standaloneWeb) return getFileSrc(path)
     let cached = fileSrcCache.get(path)
     if(cached){
         return cached
@@ -939,8 +942,18 @@ async function processInlayQueue() {
             .filter(({ id }) => !blobUrlCache.has(id))
             .map(({ id }) => id)))
 
+        const browser = new Map<string, InlayCacheEntry>()
         if (unknownIds.length > 0) {
-            if (DBState.db.inlayImagePriority) {
+            if (standaloneWeb) {
+                // Never construct a server URL for private browser media. The
+                // URL cache is bounded, so do not retain a second stale copy.
+                for (let n = 0; n < unknownIds.length; n += 4) {
+                    await Promise.all(unknownIds.slice(n, n + 4).map(async id => {
+                        const asset = await inlayUrl(id).catch(() => null)
+                        if (asset) browser.set(id, asset)
+                    }))
+                }
+            } else if (DBState.db.inlayImagePriority) {
                 // Fast path: assume image, let img.onerror handle video/audio
                 for (const id of unknownIds) {
                     blobUrlCache.set(id, { url: assetUrl(`inlay/${id}`), type: 'image' })
@@ -971,7 +984,8 @@ async function processInlayQueue() {
             try {
                 if (!el.parentNode) continue
 
-                const cached = blobUrlCache.get(id)
+                const cached = standaloneWeb ? browser.get(id) : blobUrlCache.get(id)
+                if (!cached && standaloneWeb) { el.replaceWith(createMissingInlayPlaceholder(id)); continue }
                 const url = cached?.url ?? assetUrl(`inlay/${id}`)
                 const type = cached?.type ?? 'image'
                 if (!cached) blobUrlCache.set(id, { url, type })
@@ -981,11 +995,15 @@ async function processInlayQueue() {
                         if (DBState.db.hideAllImages) { el.remove(); break }
                         const img = document.createElement('img')
                         img.src = url
-                        sizeInlayImage(img, id)
+                        if (standaloneWeb) {
+                            const size = getInlayDimensions(cached)
+                            if (size) { img.width = size.width; img.height = size.height }
+                        } else sizeInlayImage(img, id)
                         img.style.animation = 'risu-fade-in 0.3s ease-out'
                         // Fallback for legacy inlays without inlay_info:
                         // if <img> fails, probe Content-Type and swap to video/audio
                         img.onerror = async () => {
+                            if (standaloneWeb) { img.replaceWith(createMissingInlayPlaceholder(id)); return }
                             try {
                                 const head = await fetch(url, { method: 'HEAD' })
                                 const ct = head.headers.get('content-type') || ''
@@ -1019,7 +1037,7 @@ async function processInlayQueue() {
                         video.controls = true
                         const source = document.createElement('source')
                         source.src = url
-                        source.type = 'video/mp4'
+                        if (!standaloneWeb) source.type = 'video/mp4'
                         video.appendChild(source)
                         el.replaceWith(video)
                         break
@@ -1029,7 +1047,7 @@ async function processInlayQueue() {
                         audio.controls = true
                         const source = document.createElement('source')
                         source.src = url
-                        source.type = 'audio/mpeg'
+                        if (!standaloneWeb) source.type = 'audio/mpeg'
                         audio.appendChild(source)
                         el.replaceWith(audio)
                         break

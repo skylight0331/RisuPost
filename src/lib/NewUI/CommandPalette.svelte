@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import { getCurrentLocale } from "src/lang"
     import { openPostPanel } from 'src/ts/postTools/panel'
     import { onMount, tick } from 'svelte'
     import { SearchIcon } from '@lucide/svelte'
@@ -40,12 +42,12 @@
         [language.language, SettingsRoute.Language],
         [language.accessibility, SettingsRoute.Accessibility],
         [language.hotkey, SettingsRoute.Hotkey],
-        [language.deviceSync.title, SettingsRoute.DeviceSync],
-        [language.migration, SettingsRoute.Migration],
-        [language.remoteAccess, SettingsRoute.RemoteAccess],
+        [standaloneWeb ? (getCurrentLocale().startsWith('ko') ? '이 기기 저장 및 백업' : 'Local storage & backup') : language.deviceSync.title, SettingsRoute.DeviceSync],
+        ...(!standaloneWeb ? [[language.migration, SettingsRoute.Migration],
+            [language.remoteAccess, SettingsRoute.RemoteAccess]] as [string, SettingsRouteValue][] : []),
         [language.advancedSettings, SettingsRoute.Advanced],
         [language.plugin, SettingsRoute.Plugin],
-        [language.system, SettingsRoute.System],
+        ...(!standaloneWeb ? [[language.system, SettingsRoute.System] as [string, SettingsRouteValue]] : []),
     ]
 
     const items = $derived.by((): Item[] => {

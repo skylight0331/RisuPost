@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
     import { artId, type Illustration } from 'src/ts/postTools/illustrations'
     import { getInlayAssetBlob } from 'src/ts/process/files/inlays'
     import { exportingChat } from 'src/ts/stores.svelte'
@@ -28,7 +29,7 @@
         // The server already caches 320px WebP thumbnails. Avoid fetching
         // full originals into JS just to draw the gallery or scroll a chat.
         // Export needs object URLs, as do old in-memory/legacy inlays.
-        if (!capture && fallback !== id) {
+        if (!standaloneWeb && !capture && fallback !== id) {
             const prefix = compact ? 'inlay_thumb/' : 'inlay/'
             url = '/api/asset/' + Buffer.from(prefix + id).toString('hex')
             return

@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 // The save loop: tracks edits to the database ($effect), and sends them to the
 // server — chat bodies (/api/chat-content), then the database as a patch
 // (/api/patch) or a full write (/api/write) — with conflict rebase, retries and
@@ -486,6 +487,7 @@ async function runSaveDb() {
         patchSyncBaseline = null
     } else {
         activeSavePatcher = null
+        if (standaloneWeb) patchSyncBaseline = null
     }
     startChangeTracking(run)
     installSaveEntryPoints(run)
@@ -496,7 +498,7 @@ async function runSaveDb() {
 // Writer role: another tab taking over, screen rest, the return check, the
 // sync-arrived reload and input tracking for it.
 function watchWriterRole(run: SaveLoopRun) {
-    if (window.BroadcastChannel) {
+    if (!standaloneWeb && window.BroadcastChannel) {
         run.channel = new BroadcastChannel('risu-db')
     }
 
@@ -554,6 +556,7 @@ function watchWriterRole(run: SaveLoopRun) {
     window.addEventListener(SYNC_DATA_ARRIVED_EVENT, () => {
         onSyncDataArrived(run).catch(() => { /* the 423 path still guards */ })
     })
+    if (standaloneWeb) return
     listenForSyncArrivals()
     void import("../sync/deviceSyncStatus.svelte").then((m) => m.startDeviceSyncPolling()).catch(() => {})
 }
@@ -719,6 +722,7 @@ function startChangeTracking(run: SaveLoopRun) {
                     name: c.name,
                     lastDate: c.lastDate,
                     folderId: c.folderId,
+                    ...(standaloneWeb ? { modules: c.modules } : {}),
                 })))
                 if (run.changeTracker.character[0] !== DBState.db.characters[selIdState]?.chaId) {
                     run.changeTracker.character.unshift(DBState.db.characters[selIdState]?.chaId)
@@ -1148,8 +1152,11 @@ function hasTrackedChanges(toSave: toSaveType) {
 
 function takeTrackedChanges(run: SaveLoopRun) {
     const toSave = safeStructuredClone(run.changeTracker)
-    run.changeTracker.character = run.changeTracker.character.length === 0 ? [] : [run.changeTracker.character[0]]
-    run.changeTracker.chat = run.changeTracker.chat.length === 0 ? [] : [run.changeTracker.chat[0]]
+    // The local backend commits a whole change set atomically. Keeping a
+    // selected pair queued would bump its revision even on a no-op flush
+    // and invalidate the preview of a backup the user has just verified.
+    run.changeTracker.character = standaloneWeb || run.changeTracker.character.length === 0 ? [] : [run.changeTracker.character[0]]
+    run.changeTracker.chat = standaloneWeb || run.changeTracker.chat.length === 0 ? [] : [run.changeTracker.chat[0]]
     run.changeTracker.root = false
     run.changeTracker.botPreset = false
     run.changeTracker.modules = false
@@ -1159,6 +1166,7 @@ function takeTrackedChanges(run: SaveLoopRun) {
 
 async function flushServerDbKeepalive() {
     try {
+        if (standaloneWeb) return
         fetch('/api/db/flush', {
             method: 'POST',
             keepalive: true,
@@ -1458,6 +1466,15 @@ async function persistTrackedChanges(run: SaveLoopRun,
     if (!db.characters) {
         await sleep(1000)
         return 'noop'
+    }
+
+    if (standaloneWeb) {
+        const { webLibrary } = await import('../web/library')
+        const start = performance.now()
+        await webLibrary.save(db, options?.forceFullWrite ? undefined : toSave)
+        timing.fullWriteMs = Math.round(performance.now() - start)
+        updateKnownChatsAfterSuccessfulSave(run, db, toSave)
+        return 'saved'
     }
 
     // ── Save changed chat content to server ─────────────────────────

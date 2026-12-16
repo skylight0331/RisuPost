@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 // Files and assets: download a file, read / save / load an asset through the
 // storage, asset URLs for display, and the stream writers used by exports and
 // backups. Moved out of globalApi.svelte.ts (0.9.0 R1), which re-exports it.
@@ -49,6 +50,11 @@ let checkedPaths: string[] = []
  * @returns {Promise<string>} - A promise that resolves to the source URL of the file.
  */
 export async function getFileSrc(loc: string) {
+    if (standaloneWeb) {
+        if (!loc) return ''
+        const { mediaUrl } = await import('../web/media')
+        return mediaUrl(loc, () => forageStorage.getItem(loc))
+    }
     // NodeOnly: return a direct server URL instead of fetching + base64-encoding.
     // The browser will cache the response using HTTP Cache-Control headers,
     // so repeated renders (sidebar, chat) cost zero network after first load.
@@ -211,6 +217,14 @@ export class LocalWriter {
      * @returns {Promise<boolean>} - A promise that resolves to a boolean indicating success.
      */
     async init(name = 'Binary', ext = ['bin']): Promise<boolean> {
+        if (standaloneWeb) {
+            const chunks: Blob[] = []
+            this.writer = new WritableStream<Uint8Array>({
+                write: bytes => { chunks.push(new Blob([new Uint8Array(bytes)])) },
+                close: () => downloadFile(name + '.' + ext[0], new Blob(chunks, { type: 'application/octet-stream' }))
+            }).getWriter()
+            return true
+        }
         const writableStream = streamSaver.createWriteStream(name + '.' + ext[0])
         this.writer = writableStream.getWriter()
         return true

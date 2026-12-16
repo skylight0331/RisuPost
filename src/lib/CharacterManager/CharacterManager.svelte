@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { publicResource } from 'src/ts/web/standalone'
     // Character manager: the management surface for the sidebar rail.
     // Desktop: overlay above the chat (z-40, chat stays mounted). Mobile:
     // mounted inline in the characters tab (`inline`, search from the header).
@@ -436,7 +437,7 @@
                     {#await getCharImage(entry.image, 'plain')}
                         <div class="{gridCompact ? 'h-14 w-14' : 'h-16 w-16'} bg-skin-border" class:rounded-md={!DBState.db.roundIcons} class:rounded-full={DBState.db.roundIcons}></div>
                     {:then src}
-                        <img src={src || '/none.webp'} alt="" class="{gridCompact ? 'h-14 w-14' : 'h-16 w-16'} object-cover object-top bg-skin-border" class:rounded-md={!DBState.db.roundIcons} class:rounded-full={DBState.db.roundIcons} />
+                        <img src={src || publicResource('none.webp')} alt="" class="{gridCompact ? 'h-14 w-14' : 'h-16 w-16'} object-cover object-top bg-skin-border" class:rounded-md={!DBState.db.roundIcons} class:rounded-full={DBState.db.roundIcons} />
                     {/await}
                     {#if entry.archived}
                         <div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50" class:rounded-md={!DBState.db.roundIcons} class:rounded-full={DBState.db.roundIcons}>

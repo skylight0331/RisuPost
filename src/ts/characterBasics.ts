@@ -1,3 +1,4 @@
+import { publicResource } from './web/standalone'
 // Small character helpers that low-level modules (util.ts, the save loop) use.
 // Moved out of characters.ts (0.9.0 R5) so those modules do not import
 // characters.ts, which pulls in character import/export and most of the app;
@@ -15,7 +16,7 @@ export async function getCharImage(loc:string, type:'plain'|'css'|'contain'|'lgc
     // Return placeholder when hideAllImages is enabled
     if(db.hideAllImages){
         if(type === 'plain'){
-            return '/none.webp'
+            return publicResource('none.webp')
         }
         return ''  // For CSS types, return empty to show default ? icon
     }

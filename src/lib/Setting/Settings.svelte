@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import { HardDriveIcon } from "@lucide/svelte"
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { AccessibilityIcon, ActivityIcon, PackageIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon } from "@lucide/svelte";
     import { uiMode } from '../NewUI/uiMode.svelte'
@@ -201,15 +203,20 @@
                     <span>{language.language}</span>
                 </button>
                 {@render groupTitle(language.uiPolish.settingsGroupData)}
-                {#if !$isLite || phone}
+                {#if standaloneWeb || !$isLite || phone}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 30}
                         class:text-textcolor2={$SettingsMenuIndex !== 30}
                         onclick={() => {
                         $SettingsMenuIndex = 30
                     }}>
-                        <RefreshCwIcon />
-                        <span>{language.deviceSync.title}</span>
+                        {#if standaloneWeb}
+                            <HardDriveIcon />
+                            <span>{DBState.db.language === 'ko' ? '이 기기 저장 및 백업' : 'Local storage & backup'}</span>
+                        {:else}
+                            <RefreshCwIcon />
+                            <span>{language.deviceSync.title}</span>
+                        {/if}
                     </button>
                 {/if}
                 {#if appShellAvailable}
@@ -223,6 +230,7 @@
                         <span>{language.appShell.title}</span>
                     </button>
                 {/if}
+                {#if !standaloneWeb}
                 {#if !$isLite}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 22}
@@ -253,6 +261,9 @@
                         <MonitorSmartphoneIcon />
                         <span>{language.remoteAccess}</span>
                     </button>
+                {/if}
+                {/if}
+                {#if !$isLite}
                     {#if $supportEnabled}
                         <button class="flex gap-2 items-center hover:text-textcolor text-textcolor2"
                             onclick={() => {
@@ -368,7 +379,13 @@
             {#key $SettingsMenuIndex}
                 <div class="grow py-6 px-4 bg-bgcolor flex flex-col text-textcolor overflow-y-auto relative rs-setting-cont-4 min-w-0 [scrollbar-gutter:stable]">
                     <div class="w-full max-w-2xl mx-auto flex flex-col">
-                        {#if $SettingsMenuIndex === 0}
+                        {#if standaloneWeb && [0, 21, 22, 30, 32].includes($SettingsMenuIndex)}
+                            {#await import('../Web/WebStorage.svelte') then page}
+                                <page.default/>
+                            {:catch}
+                                <p>{DBState.db.language === 'ko' ? '인터넷을 확인한 후 다시 열어 주세요.' : 'Check your connection and try again.'}</p>
+                            {/await}
+                        {:else if $SettingsMenuIndex === 0}
                             <MigrationSettings />
                         {:else if $SettingsMenuIndex === 1}
                             <BotSettings />

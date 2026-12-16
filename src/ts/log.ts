@@ -1,3 +1,4 @@
+import { standaloneWeb } from './web/standalone'
 import { UAParser } from 'ua-parser-js'
 
 // forageStorage is imported lazily inside flush() so log-capture can be imported
@@ -106,6 +107,7 @@ export function addLog(input: AddLogInput) {
 
 async function flush() {
     flushTimer = null
+    if (standaloneWeb) { buffer.length = 0; return }
     if (buffer.length === 0) return
     const batch = buffer.splice(0, Math.min(buffer.length, MAX_BUFFER))
     try {

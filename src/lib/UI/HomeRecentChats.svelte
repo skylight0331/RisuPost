@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { publicResource } from 'src/ts/web/standalone'
     import { DBState, settingsOpen, CharEmotion } from 'src/ts/stores.svelte';
     import { addCharacter, changeChar, getCharImage } from "src/ts/characters";
     import { makeAgoText } from "src/ts/util";
@@ -56,7 +57,7 @@
         >
           <div class="shrink-0">
             <SidebarAvatar
-              src={rc.image ? getCharImage(rc.image, "plain") : "/none.webp"}
+              src={rc.image ? getCharImage(rc.image, "plain") : publicResource('none.webp')}
               size="44"
               rounded={DBState.db.roundIcons}
               name={rc.name}

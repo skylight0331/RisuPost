@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import WebWelcome from "src/lib/Web/WebWelcome.svelte"
     // First-run choice: shown once on an empty install (bootstrap.ts leaves
     // didFirstSetup false only then). Choosing a start sets didFirstSetup,
     // which the next save persists, so it never shows again.
@@ -42,7 +44,9 @@
     ];
 </script>
 
-{#if open}
+{#if open && standaloneWeb}
+    <WebWelcome start={startFresh} restore={fromDevice}/>
+{:else if open}
     <ShDialog
         open={true}
         closable={false}

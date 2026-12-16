@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 // Data-driven items for the Model Preset page's "Settings" tab.
 // Rendered with SettingRenderer layout="row" (see ui.md "Setting 행 레이아웃").
 
@@ -22,6 +23,7 @@ export const modelPresetOptionsItems: SettingItem[] = [
         labelKey: 'nodeOnlyServerSideRequests',
         helpKey: 'nodeOnlyServerSideRequests',
         bindKey: 'nodeOnlyServerSideRequests',
+        condition: () => !standaloneWeb,
     },
     {
         // Global display setting (applies to every streamed response, not

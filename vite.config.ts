@@ -20,6 +20,15 @@ export default defineConfig(({command, mode}) => {
       '__RISUPOST_BUNDLE_YUMI__': JSON.stringify(process.env.RISUPOST_BUNDLE_YUMI === '1'),
     },
     plugins: [
+      process.env.VITE_RISUPOST_STANDALONE === '1' && {
+        name: 'risupost-standalone',
+        transformIndexHtml: {
+          order: 'pre',
+          handler: html => html.replace('src="/src/main.ts"', 'src="/src/web-entry.ts"')
+            .replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" /><meta name="referrer" content="no-referrer"><meta name="apple-mobile-web-app-capable" content="yes">')
+            .replace(' crossorigin="use-credentials"', '')
+        },
+      },
       {
         name: 'risupost-package-version',
         apply: 'build',

@@ -1,3 +1,4 @@
+import { standaloneWeb } from './web/standalone'
 // Client-side collection for the server request log (save/request-logs.db).
 //
 // Replaces the old in-memory `fetchLog` array in globalApi.svelte.ts, which
@@ -100,6 +101,7 @@ function isTextLikeResponse(contentType: string | null | undefined): boolean {
 }
 
 export function requestLogEnabled(): boolean {
+    if (standaloneWeb) return false
     try {
         return getDatabase()?.requestLogEnabled !== false
     } catch {
@@ -232,6 +234,7 @@ export function observeRequestLogs(fn: (entries: readonly RequestLogObserved[]) 
 }
 
 async function send(entries: PendingEntry[]): Promise<void> {
+    if (standaloneWeb) return
     if (entries.length === 0) return
     for (const fn of requestLogObservers) { try { fn(entries) } catch { /* observers never affect logging */ } }
     try {

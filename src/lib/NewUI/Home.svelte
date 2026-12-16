@@ -1,4 +1,7 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import WebGuide from "src/lib/Web/WebGuide.svelte"
+    import WebStatus from "src/lib/Web/WebStatus.svelte"
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { language } from 'src/lang'
     import { DBState, openCharacterManager } from 'src/ts/stores.svelte'
@@ -51,10 +54,10 @@
     <div class="nu-page">
         <section class="nu-section" aria-labelledby="nu-continue-h">
             <div class="flex justify-between items-center gap-2">
-                <h1 class="nu-h1" id="nu-continue-h">{language.newUi.continueTitle}</h1>
+                <h1 class="nu-h1" id="nu-continue-h">{standaloneWeb && !DBState.db.characters.length ? (DBState.db.language === 'ko' ? '첫 대화 준비' : 'Your first chat') : language.newUi.continueTitle}</h1>
                 {#if showAssistant}<AssistantButton />{/if}
             </div>
-            <HomeContinueElsewhere />
+            {#if !standaloneWeb}<HomeContinueElsewhere />{/if}
             {#if first}
                 <div class="nu-continue" data-cha-id={first.chaId} data-name={first.name}>
                     <Avatar image={first.image} name={first.name} size="xl" />
@@ -65,6 +68,8 @@
                     </div>
                     <button class="nu-btn nu-btn-primary" onclick={() => changeChar(first.index)}>{language.newUi.continueChat}</button>
                 </div>
+            {:else if standaloneWeb && !DBState.db.characters.length}
+                <WebGuide/>
             {:else}
                 <div class="nu-empty" style="padding:0">
                     <span>{DBState.db.characters.length ? language.newUi.noRecent : language.newUi.noCharacters}</span>
@@ -98,10 +103,14 @@
             </section>
         {/if}
 
+        {#if standaloneWeb}
+            <WebStatus/>
+        {:else}
         <section class="nu-section" aria-labelledby="nu-sync-h">
             <h2 class="nu-h2" id="nu-sync-h">{language.newUi.syncTitle}</h2>
             <SyncStatus />
         </section>
+        {/if}
 
         <!-- RisuPost in-app update (src/ts/native/appUpdate.svelte.ts); only with an updating app shell. -->
         <UpdateCard />

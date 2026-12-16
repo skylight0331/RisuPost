@@ -1,3 +1,4 @@
+import { standaloneWeb } from '../web/standalone'
 import {
     NodeStorage,
     type PatchItemResult,
@@ -32,15 +33,17 @@ export class AutoStorage{
 
     async Init(){
         if(!this.realStorage){
-            console.log("using node storage")
-            this.realStorage = new NodeStorage()
+            if (standaloneWeb) {
+                const { BrowserStorage } = await import('../web/storage')
+                this.realStorage ??= new BrowserStorage()
+            } else {
+                this.realStorage = new NodeStorage()
+            }
         }
     }
 
     async createAuth(): Promise<string> {
-        if (!this.realStorage) {
-            this.realStorage = new NodeStorage()
-        }
+        await this.Init()
         return this.realStorage.createAuth()
     }
 

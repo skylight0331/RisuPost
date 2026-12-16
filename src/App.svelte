@@ -1,4 +1,7 @@
 <script lang="ts">
+    import { webBootProblem } from "src/ts/web/offline"
+    import { standaloneWeb } from "src/ts/web/standalone"
+
     import { postPanel, closePostPanel } from './ts/postTools/panel'
     import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, newStorageFormatBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, selectedCharID, SettingsMenuIndex } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
@@ -252,6 +255,12 @@
         <RisuAccountImportScreen />
     {:else if $newStorageFormatBlocking}
         <NewStorageFormatScreen />
+    {:else if standaloneWeb && $webBootProblem}
+        {#await import('./lib/Web/WebRecovery.svelte') then view}
+            <view.default/>
+        {:catch}
+            <button onclick={() => location.reload()}>다시 열기 · Retry</button>
+        {/await}
     {:else if !$loadedStore}
         <div class="w-full h-full flex justify-center items-center text-textcolor text-xl bg-darkbg flex-col">
             <div class="flex flex-row items-center">
@@ -335,7 +344,7 @@
     <ProtonImportDialog />
     <BootBackupPrompt />
     <FirstRunDialog />
-    <DeviceSyncPrompts />
+    {#if !standaloneWeb}<DeviceSyncPrompts />{/if}
     {#if popupStore.children}
         <PopupList />
     {/if}

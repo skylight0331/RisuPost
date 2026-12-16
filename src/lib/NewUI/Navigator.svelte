@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { standaloneWeb } from "src/ts/web/standalone"
+    import WebStatus from "src/lib/Web/WebStatus.svelte"
     import { HomeIcon, PanelLeftCloseIcon, SearchIcon, SettingsIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
@@ -56,7 +58,7 @@
     </div>
     <CharacterList {onPick} />
     <div class="nu-nav-foot">
-        <SyncStatus compact />
+        {#if standaloneWeb}<WebStatus compact/>{:else}<SyncStatus compact />{/if}
         <NotificationBell variant="newui" />
         <span class="nu-spacer"></span>
         <button class="nu-btn nu-btn-icon" title={language.newUi.settings} aria-label={language.newUi.settings} aria-pressed={$settingsOpen}

@@ -1,3 +1,4 @@
+import { standaloneWeb } from './ts/web/standalone'
 import "./ts/polyfill";
 import "core-js/actual"
 import "./ts/log-capture"
@@ -28,7 +29,7 @@ document.getElementById('preloading').remove()
 // page that is gone). Nothing in the app names them, but user CSS in cards may,
 // so they stay - linked after the first frame instead of as a render-blocking
 // stylesheet, so start-up never waits on (or fails offline for) Google.
-requestAnimationFrame(() => setTimeout(() => {
+if (!standaloneWeb) requestAnimationFrame(() => setTimeout(() => {
     const fonts = document.createElement('link')
     fonts.rel = 'stylesheet'
     fonts.href = 'https://fonts.googleapis.com/css2?family=Tilt+Prism&family=Yellowtail&display=swap'
