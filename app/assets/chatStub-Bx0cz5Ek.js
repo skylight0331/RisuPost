@@ -1,0 +1,1 @@
+function e(e){if(typeof e!=`object`||!e)return!1;let t=e;return t._stub===!0&&!Array.isArray(t.message)}function t(t){if(e(t))return t;let n={id:t.id??``,name:t.name??``,_stub:!0};return`lastDate`in t&&(n.lastDate=t.lastDate),`folderId`in t&&(n.folderId=t.folderId),`modules`in t&&(n.modules=t.modules),n}export{e as n,t};

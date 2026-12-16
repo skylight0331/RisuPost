@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" /><meta name="referrer" content="no-referrer"><meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="icon" type="image/png" sizes="16x16" href="/RisuPost/app/logo_16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/RisuPost/app/logo_32.png" />
+    <link rel="icon" type="image/png" sizes="256x256" href="/RisuPost/app/logo_256.png" />
+    <link rel="apple-touch-icon" href="/RisuPost/app/logo_192.png" />
+    <meta name="apple-mobile-web-app-title" content="RisuPost" />
+    <meta name="theme-color" content="#b42348" />
+    <link rel="manifest" href="/RisuPost/app/manifest.json" />
+    <!-- KaTeX math styles ship with the app: the same file the CDN served (katex 0.16.27, sha384 Pu5+C18n...), fonts included.
+         Kept ahead of the app's own styles, where the CDN link ended up in the built page. -->
+    <meta name="description" content="RisuPost · Your private AI chat library">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The Google Fonts display faces (Tilt Prism, Yellowtail) are linked from src/main.ts after the first frame. -->
+    <!-- <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; object-src 'none'; require-trusted-types-for 'script'; trusted-types plugin-policy;"> -->
+    <title>RisuPost</title>
+    <!-- Keep first paint and startup recovery independent of CSS layers and ES modules. -->
+    <style>#preloading{z-index:50;background:var(--risu-theme-darkbg,#1b1718);color:var(--risu-theme-textcolor,#fff9fa);text-align:center;justify-content:center;align-items:center;font:15px/1.6 system-ui,sans-serif;display:flex;position:fixed;inset:0;overflow:auto}#preloading>div{max-width:22rem;margin:auto;padding:24px}#preloading img{border-radius:14px;margin:0 auto 8px;display:block}#preloading strong{letter-spacing:-.4px;font-size:21px}#preloading p{opacity:.85;overflow-wrap:anywhere;margin:8px auto 0}#preloading button{cursor:pointer;min-height:44px;font:inherit;color:inherit;background:0 0;border:1px solid;border-radius:12px;margin-top:18px;padding:8px 20px}#startup-update a{color:inherit;padding:10px;text-decoration:underline;display:inline-block}#preloading [hidden],#preloading[data-update] #startup-progress:before{display:none}#startup-progress:before{content:"";vertical-align:-1px;border:2px solid;border-right-color:#0000;border-radius:50%;width:12px;height:12px;margin-right:9px;display:inline-block}@media (prefers-reduced-motion:no-preference){#startup-progress:before{animation:1s linear infinite rp-starting}}@keyframes rp-starting{to{transform:rotate(1turn)}}</style>
+    <noscript><style>#preloading{display:none}</style></noscript>
+    <script type="module" crossorigin src="/RisuPost/app/assets/index-C_2uk823.js"></script>
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/vault-DOrZkeKU.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/standalone-B_DMqy_o.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/rolldown-runtime-sJBDdmOt.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/preload-helper-Bk5ph38B.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/effects-7uLguyh9.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/index-client-U6aD4mc1.js">
+    <link rel="modulepreload" crossorigin href="/RisuPost/app/assets/offline-D6a79DBa.js">
+    <link rel="stylesheet" crossorigin href="/RisuPost/app/assets/index-_Q1lr4yF.css">
+    <meta name="risupost-version" content="1.1.0">
+  </head>
+
+  <body>
+    <div id="app">
+      <noscript>
+        <div class="noscript">
+          <h1>JavaScript is disabled</h1>
+          <p>Please enable JavaScript to use this website.</p>
+        </div>
+      </noscript>
+    </div>
+    <div id="preloading">
+      <div>
+        <img alt="" src="/RisuPost/app/logo_256.png" width="56" height="56" />
+        <strong>RisuPost</strong>
+        <p id="startup-progress" role="status">Loading…</p>
+        <p id="startup-help" hidden></p>
+        <p id="startup-update" hidden>
+          <a href="https://play.google.com/store/apps/details?id=com.google.android.webview" rel="noreferrer">Android System WebView</a>
+          <a href="https://play.google.com/store/apps/details?id=com.android.chrome" rel="noreferrer">Chrome</a>
+        </p>
+        <button type="button" id="startup-retry" hidden>Reload</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var ko = /^ko/i.test(navigator.language);
+        var status = document.getElementById('startup-progress');
+        if (ko) status.textContent = '불러오는 중…';
+        // The recovery page has to run even when the WebView cannot parse
+        // the module bundle. A slow but healthy startup may still finish.
+        var android = /Android/i.test(navigator.userAgent) && /Chrome\/(\d+)/i.exec(navigator.userAgent);
+        var oldAndroid = android && Number(android[1]) < 111;
+        function showHelp() {
+          var root = document.getElementById('preloading');
+          if (!root || !root.contains(status)) return;
+          var help = document.getElementById('startup-help');
+          var retry = document.getElementById('startup-retry');
+          status.textContent = ko ? '시작이 늦어지고 있어요.' : 'Taking longer than usual…';
+          var platform = /Android/i.test(navigator.userAgent) ? 'Android System WebView, Chrome'
+            : /Windows/i.test(navigator.userAgent) ? 'Microsoft Edge WebView2, Chrome'
+            : /iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'iOS / iPadOS' : '';
+          help.textContent = ko
+            ? '조금 더 기다리거나 새로고침하세요. 계속 이 화면이면 ' + (platform ? '다음 항목의 업데이트를 확인하세요. ' + platform : '브라우저를 업데이트하세요.')
+            : 'Wait a little longer or reload. If this continues, check for updates to ' + (platform || 'your browser') + '.';
+          if (oldAndroid) {
+            root.setAttribute('data-update', '');
+            status.textContent = ko ? '웹 화면을 업데이트해 주세요' : 'Update your Android web engine';
+            help.textContent = ko
+              ? '현재 버전은 ' + android[1] + '입니다. Play 스토어에서 Android System WebView와 Chrome을 최신 버전으로 업데이트한 뒤 다시 여세요. 대화를 보존하려면 RisuPost를 삭제하지 마세요.'
+              : 'Detected version ' + android[1] + '. Update Android System WebView and Chrome in the Play Store, then reopen the app. Keep RisuPost installed to preserve your chats.';
+            document.getElementById('startup-update').hidden = false;
+          }
+          retry.textContent = ko ? '새로고침' : 'Reload';
+          retry.onclick = function () { window.location.reload(); };
+          help.hidden = retry.hidden = false;
+        }
+        // Show early guidance on old Android only if a bundled script actually fails.
+        if (oldAndroid) {
+          window.addEventListener('error', function onScriptError(event) {
+            if (!event.filename || event.filename.indexOf(location.origin + '/assets/') !== 0) return;
+            if (!/SyntaxError|Unexpected token/i.test(event.message)) return;
+            window.removeEventListener('error', onScriptError);
+            showHelp();
+          });
+        }
+        setTimeout(showHelp, 15000);
+      })();
+    </script>
+  </body>
+</html>

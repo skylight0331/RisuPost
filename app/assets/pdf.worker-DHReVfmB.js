@@ -1,0 +1,1 @@
+var e=`/RisuPost/app/assets/pdf.worker-DNAr120J.js`;export{e as t};

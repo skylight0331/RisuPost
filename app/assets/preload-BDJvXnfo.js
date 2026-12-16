@@ -1,0 +1,1 @@
+var e=!1;function t(){e=!0}function n(){return window.addEventListener(`beforeunload`,t=>{e||(t.preventDefault(),t.returnValue=!0)}),!0}export{t as n,n as t};
