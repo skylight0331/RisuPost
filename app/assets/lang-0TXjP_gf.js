@@ -1,0 +1,1 @@
+export{t as applyEarlyLanguage,n as changeLanguage,r as getCurrentLocale,i as language}from"./lang-DVo8AkiZ.js";
