@@ -2060,6 +2060,16 @@ interface RisuaiPluginAPI {
     readInlay(id: string): Promise<InlayAssetForPlugin | null>;
 
     /**
+     * Creates a new inlay asset (image, audio, or video) from raw bytes, Blob,
+     * or base64 data URI. Runs behind the `'inlay'` permission and returns the
+     * new inlay UUID (use `{{inlay::<id>}}` in chat) or `null` if denied.
+     */
+    createInlay(
+        data: Uint8Array | ArrayBuffer | Blob | string | { name?: string; data: Uint8Array | ArrayBuffer | Blob | string; ext?: string },
+        options?: { name?: string; ext?: string }
+    ): Promise<string | null>;
+
+    /**
      * Saves an asset
      * @param data - Asset data
      * @returns Saved asset path

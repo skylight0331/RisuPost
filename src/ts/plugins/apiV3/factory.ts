@@ -932,8 +932,10 @@ export class SandboxHost {
         this.iframe.setAttribute('allowTransparency', 'true');
 
         this.iframe.sandbox.add('allow-scripts');
-        this.iframe.sandbox.add('allow-modals')
-        this.iframe.sandbox.add('allow-downloads')
+        this.iframe.sandbox.add('allow-modals');
+        this.iframe.sandbox.add('allow-downloads');
+        this.iframe.sandbox.add('allow-popups');
+        this.iframe.sandbox.add('allow-popups-to-escape-sandbox');
 
         // Permissions Policy: let plugins keep the screen awake during
         // long-running streams (mobile Safari kills streaming on screen-off).

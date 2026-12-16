@@ -24,7 +24,8 @@ import { checkCharOrder, forageStorage, getFetchLogs } from "src/ts/globalApi.sv
 import { changeColorScheme, updateColorScheme, updateTextThemeAndCSS, type ColorScheme } from "src/ts/gui/colorscheme";
 import { get } from "svelte/store";
 import { registerMCPModule, unregisterMCPModule } from "src/ts/process/mcp/pluginmcp";
-import { getInlayAssetForPlugin } from "src/ts/process/files/inlays";
+import { getInlayAssetForPlugin, postInlayAsset } from "src/ts/process/files/inlays";
+import { standaloneWeb } from "src/ts/web/standalone";
 import { getLLMCache, searchLLMCache } from "src/ts/translator/translator";
 import { risuChatParser, type CbsConditions } from "src/ts/parser/parser.svelte";
 import { hasher } from "src/ts/hasher";
@@ -962,6 +963,59 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
             return await getInlayAssetForPlugin(id);
         },
+        createInlay: async (
+            input: Uint8Array | ArrayBuffer | Blob | string | { name?: string; data: Uint8Array | ArrayBuffer | Blob | string; ext?: string },
+            options?: { name?: string; ext?: string }
+        ) => {
+            const conf = await getPermission('inlay', 'periodically');
+            if (!conf) {
+                return null;
+            }
+            const isObj = input !== null
+                && typeof input === 'object'
+                && !(input instanceof Uint8Array)
+                && !(input instanceof ArrayBuffer)
+                && !ArrayBuffer.isView(input)
+                && !(typeof Blob !== 'undefined' && input instanceof Blob)
+                && 'data' in input;
+            const rawData = isObj ? (input as { data: Uint8Array | ArrayBuffer | Blob | string }).data : input;
+            const rawName = (isObj ? (input as { name?: string }).name : undefined) ?? options?.name;
+            const rawExt = (isObj ? (input as { ext?: string }).ext : undefined) ?? options?.ext;
+
+            let bytes: Uint8Array;
+            let inferredExt: string | undefined;
+
+            if (rawData instanceof Uint8Array) {
+                bytes = rawData;
+            } else if (rawData instanceof ArrayBuffer) {
+                bytes = new Uint8Array(rawData);
+            } else if (ArrayBuffer.isView(rawData)) {
+                bytes = new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+            } else if (typeof Blob !== 'undefined' && rawData instanceof Blob) {
+                bytes = new Uint8Array(await rawData.arrayBuffer());
+                if (rawData.type && rawData.type.includes('/')) {
+                    inferredExt = rawData.type.split('/')[1]?.split(';')[0]?.toLowerCase();
+                }
+            } else if (typeof rawData === 'string') {
+                const match = /^data:([^;,]+);base64,(.*)$/i.exec(rawData);
+                const b64 = match ? match[2] : rawData;
+                if (match?.[1]?.includes('/')) {
+                    inferredExt = match[1].split('/')[1]?.toLowerCase();
+                }
+                const bin = atob(b64);
+                bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) {
+                    bytes[i] = bin.charCodeAt(i);
+                }
+            } else {
+                throw new Error('createInlay: unsupported data type');
+            }
+
+            if (inferredExt === 'jpeg') inferredExt = 'jpg';
+            const ext = (rawExt?.replace(/^\./, '') || inferredExt || 'png').toLowerCase();
+            const name = rawName && rawName.includes('.') ? rawName : `${rawName || 'inlay'}.${ext}`;
+            return await postInlayAsset({ name, data: bytes });
+        },
         saveAsset: oldApis.saveAsset,
         //Same functionality, but new implementation
         getDatabase: async (includeOnly:string[]|'all' = 'all') => {
@@ -1519,7 +1573,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         getRuntimeInfo: () => {
             return {
                 apiVersion: "3.0",
-                platform: 'node',
+                platform: standaloneWeb ? 'web' : 'node',
                 saveMethod:
                     forageStorage.isAccount ? 'account' :
                     'local',
@@ -1530,7 +1584,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         },
         checkCharOrder: checkCharOrder,
         requestPluginPermission: (permission:string) => {
-            return getPermission(permission as any);
+            const normalized = permission === 'createInlay' ? 'inlay' : permission;
+            return getPermission(normalized as any);
         },
         //Internal use APIs
         _getOldKeys: () => {

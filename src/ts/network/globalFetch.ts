@@ -108,6 +108,13 @@ export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promi
             }
             else if (forcePlainFetch) {
                 result = await fetchWithPlainFetch(url, requestArg);
+                // When db.usePlainFetch is enabled on a server-backed app,
+                // CORS-blocked endpoints (e.g. GitHub Copilot OAuth device flow
+                // via Yumi Provider) fail plain fetch with a network TypeError.
+                // Fall back to /proxy2 unless the caller explicitly forced plain fetch.
+                if (!result.ok && !standaloneWeb && !arg.plainFetchForce && !knownHostes.includes(urlHost) && !arg.abortSignal?.aborted && result.status === 400 && typeof result.data === 'string' && /failed to fetch|networkerror|load failed|cors/i.test(result.data)) {
+                    result = await fetchWithProxy(url, requestArg);
+                }
             }
             //userScriptFetch is provided by userscript
             else if (window.userScriptFetch && !arg.plainFetchDeforce) {
@@ -229,11 +236,16 @@ async function fetchWithProxy(url: string, arg: GlobalFetchArgs): Promise<Global
     try {
         const started = Date.now();
         const furl = `/proxy2`;
-        arg.headers["Content-Type"] ??= arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json";
-        const headers = {
-            "risu-header": encodeURIComponent(JSON.stringify(arg.headers)),
+        const method = arg.method ?? "POST";
+        const reqHeaders: { [key: string]: string } = { ...(arg.headers ?? {}) };
+        const hasBody = method !== "GET" && method !== "HEAD" && arg.body !== undefined;
+        if (hasBody) {
+            reqHeaders["Content-Type"] ??= arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json";
+        }
+        const headers: { [key: string]: string } = {
+            "risu-header": encodeURIComponent(JSON.stringify(reqHeaders)),
             "risu-url": encodeURIComponent(url),
-            "Content-Type": arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json",
+            ...(hasBody ? { "Content-Type": arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json" } : {}),
             ...(arg.useRisuToken && { "x-risu-tk": "use" }),
             ...(DBState?.db?.requestLocation && { "risu-location": DBState.db.requestLocation }),
         };
@@ -241,10 +253,16 @@ async function fetchWithProxy(url: string, arg: GlobalFetchArgs): Promise<Global
         // Add risu-auth header for Node.js server
         headers["risu-auth"] = await forageStorage.createAuth();
 
-        const body = arg.body instanceof URLSearchParams ? arg.body.toString() : JSON.stringify(arg.body);
+        const body = !hasBody
+            ? undefined
+            : arg.body instanceof URLSearchParams
+                ? arg.body.toString()
+                : typeof arg.body === "string"
+                    ? arg.body
+                    : JSON.stringify(arg.body);
 
         // no-store: all targets share the /proxy2 URL (see fetchViaProxy2).
-        const response = await fetch(furl, { body, headers, method: arg.method ?? "POST", signal: arg.abortSignal, cache: 'no-store' });
+        const response = await fetch(furl, { ...(body !== undefined ? { body } : {}), headers, method, signal: arg.abortSignal, cache: 'no-store' });
         const isSuccess = response.ok && response.status >= 200 && response.status < 300;
 
         if (arg.rawResponse) {
