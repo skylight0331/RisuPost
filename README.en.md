@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <b><a href="https://skylight0331.github.io/RisuPost/app/">Open in browser</a></b> ·
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">Download</a></b> ·
   <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.1.0">1.1.0 notes</a> ·
   <a href="docs/en/post-tools.md">Guide</a> ·
@@ -23,7 +24,7 @@
 
 **Open a character card, connect a model and start chatting.** Find settings with the assistant, keep important details in PostMemory, and turn a favorite scene into an illustration.
 
-Each installation includes a server and keeps its library on your device. You choose the models for replies and images. External providers process what you send them and may charge for requests.
+Installed apps store your library on their built-in server. The browser edition saves it in your browser on this device. You choose the models for replies and images. External providers process what you send them and may charge for requests.
 
 [Install](#install-and-start-a-chat) · [Sync](#switch-devices) · [Long chats](#long-chats-and-large-characters) · [Backups](#backups-and-updates) · [Build](#building-from-source)
 
@@ -52,6 +53,8 @@ Each installation includes a server and keeps its library on your device. You ch
 </details>
 
 ## Install and start a chat
+
+**Just an iPhone?** [Open the web app](https://skylight0331.github.io/RisuPost/app/) in Safari, tap **Share → Add to Home Screen** and launch the new icon. No PC or signing required. Once you see **Ready to open offline**, you can reopen saved chats without a connection. See [model access and encrypted backups](docs/en/web.md). This browser edition launched separately after 1.1.0.
 
 Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost/releases/latest). Pick one file by its ending. The version number changes with each release.
 
@@ -96,7 +99,7 @@ These New UI examples are in Korean. To switch to the classic layout, turn off *
 | --- | --- |
 | Use one library on your phone (default) | Start **Phone server** on the phone and open its address in Chrome on a trusted PC. Both screens use the phone’s data. [Setup](docs/en/post-tools.md#switching-devices) |
 | Keep a copy on each device | Use [Two-device sync](docs/en/post-tools.md#switching-devices) over trusted Wi-Fi or a private network such as Tailscale. |
-| Use an iPhone without signing an app | [Share your desktop library or run a personal web server](docs/en/web.md), open it in Safari and add it to the Home Screen. |
+| Read your desktop library on an iPhone | [Share your desktop library or run a personal web server](docs/en/web.md), open it in Safari and add it to the Home Screen. |
 | Move a chat when the two devices cannot be online together | Use [Transfer by file](docs/en/post-tools.md#transfer-by-file). Import the encrypted `.risuchat` as a new chat on the same character. |
 
 **One library.** On the phone, open **Settings → Device sync → Phone server**, choose an address and start the server. Open its HTTPS address on your computer, check the certificate fingerprint and enter the password. Edit on the active screen. Changes on an inactive screen may be lost.
@@ -139,7 +142,7 @@ These tests used synthetic data. Eight plugins still took about 1.24 seconds to 
 > [!IMPORTANT]
 > Make a separate backup under **Settings → System → Backup** on each device before updating or pairing. On Windows, selecting **Delete the application data** during uninstall removes local chats. On Android, uninstalling the app or clearing its storage erases local data. Install updates over your existing copy.
 
-On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool. On Linux and web, back up your library and install the new package.
+On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool. For Linux and the personal web server, back up your library and install the new package. In the browser edition, download a `.risuweb` backup under **Local storage & backup**, then choose **Save and update**.
 
 <details>
 <summary>Installation warnings, signatures and recovery</summary>
@@ -164,6 +167,7 @@ You need Node.js 22.12 or later, pnpm 10 and Rust (stable). The Windows app also
 ```sh
 pnpm install
 pnpm build            # dist/
+pnpm build:web        # dist-web/ · static browser app at /RisuPost/app/
 ```
 
 **Windows app**

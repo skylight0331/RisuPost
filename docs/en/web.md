@@ -1,19 +1,50 @@
 # RisuPost Web
 
-**Run RisuPost on a device you own and open it in a browser.** Your host keeps the conversations, settings and API keys. The model and image providers you connect receive the inputs you send. They may charge for requests.
+**[Open in your browser](https://skylight0331.github.io/RisuPost/app/)** · [Use one library on several devices](#host-your-library-on-a-phone-or-computer)
 
-## Choose a host
+## Start with just an iPhone
+
+1. Open [RisuPost](https://skylight0331.github.io/RisuPost/app/) in a regular Safari tab. Tap **Share → Add to Home Screen → Add**. Leave **Open as Web App** on if shown. [Apple guide](https://support.apple.com/guide/iphone/iphea86e5236/ios)
+2. Open the new icon. If you have a backup, choose **Restore from a backup** on the welcome screen.
+3. Starting fresh? Use **Connect a model** to create a preset and enter your API key. On the home page, select **Use as main and auxiliary model**, then add a character. New chats will use that preset for replies and summaries. You can change the two models separately in the chat panel.
+4. When you see **Ready to open offline** on the home page, you can reopen saved chats without a connection. Open **Local storage & backup** to download an encrypted copy to Files.
+
+No PC or IPA signing required. Safari and the Home Screen app can have separate libraries. Choose one and make a backup before switching.
+
+> [!IMPORTANT]
+> Your browser stores your chats and API keys. Clearing site data or running low on storage can erase them. Keep a backup even if the browser grants persistent storage. [WebKit storage policy](https://webkit.org/blog/14403/updates-to-storage-policy/)
+
+<details>
+<summary>Model access, background activity and updates</summary>
+
+- Replies and images require internet and an HTTPS provider that allows direct browser requests (CORS). Keep keys away from untrusted proxies.
+- Your chosen providers receive the contents of requests and may charge for them. Use trusted devices and plugins.
+- Some tools download extra files on first use. Closing the tab or switching apps can interrupt generation. Use an [installed app](https://github.com/skylight0331/RisuPost/releases/latest) for background jobs, phone hosting and automatic device sync.
+- When two tabs share the same library, the second waits for you to close the first. If you see **Update available**, choose **Local storage & backup → Save and update**.
+
+</details>
+
+<details>
+<summary>Backups and recovery</summary>
+
+- Choose **Export**, enter a long password of at least eight characters twice, then select **Create encrypted backup → Download backup**. The web-only `.risuweb` file contains characters, chats, images, plugins and API keys. Lost passwords cannot be recovered.
+- Under **Restore → Inspect backup**, review the counts. **Replace and reopen** replaces the entire library. **Switch back** restores the single previous copy. Only open backups you trust.
+- You can also import a regular full `.bin` backup from an installed app. Plugins start disabled and custom CSS is reset. Account-encrypted backups, groups, archived data and incomplete chat bodies are unsupported. Leave space for the new copy. Each individual record is limited to 256 MiB.
+
+</details>
+
+## Host your library on a phone or computer
 
 | Where your library lives | How to connect |
 | --- | --- |
 | Android phone | Open **Settings → Device sync → Phone server** on the phone. Start the server and enter the displayed address in your PC browser. No web package needed. |
 | Installed Windows or Linux app | Open **Settings → Device sync → Phone server → Host on this PC for iPhone or another browser**. |
-| PC or home server with a browser | Use the standalone web package below. A trusted HTTPS address also gives iPhone users an option without IPA signing. |
+| PC or home server with a browser | Use the personal server package below. A trusted HTTPS address also gives iPhone users an option without IPA signing. |
 | An offline copy on each device | Install both apps and choose **Two-device sync**. Remote model requests still need internet access. |
 
 In-app hosting binds only to the private IPv4 address you choose, on port 6137. The QR code contains the address only. Match the SHA-256 certificate fingerprint to the one on the host before entering the separate password. If it differs or you cannot verify it, stop and use a trusted HTTPS address instead.
 
-## Run the standalone package
+## Run the personal server package
 
 1. Download the file ending in `web_windows_x64.zip` or `web_linux_x64.tar.gz` from the [official releases](https://github.com/skylight0331/RisuPost/releases/latest). Extract the outer archive. Leave `dist.zip` intact beside the launcher.
 2. On Windows run `RisuPost-Web.exe`. On Linux run `./risupost-web` in the extracted directory. If no browser opens, visit the [local address](http://127.0.0.1:6138/) on that computer.
@@ -22,7 +53,7 @@ In-app hosting binds only to the private IPv4 address you choose, on port 6137. 
 
 A session lasts seven days. Anyone signed in can access the entire library, including API keys. Use only private devices and protect downloaded backups.
 
-## On an iPhone
+## Open your hosted library on an iPhone
 
 Open a trusted HTTPS address in Safari, tap **Share → Add to Home Screen**, turn on **Open as Web App** if shown and tap Add. The home-screen app may ask you to sign in again. [Apple’s iPhone guide](https://support.apple.com/guide/iphone/iphea86e5236/ios)
 
