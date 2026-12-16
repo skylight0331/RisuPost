@@ -12,7 +12,7 @@ import urllib.request
 from zipfile import ZipFile
 
 from verify_packages import macos_package
-from verify_web import check_web, require
+from verify_web import VersionMarker, check_web, require
 
 
 def install(dmg, root):
@@ -46,8 +46,7 @@ def verify_app(app, version):
     require(set(archs) == {'arm64', 'x86_64'}, f'expected a universal executable, got {archs}')
     with ZipFile(contents / 'Resources/app/dist.zip') as web:
         check_web(web, version, '')
-        index = web.read('index.html')
-    return binary, index
+    return binary
 
 
 def check_window(pid):
@@ -70,7 +69,7 @@ def check_window(pid):
         subprocess.run(['screencapture', '-x', '-o', '-l', window, 'checks/window.png'], timeout=15)
 
 
-def launch(binary, index, home):
+def launch(binary, version, home):
     data = home / 'Library/Application Support/app.risupost.desktop'
     env = dict(os.environ, HOME=str(home))
     env.pop('RISUPOST_DEV_APP_ROOT', None)
@@ -88,7 +87,13 @@ def launch(binary, index, home):
             raise RuntimeError('No authenticated WebKit session in the new profile')
         port = int((data / 'desktop-port').read_text())
         with urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=10) as response:
-            require(response.read() == index, 'the running app did not serve the packaged page')
+            # statics::inject_head rewrites index.html and adds the server flags.
+            html = response.read().decode('utf-8')
+            marker = VersionMarker()
+            marker.feed(html)
+            marker.close()
+            require(marker.versions == [version] and 'globalThis.__NODE__ = true' in html,
+                    'the running server did not serve the expected desktop build')
         time.sleep(5)
         check_window(app.pid)
         require(app.poll() is None, 'app exited after loading the page')
@@ -103,5 +108,5 @@ if __name__ == '__main__':
     image = macos_package(Path(sys.argv[1]), sys.argv[2])
     with tempfile.TemporaryDirectory(prefix='risupost-mac-') as tmp:
         bundle = install(image, Path(tmp))
-        executable, page = verify_app(bundle, sys.argv[2])
-        launch(executable, page, Path(tmp))
+        executable = verify_app(bundle, sys.argv[2])
+        launch(executable, sys.argv[2], Path(tmp))

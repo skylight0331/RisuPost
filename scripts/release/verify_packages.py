@@ -36,12 +36,15 @@ def macos_package(folder, version):
     name = 'RisuPost_' + version + '_macos_universal.dmg'
     dmg = folder / name
     manifest = (folder / 'SHA256SUMS.macos').read_text(encoding='utf-8').splitlines()
+    require(dmg.stat().st_size > 512, 'truncated Apple disk image')
     with dmg.open('rb') as f:
         f.seek(-512, 2)
         require(f.read(4) == b'koly', 'missing Apple disk image trailer')
         f.seek(0)
-        digest = hashlib.file_digest(f, 'sha256').hexdigest()
-    require(manifest == [digest + '  ' + name], 'macOS CI digest or filename mismatch')
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+    require(manifest == [digest.hexdigest() + '  ' + name], 'macOS CI digest or filename mismatch')
     return dmg
 
 
