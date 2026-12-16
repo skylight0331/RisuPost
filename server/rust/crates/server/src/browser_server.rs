@@ -25,7 +25,7 @@ use tokio::{
 use tokio_rustls::{rustls, TlsAcceptor};
 use tower::ServiceExt;
 
-fn private(ip: Ipv4Addr) -> bool {
+pub(crate) fn private(ip: Ipv4Addr) -> bool {
     ip.is_private() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
 }
 
@@ -388,6 +388,9 @@ mod tests {
         );
         let running = start(&c, "127.0.0.1").await.unwrap();
         let url = running.url.clone();
+        let endpoint = url::Url::parse(&url).unwrap().socket_addrs(|| None).unwrap()[0];
+        let cert = crate::app_shell::phone::certificate(endpoint).await.expect("phone certificate");
+        assert_eq!(format!("{:X}", Sha256::digest(&cert)), running.fingerprint);
         let password = running.password.clone();
         *c.active.lock().await = Some(running);
         if let Some(root) = smoke {
@@ -438,6 +441,8 @@ mod tests {
             .next()
             .unwrap();
         let get = |path: &str| client.get(format!("{url}{path}")).header("cookie", cookie);
+        assert_eq!(client.post(format!("{url}api/app/phone-window"))
+            .header("cookie", cookie).send().await.unwrap().status(), 403);
         assert_eq!(
             get("api/browser-server").send().await.unwrap().status(),
             403

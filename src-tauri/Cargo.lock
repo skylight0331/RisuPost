@@ -3714,8 +3714,9 @@ dependencies = [
 
 [[package]]
 name = "risupost-desktop"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "log",
  "reqwest 0.13.5",
@@ -3730,13 +3731,14 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "webkit2gtk",
  "webview2-com",
  "windows-core",
 ]
 
 [[package]]
 name = "risupost-server"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",

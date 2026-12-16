@@ -92,6 +92,14 @@ pub fn pick_folder(app: &AppHandle, title: &str, start: &Path) -> Option<PathBuf
 pub struct Hooks(pub AppHandle);
 
 impl risupost_server::app_shell::ShellHooks for Hooks {
+    fn supports_phone_windows(&self) -> bool {
+        cfg!(any(windows, target_os = "linux")) && !cfg!(feature = "update-test")
+    }
+    fn open_phone_window(
+        &self, phone: risupost_server::app_shell::PhoneWindow,
+    ) -> risupost_server::app_shell::PhoneWindowResult {
+        crate::phone_window::open(&self.0, phone)
+    }
     fn notify(&self, title: &str, body: &str) {
         notify(&self.0, title, body);
     }

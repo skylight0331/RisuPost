@@ -2,6 +2,8 @@ import { cleanMemory, sourceOf, locateSources, memoryTimeline, normalizeCard, re
     type MemoryBook, type MemoryCard, type MemoryKind, type Source, type recentScenes } from './memoryBook'
 import { sentences, sceneDetails, storyDate, signalOf, toMemoryKind } from './sceneSignals'
 import { maskedSources, storyKey, storyTurn } from './memoryStory'
+import { getResolvedMemoryPreset, type MemoryPresetDb, type MemoryPresetHolder } from './memoryPresets'
+import { recallMode } from './recallProfiles'
 import type { Chat, Message } from '../../storage/databaseTypes'
 import type { OpenAIChat } from '../index.svelte'
 
@@ -256,7 +258,29 @@ export function pendingContrasts(current: MemoryCard[], pending: MemoryCard[]) {
     return contrasts
 }
 
-export function approveDrafts(book: MemoryBook, found: ReturnType<typeof locateSources>) {
+// Checking that a quote exists does not verify a paraphrase, even if
+// the same names and numbers appear. Only admit a complete, verbatim
+// sentence for one-click approval. Recheck old queues as well as new ones.
+function literalDraft(c: MemoryCard, row: Message | undefined, clean: Map<string, string>) {
+    if (!row || row.isComment || row.disabled || row.data.length > 64_000 || c.sources.length !== 1) return false
+    const { span, id, hash } = c.sources[0]
+    if (!span || row.chatId !== id || sourceOf(row).hash !== hash) return false
+    let body = clean.get(id)
+    if (body === undefined) {
+        body = cleanMemory(row.data)
+        clean.set(id, body)
+    }
+    if (span[1] > body.length || body.slice(...span) !== c.text) return false
+    // Titles and extracted details can also be sent to the model.
+    const labels = [c.title, c.chapter, c.place, c.storyTime, c.feeling, c.cause, ...c.people ?? [], ...c.keywords]
+    if (labels.some(value => value && !c.text.includes(value))) return false
+    for (const sentence of sentences(body, 3, 1600)) {
+        if (sentence.start >= span[0]) return sentence.start === span[0] && sentence.end === span[1]
+    }
+    return false
+}
+
+export function approveDrafts(book: MemoryBook, found: ReturnType<typeof locateSources>, messages: Message[]) {
     const pending = book.pending ?? []
     const current = [...memoryTimeline(book.cards).current.values()]
     const titles = matchingTopics([...current, ...pending])
@@ -264,10 +288,16 @@ export function approveDrafts(book: MemoryBook, found: ReturnType<typeof locateS
     const used = new Set(book.cards.map(c => sameText(c.text)))
     const muted = maskedSources(book)
     const accept: MemoryCard[] = [], rest: MemoryCard[] = []
+    const review = new Set<string>()
+    const clean = new Map<string, string>()
     for (const c of pending) {
         // Restricted knowledge and possible conflicts always get a human review.
-        if (!found || !c.sources.length || c.knownBy?.length || c.phase === 'uncertain' || contrasts.has(c.id) ||
-            c.sources.some(s => muted.has(s.id)) || !sourcesCurrent(c, found) ||
+        if (!found || !c.sources.length || c.sources.some(s => muted.has(s.id)) || !sourcesCurrent(c, found)) {
+            rest.push(c)
+            continue
+        }
+        if (!literalDraft(c, messages[found.get(c.sources[0].id)!.at], clean)) review.add(c.id)
+        if (review.has(c.id) || c.knownBy?.length || c.phase === 'uncertain' || contrasts.has(c.id) ||
             used.has(sameText(c.text)) || (titles.get(topicKey(c))?.length ?? 0) > 1) {
             rest.push(c)
             continue
@@ -275,23 +305,27 @@ export function approveDrafts(book: MemoryBook, found: ReturnType<typeof locateS
         used.add(sameText(c.text))
         accept.push(c)
     }
-    return { accept, rest, contrasts }
+    return { accept, rest, contrasts, review }
 }
 
-export function citationExcerpt(m: Message | undefined, source: Source, size = 180) {
+export function citationExcerpt(m: Message | undefined, source: Source, size = 180, context = 0) {
     if (!m || !source || m.chatId !== source.id || !m.data) return ''
     const clean = cleanMemory(m.data)
     const [start, end] = source.span ?? [0, size]
-    return (start > 0 ? '…' : '') + clean.slice(start, Math.min(start + size, end)) +
-        (Math.min(start + size, end) < clean.length ? '…' : '')
+    const from = Math.max(0, start - context)
+    const to = Math.min(start + size, end + context)
+    return (from > 0 ? '…' : '') + clean.slice(from, to) + (to < clean.length ? '…' : '')
 }
 
 /** Optional, bounded collection at the owned send's final commit. This uses
  * only the new reply and the immediately preceding user turn. No history
  * scan, model call or writes from a different room after a timeout. */
-export function collectReply(chat: Chat, uuid: () => string) {
+export function collectReply(chat: Chat, uuid: () => string, db: MemoryPresetDb, char?: MemoryPresetHolder) {
     const book = chat.postMemory
     if (book?.collectLocal !== true || !Array.isArray(book.cards) || (book.pending?.length ?? 0) >= pendingLimit) return 0
+    // Resolve again at completion. Defaults, character overrides or this
+    // chat's preset may have changed while the response was streaming.
+    if (!recallMode(getResolvedMemoryPreset(db, char, chat))) return 0
     const at = chat.message.length - 1
     const last = chat.message[at]
     if (last?.role !== 'char' || !storyTurn(chat.message, at) || last.data.length > 64_000) return 0

@@ -71,7 +71,7 @@ export function appShellKind(): 'android' | 'windows' | 'linux' | 'ios' | null {
 
 export async function appApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
     const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
-    if (path === '/api/browser-server') {
+    if (path === '/api/browser-server' || path === '/api/app/phone-window') {
         const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
         headers['x-risupost-shell'] = shell?.token ?? ''
     }

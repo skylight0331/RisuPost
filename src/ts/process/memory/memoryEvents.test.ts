@@ -62,7 +62,7 @@ describe('historical event repair', () => {
         expect(chat.postMemory.cards).toEqual(before.cards)
         expect(chat.postMemory.reviewed).toEqual(before.reviewed)
         const found = locateSources(chat.message, chat.postMemory.pending)
-        expect(approveDrafts(chat.postMemory, found).accept).toContainEqual(notes[0])
+        expect(approveDrafts(chat.postMemory, found, chat.message).accept).toContainEqual(notes[0])
         chat.message.push({ ...chat.message[5] })
         expect(reviewCurrent(chat, [line])).toBe(false)
         chat.message.pop()

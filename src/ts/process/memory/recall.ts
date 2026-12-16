@@ -8,6 +8,7 @@ import { arcRequest } from './storyArc'
 import { namedArc, type NamedArc, matchesPassage } from './storyFocus'
 import { connectPeople, followUp, sceneChange, type Connection } from './memoryConnections'
 import { recallDocument, recallIndex, matchColumns } from './recallIndex'
+import { limitsFor, passageLimits, remainingPassages } from './recallPassages'
 
 type Profile = ReturnType<typeof recallProfile>
 export type Marks = { bookmarks?: string[], bookmarkNames?: Record<string, string>, postMemory?: MemoryBook, message?: Message[] }
@@ -107,21 +108,9 @@ function* scanNotes(marks: Marks) {
     const found = yield* scanSources(marks.message ?? [], previous.size ? book.cards : active, [...hidden])
     const cards = active.filter(c => sourcesCurrent(c, found)).sort((a,b) => b.updated - a.updated)
     const eventAt = new Map<string, number>()
-    const eventSources = new Set<string>()
-    const settledSources = new Set<string>()
-    for (const c of cards) if (c.phase === 'resolved' || c.phase === 'uncertain') {
-        for (const ref of c.sources) settledSources.add(ref.id)
-    }
-    if (settledSources.size) for (const c of cards) if (c.phase === 'open') {
-        for (const ref of c.sources) settledSources.delete(ref.id)
-    }
+    const limits = passageLimits(cards)
     for (const c of cards) if (c.pastEvent) {
         eventAt.set(c.id, Math.max(...c.sources.map(ref => found.get(ref.id)!.at)))
-        for (const ref of c.sources) eventSources.add(ref.id)
-    }
-    // A turn supporting a verified current fact is not exclusively historical.
-    if (eventSources.size) for (const c of cards) if (!c.pastEvent) {
-        for (const ref of c.sources) eventSources.delete(ref.id)
     }
     const earlier = new Map<string, MemoryCard[]>()
     if (previous.size) for (let i = 0; i < book.cards.length; i++) {
@@ -152,7 +141,7 @@ function* scanNotes(marks: Marks) {
             }
         }
     }
-    return { cards, snapshot: book, found, muted: new Set([...hidden, ...retired]), aliases, earlier, eventAt, eventSources, settledSources, named: undefined as NamedArc | undefined, until: 0,
+    return { cards, snapshot: book, found, muted: new Set([...hidden, ...retired]), aliases, earlier, eventAt, limits, named: undefined as NamedArc | undefined, until: 0,
         paused: active.length - cards.length, outside: current.size - active.length, archived: book.cards.length - current.size }
 }
 
@@ -426,12 +415,17 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
     if (cut <= 0 || history.length <= cut || !alive()) return []
     notes ??= await prepareRecall(marks, alive)
     if (!notes) return []
-    const { muted, aliases, eventSources } = notes
+    const { muted, aliases } = notes
     const intent = recallIntent(recallQuestion(history, muted))
-    const current = intent === 'current' || intent === 'threads'
-    const allowed = (m: OpenAIChat) => eligible(m) && !muted.has(m.memo) && !(current && eventSources.has(m.memo))
-        && !(intent === 'threads' && notes.settledSources.has(m.memo))
-    const recent = currentScene(history.slice(Math.max(cut, history.length - 4)).filter(allowed))
+    const limits = limitsFor(notes.limits, intent)
+    const allowed = (m: OpenAIChat) => eligible(m) && !muted.has(m.memo)
+    const recent = currentScene(history.slice(Math.max(cut, history.length - 4)).filter(m => allowed(m) && !limits?.has(m.memo)))
+    // Do not keep a second copy of every matching turn in a long chat.
+    // Only the bounded shortlist and rare compound checks need the text again.
+    const passage = (row: OpenAIChat) => {
+        const refs = limits?.get(row.memo)
+        return refs ? remainingPassages(row, refs) : row.content
+    }
     if (!recent.length) return []
     const query = new Map<string, number>()
     const last = recent.at(-1)!
@@ -473,10 +467,12 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
         }
         const m = history[at]
         if (!allowed(m)) continue
+        const body = passage(m)
+        if (!body) continue
         count++
         const marked = ids.has(m.memo!)
-        const name = marked ? marks.bookmarkNames?.[m.memo!] ?? '' : ''
-        const doc = recallDocument(index, at, m.content, name)
+        const name = marked && !limits?.has(m.memo) ? marks.bookmarkNames?.[m.memo!] ?? '' : ''
+        const doc = recallDocument(index, at, body, name)
         let mask = 0
         for (let i = 0; i < terms.length; i++) {
             const col = doc.bytes ? columns[i] : null
@@ -533,7 +529,7 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
                 if (direct & incidental) continue
                 if (focusSize >= 3 && !/^(?:\d{3,}|[a-z]+\d+|\d+[a-z]+)$/u.test(terms[bitIndex(direct)])) {
                     if (!compounds.length && !shortNouns.length) continue
-                    const text = recallDocument(index, at, history[at].content, '').lower
+                    const text = recallDocument(index, at, passage(history[at]), '').lower
                     if (!compounds.some(([a,b]) => a !== b && text.includes(a) && text.includes(b)) &&
                         !shortNouns.some(noun => includesTerm(text, noun, false))) continue
                 }
@@ -573,7 +569,7 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
             && (primary & leadingTerms) === primary && (leadingTerms & ~primary)) continue
         const hit = { ...row, keys: matchedKeys(mask, terms) }
         const m = history[hit.at]
-        const text = excerpt(clean(m.content), hit.keys, cap)
+        const text = excerpt(clean(passage(m)), hit.keys, cap)
         if (conflict?.(text) || notes.named && !matchesPassage(notes.named, text)) continue
         const core = text.replace(/^…|…$/g, '')
         const signature = text.toLowerCase().replace(/\s+/g, '')
@@ -612,7 +608,7 @@ export async function rankEvidence(history: OpenAIChat[], cut: number, marks: Ma
         if (!notes.named && item.at + 1 < cut && selected.length < limit && /[?？]/.test(item.text) &&
             (!offsets || offsets[item.at + 1] === offsets[item.at] + 1) &&
             allowed(next) && next.role !== item.role && !selected.some(r => r.at === item.at + 1)) {
-            const text = excerpt(clean(next.content), [], cap)
+            const text = excerpt(clean(passage(next)), [], cap)
             const core = text.replace(/^…|…$/g, '')
             if (text && core && !conflict?.(text) && !excluded.includes(core) && !recent.some(r => r.content.includes(core))) {
                 selected.push({ at: item.at + 1, role: next.role, text, marked: false, score: item.score, keys: [], reason: 'reply' })

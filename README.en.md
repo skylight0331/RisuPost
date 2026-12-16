@@ -16,7 +16,7 @@
 <p align="center">
   <b><a href="https://skylight0331.github.io/RisuPost/app/">Open in browser</a></b> ·
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">Download</a></b> ·
-  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.1.0">1.1.0 notes</a> ·
+  <a href="https://github.com/skylight0331/RisuPost/releases/tag/v1.2.0">1.2.0 notes</a> ·
   <a href="docs/en/post-tools.md">Guide</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">Issues</a><br />
   <a href="README.md">한국어</a> · <strong>English</strong>
@@ -28,9 +28,15 @@ Installed apps store your library on their built-in server. The browser edition 
 
 [Install](#install-and-start-a-chat) · [Sync](#switch-devices) · [Long chats](#long-chats-and-large-characters) · [Backups](#backups-and-updates) · [Build](#building-from-source)
 
-## New in 1.1
+## Continue your story in 1.2.0
 
-- **Take your chat with you.** Start the phone server and open its address in a desktop browser. A green indicator shows which screen is active. A warning helps you avoid editing an inactive copy.
+- **Decide what still applies.** Choose [PostMemory](docs/en/post-tools.md#postmemory) → **Use Balanced**. Review older promises and mark them as historical, open or closed. Other sentences in the same reply stay searchable.
+- **Check the source before saving.** Compare reworded suggestions with the original dialogue. Turning off long-term memory stops new suggestions and keeps your existing notes and review queue.
+- **Open your phone in the desktop app.** Enter the [phone server](docs/en/web.md) address and choose **Open in app**. The dedicated window on Windows or Linux saves changes directly on the phone.
+
+## Everyday features
+
+- **Take your chat with you.** Start the phone server and open its address in the desktop app or a browser. A green indicator shows which screen is active. A warning helps you avoid editing an inactive copy.
 - **Reply from anywhere in the conversation.** The composer stays at the bottom as you scroll. The mobile app can show progress and play a completion sound in the background, subject to notification permissions and OS limits.
 - **Find settings as you go.** Open the [assistant](docs/en/post-tools.md) from Home, a chat or settings. Search locally for free, or review model suggestions before applying them. Find the Prompt shortcut between Home and Persona.
 - **Give recurring characters a consistent look.** Save cast and outfits, choose lighting and framing, and use reference images on supported providers. Compare up to four variants or queue up to six scenes in the [illustration workspace](docs/en/post-tools.md#cast-looks-and-references).
@@ -75,7 +81,7 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 3. **Create a character or drop in a card** in PNG or `.charx` format. You can also drop in `.risum` modules and `.risup` presets. Windows can open associated files with a double-click.
 4. **Send a message.** You can visit another chat or the home screen during generation. The floating card shows progress and a word count. Move it, collapse it, or use it to stop generation.
 
-New installations start with the **New UI**. Each device remembers your choice. On Linux, run `sudo apt install ./RisuPost_1.1.0_linux_amd64.deb` in your downloads folder or allow the AppImage to run as a program in its file properties.
+New installations start with the **New UI**. Each device remembers your choice. On Linux, run `sudo apt install ./RisuPost_1.2.0_linux_amd64.deb` in your downloads folder or allow the AppImage to run as a program in its file properties.
 
 <details>
 <summary>See the home and chat screens on PC and phone</summary>
@@ -97,7 +103,7 @@ These New UI examples are in Korean. To switch to the classic layout, turn off *
 
 | What you want | How to do it |
 | --- | --- |
-| Use one library on your phone (default) | Start **Phone server** on the phone and open its address in Chrome on a trusted PC. Both screens use the phone’s data. [Setup](docs/en/post-tools.md#switching-devices) |
+| Use one library on your phone (default) | Start **Phone server** and choose **Open in app** or **Open in browser** on a trusted PC. Both screens use the phone’s data. [Setup](docs/en/post-tools.md#switching-devices) |
 | Keep a copy on each device | Use [Two-device sync](docs/en/post-tools.md#switching-devices) over trusted Wi-Fi or a private network such as Tailscale. |
 | Read your desktop library on an iPhone | [Share your desktop library or run a personal web server](docs/en/web.md), open it in Safari and add it to the Home Screen. |
 | Move a chat when the two devices cannot be online together | Use [Transfer by file](docs/en/post-tools.md#transfer-by-file). Import the encrypted `.risuchat` as a new chat on the same character. |

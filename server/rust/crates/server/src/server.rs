@@ -173,7 +173,7 @@ struct InFlight {
 fn waits_outside(path: &str) -> bool {
     matches!(
         path,
-        "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/api/app/update/check" | "/api/app/update/install" | "/proxy" | "/proxy2"
+        "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/api/app/phone-window" | "/api/app/update/check" | "/api/app/update/install" | "/proxy" | "/proxy2"
     )
 }
 

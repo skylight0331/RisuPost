@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Chat, Message } from '../../storage/databaseTypes'
 import { queueSweep, sweepArchive } from './storySweep'
 import { receiptRows } from './receiptEvidence'
-import { locateSources, memoryTimeline, readBook, sourceOf, type MemoryCard } from './memoryBook'
+import { locateSources, memoryTimeline, putCard, readBook, sourceOf, type MemoryCard } from './memoryBook'
+import { turnKey, turnStamp } from './semantic/documents'
 import { exportCards, parseCards } from './memoryTransfer'
 import { beatCurrent, outline } from './storyOutline'
 import { beatCard, chapterInput, checkedDigest, digestDraft, selectedChapter } from './storyChapter'
@@ -29,6 +30,55 @@ const pair = ['리아', '세라']
 const profiles = pair.map(name => card(name, name + '의 기록', { kind: 'person', title: name }))
 
 describe('chapter reader and original passages', () => {
+    it('keeps unrelated facts searchable after a whole-chat sweep and honors the reviewed status', async () => {
+        const plan = '은서는 내일 5시에 마중 나오기로 약속했다.'
+        const fact = '무화과 창고의 출입 암호는 단풍잎이다.'
+        const source = row('mixed', plan + ' ' + fact)
+        const chat = room([source])
+        const alive = () => true
+        const sweep = await sweepArchive(chat, 6, alive)
+        expect(sweep.passages[0]).toMatchObject({ text: plan, kind: 'promise' })
+        queueSweep(chat, sweep.passages, uuid)
+        const note = chat.postMemory.pending[0]
+        expect(putCard(chat, note)).toBe(true)
+        const current = '지금 무화과 창고의 출입 암호는 뭐야?'
+        const threads = '아직 남은 마중 약속이 뭐야?'
+        const ask = (q: string, content = source.data) => planRecall({
+            history: [{ memo: source.chatId, role: 'assistant', content }, { memo: 'q', role: 'user', content: q }],
+            cut: 1, marks: chat, costs: [], remaining: 1600, mode: 'balanced', context: 8192, model: 'claude',
+            measure: async x => Math.ceil(x.length / 3), alive,
+        })
+        expect((await previewRecall(chat, current, alive)).map(r => r.text)).toEqual([fact])
+        const packet = await ask(current)
+        expect(packet.content).toContain(fact)
+        expect(packet.content).not.toContain('마중')
+        expect((await ask(current, 'edited ' + source.data)).selected).toEqual([])
+        expect((await ask(threads)).selected).toEqual([])
+        expect((await previewRecall(chat, threads, alive))).toEqual([])
+        expect(putCard(chat, { ...note, kind: 'promise', pastEvent: undefined, phase: 'open' })).toBe(true)
+        expect((await ask(threads)).selected.some(r => r.cardId === note.id)).toBe(true)
+        expect(putCard(chat, { ...note, kind: 'promise', pastEvent: undefined, phase: 'resolved' })).toBe(true)
+        expect((await ask(threads)).selected).toEqual([])
+        chat.postMemory.excluded = [source.chatId]
+        expect((await ask(current)).selected).toEqual([])
+    })
+
+    it('does not let a vector or a second card restore a historical clause in the same turn', async () => {
+        const old = '첫 번째 보관처는 금빛 언덕이 아니었다.'
+        const valid = '둘째 보관처는 푸른 골짜기다.'
+        const source = row('mixed', old + ' ' + valid)
+        const ref = sourceOf(source)
+        const note = card('past', old, { kind: 'event', pastEvent: true, sources: [{ ...ref, span: [7, 11] }] })
+        const chat = room([source], [note, card('current', valid, { sources: [ref] })])
+        const semantic = (start: number) => async () => ({ state: 'ready' as const, hits: [
+            { key: turnKey(ref.id), stamp: turnStamp('assistant', source.data), score: .95, start, end: source.data.length },
+        ] })
+        const find = (start: number) => previewRecall(chat, '지금 금빛 언덕의 장소는 어디야?', () => true, semantic(start))
+        expect((await find(0)).some(r => r.text.includes('언덕') || r.reason === 'semantic')).toBe(false)
+        expect((await find(old.length + 1)).some(r => r.reason === 'semantic' && r.text.includes('골짜기'))).toBe(true)
+        note.sources = [ref]
+        expect((await find(old.length + 1)).some(r => r.reason === 'semantic')).toBe(false)
+    })
     it('samples distinct periods for review, revalidates before queueing and never auto-approves', async () => {
         const chat = room(Array.from({ length:180 }, (_, i) => row('id'+i, i % 30 === 2 ?
             '열쇠 ' + i + '번을 건넸다.' : '긴 책상을 발견했다.')))

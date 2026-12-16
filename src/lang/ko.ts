@@ -138,6 +138,8 @@ export const languageKorean = {
     syncTitle: "동기화",
     syncNone: "동기화 안 씀",
     syncSynced: "동기화됨",
+    syncStandby: "동기화 대기 중",
+    phoneServer: "휴대폰 서버",
     syncSyncing: "동기화 중",
     syncOffline: "다른 기기 연결 안 됨",
     syncProblem: "동기화 확인 필요",

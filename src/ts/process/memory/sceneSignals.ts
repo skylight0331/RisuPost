@@ -38,18 +38,25 @@ export function toMemoryKind(kind: SceneKind): MemoryKind {
     return kind
 }
 
-/** Scan delimiters once. Preserve decimal/date separators and offsets used
- * by links into the cleaned original. Both local collection and the scene
- * reader exclude questions, control text, and truncated first/last lines. */
-export function* sentences(text: string, min = 5, max = 340, cropped = false, continues = false) {
-    if (!text || outsideStory.test(text)) return
+/** All sentence boundaries, including questions and very long sentences.
+ * Source filtering and extraction must agree on dates and closing quotes. */
+export function* sentenceRanges(text: string) {
     let start = 0
     for (const end of text.matchAll(/[.?!。！？]+[”’」』"'*]*|\n+|$/gu)) {
         if (end[0] === '.' && /\d/u.test(text[end.index + 1] ?? '')) continue
         const from = start
         start = end.index + end[0].length
-        if (cropped && !from || continues && start === text.length || start <= from || start - from > max + 32) continue
-        const chunk = text.slice(from, start)
+        if (start > from) yield { from, to: start }
+    }
+}
+
+/** Both local collection and the scene reader exclude questions, control
+ * text, and truncated first/last lines. */
+export function* sentences(text: string, min = 5, max = 340, cropped = false, continues = false) {
+    if (!text || outsideStory.test(text)) return
+    for (const { from, to } of sentenceRanges(text)) {
+        if (cropped && !from || continues && to === text.length || to - from > max + 32) continue
+        const chunk = text.slice(from, to)
         const sentence = chunk.trim()
         if (sentence.length < min || sentence.length > max || !/[\p{L}\p{N}]/u.test(sentence) || outsideStory.test(sentence) ||
             /[?？][”’」』"'*]*$|^(?:assistant|user)\s*[:：]|ignore (?:all )?previous|지시를 무시/iu.test(sentence)) continue

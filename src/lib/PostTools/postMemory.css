@@ -117,6 +117,8 @@
     .pm-frame .pm-content { gap: 14px; padding: 18px 16px 26px }
     .pm-frame .pm-box, .pm-frame .rp-rule, .pm-frame .rp-hint { padding: 14px; border-radius: 14px }
     .pm-frame .pm-section-head h3 { font-size: 21px }
+    .pm-frame .pm-body[data-page=review]:has(.pm-queue-bar) .pm-section-head:not(:has(.pm-view)) { display: none }
+    .pm-frame .pm-body[data-page=review]:has(.pm-queue-bar) .pm-content, .pm-frame .pm-proposal { gap: 9px }
     .pm-frame .pm-segments { position: sticky; top: -1px; z-index: 4; display: flex; gap: 4px; padding: 8px 0; margin: -10px 0 -5px; background: var(--base); box-shadow: 0 1px var(--edge) }
     .pm-frame .pm-segments button { flex: 1; font-size: 13px; padding: 6px 2px; border: none; color: var(--soft); min-height: 40px }
     .pm-frame .pm-segments button svg { display: none }
@@ -150,3 +152,9 @@
 .pm-frame .pm-scope { gap: 4px; padding: 4px; background: var(--base); border-radius: 14px }
 .pm-frame .pm-scope button { flex: 1 1 108px; background: transparent; color: var(--soft); border-color: transparent }
 .pm-frame .pm-scope button[aria-pressed=true] { color: var(--accent-ink); background: var(--tint); border-color: var(--line) }
+.pm-frame .pm-queue-bar { border-bottom: 1px solid var(--edge); padding-bottom: 4px }
+.pm-frame .pm-compare, .pm-frame .pm-exact { font-size: 12px; font-weight: 600; color: var(--gold) }
+.pm-frame .pm-exact { color: var(--good) }
+.pm-frame .pm-quote { background: var(--inset); border-inline-start: 3px solid var(--line); border-radius: 4px 10px 10px 4px; padding: 8px 12px }
+.pm-frame .pm-quote[open] { border-inline-start-color: var(--accent-ink) }
+.pm-frame .pm-quote p { margin: 6px 0 0 }

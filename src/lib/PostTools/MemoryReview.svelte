@@ -12,9 +12,9 @@
     import { recentScenes } from 'src/ts/process/memory/memoryBook'
     import { planReview, reviewCurrent, reviewPosition, type ReviewBatch } from 'src/ts/process/memory/memoryReview'
 
-    let { chat, char, ko, turn, changed, reviewMode = 'recent', reviewed = $bindable(), working = $bindable() }:
+    let { chat, char, ko, turn, changed, keepOpen, reviewMode = 'recent', reviewed = $bindable(), working = $bindable() }:
         { chat: Chat, char: character, ko: boolean, turn?: number, changed: () => void, reviewMode?: 'recent' | 'events' | 'sweep',
-            reviewed: ReviewBatch | undefined, working: boolean } = $props()
+            keepOpen: () => void, reviewed: ReviewBatch | undefined, working: boolean } = $props()
     const t = (a: string,b: string) => ko ? a : b
     let mode = $state<'recent' | 'forward' | 'events' | 'sweep'>(untrack(() => reviewMode))
     const forward = $derived(mode === 'forward')
@@ -57,6 +57,7 @@
         const { added, full } = enqueueSuggestions(chat, notes)
         if (added) changed()
         error = full ? t('검토함이 가득 찼어요.', 'Review queue is full.') : ''
+        if (full) keepOpen()
         result = added ? t('검토함에 추가한 문장 ', 'Passages added for review · ') + added :
             t('새로 제안할 문장을 찾지 못했어요.', 'No new sentences found.')
     }
@@ -98,7 +99,14 @@
             if (!run.signal.aborted) error = e instanceof SyntaxError ?
                 t('모델의 응답이나 출처를 확인할 수 없어 멈췄습니다.', 'Could not verify the response or its sources.') :
                 e instanceof Error ? e.message : String(e)
-        } finally { release(); working = false; controller = null }
+        } finally {
+            // A later batch can fail after earlier batches filled the queue.
+            // Keep the reason and the position visible alongside those notes.
+            if (added && (error || rejected || run.signal.aborted)) keepOpen()
+            release()
+            working = false
+            controller = null
+        }
     }
 </script>
 

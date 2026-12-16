@@ -37,7 +37,7 @@ No PC or IPA signing required. Safari and the Home Screen app can have separate 
 
 | Where your library lives | How to connect |
 | --- | --- |
-| Android phone | Open **Settings → Device sync → Phone server** on the phone. Start the server and enter the displayed address in your PC browser. No web package needed. |
+| Android phone | Open **Settings → Device sync → Phone server** on the phone. Start the server and enter the displayed address in the same menu of the desktop app or in your browser. No web package needed. |
 | Installed Windows or Linux app | Open **Settings → Device sync → Phone server → Host on this PC for iPhone or another browser**. |
 | PC or home server with a browser | Use the personal server package below. A trusted HTTPS address also gives iPhone users an option without IPA signing. |
 | An offline copy on each device | Install both apps and choose **Two-device sync**. Remote model requests still need internet access. |

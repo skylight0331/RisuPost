@@ -54,6 +54,7 @@ export interface MemoryPresetDb {
 export interface MemoryPresetHolder {
     memoryPresetId?: string
     supaMemory?: boolean
+    postMemory?: { collectLocal?: boolean }
 }
 
 function clone<T>(value: T): T {
@@ -184,6 +185,9 @@ export function setChatMemoryPreset(
 ): void {
     chat.memoryPresetId = value
     chat.supaMemory = resolveMemoryPresetId(db, char, chat) !== MEMORY_PRESET_OFF
+    if (value === MEMORY_PRESET_OFF && chat.postMemory?.collectLocal) {
+        delete chat.postMemory.collectLocal
+    }
 }
 
 /**

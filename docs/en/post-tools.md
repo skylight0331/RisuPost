@@ -26,11 +26,17 @@ Use a new revision for a changed fact. The history keeps earlier versions. Shelv
 
 Try a recall locally and check the last selection after a real request. Tokenization, prompt formatting and plugins can affect the final request. Local recall needs no extra model call. Included material still uses input tokens. Combining it with HypaV3 can also use summarization and embedding services.
 
-In the development build, open **Overview** to see the latest scene. Choose a passage and save it as a past event or mark that it still applies. **Chapters** organizes this branch on your device. Select the passages for an extractive draft or review what you would send before requesting one paid AI recap. Saving a chapter recap keeps the current state intact.
+Open **Overview** to see the latest scene. Choose a passage and save it as a past event or mark that it still applies. **Chapters** organizes this branch on your device. Select the passages for an extractive draft or review what you would send before requesting one paid AI recap. Saving a chapter recap keeps the current state intact.
 
 On a phone, **Notes** includes Review and Sources, **Chapters** includes People and Timeline, and **Recall** includes the last selection. In **People**, shared appearances, relationships, feelings and explicit knowledge are separate. In **Timeline**, filter notes by person or review open threads and changes. Enter **Only known to** on a card to restrict recall to an exact matching viewpoint. A blank viewpoint uses shared notes. The same source is skipped by the assistant, the scene picker and memory suggestions. Ordinary dialogue, HypaV3 summaries and plugin prompts can still include these facts.
 
-**Review → Whole chat** finds up to 6, 12 or 24 highlights across the current branch on your device. Choose which past events to send to the review queue. Scanning never calls the model. Choose **Backfill events** to review up to five unlinked replies as separate past events. Optionally collect up to two per new response in this chat. This costs no extra API calls. The review queue holds up to 64 proposals, which are never recalled as notes before approval. Check quotes, numbers and negations. Approve eligible suggestions together, undo the last batch, or review conflicting titles and restricted or uncertain facts individually.
+**Review → Whole chat** finds up to 6, 12 or 24 highlights across the current branch on your device. If suggestions are waiting, choose **Find more** first. Select past events to add to the queue. Scanning never calls the model. Choose **Backfill events** to review up to five unlinked replies as separate past events. The queue holds up to 64 suggestions. They become notes only after approval.
+
+**Edit status and text** lets you mark a single-source historical note as still applicable. For a promise, choose **Past event**, **Open promise** or **Closed promise**. When PostMemory can verify the passage, other sentences in that reply remain searchable. If the citation has no usable position or scripts changed the text, the whole reply may be withheld for that question.
+
+Use **Approve eligible quotes** for complete sentences that match a single source. Check paraphrases, extra details, conflicting titles, differing numbers or negations, and restricted or uncertain facts individually. Compare who did what to whom in the expanded source. You can undo the last batch while it remains unchanged.
+
+In **Settings** you can collect up to two suggestions per new reply without extra API calls. **Turn off** stops recall and collection for this chat and preserves saved notes and pending suggestions. Enable collection separately when you want it back. An inherited pause keeps your previous preference.
 
 **Try recall → On-device meaning search** offers an optional 135.4 MB multilingual E5 model from Hugging Face. It starts in preview mode. Test paraphrases before enabling strong or broad retrieval in chat. Broad retrieval often includes unrelated material. A worker processes passages locally. Selected results in live chat still go to the chat provider. The model and indexes stay on this device. Clear one index or remove the model and all indexes under **Storage and removal**.
 
@@ -74,7 +80,9 @@ Allow notifications on your phone and enable **Background reply alerts** in the 
 
 ## Switching devices
 
-For a single library, open **Settings → Device sync → Phone server** on the phone, choose a trusted private address and start sharing. Open the HTTPS address in a browser, verify the full SHA-256 fingerprint and enter the password shown on the phone. Sharing requires an explicit start. Existing pairings stay enabled until paused. [Web and iPhone setup](web.md)
+For a single library, open **Settings → Device sync → Phone server** on the phone, choose a trusted private address and start sharing. Enter the address in the same menu on Windows or Linux. Choose **Open in app** or **Open in browser**. Verify the full SHA-256 fingerprint against the phone before entering the password in the new window.
+
+The phone window reads and writes the latest data saved on the phone. Your local PC library stays in its original window. If another device has unsynced changes, finish syncing it first. Reopening the same server brings its window to the front. Save your changes and close that window before switching to a different server. Existing pairings stay enabled until paused. [Web and iPhone setup](web.md)
 
 Edit on the screen marked active. On another screen, you can keep browsing in inactive mode. Its edits and drafts may not be saved or synced. Finish saving and generating on the original device, then activate the new screen before editing there.
 

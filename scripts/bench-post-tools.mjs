@@ -418,16 +418,19 @@ try {
         keywords: ['만날 곳'], people: ['은서'], phase: 'open', evidence: [{ turn: 80, quote: source }] }]
     await page.evaluate(current + '.echoMessage = ' + JSON.stringify(JSON.stringify(proposal)))
     await button('기억 후보 찾기')
-    await check('일괄 승인')
+    await check('원문 대조 필요')
+    await check('후보 더 찾기')
+    assert.equal(await page.evaluate(visible + '.innerText.includes("일괄 승인")'), false)
+    assert.equal(await page.evaluate(visible + '.querySelector(".pm-quote[open] p")?.innerText'), source)
     await shot('review')
+    if (smallPhone) {
+        const visibleSave = await page.evaluate('(() => {const e = ' + visible +
+            '.querySelector(".pm-proposal .rp-primary"); const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2))})()')
+        assert.equal(visibleSave, true, 'Review action should be visible without scrolling on a short first quote')
+    }
     assert.equal(await page.evaluate(room+'.postMemory.pending[0].sources[0].span[1]'),source.length)
-    await button('일괄 승인')
-    await check('되돌리기')
+    await button('확인 후 저장')
     assert.equal(await page.evaluate(room+'.postMemory.cards.length'), 3)
-    await button('방금 승인한 항목')
-    await check('일괄 승인')
-    assert.equal(await page.evaluate(room+'.postMemory.cards.length'), 2)
-    await button('일괄 승인')
     await memoryPage('people')
     await check('이 인물 시점으로')
     await shot('people')

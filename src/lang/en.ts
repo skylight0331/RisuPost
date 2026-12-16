@@ -138,6 +138,8 @@ export const languageEnglish = {
         syncTitle: "Sync",
         syncNone: "Sync off",
         syncSynced: "Synced",
+        syncStandby: "Sync pending",
+        phoneServer: "Phone server",
         syncSyncing: "Syncing",
         syncOffline: "Other devices offline",
         syncProblem: "Sync needs a look",

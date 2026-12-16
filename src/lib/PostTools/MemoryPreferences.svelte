@@ -85,17 +85,20 @@
 </div>
 <section class="pm-box">
     <h4>{t('기기에서 자동으로', 'On-device automation')}</h4>
+    {#if !mode}
+        <p class="rp-hint">{t('PostMemory가 꺼져 있어 회상과 자동 수집을 쉬고 있어요. 저장한 기억과 검토함은 그대로 남아요.', 'PostMemory recall and collection are paused. Saved notes and pending suggestions are kept.')}</p>
+    {/if}
     <label class="setting">
         <span>{t('이야기 흐름 자동 회상','Automatic story recall')}
             <small>{t('줄거리나 관계 변화를 물으면 여러 시점의 원문도 찾아요. 별도 호출 없이 작동해요.', 'Find turning points across scenes for recap and relationship questions. No extra requests.')}</small>
         </span>
-        <input type="checkbox" role="switch" checked={book.sceneRecall !== false} onchange={e => toggle('sceneRecall', e.currentTarget.checked)}/>
+        <input type="checkbox" role="switch" disabled={!mode} checked={!!mode && book.sceneRecall !== false} onchange={e => toggle('sceneRecall', e.currentTarget.checked)}/>
     </label>
     <label class="setting">
         <span>{t('새 답변에서 기억 후보 자동 수집','Collect suggestions from new replies')}
             <small>{t('중요한 문장을 최대 두 개씩 검토함에 모아요. 직접 저장한 뒤에 기억 카드로 사용해요.', 'Queue up to two passages at a time. Confirm before use as a note.')}</small>
         </span>
-        <input type="checkbox" role="switch" checked={!!book.collectLocal} onchange={e => toggle('collectLocal', e.currentTarget.checked)}/>
+        <input type="checkbox" role="switch" disabled={!mode} checked={!!mode && !!book.collectLocal} onchange={e => toggle('collectLocal', e.currentTarget.checked)}/>
     </label>
     <button class="rp-link" onclick={() => go('preview')}>{t('기기 내 의미 검색 설정','On-device meaning search')}<ChevronRightIcon size={15}/></button>
 </section>

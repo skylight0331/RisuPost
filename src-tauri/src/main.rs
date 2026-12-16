@@ -7,6 +7,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod data_location;
+mod phone_window;
 mod server_host;
 mod shell_events;
 #[cfg(windows)]
@@ -85,7 +86,7 @@ fn main() {
     let shell_token = random_token().expect("random token");
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main").or_else(|| phone_window::current(app)) {
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -93,7 +94,10 @@ fn main() {
             let files = shell_events::openable_files(args, Path::new(&cwd));
             shell_events::queue_files(app, files);
         }))
-        .plugin(tauri_plugin_opener::init())
+        // The native navigation and popup handlers below open external links.
+        // The plugin's default click interceptor would cancel target="_blank"
+        // first, then try to invoke IPC from a page that has no IPC grants.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
     // The signed updater channel contains only NSIS installers.
@@ -166,19 +170,14 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             if is_internal(url, &nav_origin) {
                 return true;
             }
-            // A file dropped where no page handles it (the splash page, say)
-            // navigates to its file:// URL; never hand that to the OS to open.
-            if url.scheme() == "file" {
-                return false;
-            }
-            let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+            open_external(&nav_app, url);
             false
         })
         .on_new_window(move |url, _features| {
             if is_internal(&url, &popup_origin) {
                 return NewWindowResponse::Allow;
             }
-            let _ = popup_app.opener().open_url(url.as_str(), None::<&str>);
+            open_external(&popup_app, &url);
             NewWindowResponse::Deny
         })
         .build()?;
@@ -381,6 +380,15 @@ fn resolve_data_dir(
         Ok(default_dir.to_path_buf())
     } else {
         Err(format!("The data folder was not found: {}", dir.display()))
+    }
+}
+
+/// Never pass a dropped file, arbitrary custom protocol or script to the OS.
+fn open_external(app: &AppHandle, url: &Url) {
+    if matches!(url.scheme(), "https" | "http" | "mailto" | "tel") {
+        if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
+            log::warn!("[Shell] Cannot open external link: {error}");
+        }
     }
 }
 

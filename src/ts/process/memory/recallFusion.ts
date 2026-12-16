@@ -5,6 +5,7 @@ import { cleanMemory, type MemoryCard, type Source } from './memoryBook'
 import { eligible, excerpt, recallQuestion, referenceGuard, topicOnly, type Evidence, type prepareNotes } from './recall'
 import { turnKey, turnStamp, noteKey, noteInput, semanticQuery, type SemanticResult, type SemanticSearch } from './semantic/documents'
 import { storyText, type RecallIntent } from './memoryStory'
+import { limitsFor, remainingPassages } from './recallPassages'
 
 export async function lookupMeaning(query: string, search?: SemanticSearch): Promise<SemanticResult | undefined> {
     if (!search) return
@@ -115,15 +116,15 @@ export async function additionalEvidence(history: OpenAIChat[], cut: number, not
         positions.set(id, positions.has(id) ? -1 : i)
     }
     const recent = history.slice(Math.max(cut, history.length - 4)).filter(r => eligible(r) && !notes.muted.has(r.memo))
+    const limits = limitsFor(notes.limits, intent)
     for (const [id, at] of positions) {
         if (at < 0 || at >= cut || notes.muted.has(id)) continue
-        if ((intent === 'current' || intent === 'threads') && notes.eventSources.has(id)) continue
-        if (intent === 'threads' && notes.settledSources.has(id)) continue
         const m = history[at]
         if (!eligible(m)) continue
-        const doc = cleanMemory(m.content)
-        if (!doc) continue
         const hit = hits.get(turnKey(id))
+        const refs = limits?.get(id)
+        const doc = refs && hit ? remainingPassages(m, refs, hit) : cleanMemory(m.content)
+        if (!doc) continue
         const citation = citations.get(id)
         if (citation && (!citation.source.span || citation.source.hash === turnStamp(m.role, m.content))) {
             const { row, source } = citation

@@ -35,6 +35,9 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+pub(crate) mod phone;
+pub use phone::{PhoneWindow, PhoneWindowResult};
+
 pub const CONFIG_FILE: &str = "data-location.json";
 pub const MOVING_MARKER: &str = ".risupost-moving";
 const LONG_POLL: Duration = Duration::from_millis(25_000);
@@ -71,6 +74,12 @@ pub trait ShellHooks: Send + Sync + 'static {
     /// Native folder dialog. Blocking is fine (called on the blocking pool,
     /// cut off after 10 minutes). `None` = cancelled.
     fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf>;
+    /// Only a desktop shell with network access should probe a phone.
+    fn supports_phone_windows(&self) -> bool { false }
+    /// Open a separate, non-privileged view of a verified phone server.
+    fn open_phone_window(&self, _phone: PhoneWindow) -> PhoneWindowResult {
+        PhoneWindowResult::Unsupported
+    }
     /// In-app update (`/api/app/update*`), for shells that update themselves
     /// (Windows). `None` = not supported here (the default). The shell owns
     /// everything: where updates come from, signature checks, the user's
@@ -533,6 +542,7 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/data-location", post(data_location))
             .route("/api/app/pick-folder", post(pick_folder))
             .route("/api/app/notify", post(notify))
+            .route("/api/app/phone-window", post(phone::connect))
             .route("/api/app/page-events", get(page_events))
             .route("/api/app/open-files/{id}", get(open_file_get))
             .route("/api/app/shell-events", get(shell_events))
@@ -561,11 +571,11 @@ fn shell_guard(s: &AppState, addr: SocketAddr, req: &Request) -> Result<(), Resp
     Ok(())
 }
 
-/// The update routes: the page's session (JWT), loopback, and the shell token
+/// Updates and phone windows require the page's session (JWT), loopback, and the shell token
 /// the shell gives only its own window's top document (main.rs
 /// `__RISUPOST_SHELL__`). Plugin iframes (sandboxed, opaque origin) have
 /// neither the session nor the token.
-fn update_guard(s: &AppState, addr: SocketAddr, req: &Request) -> Result<(), Resp> {
+fn desktop_guard(s: &AppState, addr: SocketAddr, req: &Request) -> Result<(), Resp> {
     page_guard(s, addr, req, true)?;
     let given = crate::state::header_str(req.headers(), "x-risupost-shell").unwrap_or("");
     if given.is_empty() || !s.auth.shell_token_matches(given) {
@@ -579,7 +589,7 @@ fn update_unsupported() -> Resp {
 }
 
 async fn update_status(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
-    if let Err(r) = update_guard(&s, addr, &req) {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
         return r;
     }
     let Some(h) = c.bridge.hooks() else { return update_unsupported() };
@@ -590,7 +600,7 @@ async fn update_status(State(s): State<AppState>, axum::Extension(c): Ext, Conne
 }
 
 async fn update_check(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
-    if let Err(r) = update_guard(&s, addr, &req) {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
         return r;
     }
     let Some(h) = c.bridge.hooks() else { return update_unsupported() };
@@ -609,7 +619,7 @@ async fn update_check(State(s): State<AppState>, axum::Extension(c): Ext, Connec
 }
 
 async fn update_install(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
-    if let Err(r) = update_guard(&s, addr, &req) {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
         return r;
     }
     let Some(h) = c.bridge.hooks() else { return update_unsupported() };

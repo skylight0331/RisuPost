@@ -43,3 +43,13 @@ export function phoneEndpoint(input: string): string | undefined {
     if (!m || !privateNetwork(m[1])) return
     return 'https://' + m[1] + ':6137/'
 }
+
+/** Presentation only. The phone window never has a desktop shell token. */
+export function inPhoneWindow(): boolean {
+    return (globalThis as { __RISUPOST_PHONE_WINDOW__?: boolean }).__RISUPOST_PHONE_WINDOW__ === true
+        && phoneEndpoint(location.origin) === location.origin + '/'
+}
+
+export function displayFingerprint(value: string): string {
+    return value.match(/.{1,8}/g)?.join(' ') ?? ''
+}

@@ -50,7 +50,6 @@ export async function arcEvidence(history: OpenAIChat[], cut: number, notes: Pre
         if (!row?.memo || row.role !== 'assistant' || !row.content || row.content.length > 64_000 ||
             row.memo === 'NewChat' || row.memo === 'NewChatExample' || row.memo === 'supaMemory' || row.memo === 'hypaMemory' ||
             notes.muted.has(row.memo) || ready.has(row.memo) || outsideStory.test(row.content)) continue
-        if (intent === 'threads' && (notes.eventSources.has(row.memo) || notes.settledSources.has(row.memo))) continue
         const prior = history[at - 1]
         if (prior?.role === 'user' && outsideStory.test(prior.content)) continue
         const kind = mode === 'recap' ? undefined : mode

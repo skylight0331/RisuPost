@@ -2,7 +2,7 @@
     import { onMount } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { appApi, appShellKind } from 'src/ts/native/shell'
-    import { preferredAddress, privateNetwork } from 'src/ts/sync/connectionMode'
+    import { displayFingerprint, preferredAddress, privateNetwork } from 'src/ts/sync/connectionMode'
     import SyncAddress from './SyncAddress.svelte'
     import ShButton from 'src/lib/UI/GUI/ShButton.svelte'
 
@@ -61,9 +61,12 @@
                     <SyncAddress url={active.url} kind={ko ? '켜짐 · 다른 기기에서 열 주소' : 'On · Open on the other device'}
                         hint={ko ? 'QR에는 주소만 들어 있어요. 인증서 지문을 먼저 확인한 다음 비밀번호를 직접 입력하세요.' : 'Address only. Verify the certificate fingerprint before entering your password.'} />
                 {/key}
-                <p>{ko ? '직접 만든 인증서라 경고가 표시됩니다. 브라우저 인증서 세부 정보에서 SHA-256 지문이 아래와 일치하는지 확인하세요. 다르거나 확인할 수 없으면 접속하지 마세요.' : 'This server uses a self-signed certificate. Verify its SHA-256 fingerprint below in your browser. Stop if it differs or cannot be verified.'}</p>
+                {#if !desktop}
+                    <p>{ko ? 'PC의 RisuPost 앱에서 휴대폰 서버 주소를 입력하고 앱에서 열기를 누르세요.' : 'Enter this address in RisuPost on your PC and choose Open in app.'}</p>
+                {/if}
+                <p>{ko ? '접속할 기기의 앱이나 브라우저에 표시된 SHA-256 인증서 지문이 아래와 모두 일치할 때만 접속하세요.' : 'Continue only if the SHA-256 fingerprint shown in the connecting app or browser matches the one below.'}</p>
                 <div class="flex items-center justify-between gap-2">
-                    <div class="break-all select-text font-mono text-xs">{active.fingerprint}</div>
+                    <div class="select-text font-mono text-xs" dir="ltr">{displayFingerprint(active.fingerprint)}</div>
                     <ShButton variant="outline" onclick={() => active && copy('fingerprint', active.fingerprint)}>
                         {copied === 'fingerprint' ? (ko ? '복사됨' : 'Copied') : (ko ? '복사' : 'Copy')}
                     </ShButton>

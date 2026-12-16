@@ -155,6 +155,9 @@
   display: flex; align-items: center; gap: var(--nu-s-1);
   padding: var(--nu-s-2) var(--nu-s-3); border-top: 1px solid var(--nu-line); flex-shrink: 0;
 }
+/* Only the status text may shrink. Keep the bell and settings in reach. */
+.nu-root .nu-nav-foot .nu-status { min-width: 0; }
+.nu-root .nu-nav-foot .nu-status-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── Buttons ──────────────────────────────────────────────── */
 .nu-root .nu-btn {

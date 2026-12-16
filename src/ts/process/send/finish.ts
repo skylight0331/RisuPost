@@ -449,7 +449,7 @@ export function sendFinish(ctx: SendContext): boolean {
     const chat = ctx.target().chat
     if (ctx.realChatId && chat.id === ctx.realChatId && !ctx.abortSignal?.aborted && chat.postMemory?.collectLocal === true) {
         // Optional notes must never turn a completed reply into a failed send.
-        try { collectReply(chat, v4) } catch { /* Malformed imported notebook. */ }
+        try { collectReply(chat, v4, DBState.db, ctx.nowChatroom) } catch { /* Malformed imported notebook. */ }
     }
     if (mobileShell() && replyAlerts(DBState.db) && !ctx.abortSignal?.aborted) {
         const endedAt = Date.now()

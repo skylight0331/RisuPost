@@ -6,8 +6,10 @@
     import { connectedDeviceCount, deviceSyncState, openQuestions, openSyncQuestion, refreshDeviceSync, standbyReason, summarizeDeviceSync } from "src/ts/sync/deviceSyncStatus.svelte";
     import { ChevronRightIcon, MoonIcon, RefreshCwIcon } from "@lucide/svelte";
     import HomeContinueElsewhere from "./HomeContinueElsewhere.svelte";
+    import { inPhoneWindow } from "src/ts/sync/connectionMode";
 
     const text = language.risuHome;
+    const phoneWindow = inPhoneWindow();
 
     // The shared status reader (also behind the sidebar icon) keeps this
     // current. null = not loaded or no sync on this server: the card stays hidden.
@@ -53,7 +55,10 @@
       <RefreshCwIcon size={16} />
     </span>
     <span class="flex-1 min-w-0">
-      {#if summary.tone === 'none'}
+      {#if phoneWindow && summary.tone === 'none'}
+        <span class="block text-sm font-semibold truncate">{language.newUi.phoneServer}</span>
+        <span class="block text-xs text-textcolor2 truncate">{deviceSyncState.unreachable ? text.syncOffline : location.host}</span>
+      {:else if summary.tone === 'none'}
         <span class="block text-sm font-semibold text-textcolor truncate">{text.syncNone}</span>
         <span class="block text-xs text-textcolor2 truncate">{text.syncNoneDesc}</span>
       {:else}
@@ -72,7 +77,7 @@
     <ChevronRightIcon size={18} class="shrink-0 text-textcolor2" />
   </button>
   <!-- Transfer editing while leaving replication enabled. -->
-  {#if summary.tone !== 'none' || status.paused || status.activeDevice || status.otherScreens}
+  {#if phoneWindow || summary.tone !== 'none' || status.paused || status.activeDevice || status.otherScreens}
     <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs" data-testid="home-sync-actions">
       {#if status.paused}
         <span class="flex items-center gap-1 text-yellow-400"><MoonIcon size={12} />{language.deviceSync.pausedTitle}</span>
