@@ -117,7 +117,7 @@ export type PolicyDecision = 'leave' | 'suppress' | 'link-menu'
  * - link-menu: the app's link menu (desktop app; the WebView's "open in new window" makes a stray window there).
  */
 export function decideUnhandled(shell: ShellKind, target: Element | null, selection: Selection | null, pointerType: string, ctx: NativeReasonContext = {}): PolicyDecision {
-    if (shell !== 'windows' && shell !== 'linux') return 'leave'
+    if (shell !== 'windows' && shell !== 'linux' && shell !== 'macos') return 'leave'
     if (pointerType === 'touch') return 'leave'
     const reason = nativeMenuReason(target, selection, ctx)
     if (reason === 'link') return 'link-menu'

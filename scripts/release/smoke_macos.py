@@ -41,6 +41,11 @@ def verify_app(app, version):
     require(info['CFBundleIdentifier'] == 'app.risupost.desktop', 'wrong app identifier')
     require(info['CFBundleShortVersionString'] == version, 'wrong app version')
     require(info['CFBundleExecutable'] == 'RisuPost', 'unexpected executable')
+    require(info['LSMinimumSystemVersion'] == '15.0', 'wrong minimum macOS version')
+    require(info.get('NSLocalNetworkUsageDescription'), 'missing local sync permission message')
+    types = {ext for doc in info['CFBundleDocumentTypes'] for ext in doc['CFBundleTypeExtensions']}
+    require(types == {'charx', 'risum', 'risup'}, 'unexpected Finder document types')
+    require((contents / 'Resources' / info['CFBundleIconFile']).is_file(), 'missing Mac app icon')
     binary = contents / 'MacOS' / info['CFBundleExecutable']
     archs = subprocess.check_output(['lipo', '-archs', binary], text=True).split()
     require(set(archs) == {'arm64', 'x86_64'}, f'expected a universal executable, got {archs}')
@@ -50,30 +55,29 @@ def verify_app(app, version):
 
 
 def check_window(pid):
-    # Only capture this process's window, never the runner's desktop. The
-    # window list works even on hosts without screen recording permission.
-    window = subprocess.check_output(['swift', '-e', f"""
+    # Check only the process ID, layer and bounds. No screen capture required.
+    visible = subprocess.check_output(['swift', '-e', f"""
+        import Foundation
         import CoreGraphics
         let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
         for item in list where item["kCGWindowOwnerPID"] as? Int == {pid} && item["kCGWindowLayer"] as? Int == 0 {{
             let size = item["kCGWindowBounds"] as! [String: Any]
             if (size["Width"] as! Double) >= 360 && (size["Height"] as! Double) >= 500 {{
-                print(item["kCGWindowNumber"] as! Int)
+                print("visible")
                 break
             }}
         }}
     """], text=True, timeout=90).strip()
-    require(window.isdigit(), 'no visible RisuPost window')
-    if os.environ.get('GITHUB_ACTIONS') == 'true':
-        Path('checks').mkdir(exist_ok=True)
-        subprocess.run(['screencapture', '-x', '-o', '-l', window, 'checks/window.png'], timeout=15)
+    require(visible == 'visible', 'no visible RisuPost window')
 
 
 def launch(binary, version, home):
     data = home / 'Library/Application Support/app.risupost.desktop'
+    require(not data.exists(), 'launch check requires an empty app profile')
     env = dict(os.environ, HOME=str(home))
     env.pop('RISUPOST_DEV_APP_ROOT', None)
-    app = subprocess.Popen([binary], cwd=home, env=env)
+    app = subprocess.Popen([binary], cwd=home, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(180):
             require(app.poll() is None, f'RisuPost quit during startup ({app.returncode})')
@@ -84,6 +88,9 @@ def launch(binary, version, home):
                 pass
             time.sleep(0.5)
         else:
+            require((data / 'desktop-port').is_file(), 'app did not select a local port')
+            require((data / 'logs/server.log').is_file(), 'app did not reach server initialization')
+            require((data / 'save').is_dir(), 'server did not initialize storage')
             raise RuntimeError('No authenticated WebKit session in the new profile')
         port = int((data / 'desktop-port').read_text())
         with urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=10) as response:
@@ -107,6 +114,9 @@ def launch(binary, version, home):
 if __name__ == '__main__':
     image = macos_package(Path(sys.argv[1]), sys.argv[2])
     with tempfile.TemporaryDirectory(prefix='risupost-mac-') as tmp:
-        bundle = install(image, Path(tmp))
+        # macOS temporary paths can start with the /var symlink. Tauri
+        # requires a physical path to locate signed bundle resources.
+        root = Path(tmp).resolve(strict=True)
+        bundle = install(image, root)
         executable = verify_app(bundle, sys.argv[2])
-        launch(executable, sys.argv[2], Path(tmp))
+        launch(executable, sys.argv[2], root)

@@ -34,7 +34,7 @@
 - **읽던 곳에서 바로 답장.** 위로 스크롤해도 입력창이 아래에 남습니다. 모바일 앱은 백그라운드에서 수신량과 진행 단계를 알리고, 답변이 완성되면 소리로 알려 줍니다. 시스템 알림 권한과 앱 실행 상태에 따라 달라집니다.
 - **설정을 헤매는 시간 줄이기.** 홈·채팅·설정의 [AI 도우미](docs/ko/post-tools.md)에서 사용법을 무료로 검색하거나 모델이 제안한 변경을 확인하고 적용하세요. 왼쪽 홈과 페르소나 사이에서 **프롬프트**를 바로 열 수 있습니다.
 - **같은 인물, 다양한 장면.** [삽화](docs/ko/post-tools.md#같은-인물로-여러-시안-만들기)에 인물과 의상을 저장하고 구도·조명·참조 그림을 바꿔 보세요. 한 장면의 시안을 네 장까지 비교하거나 여섯 장면을 순서대로 그릴 수 있습니다.
-- **Linux와 브라우저에서도.** 데스크톱 앱은 Debian 패키지와 AppImage로, [개인용 웹 버전](docs/ko/web.md)은 Windows와 Linux용으로 제공합니다. iPhone은 서명 없이 Safari에서도 열 수 있습니다.
+- **Mac과 Linux에서도.** Mac은 DMG, Linux는 Debian 패키지와 AppImage로 설치하세요. [개인용 웹 서버](docs/ko/web.md)는 Windows와 Linux에서 실행할 수 있습니다. iPhone은 서명 없이 Safari에서도 열 수 있습니다.
 
 <details>
 <summary>AI 도우미 · PostMemory · 삽화 화면과 사용법</summary>
@@ -61,11 +61,16 @@
 | 기기 | 고를 파일 |
 | --- | --- |
 | Windows x64 | `windows_x64-setup.exe`로 끝나는 설치 파일 |
+| Mac, macOS 15 이상 | Apple Silicon과 Intel 공용 `macos_universal.dmg` |
 | Android 7.0 이상, 64비트 ARM 폰, 최신 System WebView | `android_arm64.apk`로 끝나는 파일 |
 | Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk`로 끝나는 파일 |
 | iPhone·iPad, iOS 18 이상 | [개인 서명이 필요한 실험용 IPA](ios/README.md). 시뮬레이터에서 검증했습니다. |
 | Linux x86_64 | 설치는 `linux_amd64.deb`, 한 파일로 실행하려면 `linux_x86_64.AppImage` |
 | 개인용 웹 서버 | [Windows용 `web_windows_x64.zip` · Linux용 `web_linux_x64.tar.gz`](docs/ko/web.md) |
+
+**Mac에 설치하려면** DMG를 열고 **RisuPost**를 **응용 프로그램(Applications)** 폴더로 드래그하세요. 디스크 이미지를 추출한 뒤 응용 프로그램에서 RisuPost를 엽니다. AltStore나 주기적인 재서명은 필요 없습니다.
+
+Mac 앱은 임시 서명(ad hoc)으로 빌드하며 Apple의 개발자 ID 서명과 공증을 받지 않았습니다. 처음 열 때 개발자 확인 경고가 뜨면 공식 릴리스의 `SHA256SUMS.txt`와 파일을 대조하세요. 출처와 파일을 신뢰할 때만 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 선택하세요. [Apple의 안전한 앱 실행 안내](https://support.apple.com/ko-kr/102445)
 
 > [!WARNING]
 > 다른 앱에서 옮길 때 원본 백업을 따로 보관하세요. **그룹 채팅은 지원하지 않으며** 불러온 데이터에서 해당 항목이 제외됩니다.
@@ -140,6 +145,8 @@
 > [!IMPORTANT]
 > 업데이트나 첫 동기화 전에 각 기기의 **설정 → 시스템 → 백업**에서 별도 사본을 보관하세요. Windows 제거 화면에서 **앱 데이터 삭제**를 선택하거나 Android에서 앱을 삭제·초기화하면 로컬 대화도 지워집니다. 업데이트할 때는 기존 설치 위에 설치하세요.
 
+**Mac**에서는 RisuPost를 종료하고 새 DMG의 앱으로 응용 프로그램 폴더의 기존 앱을 교체하세요. 기본 데이터는 `~/Library/Application Support/app.risupost.desktop/`에 따로 저장됩니다.
+
 **Windows·Android 0.7.0 이상**은 홈의 업데이트 알림이나 **설정 → 앱 → 지금 확인**을 사용합니다. 그보다 오래된 버전은 최신 설치 파일로 덮어 설치하세요. iOS는 같은 도구와 계정으로 새 IPA에 다시 서명해야 합니다. Linux와 개인용 웹 서버는 백업 후 새 패키지로 업데이트합니다. 브라우저 단독판은 **이 기기 저장 및 백업**에서 `.risuweb` 백업을 받은 뒤 **저장 후 업데이트**를 누르세요.
 
 <details>
@@ -156,7 +163,7 @@
 ## 소스에서 빌드
 
 <details>
-<summary>프런트엔드 · Windows · Linux · 웹 · Android · iOS 빌드 방법</summary>
+<summary>프런트엔드 · Windows · macOS · Linux · 웹 · Android · iOS 빌드 방법</summary>
 
 Node.js 22.12 이상, pnpm 10과 Rust(stable)가 필요합니다. Windows 앱은 [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/), Android 앱은 Android SDK·NDK, JDK, `cargo-ndk`, Rust Android 타깃(`rustup target add aarch64-linux-android x86_64-linux-android`)이 더 필요합니다.
 
@@ -177,6 +184,18 @@ pnpm dlx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```
 
 `tauri.bundle.conf.json`은 앱 안 업데이트용 서명 파일도 만들기 때문에, 자기 서명 키를 `TAURI_SIGNING_PRIVATE_KEY` 환경 변수로 넣어야 합니다. 결과는 `src-tauri/target/release/bundle/nsis/`에 생깁니다.
+
+**Mac 앱과 공용 DMG**
+
+Xcode 명령줄 도구가 설치된 Mac에서 프런트엔드를 빌드한 뒤 저장소 루트에서 실행합니다.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+node src-tauri/scripts/prepare-bundle.mjs
+pnpm dlx @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+```
+
+DMG는 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`에 생성됩니다. [macOS 빌드](.github/workflows/macos.yml)는 같은 DMG를 Apple Silicon과 Intel에서 각각 설치하고 실행합니다. 두 검사가 모두 통과하면 `RisuPost-macos-universal` 산출물을 풀고 해당 폴더를 `prepare-release.mjs`의 `--macos`에 지정합니다.
 
 **Linux 앱과 개인용 웹 서버**
 

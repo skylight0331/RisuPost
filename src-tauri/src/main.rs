@@ -93,7 +93,11 @@ fn main() {
             let files = shell_events::openable_files(args, Path::new(&cwd));
             shell_events::queue_files(app, files);
         }))
-        .plugin(tauri_plugin_opener::init())
+        // WKWebView must deliver target=_blank to on_new_window. The server
+        // page has no IPC grant for the opener's JavaScript click handler.
+        .plugin(tauri_plugin_opener::Builder::new()
+            .open_js_links_on_click(!cfg!(target_os = "macos"))
+            .build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
     // The signed updater channel contains only NSIS installers.
@@ -112,16 +116,9 @@ fn main() {
         .expect("failed to build the app");
 
     app.run(|app, event| {
-        // Finder sends URLs to the existing process, including on first launch.
         #[cfg(target_os = "macos")]
         if let RunEvent::Opened { urls } = &event {
-            let files = urls
-                .iter()
-                .filter(|url| url.scheme() == "file")
-                .filter_map(|url| url.to_file_path().ok())
-                .filter(|path| shell_events::is_openable_file(path))
-                .collect();
-            shell_events::queue_files(app, files);
+            shell_events::queue_files(app, shell_events::finder_files(urls));
         }
         if let RunEvent::Exit = event {
             app.state::<shell_events::Channel>().stopping.store(true, Ordering::SeqCst);

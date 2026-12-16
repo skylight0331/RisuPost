@@ -34,7 +34,7 @@ Installed apps store your library on their built-in server. The browser edition 
 - **Reply from anywhere in the conversation.** The composer stays at the bottom as you scroll. The mobile app can show progress and play a completion sound in the background, subject to notification permissions and OS limits.
 - **Find settings as you go.** Open the [assistant](docs/en/post-tools.md) from Home, a chat or settings. Search locally for free, or review model suggestions before applying them. Find the Prompt shortcut between Home and Persona.
 - **Give recurring characters a consistent look.** Save cast and outfits, choose lighting and framing, and use reference images on supported providers. Compare up to four variants or queue up to six scenes in the [illustration workspace](docs/en/post-tools.md#cast-looks-and-references).
-- **Choose your screen.** Install the Linux desktop app or run [RisuPost Web](docs/en/web.md) on Windows or Linux. On iPhone you can use Safari without signing an IPA.
+- **Choose your screen.** Install the Mac or Linux desktop app or run [RisuPost Web](docs/en/web.md) on Windows or Linux. On iPhone you can use Safari without signing an IPA.
 
 <details>
 <summary>See the assistant, PostMemory and illustrations</summary>
@@ -61,11 +61,16 @@ Open **Assets** in the [latest release](https://github.com/skylight0331/RisuPost
 | Device | Download |
 | --- | --- |
 | Windows x64 | `windows_x64-setup.exe` |
+| Mac, macOS 15 or later | `macos_universal.dmg` for both Apple silicon and Intel |
 | Android 7.0+, 64-bit ARM phones with up-to-date System WebView | `android_arm64.apk` |
 | Android x86_64 emulator | `android_x86_64-emulator.apk` |
 | iPhone or iPad, iOS 18+ | [Experimental unsigned IPA](ios/README.md). Requires personal signing. Tested in the simulator. |
 | Linux x86_64 | `linux_amd64.deb` for installation, or `linux_x86_64.AppImage` |
 | Personal web server | [Windows `web_windows_x64.zip` or Linux `web_linux_x64.tar.gz`](docs/en/web.md) |
+
+**On Mac**, open the DMG, drag **RisuPost** to **Applications**, eject the disk image and open RisuPost from Applications. You do not need AltStore or periodic re-signing.
+
+The Mac app uses an ad hoc signature. It has no Developer ID signature or Apple notarization. If macOS cannot verify the developer at first launch, check the file against `SHA256SUMS.txt` in the official release. Only if you trust the source and file, choose **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445)
 
 > [!WARNING]
 > Keep a separate backup of the original data when moving from another app. **Group chats are unsupported** and are removed from the imported data.
@@ -142,6 +147,8 @@ These tests used synthetic data. Eight plugins still took about 1.24 seconds to 
 > [!IMPORTANT]
 > Make a separate backup under **Settings → System → Backup** on each device before updating or pairing. On Windows, selecting **Delete the application data** during uninstall removes local chats. On Android, uninstalling the app or clearing its storage erases local data. Install updates over your existing copy.
 
+On **Mac**, quit RisuPost and replace the app in Applications with the one from the new DMG. Your library is stored separately in `~/Library/Application Support/app.risupost.desktop/` by default.
+
 On **Windows and Android 0.7.0 or later**, use the home screen update notice or **Settings → App → Check now**. On older versions, download the new installer. On iOS, sign the new IPA with the same account and tool. For Linux and the personal web server, back up your library and install the new package. In the browser edition, download a `.risuweb` backup under **Local storage & backup**, then choose **Save and update**.
 
 <details>
@@ -158,7 +165,7 @@ On **Windows and Android 0.7.0 or later**, use the home screen update notice or 
 ## Building from source
 
 <details>
-<summary>Front end · Windows · Linux · web · Android · iOS</summary>
+<summary>Front end · Windows · macOS · Linux · web · Android · iOS</summary>
 
 You need Node.js 22.12 or later, pnpm 10 and Rust (stable). The Windows app also needs the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/); the Android app needs the Android SDK and NDK, a JDK, `cargo-ndk` and the Rust Android targets (`rustup target add aarch64-linux-android x86_64-linux-android`).
 
@@ -179,6 +186,18 @@ pnpm dlx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```
 
 `tauri.bundle.conf.json` also produces the signed files for in-app updates, so it needs your own signing key in the `TAURI_SIGNING_PRIVATE_KEY` environment variable. The installer lands in `src-tauri/target/release/bundle/nsis/`.
+
+**Mac app and universal DMG**
+
+On a Mac with the Xcode Command Line Tools, build the front end and run these commands from the repository root.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+node src-tauri/scripts/prepare-bundle.mjs
+pnpm dlx @tauri-apps/cli@2.13.1 build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+```
+
+The DMG is in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. The [macOS workflow](.github/workflows/macos.yml) installs and launches the same image on Apple silicon and Intel. Once both checks pass, extract the `RisuPost-macos-universal` artifact and pass its directory to `prepare-release.mjs` with `--macos`.
 
 **Linux desktop and personal web server**
 

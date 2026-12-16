@@ -81,7 +81,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
     name: Install and launch on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -97,12 +101,5 @@ jobs:
         run: |
           sw_vers
           uname -m
+          test "$(uname -m)" = "${{ matrix.arch }}"
           python3 scripts/release/smoke_macos.py artifacts "$(python3 ios/scripts/app-version.py)"
-      - name: Save the first launch window
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-launch-${{ runner.arch }}
-          path: checks/window.png
-          retention-days: 7
-          if-no-files-found: ignore
