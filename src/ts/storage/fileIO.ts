@@ -30,7 +30,7 @@ export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer |
 
     setTimeout(() => {
         URL.revokeObjectURL(url)
-    }, 10000)
+    }, 60000)
 }
 
 let fileCache: {
@@ -217,16 +217,13 @@ export class LocalWriter {
      * @returns {Promise<boolean>} - A promise that resolves to a boolean indicating success.
      */
     async init(name = 'Binary', ext = ['bin']): Promise<boolean> {
-        if (standaloneWeb) {
-            const chunks: Blob[] = []
-            this.writer = new WritableStream<Uint8Array>({
-                write: bytes => { chunks.push(new Blob([new Uint8Array(bytes)])) },
-                close: () => downloadFile(name + '.' + ext[0], new Blob(chunks, { type: 'application/octet-stream' }))
-            }).getWriter()
-            return true
-        }
-        const writableStream = streamSaver.createWriteStream(name + '.' + ext[0])
-        this.writer = writableStream.getWriter()
+        const chunks: Blob[] = []
+        this.writer = new WritableStream<Uint8Array>({
+            write: bytes => { chunks.push(new Blob([new Uint8Array(bytes)])) },
+            close: async () => {
+                await downloadFile(name + '.' + ext[0], new Blob(chunks, { type: 'application/octet-stream' }))
+            }
+        }).getWriter()
         return true
     }
 

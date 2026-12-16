@@ -914,8 +914,18 @@ async fn export_file(State(s): State<AppState>, Path(id): Path<String>, Query(q)
         let mut st = st?;
         if st.left == 0 {
             drop(st.f);
-            let _ = tokio::fs::remove_file(&st.path).await;
-            drop_session(&st.id);
+            // Keep the finished export briefly (120s) so clients that issue a
+            // header-inspection GET followed by the actual download GET (e.g.
+            // Android WebView DownloadListener + SAF) or retry once do not hit
+            // 404 NO_SESSION and leave a 0-byte file on disk.
+            let path = st.path;
+            let id = st.id;
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+                if drop_session(&id).is_some() {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            });
             return None;
         }
         let mut buf = vec![0u8; (256 * 1024).min(st.left as usize)];

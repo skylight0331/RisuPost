@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.util.Base64
 import android.util.Log
 import android.webkit.CookieManager
@@ -124,6 +125,11 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
                 toast("Saved $name")
             } catch (error: Exception) {
                 Log.e(TAG, "Download of $url failed", error)
+                try {
+                    DocumentsContract.deleteDocument(activity.contentResolver, target)
+                } catch (_: Exception) {
+                    // Best effort cleanup so failed downloads do not leave a 0-byte SAF file.
+                }
                 toast("Download failed: ${error.message}")
             }
         }
