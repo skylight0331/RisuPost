@@ -4,15 +4,18 @@
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
+const execute = promisify(execFile)
+
 async function probe() {
     const send = window.fetch.bind(window)
     const mark = text => send('/signal', { method: 'POST', body: text }).then(r => { if (!r.ok) throw Error('Signal rejected') })
-    const wait = async (predicate, stage, ms = 45000) => {
+    const wait = async (predicate, stage, ms = 90000) => {
         const until = Date.now() + ms
         while (!predicate()) {
             if (Date.now() >= until) throw Error('Timed out at ' + stage + ' ' + document.body?.innerText.slice(0, 100))
@@ -88,8 +91,15 @@ const local = simulator === '--webkit' || simulator === '--chrome'
 if (!local) assert.match(simulator ?? '', /^[a-f0-9-]{36}$/i)
 const capture = async name => {
     if (local) return
-    await mkdir('ios/out/safari', { recursive: true })
-    execFileSync('xcrun', ['simctl','io', simulator,'screenshot','ios/out/safari/' + name + '.png'], { timeout: 15000 })
+    // The simulator can take tens of seconds to encode a screenshot on
+    // a cold CI host. Keep serving the app and don't reject a valid signal
+    // when capturing the optional diagnostic image takes too long.
+    try {
+        await mkdir('ios/out/safari', { recursive: true })
+        await execute('xcrun', ['simctl','io', simulator,'screenshot','ios/out/safari/' + name + '.png'], { timeout: 45000 })
+    } catch (error) {
+        console.warn('Could not capture ' + name, error.message)
+    }
 }
 let finish
 const result = new Promise(resolve => { finish = resolve })
@@ -123,10 +133,10 @@ const server = createServer(async (req, res) => {
 })
 await new Promise(r => server.listen(0, '127.0.0.1', r))
 const url = 'http://127.0.0.1:' + server.address().port + base
-const timeout = setTimeout(() => finish('timeout'), 220000)
+const timeout = setTimeout(() => finish('timeout'), local ? 220000 : 480000)
 try {
     if (!local) {
-        execFileSync('xcrun', ['simctl','openurl',simulator,url], { timeout:30000 })
+        await execute('xcrun', ['simctl','openurl',simulator,url], { timeout:90000 })
     } else {
         const { webkit, chromium } = createRequire(import.meta.url)(process.env.RP_PW ?? 'playwright')
         browser = simulator === '--webkit' ? await webkit.launch() : await chromium.launch({ channel:'chrome' })

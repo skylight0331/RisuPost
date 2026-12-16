@@ -26,6 +26,9 @@ export async function registerOffline() {
             else check()
         })
     }
+    // A cached launch may already be controlled even if the browser needs
+    // the network to register or revalidate the script. Ask that worker first.
+    if (sw.controller) check()
     try {
         registration = await sw.register(webBase + 'app-worker.js', { scope: webBase, updateViaCache: 'none' })
         const observe = () => {
@@ -39,9 +42,11 @@ export async function registerOffline() {
         registration.addEventListener('updatefound', observe)
         observe()
         if (registration.waiting && sw.controller) offlineState.set({ status: 'update' })
-        else if (sw.controller) check()
-        else void sw.ready.then(check)
-    } catch { offlineState.set({ status: 'unavailable' }) }
+        else if (!sw.controller) void sw.ready.then(check)
+    } catch {
+        if (sw.controller) check()
+        else offlineState.set({ status: 'unavailable' })
+    }
 }
 
 export async function applyWebUpdate() {

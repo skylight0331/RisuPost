@@ -21,6 +21,8 @@ const mime = { js: 'text/javascript', html: 'text/html', css: 'text/css', wasm: 
     woff: 'font/woff', json: 'application/json', jpg: 'image/jpeg', gif: 'image/gif', mjs: 'text/javascript' }
 const bad = []
 let disconnected = false
+let revision = 0
+let damaged = 0
 const server = createServer(async (req, res) => {
     if (disconnected) { req.socket.destroy(); return }
     const url = new URL(req.url, 'http://127.0.0.1')
@@ -28,7 +30,14 @@ const server = createServer(async (req, res) => {
     try {
         if (!url.pathname.startsWith(base) || !file.startsWith(dir + path.sep) || !['GET','HEAD'].includes(req.method) ||
             req.headers.authorization || req.headers['x-api-key'] || url.search.includes('private-probe')) throw Error()
-        const content = await readFile(file)
+        let content = await readFile(file)
+        if (revision && url.pathname === base + 'app-worker.js') {
+            content = Buffer.from(content.toString().replace('const version = "', 'const version = "upgrade-'))
+        }
+        if (flag('broken-pack') && url.pathname.startsWith(base + 'offline-')) {
+            content[0] ^= 1
+            damaged++
+        }
         res.writeHead(200, { 'content-type': mime[path.extname(file).slice(1)] ?? 'application/octet-stream',
             'content-length': content.length, 'cache-control': 'no-cache' })
         res.end(content)
@@ -76,6 +85,7 @@ try {
         if ((flag('chrome') && engine === 'webkit') || (flag('webkit') && engine === 'chromium')) continue
         const browser = await instance.launch(engine === 'chromium' ? { channel: 'chrome' } : {})
         completions.length = 0
+        revision = damaged = 0
         const mobile = engine === 'webkit' || flag('iphone')
         const ctx = await browser.newContext({
             ...(mobile ? { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1' } : {}),
@@ -106,6 +116,11 @@ try {
             await page.waitForSelector('[data-testid="first-run-choices"], [data-testid="web-start"]', { timeout: 40000 })
             assert.equal(await page.evaluate(() => !!window.__risupostTest || false), !prod)
             if (mobile) assert.ok((await page.locator('body').innerText()).includes('홈 화면에 추가'))
+            await page.waitForTimeout(240)
+            if (mobile) {
+                const y = await page.locator('[role=dialog]').first().evaluate(el => el.scrollTop)
+                assert.equal(y, 0, 'Welcome scrolled past the title')
+            }
             await shot('welcome')
             console.log(engine, 'first run', (await page.locator('body').innerText()).slice(0,430))
             await page.locator('[data-testid="first-run-choices"] button, [data-testid="web-start"]').first().click()
@@ -118,6 +133,22 @@ try {
                 return Promise.all(names.map(async n => [n,(await (await caches.open(n)).keys()).length]))
             })
             console.log(engine,'cached',count)
+            await page.locator('[data-testid=web-status][data-state=ready]').first().waitFor({ state:'attached', timeout:20000 })
+            if (!live && flag('broken-pack')) assert.ok(damaged > 0, 'Damaged pack was never exercised')
+            if (!live && flag('update')) {
+                await test('storage-open').click()
+                await test('storage').waitFor()
+                revision++
+                await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update())
+                await test('update').waitFor({ timeout: 60000 })
+                await Promise.all([page.waitForEvent('domcontentloaded'), test('update').click()])
+                await test('storage-open').waitFor({ timeout: 40000 })
+                const keys = await page.evaluate(async () => caches.keys())
+                assert.equal(keys.length, 1)
+                assert.ok(keys[0].includes(':upgrade-'))
+                assert.equal(await test('start').count(), 0)
+                console.log(engine, 'update installed and first-run state retained')
+            }
             if (fixture) {
                 await test('storage-open').click()
                 await test('storage').waitFor()
@@ -237,6 +268,16 @@ try {
                     return [room.message[555].data, room.message.length, room.message.at(-1).data]
                 }), ['edited web 555',1051,'private-probe 765'])
             }
+            if (!fixture) {
+                await page.locator('[data-testid=web-status][data-state=ready]').first().waitFor({ state:'attached', timeout: 15000 })
+            }
+            const cached = await page.evaluate(async () => {
+                const names = await caches.keys()
+                const requests = await Promise.all(names.map(async n => (await caches.open(n)).keys()))
+                return requests.flat().map(r => r.url)
+            })
+            assert.ok(cached.length >= count[0][1])
+            assert.ok(cached.every(address => address.startsWith(url) && !/[?#]|private-probe|fake-web-credential|\/api\//.test(address)))
             await shot('offline')
             console.log(engine, live && engine === 'webkit' ? 'reload' : 'offline',(await page.locator('body').innerText()).slice(0,380))
             assert.equal(await page.locator('[data-testid="first-run-choices"],[data-testid="web-start"]').count(),0)

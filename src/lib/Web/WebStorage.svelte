@@ -157,7 +157,7 @@
         <div class="line">
             <WebStatus inline/>
             {#if $offlineState.status === 'update'}
-                <button disabled={locked || !!preview} onclick={() => run(async () => { await checkpoint(); await applyWebUpdate() })}>{t('저장 후 업데이트', 'Save and update')}</button>
+                <button disabled={locked || !!preview} data-testid="web-update" onclick={() => run(async () => { await checkpoint(); await applyWebUpdate() })}>{t('저장 후 업데이트', 'Save and update')}</button>
             {:else if $offlineState.status === 'unavailable'}
                 <button disabled={busy} onclick={registerOffline}>{t('다시 받기', 'Retry')}</button>
             {/if}
@@ -223,6 +223,10 @@
         <h2><WifiIcon size={17}/>{t('모델 연결과 오프라인', 'Models and offline use')}</h2>
         <p>{t('기존 대화는 앱 저장 후 오프라인으로 열 수 있어요. 답변·삽화 생성은 인터넷과 HTTPS 브라우저 요청(CORS)을 허용하는 API가 필요해요. 처음 쓰는 일부 기능도 연결이 필요합니다.', 'Open saved chats offline once the app is cached. Replies and images require internet and an API that allows direct HTTPS browser requests (CORS). Some tools need internet on first use.')}</p>
         <p>{t('화면을 닫으면 생성이 중단될 수 있어요. 두 기기 자동 동기화와 백그라운드 생성은 서버 연결판을 사용하세요.', 'Closing the app can interrupt a reply. Use a server-backed installation for automatic sync or background generation.')}</p>
+        <p class="links">
+            <a href={t("https://github.com/skylight0331/RisuPost/blob/main/docs/ko/web.md", "https://github.com/skylight0331/RisuPost/blob/main/docs/en/web.md")} target="_blank" rel="noopener noreferrer">{t("웹 사용법", "Web guide")}</a>
+            <a href="https://github.com/skylight0331/RisuPost" target="_blank" rel="noopener noreferrer">{t('소스 코드와 라이선스', 'Source and license')}</a>
+        </p>
     </section>
 </div>
 
@@ -251,6 +255,8 @@
     .modes [aria-pressed=true] { background:var(--risu-theme-bgcolor); box-shadow:0 1px 5px #0001; color:var(--ink) }
     .action { background:#b42348; color:white; text-decoration:none; font-size:.9rem }
     .action:not(:disabled):hover { background:#a51c40 }
+    .links { display:flex; flex-wrap:wrap; column-gap:16px }
+    .links a { display:inline-flex; align-items:center; text-decoration:underline; text-underline-offset:4px; min-height:44px }
     .failure { padding:10px; border-radius:9px; background:#b423481a; border:1px solid #b4234860; color:var(--ink) }
     .web :global(svg) { flex:none }
     @media(max-width:420px) { .line button { flex-grow:1 } }

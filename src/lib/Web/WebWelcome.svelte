@@ -11,27 +11,27 @@
 </script>
 
 <ShDialog open={true} closable={false} closeOnEscape={false} closeOnOutsideClick={false}
-    tier="alert" size="sm" contentClass="!rounded-2xl !p-5 !gap-3 !max-h-[90dvh]">
+    tier="alert" size="sm" contentClass="web-welcome !rounded-2xl !p-5 !gap-3 !max-h-[90dvh]">
     {#snippet title()}
         <span class="brand"><img alt="" src={publicResource('logo_192.png')} width="36" height="36" /> RisuPost <span>WEB</span></span>
     {/snippet}
     {#snippet description()}
-        <span class="lead">{t('이 기기에서 바로 시작해요', 'Chat right on this device')}</span>
+        <span class="lead">{t('여기서 바로 시작해요', 'Chat right on this device')}</span>
     {/snippet}
     <div class="intro">
         {#if !installed && safariMobile}
             <div class="tip">
                 <ShareIcon size={18}/>
-                <div><strong>{t('먼저 홈 화면에 추가하세요', 'On iPhone or iPad, add to Home Screen first')}</strong>
-                <p>{t('Safari에서 공유 → 홈 화면에 추가 후 새 아이콘으로 열어 주세요. Safari 탭과 앱의 대화가 따로 저장될 수 있어요.', 'In Safari, tap Share → Add to Home Screen, then open the new icon. Safari and the app can have separate chat libraries.')}</p></div>
+                <div><strong>{t('먼저 홈 화면에 추가하세요', 'Add to Home Screen first')}</strong>
+                <p>{t('Safari 공유 → 홈 화면에 추가 후 새 아이콘에서 시작하세요. 탭과 앱은 대화가 따로 저장될 수 있어요.', 'In Safari, tap Share → Add to Home Screen, then open the new icon. Safari and the app can have separate chat libraries.')}</p></div>
             </div>
         {/if}
         <div class="tip">
             <HardDriveIcon size={18}/>
-            <div><strong>{t('대화와 설정은 여기에 저장돼요', 'Your chats and settings stay here')}</strong>
+            <div><strong>{t('대화는 이 기기에 저장돼요', 'Chats stay on this device')}</strong>
             <p>{t('사이트 데이터를 지우면 대화도 사라질 수 있어요. 설정에서 암호화 백업을 받아 두세요.', 'Clearing site data can delete chats. Download an encrypted backup from Settings regularly.')}</p></div>
         </div>
-        <p>{t('답변을 받으려면 인터넷과 브라우저 연결을 허용하는 모델 API가 필요해요. 요청한 내용은 선택한 제공자에게 전송돼요.', 'Replies require internet and a browser-compatible model API. Requests go to the provider you choose.')}</p>
+        <p>{t('답변은 인터넷과 브라우저용 모델 API가 필요해요. 요청은 선택한 제공자에게 전송돼요.', 'Replies require internet and a browser-compatible model API. Requests go to the provider you choose.')}</p>
         <button class="go" data-testid="web-start" onclick={start}>{t('시작하기', 'Get started')} <ArrowRightIcon size={17}/></button>
         <button class="back" onclick={() => { restoreRequested.set(true); restore() }}><FileUpIcon size={16}/>{t('백업 파일에서 가져오기', 'Restore from a backup')}</button>
     </div>
@@ -49,4 +49,12 @@
     .go { background:#b42348; color:white; margin-top:5px }
     .go:hover { background:#a51c40 }
     .back:hover { background:color-mix(in srgb, currentColor 7%, transparent) }
+    @media(max-height:680px), (max-width:355px) {
+        :global(.web-welcome) { padding:14px !important; gap:8px !important }
+        .intro { gap:6px; line-height:1.45; font-size:.875rem }
+        .intro p { font-size:.8125rem }
+        .tip { padding:9px; gap:7px }
+        .brand img { width:30px; height:30px }
+        .lead { margin-top:4px; font-size:1.08rem }
+    }
 </style>
