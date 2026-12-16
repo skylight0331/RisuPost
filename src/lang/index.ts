@@ -3,6 +3,7 @@ import { languageChinese } from "./cn";
 import { languageGerman } from "./de";
 import { languageEnglish } from "./en";
 import { languageKorean } from "./ko";
+import { languageJapanese } from "./ja";
 import { languageVietnamese } from "./vi";
 import { languageChineseTraditional } from "./zh-Hant";
 import { languageSpanish } from "./es";
@@ -19,6 +20,9 @@ export function changeLanguage(lang:string){
     }
     else if(lang === 'ko'){
         language = merge(safeStructuredClone(languageEnglish), languageKorean)
+    }
+    else if(lang === 'ja'){
+        language = merge(safeStructuredClone(languageEnglish), languageJapanese)
     }
     else if(lang === 'vi'){
         language = merge(safeStructuredClone(languageEnglish), languageVietnamese)
@@ -41,6 +45,7 @@ export function changeLanguage(lang:string){
 const LOCALE_MAP: Record<string, string> = {
     en: 'en',
     ko: 'ko',
+    ja: 'ja-JP',
     cn: 'zh-CN',
     'zh-Hant': 'zh-TW',
     de: 'de',

@@ -2,7 +2,7 @@
     import { standaloneWeb } from "src/ts/web/standalone"
     import { HardDriveIcon } from "@lucide/svelte"
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
-    import { AccessibilityIcon, ActivityIcon, PackageIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon } from "@lucide/svelte";
+    import { AccessibilityIcon, ActivityIcon, BookOpenIcon, PackageIcon, PaletteIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon } from "@lucide/svelte";
     import { uiMode } from '../NewUI/uiMode.svelte'
     import { language } from "src/lang";
     import { supportDialogOpen, supportEnabled } from "src/ts/support";
@@ -26,6 +26,8 @@
     import AccessibilitySettings from "./Pages/AccessibilitySettings.svelte";
     import PersonaSettings from "./Pages/PersonaSettings.svelte";
     import MemorySettings from "./Pages/MemorySettings.svelte";
+    import PostMemorySettingsPage from "./Pages/PostMemorySettingsPage.svelte";
+    import IllustrationSettingsPage from "./Pages/IllustrationSettingsPage.svelte";
     import PromptSettings from "./Pages/PromptSettings.svelte";
     import ModuleSettings from "./Pages/Module/ModuleSettings.svelte";
   import { isLite } from "src/ts/lite";
@@ -75,7 +77,7 @@
     // default; the open state is remembered per device. It opens itself
     // whenever one of its pages becomes active (menu, search, deep link).
     const MORE_SETTINGS_KEY = 'risupost.settings.moreOpen'
-    const MORE_SETTINGS_PAGES: number[] = [2, 23, 7, 11, 15, 6]
+    const MORE_SETTINGS_PAGES: number[] = [2, 23, 7, 15, 6]
     let moreOpen = $state((() => {
         try { return localStorage.getItem(MORE_SETTINGS_KEY) === '1' } catch { return false }
     })())
@@ -142,6 +144,8 @@
                         <ScrollTextIcon />
                         <span>{language.promptPresetMenu}</span>
                     </button>
+                    <button class="flex gap-2 items-center hover:text-textcolor" class:text-textcolor={$SettingsMenuIndex === 25} class:text-textcolor2={$SettingsMenuIndex !== 25} onclick={() => { $SettingsMenuIndex = 25 }}><LayersIcon /><span>{language.setupBundle.title}</span></button>
+                    {@render groupTitle(language.longTermMemory)}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 24}
                         class:text-textcolor2={$SettingsMenuIndex !== 24}
@@ -149,9 +153,17 @@
                             $SettingsMenuIndex = 24
                     }}>
                         <BrainIcon />
-                        <span>{language.longTermMemory}</span>
+                        <span>Hypa</span>
                     </button>
-                    <button class="flex gap-2 items-center hover:text-textcolor" class:text-textcolor={$SettingsMenuIndex === 25} class:text-textcolor2={$SettingsMenuIndex !== 25} onclick={() => { $SettingsMenuIndex = 25 }}><LayersIcon /><span>{language.setupBundle.title}</span></button>
+                    <button class="flex gap-2 items-center hover:text-textcolor"
+                        class:text-textcolor={$SettingsMenuIndex === 26}
+                        class:text-textcolor2={$SettingsMenuIndex !== 26}
+                        onclick={() => {
+                            $SettingsMenuIndex = 26
+                    }}>
+                        <BookOpenIcon />
+                        <span>PostMemory</span>
+                    </button>
                     {@render groupTitle(language.uiPolish.settingsGroupCharacter)}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 12}
@@ -191,6 +203,24 @@
                     }}>
                         <MonitorIcon />
                         <span>{language.display}</span>
+                    </button>
+                    <button class="flex gap-2 items-center hover:text-textcolor"
+                        class:text-textcolor={$SettingsMenuIndex === 27}
+                        class:text-textcolor2={$SettingsMenuIndex !== 27}
+                        onclick={() => {
+                            $SettingsMenuIndex = 27
+                    }}>
+                        <PaletteIcon />
+                        <span>{DBState.db.language === 'ko' ? '삽화' : DBState.db.language === 'ja' ? '挿絵' : (DBState.db.language === 'cn' || DBState.db.language === 'zh-Hant') ? '插画' : 'Illustration'}</span>
+                    </button>
+                    <button class="flex gap-2 items-center hover:text-textcolor"
+                        class:text-textcolor={$SettingsMenuIndex === 11}
+                        class:text-textcolor2={$SettingsMenuIndex !== 11}
+                        onclick={() => {
+                            $SettingsMenuIndex = 11
+                    }}>
+                        <AccessibilityIcon />
+                        <span>{language.accessibility}</span>
                     </button>
                 {/if}
                 <button class="flex gap-2 items-center hover:text-textcolor"
@@ -320,15 +350,6 @@
                             <Volume2Icon />
                             <span>{language.soundAndNotification}</span>
                         </button>
-                        <button class="flex gap-2 items-center hover:text-textcolor"
-                            class:text-textcolor={$SettingsMenuIndex === 11}
-                            class:text-textcolor2={$SettingsMenuIndex !== 11}
-                            onclick={() => {
-                                $SettingsMenuIndex = 11
-                        }}>
-                            <AccessibilityIcon />
-                            <span>{language.accessibility}</span>
-                        </button>
                     {/if}
                     <button class="flex gap-2 items-center hover:text-textcolor"
                         class:text-textcolor={$SettingsMenuIndex === 15}
@@ -413,6 +434,10 @@
                             <PersonaSettings/>
                         {:else if $SettingsMenuIndex === 24}
                             <MemorySettings/>
+                        {:else if $SettingsMenuIndex === 26}
+                            <PostMemorySettingsPage/>
+                        {:else if $SettingsMenuIndex === 27}
+                            <IllustrationSettingsPage/>
                         {:else if $SettingsMenuIndex === 25}
                             <SetupBundleSettings/>
                         {:else if $SettingsMenuIndex === 14}

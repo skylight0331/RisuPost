@@ -43,6 +43,8 @@ export const SettingsRoute = {
     InlayImageGallery: 23 as const,
     LongTermMemory: 24 as const,
     SetupBundle: 25 as const,
+    PostMemory: 26 as const,
+    Illustration: 27 as const,
     DeviceSync: 30 as const,
     AppShell: 31 as const,
     DevPanel: 99 as const,

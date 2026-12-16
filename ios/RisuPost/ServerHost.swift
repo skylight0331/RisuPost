@@ -248,11 +248,11 @@ final class ServerHost {
 
     func enteredBackground(pageBusy: Bool) {
         risupost_ios_set_visible(false)
-        flushInBackground()
+        flushInBackground(releaseIfIdle: !pageBusy)
         if pageBusy { holdForGeneration() }
     }
 
-    private func flushInBackground() {
+    private func flushInBackground(releaseIfIdle: Bool = false) {
         let app = UIApplication.shared
         var flushTask: UIBackgroundTaskIdentifier = .invalid
         flushTask = app.beginBackgroundTask(withName: "RisuPost save") {
@@ -261,6 +261,9 @@ final class ServerHost {
         }
         queue.async {
             _ = risupost_ios_flush(Self.flushTimeoutMs)
+            if releaseIfIdle {
+                risupost_ios_release_memory()
+            }
             DispatchQueue.main.async {
                 if flushTask != .invalid {
                     app.endBackgroundTask(flushTask)

@@ -83,6 +83,15 @@ pub fn release_memory() -> Released {
             alive
         });
     }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
     log::info!(
         "[Server] release memory: {} server(s), {} manifest cache entr(ies), {} DB cache(s) dropped{}, {} SQLite cache(s) shrunk, {} hook(s)",
         r.servers,

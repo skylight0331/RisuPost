@@ -190,9 +190,15 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(windows)]
         webview_watch::install(app, &window);
-        window.on_window_event(|event| {
+        let win_for_events = window.clone();
+        window.on_window_event(move |event| {
             if let tauri::WindowEvent::Focused(focused) = event {
                 shell_events::WINDOW_FOCUSED.store(*focused, Ordering::SeqCst);
+                if !*focused && win_for_events.is_minimized().unwrap_or(false) {
+                    thread::spawn(|| {
+                        let _ = risupost_server::release_memory();
+                    });
+                }
             }
         });
     }

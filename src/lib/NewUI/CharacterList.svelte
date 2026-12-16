@@ -2,7 +2,7 @@
     import { ChevronDownIcon, ChevronRightIcon, SearchIcon, PlusIcon } from '@lucide/svelte'
     import { onDestroy } from 'svelte'
     import { language } from 'src/lang'
-    import { DBState, selectedCharID } from 'src/ts/stores.svelte'
+    import { DBState, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { changeChar } from 'src/ts/characters'
     import { promptActivateCharacter } from 'src/ts/characterArchive'
     import { makeAgoText } from 'src/ts/util'
@@ -93,6 +93,7 @@
     }
 
     function pick(e: CharEntry | ArchivedEntry) {
+        settingsOpen.set(false)
         if (e.type === 'char') changeChar(e.index)
         else void promptActivateCharacter(e.chaId, {})
         onPick()

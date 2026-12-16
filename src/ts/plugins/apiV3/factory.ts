@@ -519,15 +519,20 @@ export function scriptSafeStringLiteral(text: string): string {
  */
 export function buildSandboxDocument(csp: string, nonce: string, userCode: string): string {
     const source = scriptSafeStringLiteral(buildGuestScript(userCode));
+    const scheme = (typeof document !== 'undefined' && document.documentElement?.style?.colorScheme === 'light') ? 'light' : 'dark';
     return `
       <!DOCTYPE html>
       <html>
       <head>
         <meta charset="UTF-8">
+        <meta name="color-scheme" content="${scheme}">
         <meta http-equiv="Content-Security-Policy" content="${csp}" id="csp-meta">
       </head>
       <body>
         <style>
+            :root {
+                color-scheme: ${scheme};
+            }
             body {
                 background-color: transparent;
             }

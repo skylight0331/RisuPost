@@ -4,7 +4,7 @@
 import { decryptBuffer, encryptBuffer, selectSingleFile } from '../util';
 import { language } from '../../lang';
 import { downloadFile } from './fileIO';
-import { notifySuccess, notifyWarning } from '../alert';
+import { alertError, notifySuccess, notifyWarning } from '../alert';
 import { prebuiltPresets } from '../process/templates/templates';
 import { defaultColorScheme } from '../gui/colorscheme';
 import { safeStructuredClone } from '../polyfill';
@@ -651,20 +651,31 @@ export async function importPreset(f:{
         return
     }
     let pre:any
-    if(f.name.endsWith('.risupreset') || f.name.endsWith('.risup')){
-        let data = f.data
-        if(f.name.endsWith('.risup')){
-            data = await decodeRPack(data)
+    try {
+        if(f.name.endsWith('.risupreset') || f.name.endsWith('.risup')){
+            let data = f.data
+            if(f.name.endsWith('.risup')){
+                data = await decodeRPack(data)
+            }
+            const decoded = await decodeMsgpack(fflate.decompressSync(data))
+            console.log(decoded)
+            if((decoded?.presetVersion === 0 || decoded?.presetVersion === 2) && decoded?.type === 'preset'){
+                pre = {...presetTemplate,...decodeMsgpack(Buffer.from(await decryptBuffer(decoded.preset ?? decoded.pres, 'risupreset')))}
+            }
         }
-        const decoded = await decodeMsgpack(fflate.decompressSync(data))
-        console.log(decoded)
-        if((decoded.presetVersion === 0 || decoded.presetVersion === 2) && decoded.type === 'preset'){
-            pre = {...presetTemplate,...decodeMsgpack(Buffer.from(await decryptBuffer(decoded.preset ?? decoded.pres, 'risupreset')))}
+        else{
+            pre = {...presetTemplate,...(JSON.parse(Buffer.from(f.data).toString('utf-8')))}
+            console.log(pre)
         }
+    } catch (error) {
+        console.error('Failed to import preset:', error)
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
+        return
     }
-    else{
-        pre = {...presetTemplate,...(JSON.parse(Buffer.from(f.data).toString('utf-8')))}
-        console.log(pre)
+    if(!pre || typeof pre !== 'object'){
+        alertError(language.errors.noData)
+        return
     }
     if(pre?.promptTemplate !== undefined){
         pre.promptTemplate = normalizePromptTemplate(pre.promptTemplate)

@@ -437,7 +437,9 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
             db.modules.push(module)
         } catch (error) {
             console.error(error)
-            alertError(language.errors.noData)
+            const detail = error instanceof Error ? error.message : String(error)
+            alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
+            return
         }
         notifySuccess(language.successImport)
         return
@@ -449,7 +451,8 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
             notifySuccess(language.successImport)
         } catch (error) {
             console.error(error)
-            alertError(language.errors.noData)
+            const detail = error instanceof Error ? error.message : String(error)
+            alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
         }
         return
     }
@@ -527,9 +530,12 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
         }
     } catch (error) {
         console.error(error)
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
+        return
     }
 
-    alertNormal(language.errors.noData)
+    alertError(language.errors.noData)
 }
 
 function getModuleById(id:string){

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { downloadRisuHub, getRisuHub, hubAdditionalHTML, type hubType } from "src/ts/characterCards";
+    import { getRisuHub, hubAdditionalHTML, importCharacterFromRealmPrompt, type hubType } from "src/ts/characterCards";
     import { ArrowLeft, ArrowRight, BanIcon, DownloadIcon, LoaderCircleIcon, MenuIcon, SearchIcon, XIcon } from "@lucide/svelte";
     import { alertInput } from "src/ts/alert";
     import { language } from "src/lang";
@@ -56,20 +56,7 @@
 
     async function importByUrlOrId() {
         menuOpen = false
-        const input = (await alertInput(ko ? 'RisuRealm URL 또는 캐릭터 ID 입력' : 'Enter RisuRealm URL or Character ID'))?.trim()
-        if (!input) return
-        if (input.startsWith('http')) {
-            try {
-                const url = new URL(input)
-                const id = url.searchParams.get('realm') ?? url.searchParams.get('code') ?? url.pathname.split('/').filter(Boolean).at(-1)
-                if (id) {
-                    void downloadRisuHub(id)
-                    return
-                }
-            } catch { /* fall through */ }
-        }
-        const id = input.split('?').at(-1)
-        if (id) void downloadRisuHub(id)
+        await importCharacterFromRealmPrompt()
     }
 
     void getHub()

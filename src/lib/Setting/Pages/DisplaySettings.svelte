@@ -21,6 +21,15 @@
     import { realmMode, setRealmEnabled } from "src/lib/NewUI/realmMode.svelte";
     import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, setUiScale, uiScale } from "src/ts/gui/uiScale.svelte";
     import { plainDisplayState, setPlainDisplay } from "src/ts/gui/plainDisplay.svelte";
+    import SegmentedControl from "src/lib/UI/GUI/SegmentedControl.svelte";
+    import { notificationState, saveNotificationSettings } from "src/ts/notifications/center.svelte";
+
+    let genDetail = $state(notificationState.settings.generationDetail);
+    $effect(() => {
+        if (genDetail !== notificationState.settings.generationDetail) {
+            saveNotificationSettings({ generationDetail: genDetail });
+        }
+    });
 
 </script>
 
@@ -59,6 +68,29 @@
     <div class="flex flex-col gap-1 pt-2 border-t border-darkborderc/60">
         <CheckInput check={realmMode.enabled} name={language.newUi.showRealm} onChange={(v) => setRealmEnabled(v)} />
         <span class="text-xs text-textcolor2">{language.newUi.showRealmDesc}</span>
+    </div>
+    <div class="flex flex-col gap-2 pt-2 border-t border-darkborderc/60">
+        <div class="flex flex-col gap-1">
+            <CheckInput
+                check={notificationState.settings.generationCard}
+                name={language.notifications.generationCard}
+                onChange={(v) => saveNotificationSettings({ generationCard: v })}
+            />
+            <span class="text-xs text-textcolor2">{language.notifications.generationCardDesc}</span>
+        </div>
+        {#if notificationState.settings.generationCard}
+            <div class="flex items-center justify-between gap-2 pt-1">
+                <span class="text-xs text-textcolor2">{language.notifications.generationDetail}</span>
+                <SegmentedControl
+                    bind:value={genDetail}
+                    size="sm"
+                    options={[
+                        { value: 'brief', label: language.notifications.detailBrief },
+                        { value: 'detailed', label: language.notifications.detailDetailed },
+                    ]}
+                />
+            </div>
+        {/if}
     </div>
 </div>
 <PresetHeader

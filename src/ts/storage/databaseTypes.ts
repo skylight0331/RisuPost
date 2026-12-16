@@ -202,6 +202,8 @@ export interface Database{
      * 'ctrl-enter'/'shift-enter': that combo sends (Enter newline);
      * 'button': only the send button (Enter newline). */
     sendKeyMobile: 'enter' | 'ctrl-enter' | 'shift-enter' | 'button'
+    /** Confirm message edits with Enter (Shift+Enter inserts newline). Default true. */
+    editConfirmWithEnter: boolean
     fixedChatTextarea:boolean
     clickToEdit: boolean
     enableBlockPartialEdit: boolean

@@ -139,8 +139,11 @@ export async function updatePlugin(plugin: RisuPlugin) {
             })
             return true
         }
+        alertError(`Plugin update failed (${plugin.name}): HTTP ${response.status} ${response.statusText || ''}`.trim())
     } catch (error) {
         console.error('Failed to update plugin:', error)
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(`Plugin update failed (${plugin.name}): ${detail}`)
     }
     return false
 }
@@ -178,7 +181,7 @@ export async function importPlugin(code:string|null = null, argu:{
             jsFile = code
         }
 
-        const splitedJs = jsFile.split('\n')
+        const splitedJs = jsFile.replace(/\r\n?/g, '\n').split('\n')
         let name = ''
         for (const line of splitedJs) {
             if (line.startsWith('//@name')) {
@@ -204,18 +207,20 @@ export async function importPlugin(code:string|null = null, argu:{
         let updateURL: string = ''
         let versionOfPlugin: string = '' //This is the version of the plugin itself, not the API version
         let apiVersion = '2.0'
+        let declaredApiVersions: string[] = []
         let ipcList: string[] = []
         for (const line of splitedJs) {
             if (line.startsWith('//@name')) {
-                const provied = line.slice(7)
+                const provied = line.slice(7).trim()
                 if (provied === '') {
                     showError('plugin name must be longer than 0, did you put it correctly?')
                     return
                 }
-                name = provied.trim()
+                name = provied
             }
             if(line.startsWith('//@api')){
-                const proviedVersions = line.slice(6).trim().split(' ')
+                const proviedVersions = line.slice(6).trim().split(/\s+/).filter(Boolean)
+                declaredApiVersions.push(...proviedVersions)
                 const supportedVersions = ['2.0','2.1','3.0']
                 for(const ver of proviedVersions){
                     if(supportedVersions.includes(ver)){
@@ -228,16 +233,16 @@ export async function importPlugin(code:string|null = null, argu:{
                 }
             }
             if (line.startsWith('//@display-name')) {
-                const provied = line.slice('//@display-name'.length + 1)
+                const provied = line.slice('//@display-name'.length + 1).trim()
                 if (provied === '') {
                     showError('plugin display name must be longer than 0, did you put it correctly?')
                     return
                 }
-                displayName = provied.trim()
+                displayName = provied
             }
 
             if (line.startsWith('//@link')) {
-                const link = line.split(" ")[1]
+                const link = (line.split(/\s+/)[1] ?? '').trim()
                 if (!link || link === '') {
                     showError('plugin link is empty, did you put it correctly?')
                     return
@@ -360,8 +365,15 @@ export async function importPlugin(code:string|null = null, argu:{
             try {
                 jsFile = await pluginCodeTranspiler(jsFile)                
             } catch (error) {
-                showError('Failed to transpile TypeScript code: ' + error.message)
+                const detail = error instanceof Error ? error.message : String(error)
+                showError('Failed to transpile TypeScript code: ' + detail)
+                return
             }
+        }
+
+        if (declaredApiVersions.length > 0 && !declaredApiVersions.some(v => ['2.0', '2.1', '3.0'].includes(v))) {
+            showError(`Unsupported plugin API version (${declaredApiVersions.join(', ')}). Supported versions: 3.0, 2.1, 2.0.`)
+            return
         }
 
         let apiInternalVersion: 2|'2.1'|'3.0' = '2.1'
@@ -371,7 +383,7 @@ export async function importPlugin(code:string|null = null, argu:{
             // opt-in (same policy as allowV2Plugin). Already-installed 2.1 plugins
             // keep running regardless — this only gates new installs/updates.
             if(!DBState.db.allowV21Plugin){
-                showError('Your plugin specifies API version 2.1, which is outdated and no longer supported. Please update your plugin to use at least API version 3.0.')
+                showError('This plugin requires API version 2.1. Enable "Allow API 2.1 plugins" in Plugin settings, or update the plugin to API 3.0.')
                 return
             }
             const safety = await checkCodeSafety(jsFile)
@@ -392,7 +404,7 @@ export async function importPlugin(code:string|null = null, argu:{
         }
         else if(apiVersion === '2.0'){
             if(!DBState.db.allowV2Plugin){
-                showError('Your code does not include //@api or specifies API version 2.0, which is outdated. Please update your plugin to use at least API version 3.0.')
+                showError('This plugin has no //@api header or specifies API version 2.0. Enable "Allow API 2.0 plugins" in Plugin settings, or update the plugin to API 3.0.')
                 return
             }
             apiInternalVersion = 2
@@ -477,7 +489,8 @@ export async function importPlugin(code:string|null = null, argu:{
 
     } catch (error) {
         console.error(error)
-        alertError(language.errors.noData)
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
     }
 }
 

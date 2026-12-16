@@ -30,11 +30,13 @@ export const languageSettingsItems: SettingItem[] = [
         classes: 'mt-4',
         options: {
             selectOptions: [
-                { value: 'de', label: 'Deutsch' },
-                { value: 'en', label: 'English' },
                 { value: 'ko', label: '한국어' },
-                { value: 'cn', label: '中文' },
-                { value: 'zh-Hant', label: '中文(繁體)' },
+                { value: 'en', label: 'English' },
+                { value: 'ja', label: '日本語' },
+                { value: 'cn', label: '中文 (简体)' },
+                { value: 'zh-Hant', label: '中文 (繁體)' },
+                { value: 'de', label: 'Deutsch' },
+                { value: 'es', label: 'Español' },
                 { value: 'vi', label: 'Tiếng Việt' },
                 { value: 'translang', label: '[Translate in your own language]' },
             ],
@@ -47,7 +49,7 @@ export const languageSettingsItems: SettingItem[] = [
                 ]);
 
                 if (parseInt(j) === 0) {
-                    const langs = ['de', 'ko', 'cn', 'vi', 'zh-Hant'];
+                    const langs = ['ko', 'ja', 'cn', 'zh-Hant', 'de', 'es', 'vi'];
                     const lang = parseInt(await alertSelect(langs));
                     changeLanguage(langs[lang]);
                     downloadFile(
@@ -79,6 +81,7 @@ export const languageSettingsItems: SettingItem[] = [
     {
         id: 'lang.restartWarn',
         type: 'header',
+        labelKey: 'languageRestartHint',
         fallbackLabel: 'Close the settings to take effect',
         options: { level: 'span' },
         classes: 'bg-red-500 text-sm',

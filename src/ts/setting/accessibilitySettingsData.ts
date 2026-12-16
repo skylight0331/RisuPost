@@ -50,6 +50,14 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['send', 'enter', 'keyboard', 'submit', 'mobile']
     },
     {
+        id: 'acc.editConfirmWithEnter',
+        type: 'check',
+        labelKey: 'editConfirmWithEnter',
+        fallbackLabel: 'Confirm message edit with Enter (Shift+Enter for newline)',
+        bindKey: 'editConfirmWithEnter',
+        keywords: ['edit', 'enter', 'shift', 'confirm', 'newline', 'keyboard']
+    },
+    {
         id: 'acc.fixedChatTextarea',
         type: 'check',
         labelKey: 'fixedChatTextarea',
@@ -370,6 +378,7 @@ export const accessibilityEditingItems = pick([
     'acc.confirmReroll',
     'acc.sendKeyPC',
     'acc.sendKeyMobile',
+    'acc.editConfirmWithEnter',
     'acc.fixedChatTextarea',
     'acc.clickToEdit',
     'acc.enableBlockPartialEdit',

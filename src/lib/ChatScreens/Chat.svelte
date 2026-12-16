@@ -961,12 +961,12 @@
 
 {#snippet textBox()}
     {#if editTranslationMode}
-        <AutoresizeArea bind:value={editTranslationText} handleLongPress={() => {
+        <AutoresizeArea bind:value={editTranslationText} onConfirm={() => saveTranslationEdit()} handleLongPress={() => {
             saveTranslationEdit()
         }} />
     {/if}
     {#if editMode}
-        <AutoresizeArea bind:value={message} handleLongPress={() => {
+        <AutoresizeArea bind:value={message} onConfirm={() => toggleOriginalEdit()} handleLongPress={() => {
             editMode = false
         }} />
     {:else if isComment}

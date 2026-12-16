@@ -21,8 +21,8 @@
 
 <div class="nu-main">
     <header class="nu-topbar nu-chrome">
-        <button class="nu-btn" onclick={back}>
-            <ArrowLeftIcon size={18} aria-hidden="true" />{language.newUi.back}
+        <button class="nu-btn nu-btn-icon" title={language.newUi.back} aria-label={language.newUi.back} onclick={back}>
+            <ArrowLeftIcon size={18} aria-hidden="true" />
         </button>
         <div class="nu-topbar-title"><strong>{language.newUi.settings}</strong></div>
         <span class="nu-spacer"></span>

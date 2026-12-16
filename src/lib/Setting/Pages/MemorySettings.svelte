@@ -213,19 +213,16 @@
 {/snippet}
 
 {#if !editingPreset}
-<SettingPage title={language.longTermMemory}>
+<SettingPage title="Hypa">
     <SettingTabs
         tabs={[
             { label: language.presets, value: 0 },
-            { label: 'PostMemory', value: 2 },
             { label: language.embedding, value: 1 },
         ]}
         bind:selected={tab}
     />
 
-{#if tab === 2}
-    <PostMemory {ko} onCreate={addRecall} />
-{:else if tab === 1}
+{#if tab === 1}
     <div class="[&>*:first-child]:border-t-0">
     <SettingRowLayout item={field('embedding', language.embedding, 'embedding')}>
         {#snippet control()}

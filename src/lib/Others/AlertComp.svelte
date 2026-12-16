@@ -418,6 +418,21 @@
                             <ChevronRightIcon />
                         </div>
                     </button>
+                    <button class="border-darkborderc border py-2 px-8 flex rounded-md hover:ring-2 items-center mt-2" onclick={((e) => {
+                        e.stopPropagation()
+                        e.preventDefault()
+                        alertStore.set({
+                            type: 'none',
+                            msg: 'importRealm'
+                        })
+                    })}>
+                        <div class="flex flex-col justify-start items-start">
+                            <span>{DBState.db.language === 'ko' ? 'RisuRealm 링크로 가져오기' : DBState.db.language === 'ja' ? 'RisuRealmリンクからインポート' : (DBState.db.language === 'cn' || DBState.db.language === 'zh-Hant') ? '通过 RisuRealm 链接导入' : 'Import from RisuRealm URL / ID'}</span>
+                        </div>
+                        <div class="ml-9 float-right flex-1 flex justify-end">
+                            <ChevronRightIcon />
+                        </div>
+                    </button>
                     <button class="border-darkborderc border py-2 px-8 flex rounded-md hover:ring-2 items-center mt-2" onclick={(e) => {
                         e.stopPropagation()
                         e.preventDefault()

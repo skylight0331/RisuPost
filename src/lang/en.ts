@@ -3784,6 +3784,8 @@ export const languageEnglish = {
         replaced: "File replaced.",
         added: (n: number) => `Added ${n} asset(s).`,
     },
+    editConfirmWithEnter: "Confirm message edit with Enter (Shift+Enter for newline)",
+    languageRestartHint: "Close settings to apply the language change",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

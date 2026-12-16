@@ -93,7 +93,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     fs::write(data.join(".web-library"), b"RisuPost Web\n")?;
     logging::init();
-    let mut cfg = Config::from_map(Default::default(), data.clone());
+    let env_map: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let mut cfg = Config::from_map(env_map, data.clone());
     cfg.host = Some("127.0.0.1".into());
     cfg.port = port;
     cfg.app_root = root.to_owned();

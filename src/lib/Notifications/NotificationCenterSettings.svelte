@@ -5,17 +5,11 @@
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
     import SoundGroup from 'src/lib/Setting/Pages/Sound/SoundGroup.svelte'
     import SoundRow from 'src/lib/Setting/Pages/Sound/SoundRow.svelte'
-    import SegmentedControl from 'src/lib/UI/GUI/SegmentedControl.svelte'
     import { notificationState, saveNotificationSettings, setKindSetting } from 'src/ts/notifications/center.svelte'
     import { TOAST_SECONDS_MAX, TOAST_SECONDS_MIN, NOTIFICATION_KINDS, type NotificationKind } from 'src/ts/notifications/model'
 
     const t = language.notifications
     const kindLabel: Record<NotificationKind, string> = { generation: t.kindGeneration, sync: t.kindSync, system: t.kindSystem }
-
-    let detail = $state(notificationState.settings.generationDetail)
-    $effect(() => {
-        if (detail !== notificationState.settings.generationDetail) saveNotificationSettings({ generationDetail: detail })
-    })
 </script>
 
 <SoundGroup title={t.settingsTitle}>
@@ -45,14 +39,5 @@
             onchange={(e) => saveNotificationSettings({ toastSeconds: Number((e.currentTarget as HTMLInputElement).value) })} />
     </SoundRow>
 
-    <SoundRow label={t.generationCard} description={t.generationCardDesc}>
-        <label>
-            <span class="sr-only">{t.generationCard}</span>
-            <ShSwitch checked={notificationState.settings.generationCard} onCheckedChange={(v) => saveNotificationSettings({ generationCard: v })} />
-        </label>
-    </SoundRow>
-    <SoundRow label={t.generationDetail} dimmed={!notificationState.settings.generationCard}>
-        <SegmentedControl bind:value={detail} size="sm" options={[{ value: 'brief', label: t.detailBrief }, { value: 'detailed', label: t.detailDetailed }]} />
-    </SoundRow>
     <p class="text-xs text-textcolor2 mt-1">{t.osRelation}</p>
 </SoundGroup>

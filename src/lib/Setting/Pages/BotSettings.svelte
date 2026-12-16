@@ -468,17 +468,6 @@
 ]} bind:selected={$BotSubmenuIndex} />
 
 {#if $BotSubmenuIndex === 0}
-    <ShAlert variant="warning" className="mt-4">
-        {#snippet icon()}<TriangleAlertIcon />{/snippet}
-        {#snippet title()}{language.botSettingsLegacyTitle}{/snippet}
-        {language.botSettingsLegacyDesc}
-        {#snippet action()}
-            <ShButton variant="outline" size="sm" onclick={() => openSettings(SettingsRoute.ModelPreset)}>
-                {language.modelPresetMenu}
-                <ArrowRightIcon size={14} />
-            </ShButton>
-        {/snippet}
-    </ShAlert>
     {@render modelFields()}
 
     <AuxModelSelectors />

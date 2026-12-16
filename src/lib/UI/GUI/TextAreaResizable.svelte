@@ -9,9 +9,21 @@
     interface Props {
         value?: string;
         handleLongPress?: any;
+        onConfirm?: () => void;
     }
 
-  let { value = $bindable(''), handleLongPress = (e:MouseEvent) => {} }: Props = $props();
+  let { value = $bindable(''), handleLongPress = (e:MouseEvent) => {}, onConfirm }: Props = $props();
+
+    function handleKeyDown(e: KeyboardEvent) {
+        if (!onConfirm) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && DBState.db.editConfirmWithEnter !== false) {
+            if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                onConfirm();
+            }
+        }
+    }
 
     function resize() {
         // The 0px reset briefly shrinks the chat scroller; when the view is near its far end the
@@ -40,6 +52,7 @@
 <textarea
     bind:this={textarea}
     oninput={handleInput}
+    onkeydown={handleKeyDown}
     use:longpress={handleLongPress}
     bind:value={value}
     class="rounded-md p-2 text-textcolor bg-transparent resize-none overflow-y-hidden border border-darkborderc w-full message-edit-area"

@@ -1815,10 +1815,74 @@ export async function getHubResources(id: string) {
     return Buffer.from(await res.arrayBuffer())
 }
 
+export function parseRealmCharacterId(rawInput: string): string | null {
+    const input = rawInput.trim()
+    if (!input) return null
+
+    // Handle full or scheme-less URLs (e.g. https://realm.risuai.net/character/<id> or realm.risuai.net/character/<id>)
+    if (/^(https?:\/\/|realm\.risuai\.net\/|risuai\.xyz\/)/i.test(input) || input.includes('://')) {
+        try {
+            const url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`)
+            const queryId = url.searchParams.get('realm') ?? url.searchParams.get('code') ?? url.searchParams.get('id')
+            if (queryId && queryId.trim()) return queryId.trim()
+            const charMatch = url.pathname.match(/\/character\/([^/?#]+)/i)
+            if (charMatch?.[1]) return decodeURIComponent(charMatch[1]).trim()
+            const segments = url.pathname.split('/').filter(Boolean)
+            if (segments.length > 0) return decodeURIComponent(segments[segments.length - 1]).trim()
+        } catch {
+            // Fall through to raw ID handling
+        }
+    }
+
+    // Raw ID (strip accidental query/hash)
+    const stripped = input.split(/[?#]/)[0].trim()
+    if (!stripped || /\s/.test(stripped) || stripped.includes('/')) {
+        return null
+    }
+    return stripped
+}
+
+export async function importCharacterFromRealmPrompt(): Promise<boolean> {
+    const lang = getDatabase().language
+    const promptMsg = lang === 'ko'
+        ? 'RisuRealm 캐릭터 링크(URL) 또는 캐릭터 ID를 입력하세요.'
+        : lang === 'ja'
+            ? 'RisuRealmキャラクターのURLまたはIDを入力してください。'
+            : (lang === 'cn' || lang === 'zh-Hant')
+                ? '请输入 RisuRealm 角色链接 (URL) 或角色 ID。'
+                : 'Enter a RisuRealm character URL or ID.'
+    const input = await alertInput(promptMsg)
+    if (!input || !input.trim()) return false
+    const id = parseRealmCharacterId(input)
+    if (!id) {
+        const invalidMsg = lang === 'ko'
+            ? '올바른 RisuRealm 링크 또는 캐릭터 ID가 아닙니다.'
+            : lang === 'ja'
+                ? '有効なRisuRealm URLまたはキャラクターIDではありません。'
+                : (lang === 'cn' || lang === 'zh-Hant')
+                    ? '无效的 RisuRealm 链接或角色 ID。'
+                    : 'Invalid RisuRealm URL or character ID.'
+        alertError(invalidMsg)
+        return false
+    }
+    await downloadRisuHub(id)
+    return true
+}
+
 export async function downloadRisuHub(id: string, arg: {
     forceRedirect?: boolean
     creator?: string
 } = {}) {
+    let waitShown = false
+    const clearWait = () => {
+        if (waitShown) {
+            waitShown = false
+            alertStore.set({
+                type: 'none',
+                msg: ''
+            })
+        }
+    }
     try {
         if (!arg.forceRedirect) {
             if (!(await alertTOS())) {
@@ -1843,14 +1907,17 @@ export async function downloadRisuHub(id: string, arg: {
                 type: 'wait',
                 msg: 'Downloading...'
             })
+            waitShown = true
         }
-        const res = await fetch('https://realm.risuai.net/api/v1/download/dynamic/' + id + '?cors=true', {
+        const res = await fetch('https://realm.risuai.net/api/v1/download/dynamic/' + encodeURIComponent(id) + '?cors=true', {
             headers: {
                 'x-risu-api-version': '4'
             }
         })
         if (res.status !== 200) {
-            notifyError(await res.text())
+            clearWait()
+            const body = (await res.text()).trim()
+            alertError(body ? `RisuRealm download failed (HTTP ${res.status}): ${body}` : `RisuRealm download failed (HTTP ${res.status})`)
             return
         }
         const ct = res.headers.get('content-type')
@@ -1879,6 +1946,7 @@ export async function downloadRisuHub(id: string, arg: {
                     }
                 } catch {}
             }
+            clearWait()
             return
         }
         const result = await res.json()
@@ -1898,14 +1966,13 @@ export async function downloadRisuHub(id: string, arg: {
                     localStorage.setItem('risu-last-active-character', char.chaId)
                 }
             } catch {}
-            alertStore.set({
-                type: 'none',
-                msg: ''
-            })
         }
+        clearWait()
     } catch (error) {
+        clearWait()
         console.error(error)
-        alertError('Error while importing')
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(detail ? `Error while importing from RisuRealm: ${detail}` : 'Error while importing from RisuRealm')
     }
 }
 

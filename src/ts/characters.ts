@@ -14,7 +14,7 @@ import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, requiresF
 import { updateInlayScreen } from "./process/inlayScreen";
 import { parseMarkdownSafe } from "./parser/parser.svelte";
 import { translateHTML } from "./translator/translator";
-import { importCharacter } from "./characterCards";
+import { importCharacter, importCharacterFromRealmPrompt } from "./characterCards";
 import { importCharacterPackage } from "./characterPackage";
 import { protonImportDialogOpen } from "./proton/protonImport";
 import { PngChunk } from "./pngChunk";
@@ -683,6 +683,10 @@ export async function addCharacter(arg:{
         case 'importCharacter':
             await importCharacter()
             break
+        case 'importRealm':
+            await importCharacterFromRealmPrompt()
+            MobileGUIStack.set(1)
+            return
         case 'importPackage':
             await importCharacterPackage()
             break

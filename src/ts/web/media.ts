@@ -11,9 +11,9 @@ const types: Record<string, string> = {
     mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
     flac: 'audio/flac', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
 }
-function trim() {
+function trim(aggressive = false) {
     timer = undefined
-    if (cache.size <= 200 && used <= cap) return
+    if (!aggressive && cache.size <= 200 && used <= cap) return
     // Never invalidate an on-screen image, playing media or background.
     const active = new Set<string>()
     for (const node of document.querySelectorAll('[src^="blob:"], [poster^="blob:"], [style*="blob:"]')) {
@@ -24,9 +24,19 @@ function trim() {
     for (const [id, item] of cache) {
         if (active.has(item.url)) continue
         forgetMedia(id)
-        if (cache.size <= 160 && used <= cap * 0.8) break
+        if (!aggressive && cache.size <= 160 && used <= cap * 0.8) break
     }
-    if (cache.size > 200 || used > cap) timer = setTimeout(trim, 15000)
+    if (!aggressive && (cache.size > 200 || used > cap)) timer = setTimeout(() => trim(false), 15000)
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden && cache.size > 0) trim(true)
+    })
+}
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => {
+        if (cache.size > 0) trim(true)
+    })
 }
 export function forgetMedia(id: string) {
     pending.delete(id)

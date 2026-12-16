@@ -7,6 +7,7 @@
     import { language } from 'src/lang'
     import { DBState, selectedCharID, openCharacterManager, settingsOpen, additionalHamburgerMenu, additionalChatMenu } from 'src/ts/stores.svelte'
     import { changeChar, addCharacter, deselectCharacter } from 'src/ts/characters'
+    import { importCharacterFromRealmPrompt } from 'src/ts/characterCards'
     import { changeChatTo } from 'src/ts/globalApi.svelte'
     import { openSettings, SettingsRoute, type SettingsRouteValue } from 'src/ts/routing'
     import { createNewChat, matches, recentCharacters } from './data.svelte'
@@ -65,6 +66,7 @@
             ] : []),
             ...(globalSearchAvailable ? [{ id: 'gsearch', group: g.groupActions, label: g.searchAllChats, run: () => { nuState.globalSearchOpen = true } }] : []),
             { id: 'add', group: g.groupActions, label: g.addCharacter, run: () => { void addCharacter() } },
+            { id: 'import-realm', group: g.groupActions, label: DBState.db.language === 'ko' ? 'RisuRealm 링크로 캐릭터 가져오기' : DBState.db.language === 'ja' ? 'RisuRealmリンクからインポート' : (DBState.db.language === 'cn' || DBState.db.language === 'zh-Hant') ? '通过 RisuRealm 链接导入角色' : 'Import character from RisuRealm URL', run: () => { void importCharacterFromRealmPrompt() } },
             { id: 'manage', group: g.groupActions, label: g.characterManager, run: () => openCharacterManager.set(true) },
             { id: 'settings', group: g.groupActions, label: g.settings, run: () => settingsOpen.set(true) },
             ...(canCollapseNav(layoutForWidth(window.innerWidth)) ? [{ id: 'sidebar', group: g.groupActions, label: nuState.navCollapsed ? g.expandSidebar : g.collapseSidebar, hint: navShortcutLabel(), run: () => setNavCollapsed(!nuState.navCollapsed) }] : []),
@@ -77,14 +79,14 @@
             })),
         ]
         if (!query) {
-            const recent = recentCharacters(6).map(c => ({ id: 'rc' + c.index, group: g.recent, label: c.name, run: () => changeChar(c.index) }))
+            const recent = recentCharacters(6).map(c => ({ id: 'rc' + c.index, group: g.recent, label: c.name, run: () => { settingsOpen.set(false); changeChar(c.index) } }))
             return [...actions, ...recent]
         }
         const chars = DBState.db.characters
             .map((c, index) => ({ c, index }))
             .filter(({ c }) => !c.trashTime && c.chaId !== '§playground' && matches(c.name, query))
             .slice(0, 8)
-            .map(({ c, index }) => ({ id: 'c' + index, group: g.groupCharacters, label: c.name, run: () => changeChar(index) }))
+            .map(({ c, index }) => ({ id: 'c' + index, group: g.groupCharacters, label: c.name, run: () => { settingsOpen.set(false); changeChar(index) } }))
         const chara = hasChar ? DBState.db.characters[$selectedCharID] : null
         const chats = (chara?.chats ?? [])
             .map((c, i) => ({ c, i }))

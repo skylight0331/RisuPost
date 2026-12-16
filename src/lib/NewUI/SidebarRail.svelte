@@ -45,6 +45,7 @@
     })
 
     function pick(e: CharEntry | ArchivedEntry) {
+        settingsOpen.set(false)
         if (e.type === 'char') changeChar(e.index)
         else void promptActivateCharacter(e.chaId, {})
     }

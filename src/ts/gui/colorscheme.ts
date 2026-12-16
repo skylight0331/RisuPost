@@ -387,6 +387,9 @@ export function updateColorScheme(){
             "--risu-theme-primary": colorScheme.primary ?? defaultColorScheme.primary,
         })
         ColorSchemeTypeStore.set(colorScheme.type)
+        if (typeof document !== 'undefined' && document.documentElement) {
+            document.documentElement.style.colorScheme = colorScheme.type === 'light' ? 'light' : 'dark'
+        }
     } catch (error) {}
 }
 
