@@ -2,8 +2,6 @@
 name: macOS universal DMG
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/macos-dmg]
 permissions:
   contents: read
 concurrency:
