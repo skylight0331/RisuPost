@@ -657,7 +657,7 @@ async function readCardExportImage(image?: string) {
 }
 
 
-async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'normal' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
+async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'normal' | 'hub' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
     if(!card ||(card.spec !== 'chara_card_v2' && card.spec !== 'chara_card_v3' )){
         return false
     }
@@ -1855,22 +1855,19 @@ export async function downloadRisuHub(id: string, arg: {
         }
         const ct = res.headers.get('content-type')
         if (ct === 'image/png' || ct === 'application/zip' || ct === 'application/charx') {
-            let db = getDatabase()
             if (ct === 'application/zip' || ct === 'application/charx') {
                 await importCharacterProcess({
                     name: 'realm.charx',
                     data: new Uint8Array(await res.arrayBuffer()),
-                    lightningRealmImport: db.lightningRealmImport,
                 })
             } else {
                 await importCharacterProcess({
                     name: 'realm.png',
                     data: res.body,
-                    lightningRealmImport: db.lightningRealmImport,
                 })
             }
             checkCharOrder()
-            db = getDatabase()
+            const db = getDatabase()
             if (db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
                 const index = db.characters.length - 1
                 characterFormatUpdate(index)
