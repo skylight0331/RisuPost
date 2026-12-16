@@ -149,6 +149,41 @@ try {
                 assert.equal(await test('start').count(), 0)
                 console.log(engine, 'update installed and first-run state retained')
             }
+            if (!prod && !fixture && flag('onboarding')) {
+                await page.evaluate(async () => {
+                    const db = window.__risupostTest.DBState.db
+                    db.modelPresets = ['one', 'two'].map(id => ({
+                        id, name: 'Setup ' + id, profileSnapshot: { adapterKind: 'openai-compatible', capabilities: [] }
+                    }))
+                    db.defaultModelBinding = { main: '', sub: 'missing', aux: {}, separateAux: false }
+                })
+                await test('preset').waitFor({ state: 'detached' })
+                await page.evaluate(() => { window.__risupostTest.DBState.db.defaultModelBinding = undefined })
+                await test('preset').waitFor()
+                assert.ok(await test('use-preset').isDisabled())
+                await test('preset').selectOption('two')
+                await shot('choose-preset')
+                await test('use-preset').click()
+                await test('default').waitFor()
+                assert.match(await test('default').innerText(), /Setup two/)
+                await shot('confirmed')
+                assert.equal(await page.evaluate(async () => (await window.__risupostTest.golden()).globalApi.flushSaves()), true)
+                const defaults = async () => page.evaluate(async () => {
+                    const { characters } = await window.__risupostTest.golden()
+                    const chat = characters.createBlankChar().chats[0]
+                    return [chat.useModelPreset, chat.modelBinding?.main, chat.modelBinding?.sub]
+                })
+                assert.deepEqual(await defaults(), [true, 'two', 'two'])
+                await page.reload({ waitUntil: 'domcontentloaded' })
+                await test('default').waitFor()
+                assert.deepEqual(await defaults(), [true, 'two', 'two'])
+                await test('change-default').click()
+                assert.equal(await test('preset').inputValue(), 'two')
+                await test('preset').selectOption('one')
+                await test('use-preset').click()
+                assert.deepEqual(await defaults(), [true, 'one', 'one'])
+                console.log(engine, 'new chat defaults survive reload and respect custom slots')
+            }
             if (fixture) {
                 await test('storage-open').click()
                 await test('storage').waitFor()
