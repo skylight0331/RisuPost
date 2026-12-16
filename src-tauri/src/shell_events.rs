@@ -121,14 +121,14 @@ pub fn openable_files<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Ve
             let path = PathBuf::from(&arg);
             if path.is_absolute() { path } else { cwd.join(path) }
         })
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .map(|ext| OPENABLE_EXTENSIONS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
-                    .unwrap_or(false)
-        })
+        .filter(|path| is_openable_file(path))
         .collect()
+}
+
+pub fn is_openable_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| OPENABLE_EXTENSIONS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
+        && path.is_file()
 }
 
 pub fn queue_files(app: &AppHandle, files: Vec<PathBuf>) {

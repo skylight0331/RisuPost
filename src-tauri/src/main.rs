@@ -112,6 +112,17 @@ fn main() {
         .expect("failed to build the app");
 
     app.run(|app, event| {
+        // Finder sends URLs to the existing process, including on first launch.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Opened { urls } = &event {
+            let files = urls
+                .iter()
+                .filter(|url| url.scheme() == "file")
+                .filter_map(|url| url.to_file_path().ok())
+                .filter(|path| shell_events::is_openable_file(path))
+                .collect();
+            shell_events::queue_files(app, files);
+        }
         if let RunEvent::Exit = event {
             app.state::<shell_events::Channel>().stopping.store(true, Ordering::SeqCst);
             server_host::stop(app);

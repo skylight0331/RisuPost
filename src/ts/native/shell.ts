@@ -1,6 +1,6 @@
 // Talks to the native app shell around the page, when there is one:
 //  - Android: the WebView's `RisuPostApp` JavaScript interface (MainActivity.kt).
-//  - Windows: the embedded server's /api/app/* routes (server/node/app-shell.cjs),
+//  - Desktop: the embedded server's /api/app/* routes (server/rust/crates/server/src/app_shell.rs),
 //    which pass requests on to the Tauri shell.
 //  - iOS (experimental, ios/): the same /api/app/* routes as Windows, plus
 //    `webkit.messageHandlers.risupostIOS` for what only the page knows
@@ -59,12 +59,12 @@ function hasShellToken(): boolean {
     return typeof (globalThis as { __RISUPOST_SHELL__?: { token?: unknown } }).__RISUPOST_SHELL__?.token === 'string'
 }
 
-export function appShellKind(): 'android' | 'windows' | 'linux' | 'ios' | null {
+export function appShellKind(): 'android' | 'windows' | 'linux' | 'macos' | 'ios' | null {
     if (androidBridge()) return 'android'
     if (iosBridge() && hasShellToken()) return 'ios'
     if (hasShellToken()) {
         const platform = (globalThis as { __RISUPOST_SHELL__?: { platform?: unknown } }).__RISUPOST_SHELL__?.platform
-        return platform === 'linux' ? 'linux' : 'windows'
+        return platform === 'linux' || platform === 'macos' ? platform : 'windows'
     }
     return null
 }
@@ -226,7 +226,7 @@ export function startAppShell() {
             reportMobileWork(busy)
             setReplyRenewal(busy ? () => bridge.setBusy?.(true) : undefined)
         })
-    } else if (kind === 'windows' || kind === 'linux') {
+    } else if (kind === 'windows' || kind === 'linux' || kind === 'macos') {
         void pollPageEvents()
     } else if (kind === 'ios') {
         // Opened files and the like come through the server, as on Windows.
