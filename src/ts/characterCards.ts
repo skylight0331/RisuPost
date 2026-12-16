@@ -1,12 +1,16 @@
 import { cardFileName } from './cardFileName'
-import { alertCardExport, alertConfirm, alertError, alertInput, alertStore, alertWait, notifySuccess, notifyError } from "./alert"
+import { alertCardExport, alertConfirm, alertError, alertInput, alertNormal, alertStore, alertTOS, alertWait, notifySuccess, notifyError } from "./alert"
 import { defaultSdDataFunc, type character, setDatabase, type customscript, type loreSettings, type loreBook, type triggerscript, importPreset, getDatabase, setDatabaseLite, appVer, newChatModelDefaults } from "./storage/database.svelte"
 import { checkNullish, decryptBuffer, isKnownUri, selectFileByDom, sleep } from "./util"
 import { language } from "src/lang"
 import { v4 as uuidv4, v4 } from 'uuid';
 import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "./globalApi.svelte"
 import { compressImage, getImageType } from "./media"
-import { DBState } from "./stores.svelte"
+import { DBState, selectedCharID } from "./stores.svelte"
+import { writable, type Writable } from "svelte/store"
+import { standaloneWeb } from "./web/standalone"
+import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
+import { characterFormatUpdate } from "./characters"
 import { openSettings, SettingsRoute } from "./routing"
 import { hasher } from "./hasher"
 import { type CharacterCardV3, type LorebookEntry } from '@risuai/ccardlib'
@@ -1713,6 +1717,8 @@ export function createBaseV3(char:character){
     return card
 }
 
+export const hubURL = standaloneWeb ? 'https://sv.risuai.xyz' : '/hub-proxy';
+
 export type hubType = {
     name:string
     desc: string
@@ -1732,6 +1738,178 @@ export type hubType = {
     original?:string
     type:string
     hidden?:boolean
+}
+
+export let hubAdditionalHTML = ''
+
+export const showRealmInfoStore: Writable<null | hubType> = writable(null)
+
+async function fetchRealmInfo(realmPath: string): Promise<hubType> {
+    const res = await fetch(`${hubURL}/hub/info/${realmPath}`)
+    if (res.status !== 200) {
+        throw new Error(await res.text())
+    }
+    return await res.json()
+}
+
+function canAccessRealmCreator(creator?: string): boolean {
+    if (isRealmCreatorBlocked(DBState.db.blockedRealmCreators ?? [], creator)) {
+        alertNormal(language.realmCreatorBlocked)
+        return false
+    }
+    return true
+}
+
+export const getRealmInfo = async (realmPath: string) => {
+    const url = new URL(location.href)
+    url.searchParams.delete('realm')
+    window.history.pushState(null, '', url.toString())
+
+    if (!(await alertTOS())) {
+        return
+    }
+    try {
+        const realmInfo = await fetchRealmInfo(realmPath)
+        if (!canAccessRealmCreator(realmInfo.creator)) {
+            return
+        }
+        showRealmInfoStore.set(realmInfo)
+    } catch (error) {
+        notifyError(error)
+    }
+}
+
+export async function getRisuHub(arg: {
+    search: string,
+    page: number,
+    nsfw: boolean,
+    sort: string
+}): Promise<hubType[]> {
+    try {
+        const search = arg.search + ' __shared'
+        const stringArg = `search==${search}&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==other`
+        const da = await fetch(hubURL + '/realm/' + encodeURIComponent(stringArg) + '?cache=30', {
+            headers: {
+                'x-risuai-info': appVer + ';node'
+            }
+        })
+        if (da.status !== 200) {
+            return []
+        }
+        const jso = await da.json()
+        const cards: hubType[] = Array.isArray(jso) ? jso : jso.cards
+        if (!Array.isArray(jso)) {
+            hubAdditionalHTML = jso.additionalHTML || hubAdditionalHTML
+        }
+        return filterBlockedRealmCards(cards, DBState.db.blockedRealmCreators ?? [])
+    } catch {
+        return []
+    }
+}
+
+export async function getHubResources(id: string) {
+    const res = await fetch(`${hubURL}/resource/${id}`)
+    if (res.status !== 200) {
+        throw (await res.text())
+    }
+    return Buffer.from(await res.arrayBuffer())
+}
+
+export async function downloadRisuHub(id: string, arg: {
+    forceRedirect?: boolean
+    creator?: string
+} = {}) {
+    try {
+        if (!arg.forceRedirect) {
+            if (!(await alertTOS())) {
+                return
+            }
+        }
+        let creator = arg.creator
+        if (!creator) {
+            try {
+                const realmInfo = await fetchRealmInfo(id)
+                creator = realmInfo.creator
+            } catch (error) {
+                alertError(error)
+                return
+            }
+        }
+        if (!canAccessRealmCreator(creator)) {
+            return
+        }
+        if (!arg.forceRedirect) {
+            alertStore.set({
+                type: 'wait',
+                msg: 'Downloading...'
+            })
+        }
+        const res = await fetch('https://realm.risuai.net/api/v1/download/dynamic/' + id + '?cors=true', {
+            headers: {
+                'x-risu-api-version': '4'
+            }
+        })
+        if (res.status !== 200) {
+            notifyError(await res.text())
+            return
+        }
+        const ct = res.headers.get('content-type')
+        if (ct === 'image/png' || ct === 'application/zip' || ct === 'application/charx') {
+            let db = getDatabase()
+            if (ct === 'application/zip' || ct === 'application/charx') {
+                await importCharacterProcess({
+                    name: 'realm.charx',
+                    data: new Uint8Array(await res.arrayBuffer()),
+                    lightningRealmImport: db.lightningRealmImport,
+                })
+            } else {
+                await importCharacterProcess({
+                    name: 'realm.png',
+                    data: res.body,
+                    lightningRealmImport: db.lightningRealmImport,
+                })
+            }
+            checkCharOrder()
+            db = getDatabase()
+            if (db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
+                const index = db.characters.length - 1
+                characterFormatUpdate(index)
+                selectedCharID.set(index)
+                try {
+                    const char = db.characters[index]
+                    if (char?.chaId) {
+                        localStorage.setItem('risu-last-active-character', char.chaId)
+                    }
+                } catch {}
+            }
+            return
+        }
+        const result = await res.json()
+        const data: CharacterCardV3 = result.card
+        const img: string = result.img
+        data.data.extensions.risuRealmImportId = id
+        await importCharacterCardSpec(data, await getHubResources(img), 'hub')
+        checkCharOrder()
+        const db = getDatabase()
+        if (db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
+            const index = db.characters.length - 1
+            characterFormatUpdate(index)
+            selectedCharID.set(index)
+            try {
+                const char = db.characters[index]
+                if (char?.chaId) {
+                    localStorage.setItem('risu-last-active-character', char.chaId)
+                }
+            } catch {}
+            alertStore.set({
+                type: 'none',
+                msg: ''
+            })
+        }
+    } catch (error) {
+        console.error(error)
+        alertError('Error while importing')
+    }
 }
 
 export function isCharacterHasAssets(char:character | null | undefined){

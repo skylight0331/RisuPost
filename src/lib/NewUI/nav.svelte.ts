@@ -7,7 +7,7 @@ import { keepChatReadingPosition } from './navRail'
 // Declared before nuState: its initializer reads saved preferences.
 const PREF_PREFIX = 'risupost-newui-'
 
-export type MobileTab = 'home' | 'characters'
+export type MobileTab = 'home' | 'realm' | 'characters'
 /** Chat panel tabs, in the order the tab strip shows them. */
 export const INSPECTOR_TABS = ['settings', 'chats', 'character', 'modules', 'plugins'] as const
 export type InspectorTab = typeof INSPECTOR_TABS[number]
@@ -35,6 +35,8 @@ export const nuState = $state({
     navOpen: false,
     /** Wide windows: the navigator folded to an icon rail (0.7.5, SidebarRail.svelte). Remembered per device. */
     navCollapsed: readPref('navCollapsed', 'open') === 'collapsed',
+    /** Desktop/narrow RisuRealm view open (when realmMode.enabled). */
+    realmOpen: false,
     paletteOpen: false,
     globalSearchOpen: false,
 })

@@ -15,16 +15,51 @@
         displayThemeSettingsItems,
     } from "src/ts/setting/displaySettingsData.svelte";
     import CheckInput from "src/lib/UI/GUI/CheckInput.svelte";
+    import SliderInput from "src/lib/UI/GUI/SliderInput.svelte";
+    import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import { setUiMode, uiMode } from "src/lib/NewUI/uiMode.svelte";
+    import { realmMode, setRealmEnabled } from "src/lib/NewUI/realmMode.svelte";
+    import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, setUiScale, uiScale } from "src/ts/gui/uiScale.svelte";
     import { plainDisplayState, setPlainDisplay } from "src/ts/gui/plainDisplay.svelte";
 
 </script>
 
 <SettingPage title={language.display}>
-<!-- New RisuPost UI switch (per device; see src/lib/NewUI) -->
-<div class="flex flex-col gap-1 mb-4 pb-4 border-b border-darkborderc">
-    <CheckInput check={uiMode.current === 'new'} name={language.newUi.tryNewUi} onChange={(v) => setUiMode(v ? 'new' : 'classic')} />
-    <span class="text-xs text-textcolor2">{language.newUi.tryNewUiDesc}</span>
+<!-- Per-device display controls (UI mode, UI scale, RisuRealm tab) -->
+<div class="flex flex-col gap-3 mb-4 pb-4 border-b border-darkborderc">
+    <div class="flex flex-col gap-1">
+        <CheckInput check={uiMode.current === 'new'} name={language.newUi.tryNewUi} onChange={(v) => setUiMode(v ? 'new' : 'classic')} />
+        <span class="text-xs text-textcolor2">{language.newUi.tryNewUiDesc}</span>
+    </div>
+    <div class="flex flex-col gap-1.5 pt-2 border-t border-darkborderc/60">
+        <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-medium text-textcolor">{language.newUi.uiScale}</span>
+            <span class="text-xs font-mono text-textcolor2">{uiScale.current}%</span>
+        </div>
+        <span class="text-xs text-textcolor2">{language.newUi.uiScaleDesc}</span>
+        <SliderInput
+            min={UI_SCALE_MIN}
+            max={UI_SCALE_MAX}
+            step={UI_SCALE_STEP}
+            bind:value={() => uiScale.current, (v) => setUiScale(Number(v))}
+            customText={`${uiScale.current}%`}
+        />
+        <div class="flex flex-wrap gap-1.5 mt-1">
+            {#each UI_SCALE_PRESETS as pct}
+                <ShButton
+                    size="sm"
+                    variant={uiScale.current === pct ? 'primary' : 'outline'}
+                    onclick={() => setUiScale(pct)}
+                >
+                    {pct}%
+                </ShButton>
+            {/each}
+        </div>
+    </div>
+    <div class="flex flex-col gap-1 pt-2 border-t border-darkborderc/60">
+        <CheckInput check={realmMode.enabled} name={language.newUi.showRealm} onChange={(v) => setRealmEnabled(v)} />
+        <span class="text-xs text-textcolor2">{language.newUi.showRealmDesc}</span>
+    </div>
 </div>
 <PresetHeader
     label={language.currentThemePreset}

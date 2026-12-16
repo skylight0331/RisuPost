@@ -53,6 +53,7 @@ export const moduleBackgroundEmbedding = writable('')
 export const openPresetList = writable(false)
 // Character manager popup (desktop overlay; mobile mounts it inline).
 export const openCharacterManager = writable(false)
+export const RealmInitialOpenChar = writable<null | import('./characterCards').hubType>(null)
 // Folder settings dialog target: characterOrder folder id, or null when closed.
 export const folderSettingsTarget = writable<string | null>(null)
 export const presetSelectCallback = writable<((index: number) => void) | null>(null)

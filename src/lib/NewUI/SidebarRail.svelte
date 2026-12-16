@@ -5,7 +5,7 @@
     // (folders fold / unfold in place), then notifications and settings.
     // Names are tooltips and accessible names. No drag to reorder here; the
     // right-click menus are the character list's.
-    import { FolderIcon, FolderOpenIcon, HomeIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from '@lucide/svelte'
+    import { FolderIcon, FolderOpenIcon, GlobeIcon, HomeIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID, settingsOpen, SettingsMenuIndex } from 'src/ts/stores.svelte'
     import { changeChar, deselectCharacter } from 'src/ts/characters'
@@ -20,7 +20,8 @@
     import Avatar from './Avatar.svelte'
     import PluginButtons from './PluginButtons.svelte'
     import { buildCharacterTree, openCharacterEditor, type ArchivedEntry, type CharEntry } from './data.svelte'
-    import { readPref, setNavCollapsed, writePref } from './nav.svelte'
+    import { nuState, readPref, setNavCollapsed, writePref } from './nav.svelte'
+    import { realmMode } from './realmMode.svelte'
     import { navShortcutLabel } from './navRail'
 
     const t = language.newUi
@@ -102,10 +103,16 @@
         <PanelLeftOpenIcon size={18} />
     </button>
     <div class="nu-rail-group">
-        <button class="nu-rail-btn" title={t.home} aria-label={t.home} aria-current={$selectedCharID < 0 && !$settingsOpen ? 'true' : undefined}
-            onclick={() => { deselectCharacter(); settingsOpen.set(false) }}>
+        <button class="nu-rail-btn" title={t.home} aria-label={t.home} aria-current={$selectedCharID < 0 && !$settingsOpen && !nuState.realmOpen ? 'true' : undefined}
+            onclick={() => { deselectCharacter(); settingsOpen.set(false); nuState.realmOpen = false }}>
             <HomeIcon size={18} />
         </button>
+        {#if realmMode.enabled}
+            <button class="nu-rail-btn" title={t.realm} aria-label={t.realm} aria-current={$selectedCharID < 0 && !$settingsOpen && nuState.realmOpen ? 'true' : undefined}
+                onclick={() => { deselectCharacter(); settingsOpen.set(false); nuState.realmOpen = true }}>
+                <GlobeIcon size={18} />
+            </button>
+        {/if}
         {#each shortcuts as item (item.route)}
             {@const Icon = item.icon}
             <button class="nu-rail-btn" title={item.label()} aria-label={item.label()} data-settings-shortcut={item.route}

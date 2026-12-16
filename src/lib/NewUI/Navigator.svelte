@@ -1,7 +1,7 @@
 <script lang="ts">
     import { standaloneWeb } from "src/ts/web/standalone"
     import WebStatus from "src/lib/Web/WebStatus.svelte"
-    import { HomeIcon, PanelLeftCloseIcon, SearchIcon, SettingsIcon } from '@lucide/svelte'
+    import { GlobeIcon, HomeIcon, PanelLeftCloseIcon, SearchIcon, SettingsIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
@@ -12,6 +12,7 @@
     import SettingsShortcuts from './SettingsShortcuts.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
     import { nuState, setNavCollapsed } from './nav.svelte'
+    import { realmMode } from './realmMode.svelte'
     import SidebarRail from './SidebarRail.svelte'
     import { navShortcutLabel } from './navRail'
 
@@ -48,11 +49,18 @@
         {/if}
     </div>
     <div class="nu-list" style="padding-bottom:var(--nu-s-2)">
-        <button class="nu-row" aria-current={$selectedCharID < 0 && !$settingsOpen ? 'true' : undefined}
-            onclick={() => { deselectCharacter(); settingsOpen.set(false); onPick() }}>
+        <button class="nu-row" aria-current={$selectedCharID < 0 && !$settingsOpen && !nuState.realmOpen ? 'true' : undefined}
+            onclick={() => { deselectCharacter(); settingsOpen.set(false); nuState.realmOpen = false; onPick() }}>
             <HomeIcon size={16} aria-hidden="true" />
             <span class="nu-row-title">{language.newUi.home}</span>
         </button>
+        {#if realmMode.enabled}
+            <button class="nu-row" aria-current={$selectedCharID < 0 && !$settingsOpen && nuState.realmOpen ? 'true' : undefined}
+                onclick={() => { deselectCharacter(); settingsOpen.set(false); nuState.realmOpen = true; onPick() }}>
+                <GlobeIcon size={16} aria-hidden="true" />
+                <span class="nu-row-title">{language.newUi.realm}</span>
+            </button>
+        {/if}
         <SettingsShortcuts {onPick} />
         <PluginButtons {onPick} />
     </div>

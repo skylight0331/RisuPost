@@ -2,7 +2,7 @@
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import './newui.css'
     import { onDestroy, onMount } from 'svelte'
-    import { HomeIcon, PanelLeftIcon, SearchIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
+    import { GlobeIcon, HomeIcon, PanelLeftIcon, SearchIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { selectedCharID, settingsOpen, openCharacterManager, SettingsMenuIndex } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
@@ -16,6 +16,7 @@
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
     import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
+    import { realmMode } from './realmMode.svelte'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
     import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { setNavCollapsed } from './nav.svelte'
@@ -39,6 +40,19 @@
     $effect(() => { syncLayer('nav', layout !== 'wide' && nuState.navOpen, () => { nuState.navOpen = false }) })
     $effect(() => { syncLayer('palette', nuState.paletteOpen, () => { nuState.paletteOpen = false }) })
     $effect(() => { syncLayer('mobileChars', layout === 'phone' && nuState.mobileTab === 'characters',() => { nuState.mobileTab = 'home' }) })
+    $effect(() => {
+        const realmShowing = realmMode.enabled && (layout === 'phone' ? nuState.mobileTab === 'realm' : nuState.realmOpen)
+        syncLayer('realm', realmShowing, () => {
+            nuState.realmOpen = false
+            if (nuState.mobileTab === 'realm') nuState.mobileTab = 'home'
+        })
+    })
+    $effect(() => {
+        if (!realmMode.enabled) {
+            nuState.realmOpen = false
+            if (nuState.mobileTab === 'realm') nuState.mobileTab = 'home'
+        }
+    })
     $effect(() => { if (layout === 'wide') nuState.navOpen = false })
     // Yumi Provider's status window can be dragged while the plugin runs (yumiFloatingDrag.ts).
     const yumiRunning = $derived(yumi.active)
@@ -92,7 +106,7 @@
                             </button>
                         {/if}
                         <div class="nu-topbar-title" style="padding-left:var(--nu-s-2)">
-                            <strong>{layout === 'phone' && nuState.mobileTab === 'characters' ? language.newUi.characters : 'RisuPost'}</strong>
+                            <strong>{layout === 'phone' && nuState.mobileTab === 'characters' ? language.newUi.characters : ((layout === 'phone' && nuState.mobileTab === 'realm') || (layout !== 'phone' && nuState.realmOpen)) && realmMode.enabled ? language.newUi.realm : 'RisuPost'}</strong>
                         </div>
                         <span class="nu-spacer"></span>
                         <AssistantButton compact={layout === 'phone'} />
@@ -104,7 +118,14 @@
                         </button>
                     </header>
                 {/if}
-                {#if layout === 'phone' && nuState.mobileTab === 'characters'}
+                {#if realmMode.enabled && ((layout === 'phone' && nuState.mobileTab === 'realm') || (layout !== 'phone' && nuState.realmOpen))}
+                    <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;padding:var(--nu-s-3);background:var(--nu-bg-1)">
+                        {#await import('../UI/Realm/RealmMain.svelte') then mod}
+                            {@const RealmMain = mod.default}
+                            <RealmMain />
+                        {/await}
+                    </div>
+                {:else if layout === 'phone' && nuState.mobileTab === 'characters'}
                     <div class="nu-chrome" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:var(--nu-s-3);background:var(--nu-bg-0)">
                         <!-- Phone: no navigator, so its settings shortcuts lead this tab. -->
                         <div class="nu-list" style="flex:none;padding-bottom:var(--nu-s-2)">
@@ -117,10 +138,15 @@
                 {/if}
                 {#if layout === 'phone'}
                     <nav class="nu-tabbar nu-chrome" aria-label={language.newUi.mainNavigation}>
-                        <button aria-current={nuState.mobileTab === 'home' ? 'page' : undefined} onclick={() => nuState.mobileTab = 'home'}>
+                        <button aria-current={nuState.mobileTab === 'home' ? 'page' : undefined} onclick={() => { nuState.mobileTab = 'home'; nuState.realmOpen = false }}>
                             <HomeIcon size={20} aria-hidden="true" />{language.newUi.home}
                         </button>
-                        <button aria-current={nuState.mobileTab === 'characters' ? 'page' : undefined} onclick={() => nuState.mobileTab = 'characters'}>
+                        {#if realmMode.enabled}
+                            <button aria-current={nuState.mobileTab === 'realm' ? 'page' : undefined} onclick={() => { nuState.mobileTab = 'realm'; nuState.realmOpen = true }}>
+                                <GlobeIcon size={20} aria-hidden="true" />{language.newUi.realm}
+                            </button>
+                        {/if}
+                        <button aria-current={nuState.mobileTab === 'characters' ? 'page' : undefined} onclick={() => { nuState.mobileTab = 'characters'; nuState.realmOpen = false }}>
                             <UsersIcon size={20} aria-hidden="true" />{language.newUi.characters}
                         </button>
                         <button onclick={() => settingsOpen.set(true)}>

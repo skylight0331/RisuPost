@@ -19,11 +19,13 @@ use crate::state::{header_latin1, AppState};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
 use bytes::Bytes;
+use futures_util::StreamExt;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::time::Instant;
 
+pub const HUB_URL: &str = "https://sv.risuai.xyz";
 pub const GOOGLE_OAUTH_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const PROXY_IDLE_TIMEOUT_MS: u64 = 600_000;
 
@@ -50,6 +52,12 @@ fn builder() -> reqwest::ClientBuilder {
 pub fn fetch_client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| builder().redirect(reqwest::redirect::Policy::limited(20)).build().expect("http client"))
+}
+
+/// `fetch(.., {redirect: 'manual'})` (hub proxy).
+pub fn manual_client() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| builder().redirect(reqwest::redirect::Policy::none()).build().expect("http client"))
 }
 
 /// node:http `request` stand-in (model-jobs, proxy-stream-jobs): raw bytes,
@@ -894,6 +902,119 @@ pub async fn google_sa_token_core(body: &ReqBody, endpoint_override: Option<&str
         Some(ct) => express::bytes(status, &set_charset_utf8(&express_set_content_type(&ct)), text),
         None => express::html(status, text),
     }
+}
+
+pub async fn hub_proxy(hub_url: &str, ctx: Arc<ProxyCtx>, req: axum::extract::Request) -> Resp {
+    let fail = |msg: String, detail: String| -> Resp {
+        log_error(&ctx, "server", "[Hub Proxy] Error:", &detail);
+        express::json(502, &json!({"error": format!("Proxy request failed: {msg}")}))
+    };
+    let hub_origin = match url::Url::parse(hub_url) {
+        Ok(u) => u.origin().ascii_serialization(),
+        Err(e) => return fail(e.to_string(), e.to_string()),
+    };
+    let pq = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+    let path_and_query = pq.strip_prefix("/hub-proxy").unwrap_or(&pq).to_string();
+    let external = match url::Url::parse(&format!("{hub_url}{path_and_query}")) {
+        Ok(u) => u,
+        Err(e) => return fail("Invalid URL".to_string(), e.to_string()),
+    };
+    if external.origin().ascii_serialization() != hub_origin {
+        return express::json(400, &json!({"error": "Invalid hub path"}));
+    }
+    let method = req.method().clone();
+    let mut headers: JsHeaders = node_req_headers(req.headers())
+        .into_iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "host" | "connection" | "content-length" | "x-risu-node-path" | "risu-auth" | "cookie"))
+        .map(|(k, v)| (k, crate::value::Value::str(&v)))
+        .collect();
+    set_key(&mut headers, "origin", &hub_origin);
+    let body = if method == Method::GET || method == Method::HEAD {
+        FetchBody::None
+    } else {
+        let (parts, b) = req.into_parts();
+        match body::parse(&parts.headers, b).await {
+            Ok(ReqBody::Raw(bytes)) => FetchBody::Bytes(bytes),
+            Ok(ReqBody::Text(t)) => FetchBody::Str(Bytes::from(t)),
+            Ok(ReqBody::Json(_)) | Ok(ReqBody::Empty) => FetchBody::Str(Bytes::from_static(b"[object Object]")),
+            Err(r) => return r,
+        }
+    };
+    let body_copy = match &body {
+        FetchBody::None => FetchBody::None,
+        FetchBody::Str(b) => FetchBody::Str(b.clone()),
+        FetchBody::Bytes(b) => FetchBody::Bytes(b.clone()),
+    };
+    let hlist = match headers_from_js(&headers) {
+        Ok(h) => h,
+        Err(m) => return fail(m.clone(), m),
+    };
+    let first = match fetch(manual_client(), method.clone(), external.clone(), hlist.clone(), body).await {
+        Ok(r) => r,
+        Err(e) => return fail(e.message, e.detail),
+    };
+    let mut out = HeaderMap::new();
+    let copy = |out: &mut HeaderMap, h: &reqwest::header::HeaderMap| {
+        for (n, v) in fetch_response_headers(h) {
+            if matches!(n.as_str(), "content-encoding" | "content-length" | "transfer-encoding") || HOP_BY_HOP.contains(&n.as_str()) {
+                continue;
+            }
+            if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(n.as_bytes()), HeaderValue::from_bytes(&v)) {
+                out.insert(n, v);
+            }
+        }
+    };
+    copy(&mut out, first.headers());
+    let st = first.status().as_u16();
+    let mut final_resp = first;
+    if (300..400).contains(&st) {
+        if let Some(loc) = final_resp.headers().get("location").and_then(|v| v.to_str().ok()).filter(|l| !l.is_empty()) {
+            let redirect = match external.join(loc) {
+                Ok(u) => u,
+                Err(e) => return fail(e.to_string(), e.to_string()),
+            };
+            if redirect.origin().ascii_serialization() != hub_origin {
+                out.remove("location");
+                let mut r = express::json(502, &json!({"error": "Hub redirected to a different origin"}));
+                let ct = r.headers().get("content-type").cloned();
+                for (n, v) in out.iter() {
+                    r.headers_mut().insert(n.clone(), v.clone());
+                }
+                if let Some(ct) = ct {
+                    r.headers_mut().insert("content-type", ct);
+                }
+                return r;
+            }
+            final_resp = match fetch(manual_client(), method.clone(), redirect, hlist, body_copy).await {
+                Ok(r) => r,
+                Err(e) => return fail(e.message, e.detail),
+            };
+            copy(&mut out, final_resp.headers());
+        }
+    }
+    let status = final_resp.status();
+    let ctx2 = ctx.clone();
+    let mut stream = final_resp.bytes_stream();
+    let body = async_stream_body(move |tx| async move {
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(c) => {
+                    if tx.send(Ok(c)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    log_error(&ctx2, "server", "[Hub Proxy] Error:", &error_chain(&e));
+                    let _ = tx.send(Err(std::io::Error::other("hub terminated"))).await;
+                    return;
+                }
+            }
+        }
+    });
+    let mut resp = Response::new(body);
+    *resp.status_mut() = status;
+    *resp.headers_mut() = out;
+    resp
 }
 
 #[cfg(test)]

@@ -15,6 +15,8 @@
     import NewApp from './lib/NewUI/NewApp.svelte';
     import RenderBoundary from './lib/UI/RenderGuard/RenderBoundary.svelte';
     import { uiMode } from './lib/NewUI/uiMode.svelte';
+    import { applyUiScale } from './ts/gui/uiScale.svelte';
+    applyUiScale();
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
     import NewStorageFormatScreen from './lib/Others/NewStorageFormatScreen.svelte';
     import { getDatabase, setDatabase } from './ts/storage/database.svelte';
