@@ -413,7 +413,7 @@
                 {@const index = host?.installed.get(card.id)}
                 {@const extra = cardMeta(card.id)}
                 {@const blurred = sessionBlurred.has(card.id)}
-                <article class="rr-card" class:rr-blurred={blurred}>
+                <article class="rr-card" class:rr-blurred={blurred} style:--i={position}>
                     <div class="rr-cover-wrap" style="position:relative">
                         <button class="rr-cover" onclick={() => open(card)} aria-label={card.name}>
                             <span class="rr-fallback" aria-hidden="true">{Array.from(card.name)[0]}</span>
@@ -456,8 +456,10 @@
                         </div>
                         <div class="rr-meta">
                             <Download size={13}/>{card.download}
-                            {#if (extra?.recommends ?? 0) > 0}
-                                <span class="rr-rec-badge"><ThumbsUp size={12}/>{extra.recommends}</span>
+                            {#if beta}
+                                <span class="rr-rec-badge" class:zero={(extra?.recommends ?? 0) === 0} title={ko ? '유저 추천 수' : 'User recommendations'}>
+                                    <ThumbsUp size={12}/>{extra?.recommends ?? 0}
+                                </span>
                             {/if}
                             {#if card.hasAsset}<Image size={14} aria-label={ko ? '에셋' : 'Assets'}/>{/if}
                             {#if card.hasEmotion}<Smile size={14} aria-label={ko ? '감정' : 'Emotion'}/>{/if}

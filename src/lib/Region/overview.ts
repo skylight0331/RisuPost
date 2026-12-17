@@ -7,44 +7,84 @@ export type CharacterAnalysis = {
     emotionsPerChar: number
     outfitsPerChar: number
     detectedNames: string[]
+    detectedEmotions: string[]
+    detectedOutfits: string[]
 }
 
-const EMOTION_RE = /\b(?:smile|smiling|happy|joy|laugh|grin|angry|mad|furious|sad|cry|crying|tear|weep|shy|blush|embarrass\w*|fluster\w*|surpris\w*|shock\w*|fear|scare\w*|nervous|anxious|worr\w*|smug|wink|pout\w*|annoy\w*|bored|tired|sleep\w*|confus\w*|think\w*|neutral|nutral|default|normal|love|affection\w*|playful|serious|stern|cold|calm|relief|disgust\w*|jealous|coy|cute|admir\w*|lonely|excited|proud|guilty|tired|yawn|panick\w*|glare|tease|teasing|sulky)\b|(?:미소|웃음|기쁨|행복|화남|분노|슬픔|울음|눈물|부끄|수줍|당황|놀람|공포|불안|짜증|무표정|진지|사랑|졸림|피곤|경멸|질투|도발|당당|머쓱|멍함|삐짐|활짝)/i
-const OUTFIT_RE = /\b(?:uniform|school|casual|swim\w*|bikini|pajama\w*|sleepwear|dress|maid|suit|gym|sport\w*|winter|summer|coat|hoodie|apron|wedding|kimono|hanbok|armor|battle|lingerie|underwear|nude|naked|towel|bath|bunny|nurse|office|formal|party|date|outfit\w*|costume\w*|clothes|bikini|tracksuit|jersey|robe|cloak|tuxedo|bikini|apron)\b|(?:교복|사복|수영복|비키니|잠옷|파자마|드레스|메이드|정장|체육복|겨울복|여름복|코트|후드|앞치마|웨딩|기모노|한복|갑옷|전투복|속옷|알몸|수건|목욕|바니|간호사|오피스|데이트복|의상|복장|코스튬)/i
+const EMOTION_RE = /\b(?:smile|smiling|happy|joy|joyful|laugh|laughing|grin|grinning|angry|mad|furious|rage|sad|cry|crying|tear|teary|weep|shy|blush|blushing|embarrass\w*|fluster\w*|surpris\w*|shock\w*|fear|scare\w*|afraid|nervous|anxious|worr\w*|smug|wink|winking|pout\w*|annoy\w*|bored|tired|sleep\w*|confus\w*|think\w*|neutral|nutral|default|normal|love|affection\w*|playful|serious|stern|cold|calm|relief|relieved|disgust\w*|jealous|coy|cute|admir\w*|lonely|excited|proud|guilty|yawn\w*|panick\w*|glare|glaring|tease|teasing|sulky|smirk\w*|seductive|horny|aroused|ecstasy|ahegao|pleasure|pain|hurt|drunk|dizzy|stunned|blank|speechless|curious|hopeful|grateful|cheerful|gentle|warm|serious|focused|determined|hesitant|awkward|nervous)\b|(?:미소|웃음|활짝|기쁨|행복|화남|분노|짜증|슬픔|울음|눈물|울상|부끄|수줍|붉힘|당황|놀람|충격|공포|불안|무표정|기본|평온|진지|사랑|졸림|피곤|경멸|질투|도발|당당|머쓱|멍함|삐짐|유혹|윙크|째려봄|한숨|안도|긴장|호기심|뿌듯|미안|부탁|애교|장난|흥분|취함|절망)/gi
+const OUTFIT_RE = /\b(?:uniform|school|blazer|sailor|casual|everyday|home|roomwear|pajama\w*|sleepwear|dress|gown|maid|butler|suit|office|ol|gym|pe|tracksuit|sport\w*|jersey|winter|summer|autumn|spring|coat|hoodie|sweater|knit|cardigan|shirt|tshirt|apron|wedding|bride|kimono|yukata|hanbok|qipao|cheongsam|armor|battle|combat|knight|mage|witch|lingerie|underwear|bra|panties|nude|naked|towel|bath|onsen|bunny|nurse|doctor|police|idol|stage|formal|party|date|goth|lolita|cyber|street|work|waitress|cafe|training|swim\w*|bikini|outfit\d*|costume\d*|cloth\w*\d*|robe|cloak|tuxedo)\b|(?:교복|동복|하복|사복|평상복|실내복|잠옷|파자마|수영복|비키니|드레스|원피스|메이드|집사|정장|수트|오피스|체육복|운동복|겨울복|여름복|코트|후드|스웨터|니트|가디건|셔츠|앞치마|웨딩|기모노|유카타|한복|치파오|갑옷|전투복|속옷|란제리|알몸|나체|수건|목욕|바니|간호사|경찰|아이돌|파티|데이트|카페|알바|의상\d*|복장\d*|코스튬\d*)/gi
+const NON_CHAR_PREFIX_RE = /^(?:bg|background|cg|event|ui|icon|img|image|asset|sprite|face|emo|emotion|ch|char|cutin|scene|prop|item|map|title|standing|portrait|full|half|closeup|normal|default|main|sub|extra|nsfw|sfw|r18|sd|chibi|bgm|sfx|se|voice|audio|video|v\d+|c\d+|img\d+|pic\d+|\d+)$/i
 const SIM_TAG_RE = /^(?:simulation|rpg|world|sandbox|strategy|simulator|시뮬|시뮬레이션|월드|세계관|텍스트rpg)$/i
 const MULTI_TAG_RE = /^(?:multiple-characters|multiple|group|harem|reverse-harem|multi|다인|하렘|역하렘|그룹)$/i
 
 function analyzeBot(
     name: string,
     tags: string[],
+    description: string,
     notes: string,
     rawAssets: Record<string, unknown>[],
+    risuEmotions: string[],
     loreEntries: unknown[]
 ): CharacterAnalysis {
     const cleanNames = rawAssets
         .map(a => typeof a.name === 'string' ? a.name.trim() : '')
         .filter(Boolean)
 
-    // Group asset names by character prefix (e.g. "Alice_smile", "Bob_casual_angry", "YoonGaram angry")
-    const groups = new Map<string, { emotions: Set<string>, outfits: Set<string>, total: number }>()
+    const groups = new Map<string, { label: string, emotions: Set<string>, outfits: Set<string>, total: number }>()
+    const globalOutfits = new Set<string>()
+    const globalEmotions = new Set<string>()
+
+    for (const emo of risuEmotions) {
+        if (emo.trim()) globalEmotions.add(emo.trim().toLowerCase())
+    }
+
     for (const raw of cleanNames) {
-        const tokens = raw.split(/[_\-\s/]+/).filter(Boolean)
+        // Support folder paths ("Alice/casual/smile"), parentheses ("Alice (uniform) smile"), underscores, spaces, dashes
+        const normalized = raw.replace(/[()[\]]+/g, ' ').trim()
+        const segments = normalized.split('/').map(s => s.trim()).filter(Boolean)
+        const tokens = normalized.split(/[_\-\s/]+/).filter(Boolean)
         const first = tokens[0] || ''
         const rest = tokens.slice(1).join(' ')
-        // Treat first token as character prefix only if it's not itself an emotion/outfit/generic keyword
+
+        EMOTION_RE.lastIndex = 0
+        OUTFIT_RE.lastIndex = 0
+        const firstIsEmotion = EMOTION_RE.test(first)
+        const firstIsOutfit = OUTFIT_RE.test(first)
         const isCharPrefix = tokens.length >= 2
             && first.length >= 2 && first.length <= 24
-            && !/^(?:bg|background|cg|event|ui|icon|img|image|asset|sprite|face|emo|emotion|ch|char|c\d+|\d+)$/i.test(first)
-            && !EMOTION_RE.test(first) && !OUTFIT_RE.test(first)
+            && !NON_CHAR_PREFIX_RE.test(first)
+            && !firstIsEmotion && !firstIsOutfit
+
         const key = isCharPrefix ? first.toLowerCase() : '__main__'
         let g = groups.get(key)
-        if (!g) { g = { emotions: new Set(), outfits: new Set(), total: 0 }; groups.set(key, g) }
+        if (!g) { g = { label: isCharPrefix ? first : name, emotions: new Set(), outfits: new Set(), total: 0 }; groups.set(key, g) }
         g.total++
-        const target = isCharPrefix ? rest : raw
-        const em = target.match(EMOTION_RE)
-        if (em) g.emotions.add(em[0].toLowerCase())
-        const of = target.match(OUTFIT_RE)
-        if (of) g.outfits.add(of[0].toLowerCase())
+
+        const target = isCharPrefix ? rest : normalized
+        EMOTION_RE.lastIndex = 0
+        const emMatches = target.match(EMOTION_RE)
+        if (emMatches) {
+            const combo = emMatches.map(m => m.toLowerCase()).join(' ')
+            g.emotions.add(combo)
+            globalEmotions.add(combo)
+        }
+        OUTFIT_RE.lastIndex = 0
+        const ofMatches = target.match(OUTFIT_RE)
+        if (ofMatches) {
+            for (const m of ofMatches) {
+                const low = m.toLowerCase()
+                g.outfits.add(low)
+                globalOutfits.add(low)
+            }
+        }
+        // Folder convention: char/outfit/emotion (3+ segments)
+        if (segments.length >= 3) {
+            const mid = segments[1].toLowerCase()
+            if (mid && !NON_CHAR_PREFIX_RE.test(mid) && mid.length <= 24) {
+                g.outfits.add(mid)
+                globalOutfits.add(mid)
+            }
+        }
     }
 
     // Keep character groups that appear at least twice (reduces noise from one-off event CGs)
@@ -52,16 +92,23 @@ function analyzeBot(
     const hasSimTag = tags.some(t => SIM_TAG_RE.test(t.trim())) || /시뮬|simulator|rpg/i.test(name)
     const hasMultiTag = tags.some(t => MULTI_TAG_RE.test(t.trim()))
 
-    // Estimate character count from asset prefixes, or fallback to 1 (or >1 for multi/sim)
+    // Also inspect structured character sections in description / lorebook for multi-char bots
+    let textCharCount = 0
+    if (description) {
+        const headerMatches = description.match(/^(?:#{2,3}\s+|\d+\.\s+|\[(?:Character|NPC|인물|캐릭터)[^\]]*\])[^\n]{1,40}$/gim) || []
+        const charHeaders = headerMatches.filter(h => !/(?:world|setting|system|rule|guide|note|plot|summary|세계관|설정|시스템|규칙|주의|안내|개요|프롬프트|출력)/i.test(h))
+        if (charHeaders.length >= 2 && charHeaders.length <= 24) textCharCount = charHeaders.length
+    }
+    const loreCharCount = loreEntries.filter(e => {
+        if (!e || typeof e !== 'object') return false
+        const n = String((e as Record<string, unknown>).name || (e as Record<string, unknown>).comment || '')
+        return /(?:character|npc|인물|캐릭터|프로필|profile|히로인|등장인물)/i.test(n)
+    }).length
+
     let characterCount = charGroups.length >= 2 ? charGroups.length : 1
-    if (characterCount === 1 && (hasMultiTag || hasSimTag)) {
-        // Count distinct character-like lore entries if available
-        const loreChars = loreEntries.filter(e => {
-            if (!e || typeof e !== 'object') return false
-            const n = String((e as Record<string, unknown>).name || (e as Record<string, unknown>).comment || '')
-            return /(?:character|npc|인물|캐릭터|프로필|profile)/i.test(n)
-        }).length
-        if (loreChars >= 2) characterCount = Math.min(loreChars, 20)
+    if (characterCount === 1 && (hasMultiTag || hasSimTag || textCharCount >= 2 || loreCharCount >= 2)) {
+        const inferred = Math.max(loreCharCount, textCharCount)
+        if (inferred >= 2) characterCount = Math.min(inferred, 24)
         else if (hasMultiTag) characterCount = 2
     }
 
@@ -73,15 +120,25 @@ function analyzeBot(
     const totalEmotions = activeGroups.reduce((s, g) => s + g.emotions.size, 0)
     const totalOutfits = activeGroups.reduce((s, g) => s + g.outfits.size, 0)
     const divisor = Math.max(1, charGroups.length || 1)
+    const emotionTypeAssets = rawAssets.filter(a => String(a.type || '').toLowerCase() === 'emotion').length
+
     const emotionsPerChar = totalEmotions > 0
         ? Math.max(1, Math.round(totalEmotions / divisor))
-        : (rawAssets.filter(a => String(a.type || '').toLowerCase() === 'emotion').length > 0
-            ? Math.round(rawAssets.filter(a => String(a.type || '').toLowerCase() === 'emotion').length / divisor)
-            : 0)
+        : (risuEmotions.length > 0
+            ? Math.max(1, Math.round(risuEmotions.length / divisor))
+            : (emotionTypeAssets > 0 ? Math.max(1, Math.round(emotionTypeAssets / divisor)) : 0))
     const outfitsPerChar = totalOutfits > 0 ? Math.max(1, Math.round(totalOutfits / divisor)) : 0
-    const detectedNames = charGroups.slice(0, 8).map(([k]) => k)
+    const detectedNames = charGroups.slice(0, 8).map(([, v]) => v.label)
 
-    return { botType, characterCount, emotionsPerChar, outfitsPerChar, detectedNames }
+    return {
+        botType,
+        characterCount,
+        emotionsPerChar,
+        outfitsPerChar,
+        detectedNames,
+        detectedEmotions: [...globalEmotions].slice(0, 12),
+        detectedOutfits: [...globalOutfits].slice(0, 10),
+    }
 }
 
 // Only requested by the user. Never put a response body, prompts or assets into the library.
@@ -119,7 +176,15 @@ export function summarizeCard(json: unknown) {
     }
     const tags = array(data.tags).filter(tag => typeof tag === 'string').slice(0, 32) as string[]
     const loreEntries = array(lore?.entries)
-    const analysis = analyzeBot(data.name.slice(0, 140), tags, notes, rawAssets, loreEntries)
+    const risuaiExt = (data.extensions as Record<string, unknown> | undefined)?.risuai as Record<string, unknown> | undefined
+    const risuEmotions = array(risuaiExt?.emotions)
+        .map(e => Array.isArray(e) && typeof e[0] === 'string' ? e[0] : '')
+        .filter(Boolean)
+    const extraRisuAssets = array(risuaiExt?.additionalAssets)
+        .filter(e => Array.isArray(e) && typeof e[0] === 'string')
+        .map(e => ({ type: 'x-risu-asset', name: String((e as unknown[])[0]), ext: String((e as unknown[])[2] || '') }))
+    const allAssetsForAnalysis = rawAssets.length ? rawAssets : extraRisuAssets
+    const analysis = analyzeBot(data.name.slice(0, 140), tags, text(data.description).slice(0, 8000), notes, allAssetsForAnalysis, risuEmotions, loreEntries)
     return {
         name: data.name.slice(0, 140),
         creator: text(data.creator).slice(0, 140),

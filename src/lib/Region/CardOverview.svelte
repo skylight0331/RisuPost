@@ -298,6 +298,16 @@
                     <span class="analysis-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
                 {/if}
             </div>
+            {#if info.analysis.detectedOutfits.length || info.analysis.detectedNames.length > 1}
+                <div class="analysis-sub">
+                    {#if info.analysis.detectedNames.length > 1}
+                        <small>{t('감지된 인물', 'Detected characters')}: {info.analysis.detectedNames.join(', ')}</small>
+                    {/if}
+                    {#if info.analysis.detectedOutfits.length}
+                        <small>{t('감지된 복장', 'Detected outfits')}: {info.analysis.detectedOutfits.join(', ')}</small>
+                    {/if}
+                </div>
+            {/if}
         {/if}
         {#if info.assets > 0}
             <details class="assets-box">
@@ -407,32 +417,34 @@
     article { min-width:0; overflow-wrap:anywhere }
     .headline { display:flex; align-items:flex-start; gap:18px; flex-wrap:wrap }
     .cover-zoom { flex:none; display:block }
-    .headline img { width:clamp(136px,28vw,204px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 22%; border-radius:12px; display:block; border:1px solid var(--line) }
+    .headline img { width:clamp(136px,28vw,204px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 22%; border-radius:14px; display:block; border:1px solid var(--line); box-shadow:var(--shadow-sm); transition:transform 0.25s var(--ease) }
+    .cover-zoom:hover img { transform:scale(1.025) }
     .headline-info { flex:1; min-width:180px }
-    .headline h3 { margin:0 0 4px; font-size:20px }
+    .headline h3 { margin:0 0 4px; font-size:20px; color:var(--text) }
     .headline a { text-align:left }
-    .rec-btn[aria-pressed="true"] { background:var(--accent); border-color:var(--accent-hi); color:#fff }
-    dl { display:grid; grid-template-columns:repeat(3,1fr); margin:0; border-block:1px solid var(--line); text-align:center; padding:8px 0 }
+    .rec-btn[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff }
+    dl { display:grid; grid-template-columns:repeat(3,1fr); margin:6px 0; border-block:1px solid var(--line); text-align:center; padding:9px 0 }
     dt { color:var(--dim); font-size:12px }
-    dd { margin:0; font-size:17px; color:var(--mint); font-weight:700 }
+    dd { margin:0; font-size:17px; color:var(--accent); font-weight:750 }
     .analysis-bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
-    .analysis-pill { font-size:12px; padding:3px 10px; border-radius:999px; background:var(--sub-bg, #2b2147); border:1px solid #6b52a866; color:#e5daff; font-weight:550 }
-    summary { cursor:pointer; color:var(--accent-hi, var(--accent)) }
-    details p { white-space:pre-wrap; max-height:280px; overflow:auto; padding-top:8px }
+    .analysis-pill { font-size:12px; padding:3px 10px; border-radius:999px; background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--on); font-weight:580 }
+    .analysis-sub { display:flex; flex-direction:column; gap:2px; margin-top:4px }
+    summary { cursor:pointer; color:var(--accent); font-weight:600 }
+    details p { white-space:pre-wrap; max-height:280px; overflow:auto; padding-top:8px; color:var(--text-2) }
     .assets-box { margin-top:4px }
     .asset-chips { display:flex; flex-wrap:wrap; gap:5px; padding-top:8px }
-    .asset-chips span { font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,0.06); color:var(--text) }
-    .sidecar-box { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:9px }
+    .asset-chips span { font-size:12px; padding:2px 9px; border-radius:999px; background:var(--panel-2); border:1px solid var(--line); color:var(--text-2) }
+    .sidecar-box { margin-top:10px; padding-top:12px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:9px }
     .vote-tags { display:flex; flex-wrap:wrap; gap:6px }
-    .vote-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:999px; border:1px solid var(--line); font-size:12px; background:#151322 }
+    .vote-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); font-size:12px; background:var(--panel-2); color:var(--text) }
     .vote-pill button { background:none; border:0; color:inherit; cursor:pointer; padding:1px 4px; font-size:12px }
     .vote-pill .agree-btn { border-left:1px solid var(--line); padding-left:6px; color:var(--dim) }
-    .vote-pill .agree-btn[aria-pressed="true"] { color:var(--accent-hi, #ff6b8d); font-weight:700 }
+    .vote-pill .agree-btn[aria-pressed="true"] { color:var(--accent); font-weight:700 }
     .flag-btn { font-size:12px; padding:3px 8px }
     .compat-list { display:flex; flex-direction:column; gap:6px; padding-top:8px }
     .compat-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
     .compat-model { min-width:74px; font-size:12px; font-weight:700; color:var(--dim) }
-    .compat-row button { font-size:12px; padding:3px 8px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--text); cursor:pointer }
-    .compat-row button[aria-pressed="true"] { border-color:var(--mint); color:var(--mint) }
+    .compat-row button { font-size:12px; padding:3px 9px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text-2); cursor:pointer }
+    .compat-row button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--on); font-weight:650 }
     .rec-row { display:flex; flex-direction:column; gap:4px }
 </style>

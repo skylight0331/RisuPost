@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount, tick, untrack } from 'svelte'
-    import { Maximize, Minimize, Compass, History, Heart, BookMarked, Settings, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages, ThumbsUp, Users } from './icons'
+    import { Maximize, Minimize, Compass, History, Heart, BookMarked, Settings, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages, ThumbsUp, Users, Sun, Moon } from './icons'
     import mark from './mark.svg?inline'
     import NativeResults from './NativeResults.svelte'
     import { readRisuTosAccepted, rememberRisuTosAcceptance } from '../../ts/risuTerms'
@@ -63,13 +63,25 @@
     let returnScroll = 0
     let refresh = $state(0)
     let mounted = $state(false)
+    const themeKey = 'risuregion.theme.v1'
+    let theme = $state<'light' | 'dark'>('light')
+    function toggleTheme() {
+        theme = theme === 'light' ? 'dark' : 'light'
+        try { localStorage.setItem(themeKey, theme) } catch {}
+    }
     let creatorsMap = $state<Record<string, { name: string, count: number, downloads: number }>>({})
     let creatorFilter = $state('')
+    let creatorSort = $state<'downloads' | 'count' | 'name'>('downloads')
+    let creatorMultiOnly = $state(false)
     let liveMeta = $state<Record<string, SidecarCardMeta>>({})
     const creatorList = $derived(
         Object.values(creatorsMap)
-            .filter(c => !creatorFilter.trim() || c.name.toLowerCase().includes(creatorFilter.trim().toLowerCase()))
-            .sort((a, b) => b.downloads - a.downloads || b.count - a.count)
+            .filter(c => (!creatorMultiOnly || c.count >= 2) && (!creatorFilter.trim() || c.name.toLowerCase().includes(creatorFilter.trim().toLowerCase())))
+            .sort((a, b) => creatorSort === 'name'
+                ? a.name.localeCompare(b.name)
+                : creatorSort === 'count'
+                    ? (b.count - a.count || b.downloads - a.downloads)
+                    : (b.downloads - a.downloads || b.count - a.count))
     )
     function mergeCreators(list: { name: string, count: number, downloads: number }[]) {
         const next = { ...creatorsMap }
@@ -129,6 +141,8 @@
             library = parseLibrary(localStorage.getItem(storageKey) || '{}', !!host)
             const savedLang = localStorage.getItem('risuregion.lang')
             uiLang = (savedLang === 'ko' || savedLang === 'en' || savedLang === 'ja' || savedLang === 'zh') ? savedLang : detectBrowserLang()
+            const savedTheme = localStorage.getItem(themeKey)
+            theme = savedTheme === 'dark' ? 'dark' : savedTheme === 'light' ? 'light' : (host ? 'dark' : 'light')
             post = postBase(localStorage.getItem(postKey) ?? '') || defaultPost
             sidecarUrl = sidecarBase(localStorage.getItem(sidecarKey) ?? '')
         } catch { storageError = true }
@@ -346,7 +360,7 @@
 </script>
 <svelte:window onkeydown={keyboard}/>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="rr" class:rr-home={landing} class:rr-dragging={dragging} bind:this={root}
+<div class="rr" data-theme={theme} class:rr-home={landing} class:rr-dragging={dragging} bind:this={root}
     ondragover={e => { e.preventDefault(); dragging = true }}
     ondragleave={e => { if (e.currentTarget === e.target) dragging = false }}
     ondrop={drop}>
@@ -374,6 +388,10 @@
                     {#if post}
                         <a class="rr-go-post" href={post} target="_blank" rel="noreferrer">Go to RisuPost<ArrowUpRight size={13}/></a>
                     {/if}
+                    <button class="rr-icon" title={theme === 'light' ? t('다크 모드로 전환', 'Switch to dark mode') : t('라이트 모드로 전환', 'Switch to light mode')}
+                        aria-label={theme === 'light' ? t('다크 모드', 'Dark mode') : t('라이트 모드', 'Light mode')} onclick={toggleTheme}>
+                        {#if theme === 'light'}<Moon size={17}/>{:else}<Sun size={17}/>{/if}
+                    </button>
                     <button class="rr-icon" title={t('언어 전환 (한/EN/日/中)', 'Switch language (KO/EN/JA/ZH)')} aria-label={t('언어 전환', 'Switch language')} onclick={changeLanguage}><Languages size={18}/></button>
                 {/if}
                 <button class="rr-icon" aria-pressed={page === 'settings'} title={t('설정', 'Settings')} aria-label={t('설정', 'Settings')} onclick={() => navigate('settings')}><Settings size={18}/></button>
@@ -417,6 +435,14 @@
                 <div class="rr-row rr-library-head">
                     <h2>{t('제작자 목록', 'Creators')} <small>({creatorList.length})</small></h2>
                     <div class="rr-spacer"></div>
+                    <select aria-label={t('제작자 정렬', 'Sort creators')} bind:value={creatorSort}>
+                        <option value="downloads">{t('다운로드순', 'Most downloads')}</option>
+                        <option value="count">{t('작품 수순', 'Most cards')}</option>
+                        <option value="name">{t('이름순', 'Name A-Z')}</option>
+                    </select>
+                    <button class="rr-button" aria-pressed={creatorMultiOnly} onclick={() => creatorMultiOnly = !creatorMultiOnly}>
+                        {t('2개 이상', '2+ cards')}
+                    </button>
                     <input type="search" bind:value={creatorFilter} placeholder={t('제작자 검색...', 'Filter creators...')} />
                 </div>
                 {#if !creatorList.length}
