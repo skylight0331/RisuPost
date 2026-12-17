@@ -93,7 +93,7 @@ export function characterId(input: string) {
     }
 }
 export const cardUrl = (id: string) => realm + '/character/' + encodeURIComponent(id)
-export const downloadUrl = (id: string, format: 'png-v3' | 'json-v3' | 'charx-v3') =>
+export const downloadUrl = (id: string, format: 'png-v3' | 'json-v3' | 'charx-v3' | 'dynamic') =>
     realm + '/api/v1/download/' + format + '/' + encodeURIComponent(id)
 
 export function externalLinks(desc: string) {

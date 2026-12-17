@@ -17,9 +17,9 @@ describe('On-demand comparison', () => {
         expect(summarizeCard({ name: 'Legacy V1', creator_notes: 'hello', first_mes: 'hi' })).toMatchObject({ name: 'Legacy V1', greetings: 1 })
     })
     it('fast-fails on oversized Content-Length before streaming', async () => {
-        const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-            new Response('', { status: 200, headers: { 'content-length': String(12 * 1024 * 1024) } })
-        )
+        const fetch = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(new Response('', { status: 200, headers: { 'content-length': String(12 * 1024 * 1024) } }))
+            .mockResolvedValueOnce(new Response('', { status: 404 }))
         try {
             await expect(loadOverview('huge', new AbortController().signal)).rejects.toThrow('size')
         } finally { fetch.mockRestore() }
