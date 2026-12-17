@@ -78,7 +78,7 @@
         var oldAndroid = android && Number(android[1]) < 111;
         function showHelp() {
           var root = document.getElementById('preloading');
-          if (!root || !root.contains(status)) return;
+          if (!root || !root.contains(status) || status.hasAttribute('data-waiting-for-tab')) return;
           var help = document.getElementById('startup-help');
           var retry = document.getElementById('startup-retry');
           status.textContent = ko ? '시작이 늦어지고 있어요.' : 'Taking longer than usual…';

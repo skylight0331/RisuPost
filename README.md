@@ -18,6 +18,7 @@
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">내려받기</a></b> ·
   <a href="docs/ko/release-1.2.0.md">1.2.0 변경점</a> ·
   <a href="docs/ko/post-tools.md">사용법</a> ·
+  <a href="docs/ko/risuregion.md">RisuRegion</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">문제 신고</a><br />
   <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>

@@ -1529,7 +1529,6 @@ export const languageChinese = {
     risuAccountErrorStagedUnreadable: "无法读取已下载的账号数据。请取消导入后重新开始。",
     editConfirmWithEnter: "编辑消息时按 Enter 确认（Shift+Enter 换行）",
     languageRestartHint: "关闭设置后生效",
-    longTermMemory: "长期记忆",
     uiPolish: {
         settingsGroupAi: "AI 与提示词",
         settingsGroupCharacter: "角色资料",
@@ -1570,7 +1569,9 @@ export const languageChinese = {
         uiScale: "界面缩放",
         uiScaleDesc: "在 75% ~ 150% 范围内调整应用界面大小（按设备独立保存）。",
         showRealm: "显示 RisuRealm 标签页",
-        showRealmDesc: "开启后在导航栏显示 Realm 标签页（按设备独立保存）。",
+        showRealmDesc: "开启后在导航栏显示 RisuRealm 标签页（按设备独立保存）。",
+        tryRegionBeta: "试用 RisuRegion（测试版）",
+        tryRegionBetaDesc: "开启后在 Realm 标签页中启用热门标签、随机推荐与侧车社区元数据等 RisuRegion 测试版功能。",
         recent: "最近",
         groupActions: "操作",
         groupCharacters: "角色",

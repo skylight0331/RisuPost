@@ -4,6 +4,7 @@ import { toast } from "svelte-sonner"
 import { language } from "../lang"
 import { getDatabase } from "./storage/databaseAccess.svelte"
 import { nodeOnlyVer } from "./appVersion"
+import { readRisuTosAccepted, rememberRisuTosAcceptance } from "./risuTerms"
 import type { MessageGenerationInfo, character } from "./storage/database.svelte"
 import { alertStore as alertStoreImported, togglePresetsOpenStore } from "./stores.svelte"
 import { addLog } from "./log"
@@ -59,16 +60,6 @@ export const alertStore = {
 // stored value is the terms revision: bump it when RisuAI revises its terms so
 // an older acceptance asks again. The legacy 'tos2' key recorded the 2024
 // terms and is intentionally not carried over.
-const RISU_TOS_STORAGE_KEY = 'nodeOnlyRisuTos'
-const RISU_TOS_REVISION = '2026-04-11'
-
-function readRisuTosAccepted(){
-    try {
-        return localStorage.getItem(RISU_TOS_STORAGE_KEY) === RISU_TOS_REVISION
-    } catch {
-        return false
-    }
-}
 
 // Lets a surface wait for acceptance without popping the dialog itself.
 export const risuTosAccepted = writable(readRisuTosAccepted())
@@ -376,9 +367,7 @@ export async function alertTOS(){
     })
 
     if((await waitForAnswer()) === RISU_TOS_ACCEPT_RESULT){
-        try {
-            localStorage.setItem(RISU_TOS_STORAGE_KEY, RISU_TOS_REVISION)
-        } catch {}
+        rememberRisuTosAcceptance()
         risuTosAccepted.set(true)
         return true
     }

@@ -2552,7 +2552,6 @@ export const languageChineseTraditional = {
     "protonImportNotice": "檔案在瀏覽器中解密。RisuPost 不是 Proton 官方應用程式。",
     "editConfirmWithEnter": "編輯訊息時按 Enter 確認（Shift+Enter 換行）",
     "languageRestartHint": "關閉設定後生效",
-    "longTermMemory": "長期記憶",
     "uiPolish": {
         "settingsGroupAi": "AI 與提示詞",
         "settingsGroupCharacter": "角色資料",
@@ -2593,7 +2592,9 @@ export const languageChineseTraditional = {
         "uiScale": "介面縮放",
         "uiScaleDesc": "於 75% ~ 150% 之間調整應用程式介面大小（依裝置獨立儲存）。",
         "showRealm": "顯示 RisuRealm 分頁",
-        "showRealmDesc": "開啟後在導覽列顯示 Realm 分頁（依裝置獨立儲存）。",
+        "showRealmDesc": "開啟後在導覽列顯示 RisuRealm 分頁（依裝置獨立儲存）。",
+        "tryRegionBeta": "試用 RisuRegion（測試版）",
+        "tryRegionBetaDesc": "開啟後在 Realm 分頁中啟用熱門標籤、隨機推薦與側車社群中繼資料等 RisuRegion 測試版功能。",
         "recent": "最近",
         "groupActions": "動作",
         "groupCharacters": "角色",

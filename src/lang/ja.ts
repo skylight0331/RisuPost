@@ -1,5 +1,3 @@
-import type { DeepPartial } from '../ts/types';
-
 export const languageJapanese = {
     formatingOrder: "フォーマット順序",
     element: "要素",
@@ -106,7 +104,9 @@ export const languageJapanese = {
         uiScale: "UI表示倍率",
         uiScaleDesc: "アプリ全体の表示サイズを75%〜150%で調整します（デバイス別に保存）。",
         showRealm: "RisuRealmタブを表示",
-        showRealmDesc: "オンにするとナビゲーションにレルムタブを追加します（デバイス別に保存）。",
+        showRealmDesc: "オンにするとナビゲーションにRisuRealmタブを追加します（デバイス別に保存）。",
+        tryRegionBeta: "RisuRegionを試す（ベータ）",
+        tryRegionBetaDesc: "オンにするとレルムタブで人気タグ・ランダム推薦・サイドカー機能などのRisuRegionベータ機能が使えます。",
         recent: "最近",
         groupActions: "アクション",
         groupCharacters: "キャラクター",
@@ -121,4 +121,4 @@ export const languageJapanese = {
         title: "設定バンドル",
         active: "適用中",
     },
-} satisfies DeepPartial<typeof import('./en').languageEnglish>;
+} satisfies DeepPartial<typeof import('./en').languageEnglish> & Record<'element' | 'showingAiOutput' | 'save' | 'popular', string>;

@@ -1,0 +1,306 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mount, tick, unmount } from 'svelte'
+import Region from './Region.svelte'
+import type { RegionHost } from './host'
+import { storageKey, type Card } from './library'
+import { RISU_TOS_REVISION, RISU_TOS_STORAGE_KEY } from '../../ts/risuTerms'
+
+const cards: Card[] = [
+    { id: 'one', name: 'Iris', tags: ['magic'], authorname: 'Kim', desc: '한글', download: '3', img: '', hasEmotion: true, hasAsset: true, hasLore: false },
+    { id: 'two', name: 'Aster', tags: ['fantasy'], authorname: 'Lee', desc: 'English', download: '2', img: '', hasEmotion: false, hasAsset: false, hasLore: true }
+]
+const setup = (load: RegionHost['load'] = async () => cards) => {
+    const host = {
+        load: vi.fn(load), image: () => undefined, description: (c: Card) => c.desc, installed: new Map([['one', 0]]),
+        blocked: new Set<string>(), open: vi.fn(), openChat: vi.fn(), openRef: vi.fn(),
+        importById: vi.fn(), manageBlocks: vi.fn(), dialogOpen: false
+    }
+    app = mount(Region, { target: document.body, props: { host, korean: true } })
+    return host
+}
+let app: ReturnType<typeof mount>
+beforeEach(() => localStorage.clear())
+afterEach(async () => {
+    await unmount(app)
+    document.body.innerHTML = ''
+})
+const select = (selector: string) => document.querySelector<HTMLElement>(selector)!
+async function press(name: string) {
+    const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === name || b.title === name)
+    expect(button, name).toBeTruthy()
+    button!.click()
+    await tick()
+}
+const ready = () => vi.waitFor(() => expect(select('.rr-card')).toBeTruthy())
+
+it('filters on device, launches an existing chat, bookmarks a reference and manages hidden cards', async () => {
+    const host = setup()
+    await ready()
+    expect(document.querySelectorAll('.rr-card')).toHaveLength(2)
+    await press('채팅')
+    expect(host.openChat).toHaveBeenCalledWith(0)
+    await press('결과 필터')
+    await press('에셋 포함')
+    expect(document.querySelectorAll('.rr-card')).toHaveLength(1)
+    select('.rr-card-actions button').click()
+    await tick()
+    expect(JSON.parse(localStorage.getItem(storageKey)!).bookmarks).toEqual([{ id: 'one', name: 'Iris', folder: '', note: '' }])
+    await press('숨기기')
+    expect(select('.rr-card')).toBeNull()
+    await press('설정')
+    await press('숨김 해제')
+    expect(host.load).toHaveBeenCalledTimes(1)
+    await press('북마크')
+    select('.rr-item').click()
+    expect(host.openRef).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
+})
+it('cancels a slow load and ignores late results while editing a tag', async () => {
+    let resolve: (data: Card[]) => void
+    const slow = new Promise<Card[]>(done => resolve = done)
+    const host = setup(query => query.sort === 'recommended' ? slow : Promise.resolve(cards.slice(1)))
+    await tick()
+    await press('인기')
+    expect(host.load.mock.calls[0][3].aborted).toBe(true)
+    await ready()
+    resolve(cards)
+    await tick()
+    expect(select('.rr-card-title').textContent).toBe('Aster')
+    await press('#fantasy')
+    expect(host.load.mock.calls.at(-1)?.[0]).toEqual({ q: 'tag:fantasy', sort: 'trending' })
+    expect((select('.rr-search input') as HTMLInputElement).value).toBe('tag:fantasy')
+})
+it('does not refetch when opening details, allows next/previous and updates view history', async () => {
+    const host = setup()
+    await ready()
+    await press('Iris')
+    const move = host.open.mock.calls[0][2]
+    move(1)
+    await tick()
+    expect(host.open.mock.calls[1][0].id).toBe('two')
+    expect(host.load).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(localStorage.getItem(storageKey)!).recent.map((r: Card) => r.id)).toEqual(['two','one'])
+})
+it('shows a retry state on failure and recovers', async () => {
+    const host = setup()
+    host.load.mockRejectedValueOnce(Error('offline'))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('다시 시도'))
+    await press('다시 시도')
+    await ready()
+    expect(host.load).toHaveBeenCalledTimes(2)
+})
+it('restores the memo and folder after an accidental unbookmark', async () => {
+    const item = { id: 'one', name: 'Iris', folder: '즐겨찾기', note: '다음에 이어보기' }
+    localStorage.setItem(storageKey, JSON.stringify({ bookmarks: [item] }))
+    const host = setup()
+    await ready()
+    select('.rr-card-actions button').click()
+    await tick()
+    expect(JSON.parse(localStorage.getItem(storageKey)!).bookmarks).toEqual([])
+    await press('실행 취소')
+    expect(JSON.parse(localStorage.getItem(storageKey)!).bookmarks).toEqual([item])
+    expect(host.load).toHaveBeenCalledTimes(1)
+})
+it('opens a UUID as a card and does not forward unrecognized web links as search text', async () => {
+    const host = setup()
+    await ready()
+    const submit = async (text: string) => {
+        const input = select('.rr-search input') as HTMLInputElement
+        input.value = text
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        await tick()
+        select('.rr-go').click()
+        await tick()
+    }
+    const id = '00001111-aabb-4422-9900-000000000000'
+    await submit(id)
+    expect(host.openRef).toHaveBeenCalledWith({ id, name: id })
+    await submit('https://example.org/character/demo')
+    expect(host.openRef).toHaveBeenCalledTimes(1)
+    expect(host.load).toHaveBeenCalledTimes(1)
+})
+it('starts the independent page without any third-party frame or requests', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    try {
+        app = mount(Region, { target: document.body })
+        await tick()
+        expect(select('iframe')).toBeNull()
+        expect(document.body.textContent).not.toMatch(/장르별|프리셋|모듈|빠른 검색|판타지/)
+        expect(select('.rr-scope').textContent).toContain('설명')
+        await press('상세 검색')
+        const tags = select('.rr-fields label:last-of-type input') as HTMLInputElement
+        tags.value = 'fantasy, OC'
+        tags.dispatchEvent(new Event('input', { bubbles: true }))
+        await tick()
+        await press('검색 저장')
+        expect(JSON.parse(localStorage.getItem(storageKey)!).saved[0].q).toBe('tag:fantasy tag:OC')
+        expect(fetch).not.toHaveBeenCalled()
+    } finally { fetch.mockRestore() }
+})
+it('loads recommended cards under search after consent and sorts in place without a frame', async () => {
+    const initialUrl = location.href
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+        const request = decodeURIComponent(String(input))
+        const sort = request.match(/&&sort==([^&]*)/)?.[1] || 'latest'
+        return Response.json({cards: [{...cards[0], name:sort, img:'poster'}, {...cards[1], hidden:true}]})
+    })
+    try {
+        app = mount(Region, {target: document.body})
+        await tick()
+        expect(fetch).not.toHaveBeenCalled()
+        expect(document.querySelectorAll('.rr-sorts button')).toHaveLength(5)
+        expect(select('.rr-sorts [aria-pressed=true]')?.textContent).toContain('추천')
+        await press('동의하고 목록 보기')
+        await ready()
+        expect(localStorage.getItem(RISU_TOS_STORAGE_KEY)).toBe(RISU_TOS_REVISION)
+        expect(document.querySelectorAll('.rr-card')).toHaveLength(1)
+        expect(select('.rr-card-title')?.textContent).toBe('recommended')
+        expect(select('.rr-cover img')?.getAttribute('src')).toBe('https://sv.risuai.xyz/resource/poster')
+        expect(select('.rr-card-actions button')).toBeTruthy()
+        expect(select('.rr-cover')?.getAttribute('aria-label')).toBe('recommended')
+        for (const [label,sort] of [['최신','latest'],['인기','trending'],['다운로드','downloads'],['추천','recommended']]) {
+            await press(label)
+            await vi.waitFor(() => expect(select('.rr-card-title')?.textContent).toBe(sort))
+            expect(document.querySelector('iframe')).toBeNull()
+            expect(select('.rr-sorts [aria-pressed=true]')?.textContent).toContain(label)
+        }
+        expect(fetch).toHaveBeenCalledTimes(5)
+        for (const [url, init] of fetch.mock.calls) {
+            expect(decodeURIComponent(String(url))).toMatch(/ __shared&&page==0&&nsfw==false&&sort==\w*&&web==web/)
+            expect(init?.credentials).toBe('omit')
+        }
+        expect(localStorage.getItem(storageKey)).not.toMatch(/poster|한글/)
+    } finally {
+        history.replaceState(null, '', initialUrl)
+        fetch.mockRestore()
+    }
+})
+it('opens the saved default grid at startup, keeps the page while bookmarking and reports API denials', async () => {
+    localStorage.setItem(RISU_TOS_STORAGE_KEY, RISU_TOS_REVISION)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(cards))
+        .mockResolvedValueOnce(new Response(null, {status:403}))
+    try {
+        app = mount(Region, {target: document.body})
+        await ready()
+        await press('결과 필터')
+        await press('한국어 설명')
+        expect(document.querySelectorAll('.rr-card')).toHaveLength(1)
+        expect(document.body.textContent).not.toContain('설치한 카드 제외')
+        select('.rr-card-actions button').click()
+        await tick()
+        expect(fetch).toHaveBeenCalledTimes(1)
+        await press('새로고침')
+        await vi.waitFor(() => expect(select('[role=alert]')?.textContent).toContain('RisuRealm'))
+        expect(document.querySelector('iframe')).toBeNull()
+        expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { fetch.mockRestore() }
+})
+it('uses description terms from the compact scope picker without any genre shortcut', async () => {
+    const host = setup()
+    await ready()
+    const scope = select('.rr-scope') as HTMLSelectElement
+    scope.value = 'desc'
+    scope.dispatchEvent(new Event('change', { bubbles: true }))
+    await tick()
+    const input = select('.rr-search input') as HTMLInputElement
+    expect(input.placeholder).toBe('설명 검색')
+    input.value = '마법 학교'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    select('.rr-go').click()
+    await tick()
+    expect(host.load.mock.calls.at(-1)?.[0]).toEqual({q: 'desc:마법 desc:학교', sort: 'latest'})
+    expect(input.value).toBe('마법 학교')
+    expect(scope.value).toBe('desc')
+    expect(document.querySelector('iframe')).toBeNull()
+})
+it('opens a character URL directly as a Region card without embedding the original page', async () => {
+    const before = location.href
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+        spec: 'chara_card_v3', data: { name: 'Aster', creator_notes: 'Notes on this card' }
+    }))
+    try {
+        history.replaceState(null, '', '?character=abc')
+        app = mount(Region, { target: document.body })
+        await vi.waitFor(() => expect(select('.rr-detail h3')?.textContent).toBe('Aster'))
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(select('.rr-detail details')?.hasAttribute('open')).toBe(true)
+        expect(document.querySelector('iframe')).toBeNull()
+        expect(select('.rr-post').getAttribute('href')).toContain('#risuregion?character=abc')
+    } finally {
+        history.replaceState(null, '', before)
+        fetch.mockRestore()
+    }
+})
+it('keeps search terms across supported sorts, then offers a return path from the full recommendations feed', async () => {
+    const host = setup()
+    await ready()
+    await press('추천')
+    expect(host.load).toHaveBeenCalledTimes(1)
+    const input = select('.rr-search input') as HTMLInputElement
+    input.value = '마법'
+    input.dispatchEvent(new Event('input', {bubbles:true}))
+    await tick()
+    for (const [label, sort] of [['최신','latest'], ['인기','trending'], ['다운로드','downloads']]) {
+        await press(label)
+        expect(host.load.mock.calls.at(-1)?.[0]).toEqual({q:'마법',sort})
+        expect(input.value).toBe('마법')
+    }
+    await press('추천')
+    expect(host.load.mock.calls.at(-1)?.[0]).toEqual({q:'',sort:'recommended'})
+    expect(input.value).toBe('')
+    expect(select('.rr-resume')?.textContent).toContain('마법')
+    select('.rr-resume button').click()
+    await tick()
+    expect(host.load.mock.calls.at(-1)?.[0]).toEqual({q:'마법',sort:'downloads'})
+    expect(input.value).toBe('마법')
+    expect(select('.rr-resume')).toBeNull()
+    expect(JSON.parse(localStorage.getItem(storageKey)!).searches.map((q: {q:string}) => q.q)).toEqual(['마법','마법','마법'])
+})
+it('opens a cover instantly with list metadata and reuses the same results when returning', async () => {
+    const before = location.href
+    localStorage.setItem(RISU_TOS_STORAGE_KEY, RISU_TOS_REVISION)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json([{...cards[0], img:'iris.png'}]))
+        .mockResolvedValueOnce(Response.json({spec:'chara_card_v3', data:{name:'Iris', creator_notes:'Intro'}}))
+    try {
+        app = mount(Region, {target:document.body})
+        await ready()
+        select('.rr-cover').click()
+        await vi.waitFor(() => expect(select('.rr-detail .headline img')?.getAttribute('src')).toBe('https://sv.risuai.xyz/resource/iris.png'))
+        expect(select('.rr-detail')?.textContent).toContain('Kim')
+        expect(select('[hidden] .rr-card')).toBeTruthy()
+        expect(localStorage.getItem(storageKey)).not.toMatch(/iris\.png|Intro/)
+        history.replaceState(null, '', before)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        await tick()
+        expect(select('[hidden] .rr-card')).toBeNull()
+        expect(select('.rr-card-title')?.textContent).toBe('Iris')
+        expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+        history.replaceState(null, '', before)
+        fetch.mockRestore()
+    }
+})
+it('fetches a standalone bookmark summary only when clicked and retains no card data', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+        spec: 'chara_card_v3', data: { name: 'Card title', first_mes: 'hidden prompt', creator_notes: 'private notes', tags: ['fantasy'] }
+    }))
+    const item = { id: 'abc', name: 'abc', note: '', folder: '' }
+    localStorage.setItem(storageKey, JSON.stringify({ bookmarks: [item] }))
+    const before = location.href
+    try {
+        app = mount(Region, { target: document.body })
+        await tick()
+        await press('북마크')
+        expect(fetch).not.toHaveBeenCalled()
+        await press('카드 요약')
+        await vi.waitFor(() => expect(select('dialog[open] h3')?.textContent).toBe('Card title'))
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(localStorage.getItem(storageKey)).not.toMatch(/hidden prompt|private notes|fantasy|Card title/)
+        await press('북마크와 메모')
+        expect(document.querySelector<HTMLInputElement>('dialog[open] input')?.value).toContain('/character/abc')
+        expect(document.querySelector('iframe')).toBeNull()
+    } finally {
+        history.replaceState(null, '', before)
+        fetch.mockRestore()
+    }
+})

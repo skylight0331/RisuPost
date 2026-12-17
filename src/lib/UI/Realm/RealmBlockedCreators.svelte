@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { TrashIcon, XIcon } from "@lucide/svelte";
+    import { Trash2 as TrashIcon, X as XIcon } from '../../Region/icons'
     import { language } from "src/lang";
     import { removeBlockedRealmCreator } from "src/ts/realmBlocking";
     import { DBState } from "src/ts/stores.svelte";

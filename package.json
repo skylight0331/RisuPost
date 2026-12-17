@@ -9,6 +9,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:region": "vite --config vite.region.config.ts",
+    "build:region": "vite build --config vite.region.config.ts",
+    "build:region:file": "node region/portable.mjs",
+    "preview:region": "vite preview --config vite.region.config.ts",
     "build": "vite build --sourcemap",
     "build:web": "node scripts/web/build.mjs",
     "preview": "vite preview",

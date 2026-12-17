@@ -18,7 +18,7 @@
     import SliderInput from "src/lib/UI/GUI/SliderInput.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import { setUiMode, uiMode } from "src/lib/NewUI/uiMode.svelte";
-    import { realmMode, setRealmEnabled } from "src/lib/NewUI/realmMode.svelte";
+    import { realmMode, setRealmEnabled, setRegionBeta } from "src/lib/NewUI/realmMode.svelte";
     import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, setUiScale, uiScale } from "src/ts/gui/uiScale.svelte";
     import { plainDisplayState, setPlainDisplay } from "src/ts/gui/plainDisplay.svelte";
     import SegmentedControl from "src/lib/UI/GUI/SegmentedControl.svelte";
@@ -65,9 +65,23 @@
             {/each}
         </div>
     </div>
-    <div class="flex flex-col gap-1 pt-2 border-t border-darkborderc/60">
-        <CheckInput check={realmMode.enabled} name={language.newUi.showRealm} onChange={(v) => setRealmEnabled(v)} />
-        <span class="text-xs text-textcolor2">{language.newUi.showRealmDesc}</span>
+    <div class="flex flex-col gap-2 pt-2 border-t border-darkborderc/60">
+        <div class="flex flex-col gap-1">
+            <CheckInput check={realmMode.enabled} name={language.newUi.showRealm} onChange={(v) => setRealmEnabled(v)} />
+            <span class="text-xs text-textcolor2">{language.newUi.showRealmDesc}</span>
+        </div>
+        <div class="flex flex-col gap-1 pl-2 border-l-2 border-darkborderc/60">
+            <CheckInput check={realmMode.regionBeta} name={language.newUi.tryRegionBeta} onChange={(v) => setRegionBeta(v)} />
+            <span class="text-xs text-textcolor2">{language.newUi.tryRegionBetaDesc}</span>
+            <a
+                href="https://skylight0331.github.io/RisuPost/risuregion/beta"
+                target="_blank"
+                rel="noreferrer"
+                class="text-xs text-blue-400 hover:underline w-fit"
+            >
+                https://skylight0331.github.io/RisuPost/risuregion/beta ↗
+            </a>
+        </div>
     </div>
     <div class="flex flex-col gap-2 pt-2 border-t border-darkborderc/60">
         <div class="flex flex-col gap-1">

@@ -37,8 +37,8 @@ android {
         // The native server is built with `cargo ndk --platform 24` (stage.py).
         minSdk = 24
         targetSdk = 35
-        versionCode = 45
-        versionName = "1.3.2"
+        versionCode = 46
+        versionName = "1.3.3"
         testInstrumentationRunner = "dev.risupost.local.ReplyAlertsProbe"
         // ABIs are chosen by `splits.abi` below.
         testVersion?.let { (code, name) ->

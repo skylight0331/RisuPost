@@ -7,21 +7,21 @@ describe('realmMode', () => {
         setRealmEnabled(false)
     })
 
-    it('defaults to disabled and parses stored flags safely', () => {
-        expect(parseRealmEnabled(null)).toBe(false)
+    it('shows RisuRegion by default and respects stored flags', () => {
+        expect(parseRealmEnabled(null)).toBe(true)
         expect(parseRealmEnabled('')).toBe(false)
         expect(parseRealmEnabled('0')).toBe(false)
         expect(parseRealmEnabled('1')).toBe(true)
         expect(parseRealmEnabled('true')).toBe(true)
     })
 
-    it('persists enablement and clears storage when disabled', () => {
+    it('persists both choices', () => {
         setRealmEnabled(true)
         expect(realmMode.enabled).toBe(true)
         expect(localStorage.getItem(REALM_ENABLED_KEY)).toBe('1')
 
         setRealmEnabled(false)
         expect(realmMode.enabled).toBe(false)
-        expect(localStorage.getItem(REALM_ENABLED_KEY)).toBeNull()
+        expect(localStorage.getItem(REALM_ENABLED_KEY)).toBe('0')
     })
 })

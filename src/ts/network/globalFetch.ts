@@ -238,7 +238,7 @@ async function fetchWithProxy(url: string, arg: GlobalFetchArgs): Promise<Global
         const furl = `/proxy2`;
         const method = arg.method ?? "POST";
         const reqHeaders: { [key: string]: string } = { ...(arg.headers ?? {}) };
-        const hasBody = method !== "GET" && method !== "HEAD" && arg.body !== undefined;
+        const hasBody = !["GET", "HEAD"].includes(method) && arg.body !== undefined;
         if (hasBody) {
             reqHeaders["Content-Type"] ??= arg.body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json";
         }

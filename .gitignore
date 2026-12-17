@@ -13,6 +13,8 @@ save/
 backups/
 .installed-version
 dist-web/
+dist-region/
+dist-region-file/
 dist-web-test/
 dist-ssr
 *.local

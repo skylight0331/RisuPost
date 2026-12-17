@@ -14,7 +14,6 @@ import { setModuleUpdateHandler } from "../storeHooks"
 import {get} from "svelte/store"
 import { withShownScope } from "./generationPin"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
-import { exportCharacterCard, importCharacterProcess } from "../characterCards"
 import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, type ServerModulePart } from "./containerServer"
 
 export interface MCPModule{
@@ -55,6 +54,9 @@ export async function exportModule(module:RisuModule, arg:{
 } = {}){
     module = await hydrateModuleAssets(module)
     const alertEnd = arg.alertEnd ?? true
+    // CHARX uses the card converter. Keep it off the module processing path
+    // so loading modules cannot pull character management back into the core.
+    const { exportCharacterCard } = await import("../characterCards")
 
     const char = convertModuleToCharacter(module)
     if(!char.image){
@@ -424,6 +426,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
     const db = getDatabase()
     if(f.name.endsWith('.charx')){
         try {
+            const { importCharacterProcess } = await import("../characterCards")
             const char = await importCharacterProcess({
                 name: f.name,
                 data: f.data instanceof Uint8Array ? Buffer.from(f.data) : (f.data instanceof File ? f.data : new File([f.data], f.name)),

@@ -10,6 +10,7 @@ import { DBState, selectedCharID } from "./stores.svelte"
 import { writable, type Writable } from "svelte/store"
 import { standaloneWeb } from "./web/standalone"
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
+import { loadRealmPage, webHub, type HubCard, type HubQuery } from "./realmClient"
 import { characterFormatUpdate } from "./characters"
 import { openSettings, SettingsRoute } from "./routing"
 import { hasher } from "./hasher"
@@ -66,6 +67,7 @@ let lowLevelAccessDeclined = false
 export async function importCharacterProcess<T extends boolean = false>(f:{
     name: string;
     data: Uint8Array|File|ReadableStream<Uint8Array>
+    realmId?: string
     returnCharacter?:T //note That this option only works with v3 charx
 }):Promise<T extends true ? character | number | null : number | null>{
     // Extensions in any case (Bot.CHARX, Card.PNG).
@@ -139,10 +141,11 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             }
         }
         await importer?.done()
-        let v = await importCharacterCardSpec(card, undefined, 'normal', assetDict, lorebook, f.returnCharacter)
+        let v = await importCharacterCardSpec(card, undefined, 'normal', assetDict, lorebook, f.returnCharacter, f.realmId)
         if(f.returnCharacter){
             return v as any
         }
+        if (!v) return null
         let db = getDatabase()
         return db.characters.length - 1
     }
@@ -292,7 +295,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                     try {
                         const decrypted = await decryptBuffer(encrypted, password)         
                         const charaData:CharacterCardV2Risu = JSON.parse(Buffer.from(decrypted).toString('utf-8'))
-                        if(await importCharacterCardSpec(charaData, img, "normal", assets)){
+                        if(await importCharacterCardSpec(charaData, img, "normal", assets, null, false, f.realmId)){
                             let db = getDatabase()
                             return db.characters.length - 1
                         }
@@ -309,7 +312,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 const decrypted = await decryptBuffer(encrypted, 'RISU_NONE')
                 try {
                     const charaData:CharacterCardV2Risu = JSON.parse(Buffer.from(decrypted).toString('utf-8'))
-                    if(await importCharacterCardSpec(charaData, img, "normal", assets)){
+                    if(await importCharacterCardSpec(charaData, img, "normal", assets, null, false, f.realmId)){
                         let db = getDatabase()
                         return db.characters.length - 1
                     }   
@@ -330,12 +333,14 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     if(parsed.spec !== 'chara_card_v2' && parsed.spec !== 'chara_card_v3'){
         const charaData:OldTavernChar = JSON.parse(Buffer.from(readedChara, 'base64').toString('utf-8'))
         const imgp = await saveAsset(img)
-        db.characters.push(convertOffSpecCards(charaData, imgp))
+        const legacy = convertOffSpecCards(charaData, imgp)
+        if (f.realmId) legacy.realmId = f.realmId
+        db.characters.push(legacy)
         setDatabaseLite(db)
         notifySuccess(language.importedCharacter)
         return db.characters.length - 1
     }
-    await importCharacterCardSpec(parsed, img, "normal", assets)
+    if (!await importCharacterCardSpec(parsed, img, "normal", assets, null, false, f.realmId)) return null
     
     db = getDatabase()
     return db.characters.length - 1
@@ -657,7 +662,7 @@ async function readCardExportImage(image?: string) {
 }
 
 
-async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'normal' | 'hub' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
+async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'normal' | 'hub' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T, realmId?: string):Promise<T extends true ? character|false : boolean>{
     if(!card ||(card.spec !== 'chara_card_v2' && card.spec !== 'chara_card_v3' )){
         return false
     }
@@ -978,6 +983,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
         char.modification_date = card.data.modification_date ?? 0
     }
 
+    if (realmId) char.realmId = realmId
     if(returnValue){
         return char as any
     }
@@ -1717,28 +1723,8 @@ export function createBaseV3(char:character){
     return card
 }
 
-export const hubURL = standaloneWeb ? 'https://sv.risuai.xyz' : '/hub-proxy';
-
-export type hubType = {
-    name:string
-    desc: string
-    download: string,
-    id: string,
-    img: string
-    tags: string[],
-    viewScreen: "none" | "emotion" | "imggen"
-    hasLore:boolean
-    hasEmotion:boolean
-    hasAsset:boolean
-    creator?:string
-    creatorName?:string
-    hot:number
-    license:string
-    authorname?:string
-    original?:string
-    type:string
-    hidden?:boolean
-}
+export const hubURL = standaloneWeb ? webHub : '/hub-proxy'
+export type hubType = HubCard
 
 export let hubAdditionalHTML = ''
 
@@ -1762,8 +1748,10 @@ function canAccessRealmCreator(creator?: string): boolean {
 
 export const getRealmInfo = async (realmPath: string) => {
     const url = new URL(location.href)
-    url.searchParams.delete('realm')
-    window.history.pushState(null, '', url.toString())
+    if (url.searchParams.has('realm')) {
+        url.searchParams.delete('realm')
+        window.history.replaceState(window.history.state, '', url.toString())
+    }
 
     if (!(await alertTOS())) {
         return
@@ -1779,30 +1767,13 @@ export const getRealmInfo = async (realmPath: string) => {
     }
 }
 
-export async function getRisuHub(arg: {
-    search: string,
-    page: number,
-    nsfw: boolean,
-    sort: string
-}): Promise<hubType[]> {
+export async function getRisuHub(arg: HubQuery): Promise<hubType[]> {
     try {
-        const search = arg.search + ' __shared'
-        const stringArg = `search==${search}&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==other`
-        const da = await fetch(hubURL + '/realm/' + encodeURIComponent(stringArg) + '?cache=30', {
-            headers: {
-                'x-risuai-info': appVer + ';node'
-            }
-        })
-        if (da.status !== 200) {
-            return []
-        }
-        const jso = await da.json()
-        const cards: hubType[] = Array.isArray(jso) ? jso : jso.cards
-        if (!Array.isArray(jso)) {
-            hubAdditionalHTML = jso.additionalHTML || hubAdditionalHTML
-        }
+        const { cards, notice } = await loadRealmPage(hubURL, appVer, arg)
+        hubAdditionalHTML = notice
         return filterBlockedRealmCards(cards, DBState.db.blockedRealmCreators ?? [])
-    } catch {
+    } catch (error) {
+        if (arg.signal) throw error
         return []
     }
 }
@@ -1922,21 +1893,14 @@ export async function downloadRisuHub(id: string, arg: {
         }
         const ct = res.headers.get('content-type')
         if (ct === 'image/png' || ct === 'application/zip' || ct === 'application/charx') {
-            if (ct === 'application/zip' || ct === 'application/charx') {
-                await importCharacterProcess({
-                    name: 'realm.charx',
-                    data: new Uint8Array(await res.arrayBuffer()),
-                })
-            } else {
-                await importCharacterProcess({
-                    name: 'realm.png',
-                    data: res.body,
-                })
-            }
+            const index = await importCharacterProcess({
+                name: ct === 'image/png' ? 'realm.png' : 'realm.charx',
+                data: ct === 'image/png' ? res.body : new Uint8Array(await res.arrayBuffer()),
+                realmId: id
+            })
             checkCharOrder()
             const db = getDatabase()
-            if (db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
-                const index = db.characters.length - 1
+            if (index != null && db.characters[index] && (db.goCharacterOnImport || arg.forceRedirect)) {
                 characterFormatUpdate(index)
                 selectedCharID.set(index)
                 try {
@@ -1952,11 +1916,12 @@ export async function downloadRisuHub(id: string, arg: {
         const result = await res.json()
         const data: CharacterCardV3 = result.card
         const img: string = result.img
+        data.data.extensions ??= {}
         data.data.extensions.risuRealmImportId = id
-        await importCharacterCardSpec(data, await getHubResources(img), 'hub')
+        const imported = await importCharacterCardSpec(data, await getHubResources(img), 'hub', {}, null, false, id)
         checkCharOrder()
         const db = getDatabase()
-        if (db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
+        if (imported && db.characters[db.characters.length - 1] && (db.goCharacterOnImport || arg.forceRedirect)) {
             const index = db.characters.length - 1
             characterFormatUpdate(index)
             selectedCharID.set(index)

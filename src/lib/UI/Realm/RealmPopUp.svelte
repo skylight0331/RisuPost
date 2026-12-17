@@ -1,23 +1,44 @@
 <script lang="ts">
-    import { BanIcon, BookIcon, DownloadIcon, FlagIcon, ImageIcon, PaperclipIcon, SmileIcon, TrashIcon, XIcon } from "@lucide/svelte";
+    import BanIcon from '@lucide/svelte/icons/ban'
+    import BookIcon from '@lucide/svelte/icons/book'
+    import FlagIcon from '@lucide/svelte/icons/flag'
+    import PaperclipIcon from '@lucide/svelte/icons/paperclip'
+    import { ArrowLeft, ArrowRight, Bookmark, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, Smile as SmileIcon, Trash2 as TrashIcon, X as XIcon } from '../../Region/icons'
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertNormal, notifyInfo } from "src/ts/alert";
     import { hubURL, type hubType, downloadRisuHub, getRealmInfo } from "src/ts/characterCards";
-    import { DBState } from 'src/ts/stores.svelte';
+    import { DBState, alertStore } from 'src/ts/stores.svelte';
     import RealmLicense from "./RealmLicense.svelte";
     import MultiLangDisplay from "../GUI/MultiLangDisplay.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
     import { addBlockedRealmCreator } from "src/ts/realmBlocking";
+    import { changeChar } from 'src/ts/characters'
+    import { cardUrl, externalLinks } from '../../Region/search'
+    import { realmImage } from 'src/ts/realmClient'
 
     interface Props {
         openedData: hubType;
         onBlock?: (creatorId: string) => void;
+        onMove?: (direction: number) => void
+        onTag?: (name: string) => void
+        onBookmark?: (item: hubType) => void
+        installedAt?: number
     }
 
-    let { openedData = $bindable(), onBlock = () => {} }: Props = $props();
+    let { openedData = $bindable(), onBlock = () => {}, onMove, onTag, onBookmark, installedAt }: Props = $props();
     const ko = $derived(DBState.db.language === 'ko')
+    const links = $derived(externalLinks(openedData?.desc || ''))
+    const thumbnail = $derived(realmImage(hubURL, openedData?.img))
+    function key(e: KeyboardEvent) {
+        if ($alertStore.type !== 'none' || document.querySelector('dialog[open]')) return
+        if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]')) return
+        if (e.key === 'Escape') openedData = null
+        if (e.key === 'ArrowLeft') onMove?.(-1)
+        if (e.key === 'ArrowRight') onMove?.(1)
+    }
 </script>
 
+<svelte:window onkeydown={key}/>
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="rp-backdrop" role="button" tabindex="0" onclick={() => { openedData = null }}>
     <div class="rp-dialog" role="dialog" aria-modal="true" tabindex="-1" aria-label={openedData.name} onclick={(e) => e.stopPropagation()}>
@@ -37,6 +58,10 @@
                     {/if}
                 </div>
             </div>
+            {#if onMove}
+                <button class="rp-close" aria-label={ko ? '이전 캐릭터' : 'Previous character'} onclick={() => onMove(-1)}><ArrowLeft size={17}/></button>
+                <button class="rp-close" aria-label={ko ? '다음 캐릭터' : 'Next character'} onclick={() => onMove(1)}><ArrowRight size={17}/></button>
+            {/if}
             <button type="button" class="rp-close" aria-label={ko ? '닫기' : 'Close'} onclick={() => { openedData = null }}>
                 <XIcon size={18} />
             </button>
@@ -44,10 +69,10 @@
 
         <div class="rp-content">
             <div class="rp-thumb-box">
-                {#if DBState.db.hideAllImages}
+                {#if DBState.db.hideAllImages || !thumbnail}
                     <div class="rp-thumb-fallback">?</div>
                 {:else}
-                    <img class="rp-thumb" alt={openedData.name} src={`${hubURL}/resource/` + openedData.img} />
+                    <img class="rp-thumb" alt={openedData.name} src={thumbnail} referrerpolicy="no-referrer" />
                 {/if}
             </div>
             <div class="rp-desc">
@@ -55,19 +80,31 @@
             </div>
         </div>
 
+        {#if links.length}
+            <div class="rp-links">
+                {ko ? '설명에 포함된 외부 링크' : 'Links in description'}
+                {#each links as link}
+                    <a href={link.href} title={link.href} target="_blank" rel="noreferrer">{link.host}<ExternalLink size={12}/></a>
+                {/each}
+            </div>
+        {/if}
         <RealmLicense license={openedData.license} />
 
         {#if openedData.tags?.length}
             <div class="rp-tags">
                 {#each openedData.tags as tag}
-                    <span class="rp-tag">{tag}</span>
+                    {#if onTag}
+                        <button type="button" class="rp-tag" onclick={() => { onTag(tag); openedData = null }}>#{tag}</button>
+                    {:else}
+                        <span class="rp-tag">{tag}</span>
+                    {/if}
                 {/each}
             </div>
         {/if}
 
         <div class="rp-meta">
             <span class="rp-pop" use:tooltip={language.popularityLevelDesc}>
-                {(language.popularityLevel || (ko ? '다운로드 {}' : 'Downloads {}')).replace('{}', openedData.download.toString())}
+                {(language.popularityLevel || (ko ? '다운로드 {}' : 'Downloads {}')).replace('{}', String(openedData.download ?? '—'))}
             </span>
             <span class="rp-meta-icons">
                 {#if openedData.hasEmotion}
@@ -89,24 +126,40 @@
         </div>
 
         <div class="rp-foot">
-            <button type="button" class="rp-primary" onclick={() => {
-                void downloadRisuHub(openedData.id, { creator: openedData.creator })
+            {#if installedAt !== undefined}
+                <button class="rp-primary" onclick={() => { changeChar(installedAt); openedData = null }}>
+                    <MessageCircle size={16}/>{ko ? '채팅 열기' : 'Open chat'}
+                </button>
+            {/if}
+            <button type="button" class="rp-primary" onclick={async () => {
+                const card = openedData
+                if (installedAt !== undefined && !await alertConfirm(ko ? '이미 설치되어 있어요. 별도 사본을 가져올까요?' : 'Already installed. Import another copy?')) return
+                if (openedData !== card) return
+                void downloadRisuHub(card.id, { creator: card.creator })
                 openedData = null
             }}>
                 <DownloadIcon size={16} />
-                <span>{ko ? '캐릭터 가져오기' : 'Import Character'}</span>
+                <span>{installedAt !== undefined ? (ko ? '사본 추가' : 'Add copy') : (ko ? '캐릭터 가져오기' : 'Import Character')}</span>
             </button>
             <div class="rp-tools">
+                {#if onBookmark}
+                    <button type="button" class="rp-tool" title={ko ? '북마크와 메모' : 'Bookmark and notes'} onclick={() => onBookmark(openedData)}>
+                        <Bookmark size={16}/>
+                    </button>
+                {/if}
+                <a class="rp-tool" title={ko ? 'RisuRealm에서 보기' : 'View on RisuRealm'} href={cardUrl(openedData.id)} target="_blank" rel="noreferrer"><ExternalLink size={16}/></a>
                 <button type="button" class="rp-tool" title={ko ? '링크 복사' : 'Copy link'} onclick={async () => {
-                    await navigator.clipboard.writeText(`https://realm.risuai.net/character/${openedData.id}`)
+                    try { await navigator.clipboard.writeText(cardUrl(openedData.id)) }
+                    catch { notifyInfo(ko ? '클립보드에 접근할 수 없어요.' : 'Clipboard unavailable.'); return }
                     notifyInfo(language.clipboardSuccess || (ko ? '링크를 복사했습니다.' : 'Copied link'))
                 }}>
                     <PaperclipIcon size={16} />
                 </button>
-                {#if (DBState.db.account?.token?.split('-') ?? [])[1] === openedData.creator}
+                {#if openedData.creator && (DBState.db.account?.token?.split('-') ?? [])[1] === openedData.creator}
                     <button type="button" class="rp-tool rp-tool-danger" title={ko ? '렐름에서 삭제' : 'Remove from Realm'} onclick={async () => {
+                        const card = openedData
                         const conf = await alertConfirm(ko ? '이 캐릭터를 RisuRealm에서 삭제할까요?' : 'Do you want to remove this character from Realm?')
-                        if (conf) {
+                        if (conf && openedData === card) {
                             const da = await fetch(hubURL + '/hub/remove', {
                                 method: 'POST',
                                 body: JSON.stringify({ id: openedData.id, token: DBState.db.account?.token })
@@ -118,10 +171,11 @@
                     </button>
                 {/if}
                 <button type="button" class="rp-tool rp-tool-danger" title={ko ? '신고' : 'Report'} onclick={async () => {
-                    const conf = await alertConfirm(ko ? '이 캐릭터를 신고할까요?' : 'Report this character?')
+                        const card = openedData
+                        const conf = await alertConfirm(ko ? '이 캐릭터를 신고할까요?' : 'Report this character?')
                     if (conf) {
                         const report = await alertInput(ko ? '신고 사유를 입력해 주세요' : 'Write a report text for admin')
-                        if (!report) return
+                            if (!report || openedData !== card) return
                         const da = await fetch(hubURL + '/hub/report', {
                             method: 'POST',
                             body: JSON.stringify({ id: openedData.id, report })
@@ -166,6 +220,8 @@
         padding: 16px;
     }
     .rp-dialog {
+        --nu-accent: #8350dc;
+        --nu-accent-text: #b695ff;
         width: 100%;
         max-width: 640px;
         max-height: 90vh;
@@ -186,7 +242,10 @@
         justify-content: space-between;
         gap: 12px;
     }
-    .rp-title-wrap { min-width: 0; }
+    .rp-title-wrap { min-width: 0; flex: 1; }
+    .rp-links, .rp-links a { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:13px; overflow-wrap:anywhere }
+    .rp-links a { color:var(--nu-accent-text); text-decoration:underline }
+    button.rp-tag { border:0; cursor:pointer }
     .rp-title {
         margin: 0;
         font-size: 20px;
@@ -310,6 +369,7 @@
     }
     .rp-foot {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         padding-top: 6px;
@@ -334,6 +394,7 @@
         filter: brightness(1.08);
     }
     .rp-tools {
+        flex-wrap: wrap;
         display: inline-flex;
         align-items: center;
         gap: 6px;

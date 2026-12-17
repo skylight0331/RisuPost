@@ -1,34 +1,49 @@
 import { databaseName, vault } from './vault'
+import { offerRegionLink } from '../../lib/Region/relay'
 
 const ko = () => /^ko/i.test(navigator.language)
 const message = (kr: string, en: string) => ko() ? kr : en
 
 function waitForTab() {
     const el = document.getElementById('startup-progress')
-    if (el) el.textContent = message('다른 탭에서 RisuPost를 사용 중이에요. 그 탭을 닫으면 여기서 자동으로 열려요.',
+    if (!el) return () => {}
+    el.dataset.waitingForTab = 'true'
+    el.textContent = message('다른 탭에서 RisuPost를 사용 중이에요. 그 탭을 닫으면 여기서 자동으로 열려요.',
         'RisuPost is open in another tab. Close it to continue here automatically.')
+    const stop = offerRegionLink(location.hash, () => {
+        el.textContent = message('기존 RisuPost 탭에 보냈어요. 그 탭에서 ‘열기’를 누르세요. 이 탭은 닫아도 돼요.',
+            'Sent to the open RisuPost tab. Select Open there. You can close this tab.')
+    })
+    return () => {
+        stop()
+        delete el.dataset.waitingForTab
+    }
 }
 
 /** Claim before reading any data. Browser locks are released on navigation,
  * crash or close. The database guard also protects restored, stale pages. */
 export async function enterWebLibrary() {
+    let stopWaiting: (() => void) | undefined
+    function waiting() { stopWaiting ??= waitForTab() }
     if (navigator.locks?.request) {
         await new Promise<void>((resolve, reject) => {
-            const notice = setTimeout(waitForTab, 650)
+            const notice = setTimeout(waiting, 650)
             void navigator.locks.request(databaseName, async () => {
                 clearTimeout(notice)
+                stopWaiting?.()
                 if (!await vault.claim(true)) throw Error('Unable to claim storage')
                 resolve()
                 await new Promise<void>(release => {
                     window.addEventListener('pagehide', () => release(), { once: true })
                 })
-            }).catch(error => { clearTimeout(notice); reject(error) })
+            }).catch(error => { clearTimeout(notice); stopWaiting?.(); reject(error) })
         })
     } else {
         while (!await vault.claim()) {
-            waitForTab()
+            waiting()
             await new Promise(resolve => setTimeout(resolve, 1200))
         }
+        stopWaiting?.()
         const keep = setInterval(() => {
             void vault.heartbeat().catch(() => {
                 clearInterval(keep)

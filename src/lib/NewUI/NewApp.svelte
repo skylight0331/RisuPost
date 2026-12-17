@@ -4,7 +4,8 @@
     import { onDestroy, onMount } from 'svelte'
     import { GlobeIcon, HomeIcon, PanelLeftIcon, SearchIcon, SettingsIcon, UsersIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
-    import { selectedCharID, settingsOpen, openCharacterManager, SettingsMenuIndex } from 'src/ts/stores.svelte'
+    import { DBState, selectedCharID, settingsOpen, openCharacterManager, SettingsMenuIndex } from 'src/ts/stores.svelte'
+    import { toast } from 'svelte-sonner'
     import { deselectCharacter } from 'src/ts/characters'
     import CharacterManager from 'src/lib/CharacterManager/CharacterManager.svelte'
     import Navigator from './Navigator.svelte'
@@ -16,7 +17,10 @@
     import PluginButtons from './PluginButtons.svelte'
     import SettingsShortcuts from './SettingsShortcuts.svelte'
     import { nuState, startBackHandling, stopBackHandling, syncLayer } from './nav.svelte'
-    import { realmMode } from './realmMode.svelte'
+    import { realmMode, setRealmEnabled } from './realmMode.svelte'
+    import { parseHandoff } from '../Region/handoff'
+    import { receiveRegionLinks } from '../Region/relay'
+    import { standaloneWeb } from 'src/ts/web/standalone'
     import NotificationBell from '../Notifications/NotificationBell.svelte'
     import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { setNavCollapsed } from './nav.svelte'
@@ -32,8 +36,50 @@
     const layout = $derived<'wide' | 'narrow' | 'phone'>(width < 720 ? 'phone' : width < 1024 ? 'narrow' : 'wide')
     const dockInspector = $derived(width >= 1280)
 
-    onMount(() => startBackHandling())
+    let regionLink = $state('')
+    let regionRequest = $state(0)
+    let regionExpanded = $state(false)
+    const realmShowing = $derived(realmMode.enabled && (layout === 'phone' ? nuState.mobileTab === 'realm' : nuState.realmOpen))
+    const regionOnly = $derived(regionExpanded && realmShowing && $selectedCharID < 0 && !$settingsOpen)
+    function toggleRegion() {
+        regionExpanded = !regionExpanded
+        nuState.navOpen = false
+        nuState.realmOpen = true
+        nuState.mobileTab = 'realm'
+    }
+    function openRegion(link: string) {
+        if (!realmMode.enabled) setRealmEnabled(true)
+        regionLink = link
+        regionRequest++
+        // Opening a link must not wipe the user's last active chat.
+        selectedCharID.set(-1)
+        settingsOpen.set(false)
+        nuState.navOpen = false
+        nuState.realmOpen = true
+        nuState.mobileTab = 'realm'
+        regionExpanded = true
+    }
+    onMount(() => {
+        if (parseHandoff(location.hash)) {
+            openRegion(location.hash)
+            history.replaceState(history.state, '', location.pathname + location.search)
+        }
+        startBackHandling()
+    })
     onDestroy(() => stopBackHandling())
+    $effect(() => {
+        if (!standaloneWeb || !realmMode.enabled) return
+        const id = 'risuregion-link'
+        const close = receiveRegionLinks(link => {
+            const ko = DBState.db.language === 'ko'
+            // Do not switch a live chat or fetch a character on receipt.
+            toast(ko ? 'RisuRegion에서 보낸 링크가 있어요.' : 'A link arrived from RisuRegion.', {
+                id, duration: Infinity, closeButton: true,
+                action: { label: ko ? '열기' : 'Open', onClick: () => openRegion(link) }
+            })
+        })
+        return () => { close(); toast.dismiss(id) }
+    })
 
     $effect(() => { syncLayer('chat', $selectedCharID >= 0, () => deselectCharacter()) })
     $effect(() => { syncLayer('settings', $settingsOpen, () => { settingsOpen.set(false); SettingsMenuIndex.set(-1) }) })
@@ -41,7 +87,7 @@
     $effect(() => { syncLayer('palette', nuState.paletteOpen, () => { nuState.paletteOpen = false }) })
     $effect(() => { syncLayer('mobileChars', layout === 'phone' && nuState.mobileTab === 'characters',() => { nuState.mobileTab = 'home' }) })
     $effect(() => {
-        const realmShowing = realmMode.enabled && (layout === 'phone' ? nuState.mobileTab === 'realm' : nuState.realmOpen)
+        if (!realmShowing) regionExpanded = false
         syncLayer('realm', realmShowing, () => {
             nuState.realmOpen = false
             if (nuState.mobileTab === 'realm') nuState.mobileTab = 'home'
@@ -84,9 +130,9 @@
 
 <div class="nu-root" data-layout={layout}>
     <div class="nu-shell">
-        {#if layout === 'wide'}
+        {#if !regionOnly && layout === 'wide'}
             <Navigator />
-        {:else if layout === 'narrow' && nuState.navOpen}
+        {:else if !regionOnly && layout === 'narrow' && nuState.navOpen}
             <button class="nu-scrim" aria-label={language.newUi.closePanel} onclick={() => nuState.navOpen = false}></button>
             <Navigator drawer onPick={() => nuState.navOpen = false} />
         {/if}
@@ -97,7 +143,7 @@
             <ChatView {layout} {dockInspector} />
         {:else}
             <div class="nu-main">
-                {#if layout !== 'wide'}
+                {#if !regionOnly && layout !== 'wide'}
                     <header class="nu-topbar nu-chrome">
                         {#if layout === 'narrow'}
                             <button class="nu-btn nu-btn-icon" title={language.newUi.characters} aria-label={language.newUi.characters}
@@ -118,11 +164,13 @@
                         </button>
                     </header>
                 {/if}
-                {#if realmMode.enabled && ((layout === 'phone' && nuState.mobileTab === 'realm') || (layout !== 'phone' && nuState.realmOpen))}
+                {#if realmShowing}
                     <div class="nu-chrome" style="flex:1;min-height:0;overflow-y:auto;background:var(--nu-bg-1)">
                         {#await import('../UI/Realm/RealmMain.svelte') then mod}
                             {@const RealmMain = mod.default}
-                            <RealmMain />
+                            {#key regionRequest}
+                                <RealmMain link={regionLink} consumeLink={() => regionLink = ''} expanded={regionOnly} toggleExpanded={toggleRegion}/>
+                            {/key}
                         {/await}
                     </div>
                 {:else if layout === 'phone' && nuState.mobileTab === 'characters'}
@@ -136,7 +184,7 @@
                 {:else}
                     <Home compact={layout === 'phone'} showAssistant={layout === 'wide'} />
                 {/if}
-                {#if layout === 'phone'}
+                {#if !regionOnly && layout === 'phone'}
                     <nav class="nu-tabbar nu-chrome" aria-label={language.newUi.mainNavigation}>
                         <button aria-current={nuState.mobileTab === 'home' ? 'page' : undefined} onclick={() => { nuState.mobileTab = 'home'; nuState.realmOpen = false }}>
                             <HomeIcon size={20} aria-hidden="true" />{language.newUi.home}

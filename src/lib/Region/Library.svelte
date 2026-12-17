@@ -1,0 +1,309 @@
+<script lang="ts">
+    import { Bookmark, Edit3, X, History, Search, ArrowUpRight, Trash2, MessageCircle, Download, Link2, ChevronRight, BookMarked, BookOpen, EyeOff, Settings } from './icons'
+    import { sameQuery, mergeCollection, exportCollection, type Library, type Reference, type Bookmark as Mark } from './library'
+    import { cardUrl, downloadUrl, type Query } from './search'
+    import type { RegionHost } from './host'
+    import { postBase, postKey, defaultPost } from './handoff'
+    import { sidecarBase, sidecarKey, syncCodeKey, publishCollection, pushCloudSync, pullCloudSync } from './sidecar'
+    import { untrack } from 'svelte'
+
+    let { ko, host, page, library = $bindable(), post = $bindable(), sidecarUrl = $bindable(''), visit, go, label, add, copy, bookmark, inspect, notify }: {
+        post: string, sidecarUrl?: string,
+        ko: boolean, host?: RegionHost, page: string, library: Library, visit: (ref: Reference) => void,
+        go: (q: Query) => void, label: (q: Query) => string, add: (ref?: Mark) => void, copy: (text: string) => void,
+        bookmark: (ref: Reference) => void, inspect: (ref: Reference) => void, notify?: (s: string) => void
+    } = $props()
+
+    let filter = $state('')
+    let folder = $state('')
+    let confirm = $state(false)
+    let comparing = $state(false)
+    let selection = $state<string[]>([])
+    let preview = $state<string[]>([])
+    const chosen = $derived(library.bookmarks.filter(b => selection.includes(b.id)))
+    const comparingItems = $derived(library.bookmarks.filter(b => preview.includes(b.id)))
+    let status = $state('')
+    let address = $state(untrack(() => post))
+    let sidecarInput = $state(untrack(() => sidecarUrl))
+    let syncCode = $state((() => { try { return localStorage.getItem(syncCodeKey) ?? '' } catch { return '' } })())
+    let syncStatus = $state('')
+    let shareBusy = $state(false)
+    function updateAddress() {
+        const next = postBase(address)
+        if (!next) {
+            status = ko ? '유효한 https:// 또는 localhost 주소를 입력해 주세요.' : 'Enter a valid https:// or localhost URL.'
+            return
+        }
+        post = next
+        address = next
+        try {
+            localStorage.setItem(postKey, post)
+            status = ko ? 'RisuPost 주소를 저장했어요.' : 'RisuPost URL saved.'
+        } catch { status = ko ? '이 탭에서만 적용돼요.' : 'Only changed for this tab.' }
+    }
+    function resetAddress() {
+        address = defaultPost
+        updateAddress()
+    }
+    function updateSidecar() {
+        const raw = sidecarInput.trim()
+        const next = raw ? sidecarBase(raw) : ''
+        if (raw && !next) {
+            syncStatus = ko ? '유효한 https:// 또는 localhost 사이드카 주소를 입력해 주세요.' : 'Enter a valid https:// or localhost sidecar URL.'
+            return
+        }
+        sidecarUrl = next
+        sidecarInput = next
+        try {
+            if (next) localStorage.setItem(sidecarKey, next)
+            else localStorage.removeItem(sidecarKey)
+            syncStatus = next ? (ko ? '사이드카 서버를 연결했어요.' : 'Sidecar server connected.') : (ko ? '사이드카 서버 연결을 해제했어요.' : 'Sidecar server disconnected.')
+        } catch { syncStatus = ko ? '이 탭에서만 적용돼요.' : 'Only changed for this tab.' }
+    }
+    function generateSyncCode() {
+        const bytes = new Uint8Array(12)
+        crypto.getRandomValues(bytes)
+        syncCode = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+        try { localStorage.setItem(syncCodeKey, syncCode) } catch {}
+    }
+    async function cloudPush() {
+        if (!sidecarBase(sidecarUrl) || syncCode.trim().length < 8) return
+        try {
+            localStorage.setItem(syncCodeKey, syncCode.trim())
+            await pushCloudSync(sidecarUrl, syncCode.trim(), exportCollection(library))
+            syncStatus = ko ? '클라우드에 북마크를 백업했어요.' : 'Backed up bookmarks to cloud.'
+        } catch {
+            syncStatus = ko ? '클라우드 업로드에 실패했어요.' : 'Cloud push failed.'
+        }
+    }
+    async function cloudPull() {
+        if (!sidecarBase(sidecarUrl) || syncCode.trim().length < 8) return
+        try {
+            localStorage.setItem(syncCodeKey, syncCode.trim())
+            const raw = await pullCloudSync(sidecarUrl, syncCode.trim())
+            if (!raw) {
+                syncStatus = ko ? '해당 동기화 코드로 저장된 데이터가 없어요.' : 'No backup found for this sync key.'
+                return
+            }
+            const before = library.bookmarks.length + library.saved.length
+            library = mergeCollection(library, raw, !!host)
+            const added = library.bookmarks.length + library.saved.length - before
+            syncStatus = ko ? `클라우드에서 ${added}개를 불러와 합쳤어요.` : `Merged ${added} items from cloud.`
+        } catch {
+            syncStatus = ko ? '클라우드 불러오기에 실패했어요.' : 'Cloud pull failed.'
+        }
+    }
+    async function shareBookmarksAsCollection() {
+        const items = (folder ? library.bookmarks.filter(b => b.folder === folder) : library.bookmarks).slice(0, 40)
+        if (!items.length || !sidecarBase(sidecarUrl) || shareBusy) return
+        shareBusy = true
+        try {
+            const col = await publishCollection(sidecarUrl, {
+                title: folder || (ko ? '내 추천 봇 컬렉션' : 'My curated collection'),
+                description: '',
+                tags: [],
+                items: items.map(b => ({ id: b.id, name: b.name })),
+            })
+            const shareHref = location.protocol === 'file:'
+                ? `${location.href.split('#')[0]}#collection=${col.slug}`
+                : `${location.origin}${location.pathname}?collection=${col.slug}`
+            copy(shareHref)
+            notify?.(ko ? '공유 컬렉션 링크를 복사했어요!' : 'Shared collection link copied!')
+        } catch {
+            notify?.(ko ? '컬렉션 공유에 실패했어요.' : 'Could not publish collection.')
+        } finally {
+            shareBusy = false
+        }
+    }
+    let fileInput = $state<HTMLInputElement>()
+    function downloadCollection() {
+        const file = new Blob([exportCollection(library)], {type: 'application/json'})
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(file)
+        link.download = 'RisuRegion.json'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    }
+    async function importCollection() {
+        const file = fileInput.files?.[0]
+        if (!file) return
+        fileInput.value = ''
+        try {
+            if (file.size > 5 * 1024 * 1024) throw Error('Too large')
+            const raw = await file.text()
+            const before = library.bookmarks.length + library.saved.length
+            const merged = mergeCollection(library, raw, !!host)
+            const count = merged.bookmarks.length + merged.saved.length - before
+            library = merged
+            status = ko ? `${count}개를 추가했어요.` : `Added ${count} items.`
+        } catch {
+            status = ko ? '5MB 이하의 RisuRegion JSON 파일을 선택해 주세요.' : 'Choose a RisuRegion JSON file up to 5 MB.'
+        }
+    }
+    const folders = $derived([...new Set(library.bookmarks.map(b => b.folder).filter(Boolean))])
+    $effect(() => { if (folder && !folders.includes(folder)) folder = '' })
+    const marked = $derived(new Map(library.bookmarks.map(b => [b.id, b])))
+    const history = $derived(page === 'recent')
+    const list = $derived((history ? library.recent : library.bookmarks).filter((r: Mark) => {
+        const m = history ? marked.get(r.id) : r
+        const q = filter.toLowerCase()
+        return (history || !folder || folder === r.folder)
+            && [r.name, r.id, m?.name, m?.note, m?.folder].filter(Boolean).join(' ').toLowerCase().includes(q)
+    }))
+</script>
+
+{#if page === 'settings'}
+    <h2><Settings size={20}/>{ko ? '설정' : 'Settings'}</h2>
+    <div class="rr-sheet">
+        <label class="rr-row"><input type="checkbox" bind:checked={library.remember}/> {ko ? '이 기기에 검색과 열람 기록 남기기' : 'Keep activity on this device'}</label>
+        <small>{ko ? '검색 20개와 RisuRegion에서 직접 연 캐릭터 100개까지 저장해요. 캐릭터 파일은 저장하지 않아요.' : 'Up to 20 searches and 100 links opened in RisuRegion. No card files are stored.'}</small>
+        {#if !confirm}
+            <button class="rr-button" disabled={!library.recent.length && !library.searches.length} onclick={() => confirm = true}><Trash2 size={15}/>{ko ? '기록 지우기' : 'Clear history'}</button>
+        {:else}
+            <div class="rr-row">{ko ? '검색과 열람 기록을 모두 지울까요?' : 'Clear all activity?' }
+                <button class="rr-primary" onclick={() => { library.recent = []; library.searches = []; confirm = false }}>{ko ? '지우기' : 'Clear'}</button>
+                <button class="rr-button" onclick={() => confirm = false}>{ko ? '취소' : 'Cancel'}</button>
+            </div>
+        {/if}
+        {#if !host}
+            <h3>{ko ? 'RisuPost 연결' : 'Connect to RisuPost'}</h3>
+            <small>{ko ? '목록이나 상세 화면에서 RisuPost를 누르면 아래 웹앱에서 같은 검색이나 카드를 열어요.' : 'The RisuPost button opens this search or card in the linked web app.'}</small>
+            <label>{ko ? '웹앱 주소' : 'Web app URL'}<input type="text" bind:value={address} /></label>
+            <div class="rr-row">
+                <button class="rr-button" disabled={!postBase(address) || post === address} onclick={updateAddress}>{ko ? '주소 저장' : 'Save URL'}</button>
+                <button class="rr-button" disabled={post === defaultPost} onclick={resetAddress}>{ko ? '기본값 복원' : 'Reset default'}</button>
+            </div>
+        {/if}
+        <h3>{ko ? '커뮤니티 사이드카 서버 (선택)' : 'Community Sidecar Server (Optional)'}</h3>
+        <small>{ko ? 'RisuRealm을 호출하지 않고 유저 태그 투표 · 모델 궁합 · 컬렉션 공유 · 북마크 클라우드 동기화를 제공하는 Cloudflare Workers 사이드카 서버 주소를 연결합니다.' : 'Connect a zero-RisuRealm-call Cloudflare Workers sidecar for community tag votes, model compatibility, shared collections, and cloud bookmark sync.'}</small>
+        <label>{ko ? '사이드카 서버 주소' : 'Sidecar server URL'}<input type="text" bind:value={sidecarInput} placeholder="https://risuregion-api.example.workers.dev" /></label>
+        <div class="rr-row">
+            <button class="rr-button" onclick={updateSidecar}>{ko ? '연결 저장' : 'Save server'}</button>
+            {#if sidecarUrl}<button class="rr-button" onclick={() => { sidecarInput = ''; updateSidecar() }}>{ko ? '연결 해제' : 'Disconnect'}</button>{/if}
+        </div>
+        {#if sidecarBase(sidecarUrl)}
+            <label>{ko ? '클라우드 동기화 비밀 키 (8자 이상)' : 'Cloud sync secret key (8+ chars)'}
+                <input type="text" maxlength="64" bind:value={syncCode} placeholder={ko ? '직접 입력하거나 생성 버튼 클릭' : 'Enter or generate a secret key'} />
+            </label>
+            <div class="rr-row">
+                <button class="rr-button" onclick={generateSyncCode}>{ko ? '키 생성' : 'Generate key'}</button>
+                <button class="rr-button" disabled={syncCode.trim().length < 8} onclick={cloudPush}>{ko ? '클라우드 백업' : 'Push'}</button>
+                <button class="rr-button" disabled={syncCode.trim().length < 8} onclick={cloudPull}>{ko ? '클라우드 복원' : 'Pull'}</button>
+            </div>
+        {/if}
+        {#if syncStatus}<small role="status">{syncStatus}</small>{/if}
+        <h3>{ko ? 'RisuPost와 북마크 옮기기' : 'Transfer bookmarks'}</h3>
+        <small>{ko ? '북마크, 폴더, 메모와 저장한 검색만 옮겨요. 가져올 때 기존 항목은 유지해요.' : 'Includes bookmarks, folders, notes and saved searches. Existing entries are kept.'}</small>
+        <div class="rr-row">
+            <button class="rr-button" onclick={downloadCollection}><Download size={15}/>{ko ? '내보내기' : 'Export'}</button>
+            <input type="file" accept=".json,application/json" bind:this={fileInput} hidden onchange={importCollection} />
+            <button class="rr-button" onclick={() => fileInput.click()}>{ko ? '가져오기' : 'Import'}</button>
+            {#if status}<small role="status">{status}</small>{/if}
+        </div>
+        <h3>{ko ? '목록에서 숨기기' : 'Hide from results'}</h3>
+            <label>{ko ? '제목·설명·제작자·태그에 포함된 단어 (쉼표로 구분)' : 'Muted words in name, description, creator or tags (comma-separated)'}
+                <input type="text" maxlength="500" bind:value={library.muted} placeholder="horror, drama" />
+            </label>
+            {#if host}<button class="rr-button" onclick={host.manageBlocks}><EyeOff size={15}/>{ko ? '차단한 제작자 관리' : 'Blocked creators'} ({host.blocked.size})</button>{/if}
+            {#each library.hidden as item}
+                <div class="rr-row">{item.name}<button class="rr-button" onclick={() => library.hidden = library.hidden.filter(r => r.id !== item.id)}>{ko ? '숨김 해제' : 'Unhide'}</button></div>
+            {/each}
+    </div>
+{:else}
+    {#if history || page === 'saved'}
+        <h2>{#if history}<History size={20}/>{ko ? '최근 검색' : 'Recent searches'}{:else}<BookMarked size={20}/>{ko ? '저장한 검색' : 'Saved searches'}{/if}</h2>
+        <div class="rr-list">
+            {#each history ? library.searches : library.saved as entry}
+                <div class="rr-entry">
+                    <button class="rr-item" onclick={() => go(entry)}>
+                        <Search size={17}/><span>{entry.q || label(entry)}{#if entry.q}<small>{label(entry)}</small>{/if}</span><ChevronRight size={16}/>
+                    </button>
+                    <button class="rr-icon" title={ko ? '삭제' : 'Remove'} onclick={() => {
+                        const key = history ? 'searches' : 'saved'
+                        library[key] = library[key].filter(r => !sameQuery(r, entry))
+                    }}><X size={16}/></button>
+                </div>
+            {:else}
+                <div class="rr-empty">{history ? (ko ? '아직 검색 기록이 없어요.' : 'No recent searches.') : (ko ? '검색한 뒤 ‘검색 저장’을 눌러 자주 쓰는 조건을 모아보세요.' : 'Use Save search to keep your favorite queries here.')}</div>
+            {/each}
+        </div>
+    {/if}
+    {#if page !== 'saved'}
+        <div class="rr-row rr-library-head">
+            <h2><Bookmark size={20}/>{history ? (ko ? '최근 본 캐릭터' : 'Recently viewed') : (ko ? '북마크' : 'Bookmarks')}</h2>
+            {#if !history}
+                <button class="rr-button" onclick={() => add()}><Link2 size={15}/>{ko ? '링크 추가' : 'Add link'}</button>
+            {/if}
+            {#if !history && library.bookmarks.length}
+                <button class="rr-button" aria-pressed={comparing} onclick={() => { comparing = !comparing; preview = []; selection = [] }}>
+                    {comparing ? (ko ? '비교 닫기' : 'Close') : (ko ? '카드 비교' : 'Compare')}
+                </button>
+                {#if sidecarBase(sidecarUrl)}
+                    <button class="rr-button" disabled={shareBusy} onclick={shareBookmarksAsCollection}>
+                        {ko ? (folder ? `"${folder}" 공유` : '컬렉션 공유') : 'Share collection'}
+                    </button>
+                {/if}
+            {/if}
+            <div class="rr-spacer"></div>
+            {#if !history && folders.length}
+                <select aria-label={ko ? '폴더' : 'Folder'} bind:value={folder}>
+                    <option value="">{ko ? '모든 폴더' : 'All folders'}</option>
+                    {#each folders as f}<option>{f}</option>{/each}
+                </select>
+            {/if}
+            <input type="text" aria-label={ko ? '목록 검색' : 'Filter library'} placeholder={ko ? '목록 검색' : 'Filter library'} bind:value={filter} />
+        </div>
+        {#if comparing && !history}
+            <div class="rr-row">
+                <small>{ko ? '최대 3개까지 선택하세요. 공개 JSON을 내려받아 이 화면에서만 비교해요.' : 'Select up to 3 cards. Public JSON is downloaded for this view only.'}</small>
+                <button class="rr-primary" disabled={!chosen.length || chosen.every(b => preview.includes(b.id)) && chosen.length === preview.length}
+                    onclick={() => preview = chosen.map(b => b.id)}>{ko ? '정보 불러오기' : 'Load details'} ({chosen.length}/3)</button>
+            </div>
+            <div class="rr-compare">
+                {#if comparingItems.length}
+                    {#await import('./CardOverview.svelte') then mod}
+                        {@const Overview = mod.default}
+                        {#each comparingItems as item (item.id)}
+                            <Overview {item} {ko} {sidecarUrl} tag={word => go({ sort:'trending', q: 'tag:' + word })}/>
+                        {/each}
+                    {:catch}
+                        <p class="rr-error">{ko ? '비교 화면을 열 수 없어요. 새로고침해 주세요.' : 'Reload to open the comparison view.'}</p>
+                    {/await}
+                {/if}
+            </div>
+        {/if}
+        <div class="rr-list">
+            {#each list as item (item.id)}
+                {@const mark = marked.get(item.id)}
+                {@const index = host?.installed.get(item.id)}
+                <div class="rr-entry">
+                    {#if comparing && !history}
+                        <input type="checkbox" aria-label={item.name} value={item.id} bind:group={selection} disabled={!selection.includes(item.id) && chosen.length >= 3}/>
+                    {/if}
+                    <button class="rr-item" onclick={() => visit(item)}>
+                        <span class="rr-initial">{(mark?.name || item.name).slice(0, 1)}</span>
+                        <span>{mark?.name || item.name}<small>{[mark?.folder, mark?.note].filter(Boolean).join(' · ') || item.id}</small></span><ArrowUpRight size={15}/>
+                    </button>
+                    <div class="rr-row">
+                        {#if index !== undefined}
+                            <button class="rr-button" onclick={() => host.openChat(index)}><MessageCircle size={15}/>{ko ? '채팅' : 'Chat'}</button>
+                        {/if}
+                        {#if !host}
+                            <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={16}/></button>
+                            <a class="rr-icon" title={ko ? '원본 열기' : 'Open original'} href={cardUrl(item.id)} target="_blank" rel="noreferrer"><ArrowUpRight size={16}/></a>
+                            <a class="rr-icon" title="PNG V3" href={downloadUrl(item.id, 'png-v3')} target="_blank" rel="noreferrer"><Download size={16}/></a>
+                        {/if}
+                        <button class="rr-icon" title={ko ? '링크 복사' : 'Copy link'} onclick={() => copy(cardUrl(item.id))}><Link2 size={16}/></button>
+                        {#if mark}<button class="rr-icon" title={ko ? '북마크 편집' : 'Edit bookmark'} onclick={() => add(mark)}><Edit3 size={15}/></button>{/if}
+                        <button class="rr-icon" title={ko ? '북마크' : 'Bookmark'} aria-pressed={!!mark} onclick={() => bookmark(item)}><Bookmark size={16} fill={mark ? 'currentColor' : 'none'}/></button>
+                        {#if history}<button class="rr-icon" title={ko ? '기록 삭제' : 'Remove from history'} onclick={() => library.recent = library.recent.filter(r => r.id !== item.id)}><X size={16}/></button>{/if}
+                    </div>
+                </div>
+            {:else}
+                <div class="rr-empty">
+                    {history || filter || folder ? (ko ? '표시할 캐릭터가 없어요.' : 'No matching characters.') : (ko ? '다시 보고 싶은 캐릭터의 링크를 보관하세요.' : 'Keep links to your favorite characters here.')}
+                </div>
+            {/each}
+        </div>
+    {/if}
+{/if}
