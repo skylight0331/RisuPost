@@ -1,0 +1,1 @@
+export{r as SafeLocalPluginStorage,i as SafeLocalStorage}from"./pluginSafeClass-VEw4OQvK.js";
