@@ -84,7 +84,9 @@
 
     function commitMeta(next: SidecarCardMeta) {
         meta = next
-        writeLocalCardMeta(item.id, next)
+        if (!hasSidecar) {
+            writeLocalCardMeta(item.id, next)
+        }
         onMetaChange?.(item.id, next)
     }
 
@@ -106,19 +108,24 @@
     }
 
     async function loadSidecar(signal?: AbortSignal) {
-        const local = readLocalMeta()[item.id]
-        if (local) meta = { ...emptyMeta(), ...local }
-        if (!hasSidecar) return
+        if (!hasSidecar) {
+            meta = { ...emptyMeta(), ...readLocalMeta()[item.id] }
+            return
+        }
+        sidecarBusy = true
+        void fetchRecommendations(sidecarUrl, item.id, signal).then(ids => {
+            if (!signal?.aborted) recIds = ids
+        }).catch(() => {})
         try {
-            const [batch, recs] = await Promise.all([
-                fetchBatchMeta(sidecarUrl, [item.id], signal),
-                fetchRecommendations(sidecarUrl, item.id, signal),
-            ])
+            const batch = await fetchBatchMeta(sidecarUrl, [item.id], signal)
             if (!signal?.aborted) {
                 meta = { ...emptyMeta(), ...(batch[item.id] ?? {}) }
-                recIds = recs
             }
-        } catch { /* sidecar is optional; keep local fallback */ }
+        } catch {
+            if (!signal?.aborted) sidecarNotice = t('추천과 태그를 불러오지 못했어요.', 'Could not load recommendations and tags.')
+        } finally {
+            sidecarBusy = false
+        }
     }
 
     async function toggleRecommend() {

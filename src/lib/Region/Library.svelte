@@ -6,7 +6,7 @@
     import type { RegionHost } from './host'
     import { postBase, postKey, defaultPost } from './handoff'
     import { realmImage, webHub } from '../../ts/realmClient'
-    import { sidecarBase, sidecarKey, syncCodeKey, publishCollection, pushCloudSync, pullCloudSync } from './sidecar'
+    import { defaultSidecar, sidecarBase, sidecarKey, syncCodeKey, publishCollection, pushCloudSync, pullCloudSync } from './sidecar'
     import { untrack } from 'svelte'
 
     let { ko, host, page, filter = '', order = 'recent', library = $bindable(), post = $bindable(), sidecarUrl = $bindable(''), cardCache = {}, visit, go, label, add, copy, bookmark, inspect, notify }: {
@@ -65,8 +65,7 @@
         sidecarUrl = next
         sidecarInput = next
         try {
-            if (next) localStorage.setItem(sidecarKey, next)
-            else localStorage.removeItem(sidecarKey)
+            localStorage.setItem(sidecarKey, next)
             syncStatus = next ? (ko ? '사이드카 서버를 연결했어요.' : 'Sidecar server connected.') : (ko ? '사이드카 서버 연결을 해제했어요.' : 'Sidecar server disconnected.')
         } catch { syncStatus = ko ? '이 탭에서만 적용돼요.' : 'Only changed for this tab.' }
     }
@@ -192,10 +191,11 @@
             </div>
         {/if}
         <h3>{ko ? '커뮤니티 사이드카 서버 (선택)' : 'Community Sidecar Server (Optional)'}</h3>
-        <small>{ko ? 'RisuRealm을 호출하지 않고 유저 태그 투표 · 모델 궁합 · 컬렉션 공유 · 북마크 클라우드 동기화를 제공하는 Cloudflare Workers 사이드카 서버 주소를 연결합니다.' : 'Connect a zero-RisuRealm-call Cloudflare Workers sidecar for community tag votes, model compatibility, shared collections, and cloud bookmark sync.'}</small>
+        <small>{ko ? '연결하면 카드 ID와 기기별 투표 식별자를 서버로 보내 추천과 태그를 조회합니다. 연결을 해제하면 이후 투표는 이 기기에만 저장됩니다.' : 'Card IDs and a device voting identifier are sent to the server to retrieve votes and tags. Disconnect to save new votes locally.'}</small>
         <label>{ko ? '사이드카 서버 주소' : 'Sidecar server URL'}<input type="text" bind:value={sidecarInput} placeholder="https://risuregion-api.example.workers.dev" /></label>
         <div class="rr-row">
             <button class="rr-button" onclick={updateSidecar}>{ko ? '연결 저장' : 'Save server'}</button>
+            {#if sidecarUrl !== defaultSidecar}<button class="rr-button" onclick={() => { sidecarInput = defaultSidecar; updateSidecar() }}>{ko ? '기본 서버 사용' : 'Use default server'}</button>{/if}
             {#if sidecarUrl}<button class="rr-button" onclick={() => { sidecarInput = ''; updateSidecar() }}>{ko ? '연결 해제' : 'Disconnect'}</button>{/if}
         </div>
         {#if sidecarBase(sidecarUrl)}

@@ -36,6 +36,7 @@ let app: ReturnType<typeof mount>
 beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    localStorage.setItem('risuregion.sidecar.v1', '')
     risuTosAccepted.set(false)
     vi.mocked(getRisuHub).mockResolvedValue([card, card, { ...card, id: 'beta', name: 'Aster' }])
 })

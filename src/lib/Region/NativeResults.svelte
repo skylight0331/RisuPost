@@ -29,12 +29,13 @@
 
     let {
         host, ko, query, library = $bindable(), bookmark, run, go, notify, visit,
-        sidecarUrl = '', beta = true, onCards, externalMeta = {},
+        sidecarUrl = '', beta = true, onCards, externalMeta = {}, metaRevision = 0,
     }: {
         host?: RegionHost, ko: boolean, query: Query, library: Library, bookmark: (ref: Reference) => void,
         visit: (item: Card) => void, sidecarUrl?: string, beta?: boolean,
         onCards?: (list: Card[]) => void,
         externalMeta?: Record<string, SidecarCardMeta>,
+        metaRevision?: number,
         run: (q: string) => void, go?: (q: Query) => void, notify: (s: string) => void
     } = $props()
 
@@ -95,7 +96,7 @@
     const favorites = $derived(new Set(library.bookmarks.map(r => r.id)))
 
     function cardMeta(id: string): SidecarCardMeta | undefined {
-        return externalMeta[id] ?? metaMap[id]
+        return sidecarUrl ? metaMap[id] : externalMeta[id] ?? metaMap[id]
     }
 
     function parseDownloadCount(dl: string | number | undefined): number {
@@ -233,14 +234,15 @@
 
     // Load local + optional sidecar metadata overlay (never touches RisuRealm)
     $effect(() => {
+        void metaRevision
         const ids = cards.map(c => c.id)
-        const localAll = readLocalMeta()
+        const base = sidecarBase(sidecarUrl)
+        const localAll = base ? {} : readLocalMeta()
         const localSubset: Record<string, SidecarCardMeta> = {}
         for (const id of ids) {
             if (localAll[id]) localSubset[id] = localAll[id]
         }
         metaMap = localSubset
-        const base = sidecarBase(sidecarUrl)
         if (!base || !ids.length) return
         const ctrl = new AbortController()
         void fetchBatchMeta(base, ids, ctrl.signal).then(items => {
@@ -251,6 +253,7 @@
 
     $effect(() => {
         const base = sidecarBase(sidecarUrl)
+        void metaRevision
         if (!base) { communityTrending = []; return }
         const ctrl = new AbortController()
         void fetchTrendingTags(base, ctrl.signal).then(list => {

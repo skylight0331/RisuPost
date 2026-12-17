@@ -13,8 +13,9 @@
     import { storageKey, parseLibrary, record, sameQuery, type Library, type Bookmark as Mark, type Reference, type Card } from './library'
     import type { RegionHost } from './host'
     import { postBase, postKey, defaultPost, type parseHandoff } from './handoff'
-    import { sidecarKey, sidecarBase, fetchCollection, likeCollection, syncCooccurrence, type SidecarCollection, type SidecarCardMeta } from './sidecar'
+    import { sidecarKey, sidecarBase, fetchCollection, likeCollection, resolveSidecar, type SidecarCollection, type SidecarCardMeta } from './sidecar'
     import './region.css'
+    import { defaultSidecar, pendingVotes, importVotes } from './sidecar'
 
     let { host, korean = true, lang = '', target, beta = true }: { host?: RegionHost, korean?: boolean, lang?: string, target?: ReturnType<typeof parseHandoff>, beta?: boolean } = $props()
     type Page = 'home' | 'results' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
@@ -39,6 +40,27 @@
     const initial = untrack(() => host ? target?.query ?? start : readRoute(currentSearch()))
     let post = $state(defaultPost)
     let sidecarUrl = $state('')
+    let remaining = $state(0)
+    let importing = $state(false)
+    let importFailed = $state(false)
+    let metaRevision = $state(0)
+    let dismissed = $state(false)
+    const migration = new AbortController()
+    async function transferVotes() {
+        if (importing || sidecarUrl !== defaultSidecar) return
+        importing = true
+        importFailed = false
+        try {
+            remaining = await importVotes(migration.signal, n => { remaining = n })
+            importFailed = remaining > 0
+            if (!remaining) notify(t('이 기기의 투표를 서버에 반영했어요.', 'Votes from this device have been imported.'))
+        } catch { importFailed = true }
+        finally {
+            importing = false
+            metaRevision++
+            if (detail) refresh++
+        }
+    }
     let sharedCollection = $state<SidecarCollection | null>(null)
     let collectionError = $state('')
     let dragging = $state(false)
@@ -171,7 +193,7 @@
             const savedTheme = localStorage.getItem(themeKey)
             theme = savedTheme === 'dark' ? 'dark' : savedTheme === 'light' ? 'light' : (host ? 'dark' : 'light')
             post = postBase(localStorage.getItem(postKey) ?? '') || defaultPost
-            sidecarUrl = sidecarBase(localStorage.getItem(sidecarKey) ?? '')
+            sidecarUrl = resolveSidecar(localStorage.getItem(sidecarKey))
         } catch { storageError = true }
     }
     function resetCorruptedStorage() {
@@ -225,6 +247,10 @@
     }
     onMount(() => {
         restore()
+        try {
+            remaining = pendingVotes().length
+            dismissed = localStorage.getItem('risuregion.dismissImport') === '1'
+        } catch { storageError = true }
         consent = !!host || readRisuTosAccepted()
         if (host && target?.id) {
             host.openRef({ id: target.id, name: target.id })
@@ -237,6 +263,7 @@
         const sync = (e: StorageEvent) => { if (e.key === storageKey) restore() }
         window.addEventListener('storage', sync)
         return () => {
+            migration.abort()
             clearTimeout(timer)
             window.removeEventListener('popstate', route)
             window.removeEventListener('storage', sync)
@@ -341,9 +368,6 @@
             const coverId = item.img || cardCache[item.id]?.img || (detail?.id === item.id ? detail.coverId : undefined)
             library.bookmarks.unshift({ id: item.id, name: item.name, folder: '', note: '', ...(coverId ? {coverId} : {}) })
             notify(t('북마크에 추가했어요.', 'Bookmarked.'))
-            if (sidecarBase(sidecarUrl) && library.bookmarks.length >= 2) {
-                void syncCooccurrence(sidecarUrl, library.bookmarks.map(b => b.id))
-            }
         }
     }
     function syncResolvedName(id: string, name: string) {
@@ -504,7 +528,19 @@
             </div>
         </section>
     {/if}
-    <main class="rr-wrap rr-main">
+    {#if beta && sidecarUrl === defaultSidecar && remaining && ((!dismissed && showGrid && consent) || page === 'settings' || importing)}
+        <section class="rr-wrap rr-row rr-import" aria-live="polite">
+            <span>{importFailed
+                ? t(`미반영 ${remaining}건 · 서버 연결과 태그 형식 또는 개수 제한을 확인해 주세요.`, `${remaining} pending. Check connectivity and tag limits.`)
+                : importing ? t(`투표 반영 중 · ${remaining}건 남음`, `Importing votes · ${remaining} left`)
+                : t(`이 기기의 추천·태그·동의·신고 등 ${remaining}건을 RisuRegion 서버에 보낼까요? 태그와 집계는 공개됩니다. 북마크와 방문 기록은 제외해요.`, `Send ${remaining} local votes, tags and reports to RisuRegion? Tags and totals are public. Bookmarks and history stay private.`)}</span>
+            <button class="rr-primary" disabled={importing} onclick={transferVotes}>{importFailed ? t('다시 시도', 'Retry') : t('서버에 반영', 'Import votes')}</button>
+            {#if !importing && page !== 'settings'}
+                <button class="rr-button" onclick={() => { dismissed = true; localStorage.setItem('risuregion.dismissImport', '1') }}>{t('나중에 설정에서', 'Later in settings')}</button>
+            {/if}
+        </section>
+    {/if}
+    <main class="rr-wrap rr-main" inert={importing}>
         {#if page === 'collection'}
             <div class="rr-sheet">
                 <div class="rr-row">
@@ -557,7 +593,10 @@
                             localCover={activeMark?.localCover} onEditCover={() => editBookmark(detail)}
                             onBookmark={() => bookmark(detail)}
                             onName={syncResolvedName}
-                            onMetaChange={(id, m) => { liveMeta = { ...liveMeta, [id]: m } }}
+                            onMetaChange={(id, m) => {
+                                if (sidecarUrl) { metaRevision++; remaining = pendingVotes().length }
+                                else liveMeta = { ...liveMeta, [id]: m }
+                            }}
                             onOpenCard={ref => visit(ref)}
                             tag={word => go({ sort: 'trending', q: 'tag:' + word })}/>
                     {:catch}
@@ -577,7 +616,7 @@
         {/if}
         {#if gridStarted}
             <div hidden={!showGrid}>
-                <NativeResults {host} {ko} {query} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} onCards={mergeCardCache} externalMeta={liveMeta}/>
+                <NativeResults {host} {ko} {query} {metaRevision} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} onCards={mergeCardCache} externalMeta={liveMeta}/>
             </div>
         {/if}
     </main>

@@ -3,9 +3,89 @@
 import { validId } from './search'
 
 export const sidecarKey = 'risuregion.sidecar.v1'
+export const defaultSidecar = 'https://risuregion-api.salmonkimyt.workers.dev'
+
+export function resolveSidecar(saved: string | null): string {
+    // An explicitly empty setting keeps the user disconnected after reload.
+    return sidecarBase(saved ?? defaultSidecar)
+}
 export const voterKey = 'risuregion.voter.v1'
 export const syncCodeKey = 'risuregion.syncCode.v1'
 export const localMetaKey = 'risuregion.localMeta.v1'
+const importKey = 'risuregion.communityImport.v1'
+type LegacyVote =
+    | { id: string, kind: 'recommend' }
+    | { id: string, kind: 'tag', tag: string, vote: 1 | -1 }
+    | { id: string, kind: 'flag', flag: 'nsfw_unflagged' | 'broken_link' }
+    | { id: string, kind: 'compat', model: CompatModel, rating: CompatRating }
+
+// Freeze the pre-upgrade votes once. Never include aggregate counts or later offline edits.
+export function pendingVotes(): LegacyVote[] {
+    const saved = localStorage.getItem(importKey)
+    if (saved !== null) return JSON.parse(saved)
+    const votes: LegacyVote[] = []
+    if (resolveSidecar(localStorage.getItem(sidecarKey)) === defaultSidecar) {
+        for (const [id, meta] of Object.entries(readLocalMeta())) {
+            if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id) || !meta) continue
+            if (meta.myRecommend === true) votes.push({ id, kind: 'recommend' })
+            for (const t of Array.isArray(meta.tags) ? meta.tags : []) {
+                if (typeof t?.tag === 'string' && (t.mine === 1 || t.mine === -1))
+                    votes.push({ id, kind: 'tag', tag: t.tag, vote: t.mine })
+            }
+            for (const flag of Array.isArray(meta.myFlags) ? meta.myFlags : []) {
+                if (flag === 'nsfw_unflagged' || flag === 'broken_link') votes.push({ id, kind: 'flag', flag })
+            }
+            for (const c of Array.isArray(meta.compat) ? meta.compat : []) {
+                const model = COMPAT_MODELS.find(m => m === c?.model)
+                if (model && c.mine && ['great', 'ok', 'poor'].includes(c.mine))
+                    votes.push({ id, kind: 'compat', model, rating: c.mine })
+            }
+        }
+    }
+    localStorage.setItem(importKey, JSON.stringify(votes))
+    return votes
+}
+
+function voteField(v: LegacyVote) {
+    if (v.kind === 'tag') return 'tag:' + v.tag.trim().toLowerCase()
+    if (v.kind === 'flag') return 'flag:' + v.flag
+    if (v.kind === 'compat') return 'compat:' + v.model
+    return 'recommend'
+}
+
+// A newer manual vote (including an undo) supersedes a pending local vote.
+function acknowledge(base: string, id: string, field: string) {
+    if (base !== defaultSidecar) return
+    try {
+        const votes = pendingVotes()
+        const left = votes.filter(v => v.id !== id || voteField(v) !== field)
+        if (left.length !== votes.length) localStorage.setItem(importKey, JSON.stringify(left))
+    } catch { /* The server has already accepted this vote. */ }
+}
+
+export async function importVotes(signal: AbortSignal, progress: (left: number) => void) {
+    const run = async () => {
+        const token = getVoterToken()
+        if (localStorage.getItem(voterKey) !== token) throw Error('Persistent voter ID required')
+        for (const v of pendingVotes()) {
+            if (signal.aborted || resolveSidecar(localStorage.getItem(sidecarKey)) !== defaultSidecar) break
+            if (!pendingVotes().some(x => x.id === v.id && voteField(x) === voteField(v))) continue
+            try {
+                if (v.kind === 'recommend') await voteRecommend(defaultSidecar, v.id, true)
+                if (v.kind === 'tag') await voteTag(defaultSidecar, v.id, v.tag, v.vote)
+                if (v.kind === 'flag') await voteFlag(defaultSidecar, v.id, v.flag, true)
+                if (v.kind === 'compat') await voteCompat(defaultSidecar, v.id, v.model, v.rating)
+            } catch (error) {
+                // Invalid tags should not prevent independent votes from being imported.
+                if (!(error instanceof Error && error.message === 'Sidecar HTTP 400')) break
+            }
+            progress(pendingVotes().length)
+        }
+    }
+    if (navigator.locks) await navigator.locks.request(importKey, { signal }, run)
+    else await run()
+    return pendingVotes().length
+}
 export const MAX_USER_TAGS_PER_CARD = 5
 export const NSFW_TAG_THRESHOLD = 3
 export const BROKEN_TAG_THRESHOLD = 3
@@ -76,6 +156,7 @@ export function sidecarBase(raw: string): string {
     }
 }
 
+let sessionToken: string | undefined
 export function getVoterToken(): string {
     try {
         let token = localStorage.getItem(voterKey)
@@ -87,7 +168,7 @@ export function getVoterToken(): string {
         }
         return token
     } catch {
-        return 'ephemeral-voter-token'
+        return sessionToken ??= crypto.randomUUID()
     }
 }
 
@@ -101,6 +182,7 @@ async function req<T>(base: string, path: string, init: RequestInit = {}): Promi
     }
     const res = await fetch(url + path, {
         ...init,
+        signal: init.signal ?? AbortSignal.timeout?.(15000),
         headers,
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
@@ -110,14 +192,18 @@ async function req<T>(base: string, path: string, init: RequestInit = {}): Promi
 }
 
 export async function fetchBatchMeta(base: string, ids: string[], signal?: AbortSignal): Promise<Record<string, SidecarCardMeta>> {
-    const clean = ids.filter(validId).slice(0, 50)
+    const clean = [...new Set(ids.filter(validId))]
     if (!clean.length || !sidecarBase(base)) return {}
-    const data = await req<{ items: Record<string, SidecarCardMeta> }>(base, '/api/meta/batch', {
-        method: 'POST',
-        body: JSON.stringify({ ids: clean }),
-        signal,
-    })
-    return data.items ?? {}
+    const chunks = []
+    for (let i = 0; i < clean.length; i += 50) {
+        chunks.push(req<{ items: Record<string, SidecarCardMeta> }>(base, '/api/meta/batch', {
+            method: 'POST',
+            body: JSON.stringify({ ids: clean.slice(i, i + 50) }),
+            signal,
+        }))
+    }
+    const results = await Promise.all(chunks)
+    return Object.assign({}, ...results.map(result => result.items))
 }
 
 export async function voteTag(base: string, cardId: string, tag: string, vote: 1 | -1 | 0): Promise<SidecarTag[]> {
@@ -125,6 +211,7 @@ export async function voteTag(base: string, cardId: string, tag: string, vote: 1
         method: 'POST',
         body: JSON.stringify({ cardId, tag: tag.trim(), vote }),
     })
+    acknowledge(base, cardId, 'tag:' + tag.trim().toLowerCase())
     return data.tags ?? []
 }
 
@@ -133,6 +220,7 @@ export async function voteFlag(base: string, cardId: string, flag: 'nsfw_unflagg
         method: 'POST',
         body: JSON.stringify({ cardId, flag, active }),
     })
+    acknowledge(base, cardId, 'flag:' + flag)
     return data.flags
 }
 
@@ -141,6 +229,7 @@ export async function voteCompat(base: string, cardId: string, model: CompatMode
         method: 'POST',
         body: JSON.stringify({ cardId, model, rating }),
     })
+    acknowledge(base, cardId, 'compat:' + model)
     return data.compat ?? []
 }
 
@@ -181,10 +270,12 @@ export async function likeCollection(base: string, slug: string): Promise<{ like
 }
 
 export async function voteRecommend(base: string, cardId: string, active: boolean): Promise<{ recommends: number, myRecommend: boolean }> {
-    return await req<{ recommends: number, myRecommend: boolean }>(base, '/api/recommend-vote', {
+    const result = await req<{ recommends: number, myRecommend: boolean }>(base, '/api/recommend-vote', {
         method: 'POST',
         body: JSON.stringify({ cardId, active }),
     })
+    acknowledge(base, cardId, 'recommend')
+    return result
 }
 
 export async function fetchTopRecommended(base: string, signal?: AbortSignal): Promise<{ cardId: string, count: number }[]> {

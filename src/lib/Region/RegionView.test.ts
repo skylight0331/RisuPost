@@ -20,7 +20,10 @@ const setup = (load: RegionHost['load'] = async () => cards) => {
     return host
 }
 let app: ReturnType<typeof mount>
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('risuregion.sidecar.v1', '')
+})
 afterEach(async () => {
     await unmount(app)
     document.body.innerHTML = ''
@@ -33,6 +36,42 @@ async function press(name: string) {
     await tick()
 }
 const ready = () => vi.waitFor(() => expect(select('.rr-card')).toBeTruthy())
+
+it('offers legacy votes on the device and imports only after confirmation', async () => {
+    localStorage.removeItem('risuregion.sidecar.v1')
+    const id = crypto.randomUUID()
+    localStorage.setItem('risuregion.localMeta.v1', JSON.stringify({ [id]: { myRecommend: true } }))
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ items: {}, tags: [], myRecommend: true }))
+    try {
+        setup()
+        await ready()
+        const writes = () => requests.mock.calls.filter(([url]) => String(url).endsWith('/api/recommend-vote'))
+        expect(writes()).toHaveLength(0)
+        await press('서버에 반영')
+        await vi.waitFor(() => expect(select('.rr-import')).toBeNull())
+        expect(writes()).toHaveLength(1)
+        expect(JSON.parse(String(writes()[0][1]?.body))).toEqual({cardId: id, active: true})
+    } finally { requests.mockRestore() }
+})
+
+it('loads community metadata by default without uploading bookmarks', async () => {
+    localStorage.removeItem('risuregion.sidecar.v1')
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ items: {}, tags: [] }))
+    try {
+        setup()
+        await ready()
+        for (const heart of document.querySelectorAll<HTMLElement>('.rr-heart')) {
+            heart.click()
+            await tick()
+        }
+        const urls = requests.mock.calls.map(([url]) => String(url))
+        expect(urls).toContain('https://risuregion-api.salmonkimyt.workers.dev/api/meta/batch')
+        expect(urls.some(url => url.includes('/cooccur/sync'))).toBe(false)
+        await press('설정')
+        await press('연결 해제')
+        expect(localStorage.getItem('risuregion.sidecar.v1')).toBe('')
+    } finally { requests.mockRestore() }
+})
 
 it('filters on device, launches an existing chat, bookmarks a reference and manages hidden cards', async () => {
     const host = setup()
