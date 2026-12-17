@@ -1,1 +1,0 @@
-export{t as applyEarlyLanguage,n as changeLanguage,r as getCurrentLocale,i as language}from"./lang-Ct8u89AM.js";
