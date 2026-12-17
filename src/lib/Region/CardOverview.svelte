@@ -2,8 +2,8 @@
     import { onMount } from 'svelte'
     import { ArrowUpRight, RefreshCw } from './icons'
     import { loadOverview, type summarizeCard } from './overview'
-    import { cardUrl } from './search'
-    import type { Card, Reference } from './library'
+    import { cardUrl, externalLinks } from './search'
+    import { stripHtmlEntities, type Card, type Reference } from './library'
     import { realmImage, webHub } from '../../ts/realmClient'
     import {
         COMPAT_MODELS,
@@ -46,17 +46,27 @@
         return parts.join(' · ')
     })
 
+    const previewDesc = $derived.by(() => {
+        if (!preview?.desc) return ''
+        const sections = [...preview.desc.matchAll(/# `(.+?)`\r?\n([\s\S]+?)(?=\r?\n# `|$)/g)]
+        const lang = ko ? 'ko' : 'en'
+        const raw = sections.find(s => s[1] === lang)?.[2] ?? sections.find(s => s[1] === 'en')?.[2] ?? sections[0]?.[2] ?? preview.desc
+        return stripHtmlEntities(raw)
+    })
+    const previewLinks = $derived(preview?.desc ? externalLinks(preview.desc) : [])
+
     async function load() {
         error = ''
+        let timedOut = false
         const controller = new AbortController()
         request = controller
-        const timer = setTimeout(() => controller.abort(), 15000)
+        const timer = setTimeout(() => { timedOut = true; controller.abort() }, 25000)
         try {
             const id = item.id
             info = await loadOverview(id, controller.signal)
             if (!controller.signal.aborted && info.name) onName?.(id, info.name)
         } catch (cause) {
-            error = cause instanceof Error ? cause.message : 'error'
+            error = timedOut ? 'timeout' : (cause instanceof Error ? cause.message : 'error')
         } finally {
             clearTimeout(timer)
         }
@@ -162,12 +172,37 @@
             {#if error === '403' || error === '404'}
                 {t('이 카드는 공개 JSON으로 제공되지 않아요.', 'Public JSON unavailable for this card.')}
             {:else if error === 'size'}
-                {t('8MB를 넘는 카드는 원본에서 확인해 주세요.', 'Open the original to view cards over 8 MB.')}
+                {t('8MB를 넘는 대용량 카드라 상세 JSON 대신 기본 정보만 표시해요. 전체 내용은 원본에서 확인해 주세요.', 'Card JSON exceeds 8 MB — showing basic info. Open the original for full details.')}
+            {:else if error === 'timeout'}
+                {t('카드 JSON 응답이 느려 시간 초과됐어요.', 'Timed out loading card JSON.')}
+            {:else if error === '429'}
+                {t('요청이 많아 잠시 제한됐어요. 잠시 후 다시 시도해 주세요.', 'Rate limited. Please retry shortly.')}
+            {:else if /^5\d\d$/.test(error)}
+                {t(`RisuRealm 서버 오류(HTTP ${error})로 상세 JSON을 불러오지 못했어요.`, `RisuRealm server error (HTTP ${error}) while loading card JSON.`)}
             {:else}
                 {t('카드 정보를 불러오지 못했어요.', 'Could not load the card.')}
             {/if}
         </p>
         {#if !['403','404','size'].includes(error)}<button class="rr-button" onclick={load}><RefreshCw size={14}/>{t('재시도', 'Retry')}</button>{/if}
+        {#if preview}
+            {#if preview.tags?.length}
+                <div class="rr-inline">
+                    {#each preview.tags as word}
+                        <button onclick={() => tag(word)}>#{word}</button>
+                    {/each}
+                </div>
+            {/if}
+            {#if previewLinks.length}
+                <div class="rr-row">
+                    {#each previewLinks as link}
+                        <a class="rr-button" href={link.href} target="_blank" rel="noreferrer" title={link.href}>{link.host}<ArrowUpRight size={14}/></a>
+                    {/each}
+                </div>
+            {/if}
+            {#if previewDesc}
+                <details open={expanded}><summary>{t('제작자 설명 (목록 요약)', 'Creator notes (list preview)')}</summary><p>{previewDesc}</p></details>
+            {/if}
+        {/if}
     {:else if info}
         <dl>
             <div><dt>{t('첫 메시지', 'Greetings')}</dt><dd>{info.greetings}</dd></div>

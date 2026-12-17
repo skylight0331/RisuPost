@@ -4,9 +4,11 @@ export type AssetBreakdown = { image: number, audio: number, video: number, othe
 
 // Only requested by the user. Never put a response body, prompts or assets into the library.
 export function summarizeCard(json: unknown) {
-    const card = json as { spec?: string, data?: Record<string, unknown> }
-    const data = card?.data
-    if (!data || !['chara_card_v2', 'chara_card_v3'].includes(card.spec) || typeof data.name !== 'string') throw Error('format')
+    const card = json as { spec?: string, data?: Record<string, unknown>, name?: unknown }
+    const data = card?.data && typeof card.data === 'object' && (!card.spec || ['chara_card_v2', 'chara_card_v3'].includes(card.spec))
+        ? card.data
+        : (typeof card?.name === 'string' ? card as Record<string, unknown> : null)
+    if (!data || typeof data.name !== 'string') throw Error('format')
     const text = (s: unknown) => typeof s === 'string' ? s : ''
     const array = (v: unknown) => Array.isArray(v) ? v : []
     const notes = text(data.creator_notes).slice(0, 12000)
@@ -55,6 +57,11 @@ export async function loadOverview(id: string, signal: AbortSignal) {
     if (!response.ok) throw Error(String(response.status))
     // Some exports include embedded files. Cap work before parsing on mobile.
     const limit = 8 * 1024 * 1024
+    const contentLength = Number(response.headers.get('content-length') || 0)
+    if (contentLength > limit) {
+        await response.body?.cancel().catch(() => {})
+        throw Error('size')
+    }
     const reader = response.body?.getReader()
     if (!reader) throw Error('format')
     const decoder = new TextDecoder()

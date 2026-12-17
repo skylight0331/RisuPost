@@ -14,6 +14,15 @@ describe('On-demand comparison', () => {
         expect(JSON.stringify(summary)).not.toMatch(/hidden|secret/)
         expect(summary.links[0].host).toBe('example.org')
         expect(() => summarizeCard({})).toThrow()
+        expect(summarizeCard({ name: 'Legacy V1', creator_notes: 'hello', first_mes: 'hi' })).toMatchObject({ name: 'Legacy V1', greetings: 1 })
+    })
+    it('fast-fails on oversized Content-Length before streaming', async () => {
+        const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+            new Response('', { status: 200, headers: { 'content-length': String(12 * 1024 * 1024) } })
+        )
+        try {
+            await expect(loadOverview('huge', new AbortController().signal)).rejects.toThrow('size')
+        } finally { fetch.mockRestore() }
     })
     it('uses only the selected ID, documented endpoint and no account credentials', async () => {
         const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(minimal))
