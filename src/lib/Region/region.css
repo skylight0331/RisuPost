@@ -1,7 +1,7 @@
 .rr {
-    --bg:#100f19; --panel:#1b1929; --line:#343045; --dim:#aba7bf; --accent:#b69aff; --on:#e6d9ff; --mint:#84ebdc;
+    --bg:#100f19; --panel:#191726; --line:#322d44; --dim:#a7a2bc; --accent:#c92c52; --accent-hi:#e84c73; --on:#ffe0e8; --sub:#a87fff; --sub-bg:#2b2147; --mint:#84ebdc;
     color-scheme:dark; height:100%; width:100%; overflow:auto; container-type:inline-size;
-    font: 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+    font: 13.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
     background:var(--bg); color:#f6f4ff; text-align:left; letter-spacing:-.012em; word-break:keep-all;
     scrollbar-color:var(--line) var(--bg); scrollbar-width:thin; overscroll-behavior:contain;
 }
@@ -25,27 +25,29 @@
 .rr :is(.rr-button,.rr-primary,.rr-filter),.rr .rr-inline button,.rr .rr-tokens button {
     padding:7px 13px; border-radius:9px; font-weight:550; font-size:13px; color:#dbd7e8; background:var(--panel); border:1px solid var(--line)
 }
-.rr :is(.rr-icon,.rr-button,.rr-inline button,.rr-tokens button,.rr-filter):hover { background:#332c4a; border-color:#66518b; color:white }
-.rr :is(.rr-icon,.rr-button,.rr-inline button,.rr-tokens button)[aria-pressed=true],.rr [aria-expanded=true] { color:var(--on); background:#392d56; border-color:#7661a6 }
-.rr .rr-primary { background:#8853ee; border-color:#a880fa; color:white; font-weight:650 }
-.rr .rr-primary:hover,.rr .rr-go:hover { background:#9f75fc; color:white }
-.rr .rr-top { border-bottom:1px solid #ffffff10; background:#12111e; flex:none }
-.rr .rr-top-inner { display:flex; align-items:center; min-height:52px; gap:clamp(18px,3cqw,42px) }
-.rr .rr-brand { display:inline-flex; align-items:center; font-size:19px; font-weight:760; letter-spacing:-.8px; gap:0; line-height:1.3 }
-.rr .rr-brand img { width:29px; height:29px; margin-right:6px }
-.rr .rr-brand span { color:var(--accent) }
-.rr nav { display:flex; gap:clamp(12px,2.1cqw,28px); align-self:stretch }
+.rr :is(.rr-icon,.rr-button,.rr-inline button,.rr-tokens button,.rr-filter):hover { background:#2d2236; border-color:#8a3952; color:white }
+.rr :is(.rr-icon,.rr-button,.rr-inline button,.rr-tokens button)[aria-pressed=true],.rr [aria-expanded=true] { color:var(--on); background:#431b2c; border-color:var(--accent) }
+.rr .rr-primary { background:var(--accent); border-color:var(--accent-hi); color:white; font-weight:650 }
+.rr .rr-primary:hover,.rr .rr-go:hover { background:var(--accent-hi); color:white }
+.rr .rr-top { border-bottom:1px solid #ffffff10; background:#12101d; flex:none }
+.rr .rr-top-inner { display:flex; align-items:center; min-height:46px; gap:clamp(12px,2.2cqw,28px) }
+.rr .rr-brand { display:inline-flex; align-items:center; font-size:17px; font-weight:760; letter-spacing:-.6px; gap:0; line-height:1.25 }
+.rr .rr-brand img { width:24px; height:24px; margin-right:6px }
+.rr .rr-brand span { color:var(--accent-hi) }
+.rr nav { display:flex; gap:clamp(10px,1.8cqw,22px); align-self:stretch }
 .rr nav button { font-size:13px; font-weight:550; border-bottom:2px solid transparent; color:var(--dim); padding:2px 0 0; white-space:nowrap }
-.rr nav [aria-current] { color:var(--on); border-color:var(--accent) }
-.rr .rr-actions { margin-left:auto; gap:3px; flex-wrap:nowrap }
-.rr .rr-actions .rr-button { margin-right:4px; padding:5px 10px; color:var(--on); border-color:#46395e; background:#261e39 }
-.rr.rr-home { display:flex; flex-direction:column; background:radial-gradient(ellipse 52% 260px at 50% 40px,#30215266,transparent),var(--bg) }
+.rr nav [aria-current] { color:var(--on); border-color:var(--accent-hi) }
+.rr .rr-actions { margin-left:auto; gap:5px; flex-wrap:nowrap }
+.rr .rr-actions .rr-button { margin-right:2px; padding:5px 10px; color:var(--on); border-color:#5a283d; background:#2c1622 }
+.rr .rr-go-post { padding:5px 11px; border-radius:999px; font-size:12px; font-weight:650; color:#fff; background:linear-gradient(135deg,var(--accent),#8b3fa0); border:1px solid #ffffff22; white-space:nowrap }
+.rr .rr-go-post:hover { filter:brightness(1.12); color:#fff }
+.rr.rr-home { display:flex; flex-direction:column; background:radial-gradient(ellipse 52% 240px at 50% 30px,#c92c5228,transparent 65%),radial-gradient(ellipse 40% 200px at 70% 10px,#8b5cf624,transparent),var(--bg) }
 .rr.rr-home > :is(header,section,main,footer) { flex:none }
 .rr.rr-home .rr-top { background:transparent; border:0 }
-.rr.rr-home .rr-top-inner { min-height:50px }
-.rr.rr-home .rr-brand { font-size:clamp(24px,3.5cqw,30px); letter-spacing:-1.1px; margin-bottom:10px }
-.rr.rr-home .rr-brand img { width:1.34em; height:1.34em; margin-right:9px }
-.rr.rr-home .rr-brand span { color:#b59aff; background:linear-gradient(110deg,#d6afff,#aa94ff 65%,#79d9ef); background-clip:text; -webkit-text-fill-color:transparent }
+.rr.rr-home .rr-top-inner { min-height:46px }
+.rr.rr-home .rr-brand { font-size:clamp(22px,3.2cqw,27px); letter-spacing:-.9px; margin-bottom:8px }
+.rr.rr-home .rr-brand img { width:1.25em; height:1.25em; margin-right:8px }
+.rr.rr-home .rr-brand span { color:var(--accent-hi); background:linear-gradient(110deg,#ff6b8d,var(--accent) 55%,var(--sub)); background-clip:text; -webkit-text-fill-color:transparent }
 .rr.rr-home .rr-find { padding:0 0 4px; border:0 }
 .rr.rr-home .rr-controls { max-width:670px; display:block; text-align:center }
 .rr.rr-home .rr-sorts { justify-content:center; margin:5px auto 0; gap:10px }
@@ -66,13 +68,13 @@
 .rr .rr-scope option { background:var(--panel); color:white }
 .rr .rr-scope + input { padding-left:11px; border-left:1px solid #4e4364; height:21px }
 .rr.rr-home .rr-scope + input { height:23px }
-.rr .rr-go { flex:none; height:32px; width:36px; background:linear-gradient(135deg,#a679fa,#7043dc); color:white; border-radius:8px }
-.rr.rr-home .rr-go { height:37px; width:43px; border-radius:10px }
-.rr .rr-filter { color:#c8bcdf; background:transparent; padding:7px; border:0 }
-.rr .rr-sorts { display:flex; flex:none; gap:3px; align-items:center; padding:5px 0 }
-.rr .rr-sorts button { padding:6px 10px; border-radius:7px; font-size:13px; font-weight:550; color:#c3bdd6; white-space:nowrap }
+.rr .rr-go { flex:none; height:32px; width:36px; background:linear-gradient(135deg,var(--accent-hi),var(--accent)); color:white; border-radius:8px }
+.rr.rr-home .rr-go { height:35px; width:40px; border-radius:9px }
+.rr .rr-filter { color:#c8bcdf; background:transparent; padding:6px; border:0 }
+.rr .rr-sorts { display:flex; flex:none; gap:3px; align-items:center; padding:4px 0; flex-wrap:wrap }
+.rr .rr-sorts button { padding:5px 9px; border-radius:7px; font-size:12.5px; font-weight:550; color:#c3bdd6; white-space:nowrap }
 .rr .rr-sorts button:hover { background:#ffffff0b; color:white }
-.rr .rr-sorts [aria-pressed=true] { color:var(--on); background:#392d56 }
+.rr .rr-sorts [aria-pressed=true] { color:var(--on); background:#431b2c; border:1px solid #8a334e }
 .rr .rr-resume { display:flex; align-items:center; justify-content:center; gap:8px; padding:2px 0 6px; font-size:12px }
 .rr .rr-resume button { color:var(--accent); min-width:0; white-space:nowrap; gap:4px; padding:4px }
 .rr .rr-resume :is(small,button:last-child) { flex:none }
@@ -254,3 +256,40 @@
 .rr .rr-tag-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: rgba(201,44,82,0.14) }
 .rr .rr-tags .rr-ctag { border-style: dashed; color: var(--mint) }
 .rr .rr-warn { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(239,68,68,0.18); color: #fda4af }
+.rr .rr-heart {
+    position: absolute; right: 7px; bottom: 7px; z-index: 3; width: 32px; height: 32px;
+    border-radius: 999px; background: rgba(16,15,25,0.72); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,255,255,0.16); color: #e2dced;
+}
+.rr .rr-heart:hover { background: rgba(201,44,82,0.85); color: #fff; border-color: var(--accent-hi) }
+.rr .rr-heart[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent-hi) }
+.rr .rr-heart[aria-pressed="true"] svg { fill: currentColor }
+.rr .rr-card.rr-blurred > *:not(.rr-blur-veil) { filter: blur(12px) brightness(0.45); pointer-events: none; user-select: none }
+.rr .rr-card { position: relative }
+.rr .rr-blur-veil {
+    position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center;
+    background: rgba(16,15,25,0.45);
+}
+.rr .rr-blur-veil small { color: #e8e2f8; font-size: 12px }
+.rr .rr-grid-slider { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 0 4px }
+.rr .rr-grid-slider input[type="range"] { width: 82px; accent-color: var(--accent-hi); cursor: pointer }
+.rr .rr-cards[data-layout="grid"] { grid-template-columns: repeat(auto-fill, minmax(var(--card-w, 200px), 1fr)) }
+.rr .rr-large-info { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; padding-top: 5px; border-top: 1px dashed #ffffff14; font-size: 11px; color: #d8c8ff }
+.rr .rr-large-pill { padding: 1px 7px; border-radius: 999px; background: var(--sub-bg); border: 1px solid #6b52a855; color: #dfd2ff }
+.rr .rr-period-bar { display: flex; align-items: center; gap: 5px; padding: 2px 0 8px; flex-wrap: wrap }
+.rr .rr-period-bar small { color: var(--dim); font-size: 12px; margin-right: 2px }
+.rr .rr-period-bar button { padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--dim) }
+.rr .rr-period-bar button[aria-pressed="true"] { border-color: var(--sub); color: #efe8ff; background: var(--sub-bg) }
+.rr .rr-creators-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px }
+.rr .rr-creator-card {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px;
+    border-radius: 11px; background: var(--panel); border: 1px solid var(--line); text-align: left; width: 100%;
+}
+.rr .rr-creator-card:hover { border-color: var(--accent-hi); background: #261829 }
+.rr .rr-creator-card strong { font-size: 14px; color: #fff }
+.rr .rr-creator-card small { color: var(--dim) }
+.rr .rr-rec-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #ff9cb5; font-weight: 600 }
+.rr .rr-adv-chips { display: flex; flex-wrap: wrap; gap: 5px; grid-column: 1 / -1 }
+.rr .rr-adv-chips button { padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: #141220; color: var(--dim) }
+.rr .rr-adv-chips button[aria-pressed="true"] { border-color: var(--accent-hi); color: var(--on); background: #431b2c }

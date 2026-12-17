@@ -11,19 +11,31 @@
     let scope = $state<Scope>('text')
     const labels = $derived(ko ? { text: '전체', name: '이름', desc: '설명', author: '제작자' }
         : { text: 'All', name: 'Name', desc: 'Description', author: 'Creator' })
-    const fieldsOrder: Field[] = ['name', 'desc', 'author', 'exclude', 'tags']
+    const fieldsOrder: Field[] = ['name', 'desc', 'author', 'exclude', 'excludeTags', 'tags']
+    const quickTags = ['female', 'male', 'OC', 'fantasy', 'romance', 'simulation', 'rpg', 'anime', 'multiple-characters', 'comedy', 'slice-of-life', 'sci-fi']
     let input = $state<HTMLInputElement>()
     let fields = $state(parseFields(''))
     const query = $derived(expanded ? compose(fields) : scopedQuery(scope, draft))
     const valid = $derived(validQuery(query))
     const pinned = $derived(saved(query))
     const titles: Record<Field, [string, string, string]> = $derived({
-        tags: ['포함 태그', 'Tags', 'fantasy, OC'],
-        exclude: ['제외 단어', 'Exclude', 'horror, drama'],
+        tags: ['포함 태그', 'Include tags', 'fantasy, OC'],
+        excludeTags: ['제외 태그', 'Exclude tags', 'horror, gore'],
+        exclude: ['제외 단어', 'Exclude words', 'drama, angst'],
         author: ['제작자', 'Creator', 'yuzu'],
         name: ['이름', 'Name', 'Alice'],
-        desc: ['설명', 'Description', ko ? '에셋' : 'assets']
+        desc: ['설명 키워드', 'Description', ko ? '에셋, 퍼메' : 'assets, lore']
     })
+    function toggleQuickTag(t: string) {
+        const list = fields.tags.split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
+        const idx = list.findIndex(x => x.toLowerCase() === t.toLowerCase())
+        if (idx >= 0) list.splice(idx, 1)
+        else list.push(t)
+        fields.tags = list.join(', ')
+    }
+    function hasQuickTag(t: string) {
+        return fields.tags.split(/[,\s]+/).some(x => x.trim().toLowerCase() === t.toLowerCase())
+    }
     $effect(() => { set(q) })
     $effect(() => { if (focusKey) input?.focus() })
     export function value() { return query }
@@ -68,8 +80,6 @@
         {/if}
         {#if query}
             <button type="button" class="rr-icon" title={ko ? '입력 지우기' : 'Clear input'} onclick={() => { set(''); input.focus() }}><X size={17}/></button>
-        {:else}
-            <kbd>/</kbd>
         {/if}
         <button type="button" class="rr-filter" aria-expanded={expanded} title={ko ? '상세 검색' : 'Advanced search'} onclick={edit}>
             <SlidersHorizontal size={17}/>
@@ -81,8 +91,14 @@
             {#each fieldsOrder as key}
                 <label>{titles[key][ko ? 0 : 1]}<input bind:value={fields[key]} placeholder={titles[key][2]} /></label>
             {/each}
+            <div class="rr-adv-chips" aria-label={ko ? '빠른 태그 선택' : 'Quick tags'}>
+                <small style="width:100%;margin-bottom:2px">{ko ? '빠른 태그 토글' : 'Quick tag toggles'}</small>
+                {#each quickTags as qt}
+                    <button type="button" aria-pressed={hasQuickTag(qt)} onclick={() => toggleQuickTag(qt)}>#{qt}</button>
+                {/each}
+            </div>
             <div class="rr-row">
-                <small>{ko ? '여러 단어는 공백이나 쉼표로 구분해 주세요.' : 'Separate words with spaces or commas.'}</small>
+                <small>{ko ? '여러 단어는 공백이나 쉼표로 구분 · 제외 태그는 !tag: 형태로 적용돼요.' : 'Separate terms with spaces or commas · Exclude tags apply as !tag:.'}</small>
                 <div class="rr-spacer"></div>
                 <button type="button" onclick={() => set('')}>{ko ? '초기화' : 'Reset'}</button>
                 <button class="rr-primary" disabled={!valid}>{ko ? '검색 적용' : 'Apply'}</button>

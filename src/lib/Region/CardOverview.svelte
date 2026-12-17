@@ -1,33 +1,41 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import { ArrowUpRight, RefreshCw } from './icons'
+    import { ArrowUpRight, Check, RefreshCw, ShieldAlert, ThumbsUp, Wrench } from './icons'
     import { loadOverview, type summarizeCard } from './overview'
     import { cardUrl, externalLinks } from './search'
     import { stripHtmlEntities, type Card, type Reference } from './library'
     import { realmImage, webHub } from '../../ts/realmClient'
     import {
         COMPAT_MODELS,
+        MAX_USER_TAGS_PER_CARD,
         fetchBatchMeta,
         fetchRecommendations,
+        isCommunityBroken,
+        isCommunityNsfw,
+        readLocalMeta,
         sidecarBase,
         voteCompat,
         voteFlag,
+        voteRecommend,
         voteTag,
+        writeLocalCardMeta,
         type CompatModel,
         type CompatRating,
         type SidecarCardMeta,
     } from './sidecar'
 
-    let { item, ko, tag, onName, onOpenCard, expanded = false, preview = null, sidecarUrl = '' }: {
+    let { item, ko, tag, onName, onOpenCard, onMetaChange, expanded = false, preview = null, sidecarUrl = '', beta = true }: {
         item: Reference, ko: boolean, tag: (word: string) => void, onName?: (id: string, name: string) => void,
-        onOpenCard?: (ref: Reference) => void, expanded?: boolean, preview?: Card, sidecarUrl?: string
+        onOpenCard?: (ref: Reference) => void, onMetaChange?: (id: string, meta: SidecarCardMeta) => void,
+        expanded?: boolean, preview?: Card, sidecarUrl?: string, beta?: boolean
     } = $props()
     const cover = $derived(preview && realmImage(webHub, preview.img))
     let info = $state.raw<ReturnType<typeof summarizeCard>>()
     const creator = $derived(preview?.authorname || preview?.creatorName || info?.creator)
     let error = $state('')
     let request: AbortController
-    let meta = $state<SidecarCardMeta | null>(null)
+    const emptyMeta = (): SidecarCardMeta => ({ tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, myFlags: [], compat: [], recommends: 0, myRecommend: false })
+    let meta = $state<SidecarCardMeta>(emptyMeta())
     let recIds = $state<string[]>([])
     let newTag = $state('')
     let sidecarBusy = $state(false)
@@ -35,6 +43,7 @@
 
     const t = (kr: string, en: string) => ko ? kr : en
     const hasSidecar = $derived(!!sidecarBase(sidecarUrl))
+    const myTagCount = $derived(meta.tags.filter(tg => tg.mine === 1).length)
     const assetSummary = $derived.by(() => {
         if (!info) return ''
         const b = info.assetBreakdown
@@ -45,7 +54,6 @@
         if (b.other) parts.push(`${t('기타', 'Other')} ${b.other}`)
         return parts.join(' · ')
     })
-
     const previewDesc = $derived.by(() => {
         if (!preview?.desc) return ''
         const sections = [...preview.desc.matchAll(/# `(.+?)`\r?\n([\s\S]+?)(?=\r?\n# `|$)/g)]
@@ -54,6 +62,26 @@
         return stripHtmlEntities(raw)
     })
     const previewLinks = $derived(preview?.desc ? externalLinks(preview.desc) : [])
+    // Merge links from BOTH card.json creator_notes AND RisuRealm list description (e.g. image module links)
+    const mergedLinks = $derived.by(() => {
+        const seen = new Map<string, { href: string, host: string }>()
+        for (const l of [...(info?.links ?? []), ...previewLinks]) {
+            if (!seen.has(l.href)) seen.set(l.href, l)
+        }
+        return Array.from(seen.values())
+    })
+    const botTypeLabel = $derived.by(() => {
+        const bt = info?.analysis?.botType
+        if (bt === 'simulation') return t('시뮬레이션봇', 'Simulation')
+        if (bt === 'multi') return t('다인봇', 'Multi-char')
+        return t('단일봇', 'Single')
+    })
+
+    function commitMeta(next: SidecarCardMeta) {
+        meta = next
+        writeLocalCardMeta(item.id, next)
+        onMetaChange?.(item.id, next)
+    }
 
     async function load() {
         error = ''
@@ -73,6 +101,8 @@
     }
 
     async function loadSidecar(signal?: AbortSignal) {
+        const local = readLocalMeta()[item.id]
+        if (local) meta = { ...emptyMeta(), ...local }
         if (!hasSidecar) return
         try {
             const [batch, recs] = await Promise.all([
@@ -80,53 +110,88 @@
                 fetchRecommendations(sidecarUrl, item.id, signal),
             ])
             if (!signal?.aborted) {
-                meta = batch[item.id] ?? { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, myFlags: [], compat: [] }
+                meta = { ...emptyMeta(), ...(batch[item.id] ?? {}) }
                 recIds = recs
             }
-        } catch { /* sidecar is optional */ }
+        } catch { /* sidecar is optional; keep local fallback */ }
     }
 
-    async function submitTag() {
-        const cleaned = newTag.trim().replace(/^#+/, '').slice(0, 32)
-        if (!cleaned || !hasSidecar || sidecarBusy) return
+    async function toggleRecommend() {
+        if (sidecarBusy) return
+        const nextActive = !meta.myRecommend
         sidecarBusy = true
         sidecarNotice = ''
         try {
-            const tags = await voteTag(sidecarUrl, item.id, cleaned, 1)
-            meta = { ...(meta ?? { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, compat: [] }), tags }
-            newTag = ''
+            if (hasSidecar) {
+                const res = await voteRecommend(sidecarUrl, item.id, nextActive)
+                commitMeta({ ...meta, recommends: res.recommends, myRecommend: res.myRecommend })
+            } else {
+                const count = Math.max(0, (meta.recommends ?? 0) + (nextActive ? 1 : -1))
+                commitMeta({ ...meta, recommends: count, myRecommend: nextActive })
+            }
         } catch {
-            sidecarNotice = t('태그 투표에 실패했어요.', 'Tag vote failed.')
+            sidecarNotice = t('추천 반영에 실패했어요.', 'Could not save recommendation.')
         } finally {
             sidecarBusy = false
         }
     }
 
-    async function toggleTagVote(tagName: string, vote: 1 | -1) {
-        if (!hasSidecar || sidecarBusy) return
-        const current = meta?.tags.find(x => x.tag === tagName)?.mine ?? 0
-        const next: 1 | -1 | 0 = current === vote ? 0 : vote
+    async function addOrAgreeTag(rawTag: string, forceAdd = false) {
+        const cleaned = rawTag.trim().replace(/^#+/, '').toLowerCase().slice(0, 32)
+        if (!cleaned || sidecarBusy) return
+        const existing = meta.tags.find(x => x.tag.toLowerCase() === cleaned)
+        const currentMine = existing?.mine === 1
+        const nextVote: 1 | 0 = (forceAdd && !currentMine) ? 1 : (currentMine ? 0 : 1)
+        if (nextVote === 1 && !currentMine && myTagCount >= MAX_USER_TAGS_PER_CARD) {
+            sidecarNotice = t(`한 봇당 최대 ${MAX_USER_TAGS_PER_CARD}개까지만 태그를 달 수 있어요.`, `You can add up to ${MAX_USER_TAGS_PER_CARD} tags per bot.`)
+            return
+        }
         sidecarBusy = true
+        sidecarNotice = ''
         try {
-            const tags = await voteTag(sidecarUrl, item.id, tagName, next)
-            meta = { ...(meta ?? { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, compat: [] }), tags }
+            if (hasSidecar) {
+                const tags = await voteTag(sidecarUrl, item.id, cleaned, nextVote)
+                commitMeta({ ...meta, tags })
+            } else {
+                const tags = meta.tags.map(x => ({ ...x }))
+                const idx = tags.findIndex(x => x.tag.toLowerCase() === cleaned)
+                if (idx >= 0) {
+                    tags[idx].up = Math.max(0, tags[idx].up + (nextVote === 1 ? 1 : -1))
+                    tags[idx].mine = nextVote
+                    if (tags[idx].up === 0) tags.splice(idx, 1)
+                } else if (nextVote === 1) {
+                    tags.push({ tag: cleaned, up: 1, down: 0, mine: 1 })
+                }
+                tags.sort((a, b) => b.up - a.up)
+                commitMeta({ ...meta, tags })
+            }
+            if (forceAdd) newTag = ''
         } catch {
-            sidecarNotice = t('투표를 반영하지 못했어요.', 'Could not save vote.')
+            sidecarNotice = t('태그 반영에 실패했어요. (최대 5개 제한)', 'Could not save tag (max 5 per card).')
         } finally {
             sidecarBusy = false
         }
     }
 
     async function toggleFlag(flag: 'nsfw_unflagged' | 'broken_link') {
-        if (!hasSidecar || sidecarBusy) return
-        const active = !(meta?.myFlags ?? []).includes(flag)
+        if (sidecarBusy) return
+        const active = !(meta.myFlags ?? []).includes(flag)
         sidecarBusy = true
+        sidecarNotice = ''
         try {
-            const flags = await voteFlag(sidecarUrl, item.id, flag, active)
-            const myFlags = active
-                ? [...new Set([...(meta?.myFlags ?? []), flag])]
-                : (meta?.myFlags ?? []).filter(f => f !== flag)
-            meta = { ...(meta ?? { tags: [], flags, compat: [] }), flags, myFlags }
+            if (hasSidecar) {
+                const flags = await voteFlag(sidecarUrl, item.id, flag, active)
+                const myFlags = active
+                    ? [...new Set([...(meta.myFlags ?? []), flag])]
+                    : (meta.myFlags ?? []).filter(f => f !== flag)
+                commitMeta({ ...meta, flags, myFlags })
+            } else {
+                const flags = { ...meta.flags, [flag]: Math.max(0, (meta.flags[flag] ?? 0) + (active ? 1 : -1)) }
+                const myFlags = active
+                    ? [...new Set([...(meta.myFlags ?? []), flag])]
+                    : (meta.myFlags ?? []).filter(f => f !== flag)
+                commitMeta({ ...meta, flags, myFlags })
+            }
         } catch {
             sidecarNotice = t('신고 반영에 실패했어요.', 'Could not update flag.')
         } finally {
@@ -139,7 +204,7 @@
         sidecarBusy = true
         try {
             const compat = await voteCompat(sidecarUrl, item.id, model, rating)
-            meta = { ...(meta ?? { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, compat: [] }), compat }
+            commitMeta({ ...meta, compat })
         } catch {
             sidecarNotice = t('모델 궁합 투표에 실패했어요.', 'Could not save compatibility vote.')
         } finally {
@@ -157,13 +222,26 @@
 
 <article class="rr-sheet">
     <div class="headline">
-        {#if cover}<img src={cover} alt="" decoding="async" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute('hidden', '')}/>{/if}
-        <div>
+        {#if cover}
+            <a class="cover-zoom" href={cover} target="_blank" rel="noreferrer" title={t('원본 썸네일 보기', 'View full thumbnail')}>
+                <img src={cover} alt="" decoding="async" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute('hidden', '')}/>
+            </a>
+        {/if}
+        <div class="headline-info">
             <h3><a href={cardUrl(item.id)} target="_blank" rel="noreferrer">{info?.name || item.name}<ArrowUpRight size={15}/></a></h3>
             {#if creator || info?.version || preview?.download}
-                <small>{creator || '—'} {info?.version && ' · ' + info.version}
+                <small>{creator || '—'}{info?.version ? ' · ' + info.version : ''}
                     {#if preview?.download} · {t('다운로드', 'Downloads')} {preview.download}{/if}
                 </small>
+            {/if}
+            {#if beta}
+                <div class="rr-row" style="margin-top:8px">
+                    <button type="button" class="rr-button rec-btn" aria-pressed={!!meta.myRecommend} onclick={toggleRecommend} disabled={sidecarBusy}>
+                        <ThumbsUp size={14}/>{t('유저 추천', 'Recommend')} · {meta.recommends ?? 0}
+                    </button>
+                    {#if isCommunityNsfw(meta)}<span class="rr-warn">NSFW</span>{/if}
+                    {#if isCommunityBroken(meta)}<span class="rr-warn">{t('고장난 봇', 'Broken')}</span>{/if}
+                </div>
             {/if}
         </div>
     </div>
@@ -209,6 +287,18 @@
             <div><dt>{t('에셋', 'Assets')}</dt><dd>{info.assets}</dd></div>
             <div><dt>{t('로어북 항목', 'Lore entries')}</dt><dd>{info.lore}</dd></div>
         </dl>
+        {#if info.analysis}
+            <div class="analysis-bar">
+                <span class="analysis-pill">{botTypeLabel}</span>
+                <span class="analysis-pill">{t(`인물 약 ${info.analysis.characterCount}명`, `~${info.analysis.characterCount} char(s)`)}</span>
+                {#if info.analysis.emotionsPerChar > 0}
+                    <span class="analysis-pill">{t(`인당 감정 약 ${info.analysis.emotionsPerChar}개`, `~${info.analysis.emotionsPerChar} emotions/char`)}</span>
+                {/if}
+                {#if info.analysis.outfitsPerChar > 0}
+                    <span class="analysis-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
+                {/if}
+            </div>
+        {/if}
         {#if info.assets > 0}
             <details class="assets-box">
                 <summary>{t('에셋 구성 미리보기', 'Asset breakdown')} ({assetSummary || `${info.assets}`})</summary>
@@ -229,9 +319,10 @@
                 {/each}
             </div>
         {/if}
-        {#if info.links.length}
+        {#if mergedLinks.length}
             <div class="rr-row">
-                {#each info.links as link}
+                <small>{t('외부 링크', 'Links')}</small>
+                {#each mergedLinks as link}
                     <a class="rr-button" href={link.href} target="_blank" rel="noreferrer" title={link.href}>{link.host}<ArrowUpRight size={14}/></a>
                 {/each}
             </div>
@@ -239,56 +330,65 @@
         {#if info.notes}
             <details open={expanded}><summary>{t('제작자 설명', 'Creator notes')}</summary><p>{info.notes}</p></details>
         {/if}
+        {#if previewDesc && (!info.notes || (previewLinks.length > 0 && !info.links.some(l => l.href === previewLinks[0].href)))}
+            <details open={!info.notes}><summary>{t('RisuRealm 게시 설명', 'RisuRealm page description')}</summary><p>{previewDesc}</p></details>
+        {/if}
     {:else}
         <small role="status">{t('공개 카드 정보 읽는 중…', 'Loading public card details…')}</small>
     {/if}
 
-    {#if hasSidecar && meta}
-        <section class="sidecar-box" aria-label={t('커뮤니티 메타데이터', 'Community metadata')}>
+    {#if beta}
+        <section class="sidecar-box" aria-label={t('유저 태그 및 커뮤니티', 'User tags & community')}>
             <div class="rr-row">
-                <strong>{t('유저 추천 태그', 'Community tags')}</strong>
+                <strong>{t('유저 태그', 'User tags')} <small>({myTagCount}/{MAX_USER_TAGS_PER_CARD})</small></strong>
                 <div class="rr-spacer"></div>
-                <button class="rr-button flag-btn" aria-pressed={(meta.myFlags ?? []).includes('nsfw_unflagged')} onclick={() => toggleFlag('nsfw_unflagged')}>
-                    {t('NSFW 미표기', 'Unflagged NSFW')} ({meta.flags.nsfw_unflagged})
+                <button type="button" class="rr-button flag-btn" aria-pressed={meta.tags.some(tg => /^nsfw$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('nsfw_unflagged')}
+                    onclick={() => { void addOrAgreeTag('nsfw'); void toggleFlag('nsfw_unflagged') }}>
+                    <ShieldAlert size={13}/>NSFW ({Math.max(meta.flags.nsfw_unflagged, meta.tags.find(tg => /^nsfw$/i.test(tg.tag))?.up ?? 0)})
                 </button>
-                <button class="rr-button flag-btn" aria-pressed={(meta.myFlags ?? []).includes('broken_link')} onclick={() => toggleFlag('broken_link')}>
-                    {t('다운로드 오류', 'Broken')} ({meta.flags.broken_link})
+                <button type="button" class="rr-button flag-btn" aria-pressed={meta.tags.some(tg => /^(?:고장|broken)$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('broken_link')}
+                    onclick={() => { void addOrAgreeTag('고장'); void toggleFlag('broken_link') }}>
+                    <Wrench size={13}/>{t('고장', 'Broken')} ({Math.max(meta.flags.broken_link, meta.tags.find(tg => /^(?:고장|broken)$/i.test(tg.tag))?.up ?? 0)})
                 </button>
             </div>
             <div class="vote-tags">
                 {#each meta.tags as tg}
                     <span class="vote-pill">
                         <button type="button" class="tag-jump" onclick={() => tag(tg.tag)}>#{tg.tag}</button>
-                        <button type="button" aria-label="Upvote" aria-pressed={tg.mine === 1} onclick={() => toggleTagVote(tg.tag, 1)}>▲ {tg.up}</button>
-                        <button type="button" aria-label="Downvote" aria-pressed={tg.mine === -1} onclick={() => toggleTagVote(tg.tag, -1)}>▼ {tg.down}</button>
+                        <button type="button" class="agree-btn" aria-pressed={tg.mine === 1} onclick={() => addOrAgreeTag(tg.tag)}>
+                            <Check size={12}/>{t('동의', 'Agree')} {tg.up}
+                        </button>
                     </span>
                 {:else}
-                    <small>{t('아직 유저 추천 태그가 없어요. 첫 태그를 추가해 보세요!', 'No community tags yet. Suggest the first one!')}</small>
+                    <small>{t('아직 유저 태그가 없어요. 봇당 최대 5개까지 직접 달 수 있어요!', 'No user tags yet. Add up to 5 tags per bot!')}</small>
                 {/each}
             </div>
-            <form class="rr-row" onsubmit={e => { e.preventDefault(); void submitTag() }}>
-                <input type="text" maxlength="32" bind:value={newTag} placeholder={t('태그 추천 (예: 순애, 아카데미, 상태창)', 'Suggest a tag (e.g. romance, rpg)')} />
-                <button class="rr-button" disabled={!newTag.trim() || sidecarBusy}>{t('태그 추가', 'Add tag')}</button>
+            <form class="rr-row" onsubmit={e => { e.preventDefault(); void addOrAgreeTag(newTag, true) }}>
+                <input type="text" maxlength="32" bind:value={newTag} disabled={myTagCount >= MAX_USER_TAGS_PER_CARD}
+                    placeholder={myTagCount >= MAX_USER_TAGS_PER_CARD ? t('이 봇에는 최대 5개까지 등록했어요', 'Reached 5 tags limit') : t('태그 입력 (예: 순애, 시뮬, 상태창)', 'Add tag (e.g. romance, sim)')} />
+                <button class="rr-button" disabled={!newTag.trim() || sidecarBusy || myTagCount >= MAX_USER_TAGS_PER_CARD}>{t('태그 추가', 'Add tag')}</button>
             </form>
 
-            <details>
-                <summary>{t('모델별 궁합 투표 (ProtonDB 스타일)', 'Model compatibility votes')}</summary>
-                <div class="compat-list">
-                    {#each COMPAT_MODELS as model}
-                        {@const row = meta.compat.find(c => c.model === model) ?? { model, great: 0, ok: 0, poor: 0 }}
-                        <div class="compat-row">
-                            <span class="compat-model">{model.toUpperCase()}</span>
-                            <button type="button" aria-pressed={row.mine === 'great'} onclick={() => rateCompat(model, 'great')}>{t('최고', 'Great')} {row.great}</button>
-                            <button type="button" aria-pressed={row.mine === 'ok'} onclick={() => rateCompat(model, 'ok')}>{t('무난', 'OK')} {row.ok}</button>
-                            <button type="button" aria-pressed={row.mine === 'poor'} onclick={() => rateCompat(model, 'poor')}>{t('아쉬움', 'Poor')} {row.poor}</button>
-                        </div>
-                    {/each}
-                </div>
-            </details>
+            {#if hasSidecar}
+                <details>
+                    <summary>{t('모델별 궁합 투표 (ProtonDB 스타일)', 'Model compatibility votes')}</summary>
+                    <div class="compat-list">
+                        {#each COMPAT_MODELS as model}
+                            {@const row = meta.compat.find(c => c.model === model) ?? { model, great: 0, ok: 0, poor: 0 }}
+                            <div class="compat-row">
+                                <span class="compat-model">{model.toUpperCase()}</span>
+                                <button type="button" aria-pressed={row.mine === 'great'} onclick={() => rateCompat(model, 'great')}>{t('최고', 'Great')} {row.great}</button>
+                                <button type="button" aria-pressed={row.mine === 'ok'} onclick={() => rateCompat(model, 'ok')}>{t('무난', 'OK')} {row.ok}</button>
+                                <button type="button" aria-pressed={row.mine === 'poor'} onclick={() => rateCompat(model, 'poor')}>{t('아쉬움', 'Poor')} {row.poor}</button>
+                            </div>
+                        {/each}
+                    </div>
+                </details>
+            {/if}
 
             {#if recIds.length}
                 <div class="rec-row">
-                    <small>{t('이 봇을 북마크한 사람들이 함께 고른 봇', 'Also bookmarked by readers')}</small>
+                    <small>{t('이 봇을 찜한 사람들이 함께 고른 봇', 'Also favorited by readers')}</small>
                     <div class="rr-inline">
                         {#each recIds.slice(0, 6) as rid}
                             <button type="button" onclick={() => onOpenCard ? onOpenCard({ id: rid, name: rid }) : window.open(cardUrl(rid), '_blank', 'noreferrer')}>
@@ -305,23 +405,29 @@
 
 <style>
     article { min-width:0; overflow-wrap:anywhere }
-    .headline { display:flex; align-items:center; gap:16px }
-    .headline img { width:clamp(76px,20%,125px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 25%; border-radius:11px; flex:none }
-    .headline h3 { margin:0 0 4px }
+    .headline { display:flex; align-items:flex-start; gap:18px; flex-wrap:wrap }
+    .cover-zoom { flex:none; display:block }
+    .headline img { width:clamp(136px,28vw,204px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 22%; border-radius:12px; display:block; border:1px solid var(--line) }
+    .headline-info { flex:1; min-width:180px }
+    .headline h3 { margin:0 0 4px; font-size:20px }
     .headline a { text-align:left }
-    dl { display:grid; grid-template-columns:repeat(3,1fr); margin:0; border-block:1px solid var(--line); text-align:center; padding:10px 0 }
+    .rec-btn[aria-pressed="true"] { background:var(--accent); border-color:var(--accent-hi); color:#fff }
+    dl { display:grid; grid-template-columns:repeat(3,1fr); margin:0; border-block:1px solid var(--line); text-align:center; padding:8px 0 }
     dt { color:var(--dim); font-size:12px }
-    dd { margin:0; font-size:18px; color:var(--mint) }
-    summary { cursor:pointer; color:var(--accent) }
-    details p { white-space:pre-wrap; max-height:280px; overflow:auto; padding-top:10px }
-    .assets-box { margin-top:6px }
-    .asset-chips { display:flex; flex-wrap:wrap; gap:6px; padding-top:8px }
-    .asset-chips span { font-size:12px; padding:2px 8px; border-radius:999px; background:var(--panel-2, rgba(255,255,255,0.06)); color:var(--text) }
-    .sidecar-box { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:10px }
+    dd { margin:0; font-size:17px; color:var(--mint); font-weight:700 }
+    .analysis-bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
+    .analysis-pill { font-size:12px; padding:3px 10px; border-radius:999px; background:var(--sub-bg, #2b2147); border:1px solid #6b52a866; color:#e5daff; font-weight:550 }
+    summary { cursor:pointer; color:var(--accent-hi, var(--accent)) }
+    details p { white-space:pre-wrap; max-height:280px; overflow:auto; padding-top:8px }
+    .assets-box { margin-top:4px }
+    .asset-chips { display:flex; flex-wrap:wrap; gap:5px; padding-top:8px }
+    .asset-chips span { font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,0.06); color:var(--text) }
+    .sidecar-box { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:9px }
     .vote-tags { display:flex; flex-wrap:wrap; gap:6px }
-    .vote-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border-radius:999px; border:1px solid var(--line); font-size:12px }
+    .vote-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:999px; border:1px solid var(--line); font-size:12px; background:#151322 }
     .vote-pill button { background:none; border:0; color:inherit; cursor:pointer; padding:1px 4px; font-size:12px }
-    .vote-pill button[aria-pressed="true"] { color:var(--mint); font-weight:700 }
+    .vote-pill .agree-btn { border-left:1px solid var(--line); padding-left:6px; color:var(--dim) }
+    .vote-pill .agree-btn[aria-pressed="true"] { color:var(--accent-hi, #ff6b8d); font-weight:700 }
     .flag-btn { font-size:12px; padding:3px 8px }
     .compat-list { display:flex; flex-direction:column; gap:6px; padding-top:8px }
     .compat-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap }

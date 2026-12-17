@@ -165,12 +165,14 @@ export default {
                     flags: { nsfw_unflagged: number, broken_link: number }
                     myFlags: string[]
                     compat: { model: string, great: number, ok: number, poor: number, mine?: string }[]
+                    recommends: number
+                    myRecommend: boolean
                 }> = {}
                 for (const id of ids) {
-                    items[id] = { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, myFlags: [], compat: [] }
+                    items[id] = { tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, myFlags: [], compat: [], recommends: 0, myRecommend: false }
                 }
 
-                const [tagRows, flagRows, compatRows] = await Promise.all([
+                const [tagRows, flagRows, compatRows, recRows] = await Promise.all([
                     env.DB.prepare(`
                         SELECT card_id, tag,
                             SUM(CASE WHEN vote = 1 THEN 1 ELSE 0 END) AS up,
@@ -199,6 +201,13 @@ export default {
                         WHERE card_id IN (${placeholders})
                         GROUP BY card_id, model
                     `).bind(vHash, ...ids).all<{ card_id: string, model: string, great: number, ok: number, poor: number, mine: string | null }>(),
+                    env.DB.prepare(`
+                        SELECT card_id, COUNT(*) AS cnt,
+                            MAX(CASE WHEN voter_hash = ? THEN 1 ELSE 0 END) AS mine
+                        FROM user_recommends
+                        WHERE card_id IN (${placeholders})
+                        GROUP BY card_id
+                    `).bind(vHash, ...ids).all<{ card_id: string, cnt: number, mine: number }>(),
                 ])
 
                 for (const r of tagRows.results || []) {
@@ -230,10 +239,49 @@ export default {
                         ...(r.mine ? { mine: r.mine } : {}),
                     })
                 }
+                for (const r of recRows.results || []) {
+                    const entry = items[r.card_id]
+                    if (!entry) continue
+                    entry.recommends = Number(r.cnt || 0)
+                    entry.myRecommend = Boolean(r.mine)
+                }
                 return json({ items }, 200, env, req)
             }
 
-            // 2. Community tag up/down vote
+            // 1b. User recommend vote & top recommended
+            if (req.method === 'POST' && path === '/api/recommend-vote') {
+                const body = await readJson<{ cardId?: unknown, active?: unknown }>(req)
+                const cardId = typeof body?.cardId === 'string' && VALID_ID.test(body.cardId) ? body.cardId : null
+                const active = Boolean(body?.active)
+                if (!cardId) return json({ error: 'Invalid input' }, 400, env, req)
+                if (active) {
+                    await env.DB.prepare(`
+                        INSERT OR IGNORE INTO user_recommends (card_id, voter_hash, created_at)
+                        VALUES (?, ?, ?)
+                    `).bind(cardId, vHash, Date.now()).run()
+                } else {
+                    await env.DB.prepare('DELETE FROM user_recommends WHERE card_id = ? AND voter_hash = ?')
+                        .bind(cardId, vHash).run()
+                }
+                const row = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM user_recommends WHERE card_id = ?')
+                    .bind(cardId).first<{ cnt: number }>()
+                return json({ recommends: Number(row?.cnt || 0), myRecommend: active }, 200, env, req)
+            }
+
+            if (req.method === 'GET' && path === '/api/recommend-top') {
+                const rows = await env.DB.prepare(`
+                    SELECT card_id, COUNT(*) AS cnt
+                    FROM user_recommends
+                    GROUP BY card_id
+                    ORDER BY cnt DESC
+                    LIMIT 60
+                `).all<{ card_id: string, cnt: number }>()
+                return json({
+                    items: (rows.results || []).map(r => ({ cardId: r.card_id, count: Number(r.cnt || 0) })),
+                }, 200, env, req)
+            }
+
+            // 2. Community tag up/down vote (max 5 tags per voter per card)
             if (req.method === 'POST' && path === '/api/tags/vote') {
                 const body = await readJson<{ cardId?: unknown, tag?: unknown, vote?: unknown }>(req)
                 const cardId = typeof body?.cardId === 'string' && VALID_ID.test(body.cardId) ? body.cardId : null
@@ -245,6 +293,16 @@ export default {
                     await env.DB.prepare('DELETE FROM tag_votes WHERE card_id = ? AND tag = ? AND voter_hash = ?')
                         .bind(cardId, tag, vHash).run()
                 } else {
+                    // Enforce max 5 distinct tags per user per card (when adding a new tag vote)
+                    const existing = await env.DB.prepare('SELECT 1 FROM tag_votes WHERE card_id = ? AND tag = ? AND voter_hash = ?')
+                        .bind(cardId, tag, vHash).first()
+                    if (!existing && vote === 1) {
+                        const cntRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM tag_votes WHERE card_id = ? AND voter_hash = ? AND vote = 1')
+                            .bind(cardId, vHash).first<{ cnt: number }>()
+                        if (Number(cntRow?.cnt || 0) >= 5) {
+                            return json({ error: 'Max 5 tags per card' }, 400, env, req)
+                        }
+                    }
                     await env.DB.prepare(`
                         INSERT INTO tag_votes (card_id, tag, voter_hash, vote, updated_at)
                         VALUES (?, ?, ?, ?, ?)

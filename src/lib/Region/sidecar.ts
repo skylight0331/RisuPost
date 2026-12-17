@@ -5,6 +5,10 @@ import { validId } from './search'
 export const sidecarKey = 'risuregion.sidecar.v1'
 export const voterKey = 'risuregion.voter.v1'
 export const syncCodeKey = 'risuregion.syncCode.v1'
+export const localMetaKey = 'risuregion.localMeta.v1'
+export const MAX_USER_TAGS_PER_CARD = 5
+export const NSFW_TAG_THRESHOLD = 3
+export const BROKEN_TAG_THRESHOLD = 3
 
 export type SidecarTag = { tag: string, up: number, down: number, mine?: number }
 export type SidecarCompat = { model: string, great: number, ok: number, poor: number, mine?: 'great' | 'ok' | 'poor' }
@@ -13,6 +17,37 @@ export type SidecarCardMeta = {
     flags: { nsfw_unflagged: number, broken_link: number }
     myFlags?: string[]
     compat: SidecarCompat[]
+    recommends?: number
+    myRecommend?: boolean
+}
+
+export function isCommunityNsfw(meta?: SidecarCardMeta | null): boolean {
+    if (!meta) return false
+    if ((meta.flags?.nsfw_unflagged ?? 0) >= NSFW_TAG_THRESHOLD) return true
+    return (meta.tags ?? []).some(t => /^nsfw$/i.test(t.tag) && t.up >= NSFW_TAG_THRESHOLD)
+}
+
+export function isCommunityBroken(meta?: SidecarCardMeta | null): boolean {
+    if (!meta) return false
+    if ((meta.flags?.broken_link ?? 0) >= BROKEN_TAG_THRESHOLD) return true
+    return (meta.tags ?? []).some(t => /^(?:고장|broken)$/i.test(t.tag) && t.up >= BROKEN_TAG_THRESHOLD)
+}
+
+export function readLocalMeta(): Record<string, SidecarCardMeta> {
+    try {
+        const raw = localStorage.getItem(localMetaKey)
+        if (!raw) return {}
+        const parsed = JSON.parse(raw)
+        return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch { return {} }
+}
+
+export function writeLocalCardMeta(cardId: string, meta: SidecarCardMeta) {
+    try {
+        const all = readLocalMeta()
+        all[cardId] = meta
+        localStorage.setItem(localMetaKey, JSON.stringify(all))
+    } catch { /* ignore */ }
 }
 export type SidecarCollection = {
     slug: string
@@ -143,6 +178,19 @@ export async function fetchCollection(base: string, slug: string, signal?: Abort
 
 export async function likeCollection(base: string, slug: string): Promise<{ likes: number }> {
     return await req<{ likes: number }>(base, `/api/collections/${encodeURIComponent(slug)}/like`, { method: 'POST' })
+}
+
+export async function voteRecommend(base: string, cardId: string, active: boolean): Promise<{ recommends: number, myRecommend: boolean }> {
+    return await req<{ recommends: number, myRecommend: boolean }>(base, '/api/recommend-vote', {
+        method: 'POST',
+        body: JSON.stringify({ cardId, active }),
+    })
+}
+
+export async function fetchTopRecommended(base: string, signal?: AbortSignal): Promise<{ cardId: string, count: number }[]> {
+    if (!sidecarBase(base)) return []
+    const data = await req<{ items: { cardId: string, count: number }[] }>(base, '/api/recommend-top', { signal })
+    return data.items ?? []
 }
 
 export async function pushCloudSync(base: string, syncKey: string, payload: string): Promise<void> {

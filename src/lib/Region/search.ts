@@ -1,5 +1,5 @@
 export const realm = 'https://realm.risuai.net'
-export const sorts = ['recommended', 'latest', 'trending', 'downloads', 'random'] as const
+export const sorts = ['recommended', 'latest', 'trending', 'downloads', 'random', 'user_recommended'] as const
 export type Sort = typeof sorts[number]
 export type Query = { q: string, sort: Sort }
 export const start: Query = { q: '', sort: 'recommended' }
@@ -38,8 +38,8 @@ export function searchUrl(query: Query) {
     const params = paramsFor(asQuery(query))
     return realm + '/' + (params ? '?' + params : '')
 }
-export type Fields = { text: string, tags: string, exclude: string, author: string, name: string, desc: string }
-export const prefixes = { tags: 'tag:', exclude: '!', author: 'author:', name: 'name:', desc: 'desc:' }
+export type Fields = { text: string, tags: string, exclude: string, excludeTags: string, author: string, name: string, desc: string }
+export const prefixes = { tags: 'tag:', excludeTags: '!tag:', exclude: '!', author: 'author:', name: 'name:', desc: 'desc:' }
 export type Field = keyof typeof prefixes
 export const fieldKeys = Object.keys(prefixes) as Field[]
 export const scopes = ['text', 'name', 'desc', 'author'] as const
@@ -61,7 +61,7 @@ export function searchDraft(q: string): { scope: Scope, text: string } {
     return { scope: 'text', text: q }
 }
 export function parseFields(q: string): Fields {
-    const fields = { text: '', tags: '', exclude: '', author: '', name: '', desc: '' }
+    const fields = { text: '', tags: '', exclude: '', excludeTags: '', author: '', name: '', desc: '' }
     for (const token of words(q)) {
         const key = fieldKeys.find(k => token.startsWith(prefixes[k]) && token.length > prefixes[k].length)
         const target = key ?? 'text'

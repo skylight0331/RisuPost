@@ -95,7 +95,7 @@ it('protects duplicate installs and opens a prefilled bookmark from details', as
     await tick()
     expect(document.querySelector('.rp-title')?.textContent).toBe('Iris')
     await click('dialog .rr-primary')
-    expect(document.querySelector('.rr-card-actions button')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.rr-heart')?.getAttribute('aria-pressed')).toBe('true')
 })
 
 it('provides an exit from the dedicated layout before and after accepting terms', async () => {

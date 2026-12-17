@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS cooccur_sync_log (
     synced_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_recommends (
+    card_id TEXT NOT NULL,
+    voter_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (card_id, voter_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_user_recommends_card ON user_recommends(card_id);
+
 CREATE TABLE IF NOT EXISTS cloud_sync (
     sync_key_hash TEXT PRIMARY KEY,
     payload TEXT NOT NULL,

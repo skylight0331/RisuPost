@@ -1,20 +1,20 @@
 <script lang="ts">
     import { onMount, tick, untrack } from 'svelte'
-    import { Maximize, Minimize, Compass, History, Bookmark, BookMarked, Settings, Plus, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages } from './icons'
+    import { Maximize, Minimize, Compass, History, Heart, BookMarked, Settings, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages, ThumbsUp, Users } from './icons'
     import mark from './mark.svg?inline'
     import NativeResults from './NativeResults.svelte'
     import { readRisuTosAccepted, rememberRisuTosAcceptance } from '../../ts/risuTerms'
     import SearchBox from './SearchBox.svelte'
     import LibraryView from './Library.svelte'
     import { start, readRoute, asQuery, paramsFor, cardUrl, searchUrl, characterId, isCardInput, downloadUrl, validQuery, sorts, type Query, type Sort } from './search'
-    import { storageKey, parseLibrary, record, sameQuery, type Library, type Bookmark as Mark, type Reference, type Card } from './library'
+    import { storageKey, parseLibrary, record, sameQuery, safeSearchToken, type Library, type Bookmark as Mark, type Reference, type Card } from './library'
     import type { RegionHost } from './host'
     import { postBase, postLink, postKey, defaultPost, type parseHandoff } from './handoff'
-    import { sidecarKey, sidecarBase, fetchCollection, likeCollection, syncCooccurrence, type SidecarCollection } from './sidecar'
+    import { sidecarKey, sidecarBase, fetchCollection, likeCollection, syncCooccurrence, type SidecarCollection, type SidecarCardMeta } from './sidecar'
     import './region.css'
 
     let { host, korean = true, lang = '', target, beta = true }: { host?: RegionHost, korean?: boolean, lang?: string, target?: ReturnType<typeof parseHandoff>, beta?: boolean } = $props()
-    type Page = 'home' | 'results' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
+    type Page = 'home' | 'results' | 'creators' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
     type UiLang = 'ko' | 'en' | 'ja' | 'zh'
     function detectBrowserLang(): UiLang {
         const nav = (typeof navigator !== 'undefined' && navigator.language || '').toLowerCase()
@@ -63,6 +63,36 @@
     let returnScroll = 0
     let refresh = $state(0)
     let mounted = $state(false)
+    let creatorsMap = $state<Record<string, { name: string, count: number, downloads: number }>>({})
+    let creatorFilter = $state('')
+    let liveMeta = $state<Record<string, SidecarCardMeta>>({})
+    const creatorList = $derived(
+        Object.values(creatorsMap)
+            .filter(c => !creatorFilter.trim() || c.name.toLowerCase().includes(creatorFilter.trim().toLowerCase()))
+            .sort((a, b) => b.downloads - a.downloads || b.count - a.count)
+    )
+    function mergeCreators(list: { name: string, count: number, downloads: number }[]) {
+        const next = { ...creatorsMap }
+        for (const item of list) {
+            const key = item.name.toLowerCase()
+            const prev = next[key]
+            next[key] = prev
+                ? { name: item.name, count: Math.max(prev.count, item.count), downloads: Math.max(prev.downloads, item.downloads) }
+                : item
+        }
+        creatorsMap = next
+    }
+    function sendToOpenRisuPost(cardId: string) {
+        try {
+            const ch = new BroadcastChannel('risupost:region:/RisuPost/app/')
+            const rid = String(Date.now())
+            ch.postMessage({ type: 'offer', id: rid, link: '#risuregion?character=' + cardId })
+            setTimeout(() => ch.close(), 1500)
+            notify(t('열려 있는 RisuPost 탭으로 카드를 보냈어요!', 'Sent card to open RisuPost tab!'))
+        } catch {
+            if (handoff) window.open(handoff, '_blank', 'noreferrer')
+        }
+    }
     const home = $derived(page === 'home')
     const browse = $derived(home || page === 'results')
     const landing = $derived(!host && browse && !detail)
@@ -75,11 +105,13 @@
         trending: t('인기', 'Trending', '人気', '热门'),
         downloads: t('다운로드', 'Downloads', 'DL数', '下载量'),
         random: t('무작위', 'Random', 'ランダム', '随机'),
+        user_recommended: t('유저 추천순', 'User picks', 'ユーザー推薦', '用户推荐'),
     })
-    const sortIcons = { recommended: Sparkles, latest: Clock3, trending: TrendingUp, downloads: Download, random: Shuffle }
+    const sortIcons = { recommended: Sparkles, latest: Clock3, trending: TrendingUp, downloads: Download, random: Shuffle, user_recommended: ThumbsUp }
     const nav = $derived([
         { key: 'home', label: t('탐색', 'Explore', '探索', '探索'), icon: Compass },
-        { key: 'bookmarks', label: t('북마크', 'Bookmarks', 'ブックマーク', '书签'), icon: Bookmark },
+        { key: 'creators', label: t('제작자', 'Creators', '制作者', '创作者'), icon: Users },
+        { key: 'bookmarks', label: t('북마크', 'Bookmarks', 'ブックマーク', '书签'), icon: Heart },
         { key: 'recent', label: t('최근 기록', 'History', '履歴', '历史记录'), icon: History },
         { key: 'saved', label: t('저장한 검색', 'Saved searches', '保存済み検索', '已存搜索'), icon: BookMarked },
     ] as const)
@@ -339,7 +371,9 @@
                     {/if}
                     <button class="rr-button" title={t('링크로 설치', 'Import by link')} onclick={host.importById}><Download size={15}/><span>{t('링크로 설치', 'Import by link')}</span></button>
                 {:else}
-                    <button class="rr-button" title={t('링크 추가', 'Add link')} onclick={() => add()}><Plus size={16}/>{t('링크 추가', 'Add link')}</button>
+                    {#if post}
+                        <a class="rr-go-post" href={post} target="_blank" rel="noreferrer">Go to RisuPost<ArrowUpRight size={13}/></a>
+                    {/if}
                     <button class="rr-icon" title={t('언어 전환 (한/EN/日/中)', 'Switch language (KO/EN/JA/ZH)')} aria-label={t('언어 전환', 'Switch language')} onclick={changeLanguage}><Languages size={18}/></button>
                 {/if}
                 <button class="rr-icon" aria-pressed={page === 'settings'} title={t('설정', 'Settings')} aria-label={t('설정', 'Settings')} onclick={() => navigate('settings')}><Settings size={18}/></button>
@@ -361,7 +395,7 @@
                 <SearchBox bind:this={box} {ko} q={query.q} {run} {save} saved={isSaved} {home} {focusKey}
                     share={q => copy(host || portable ? searchUrl(searchQuery(q)) : location.origin + location.pathname + '?' + paramsFor(searchQuery(q)))} />
                 <div class="rr-sorts">
-                    {#each (beta ? sorts : sorts.filter(s => s !== 'random')) as s}
+                    {#each (beta ? sorts : sorts.filter(s => s !== 'random' && s !== 'user_recommended')) as s}
                         {@const Icon = sortIcons[s]}
                         <button aria-pressed={!detail && query.sort === s} onclick={() => sort(s)}
                             title={s === 'recommended' ? t('전체 캐릭터 추천', 'Recommendations across all characters') : undefined}><Icon size={15}/>{sortLabels[s]}</button>
@@ -378,7 +412,27 @@
         </section>
     {/if}
     <main class="rr-wrap rr-main">
-        {#if page === 'collection'}
+        {#if page === 'creators'}
+            <div class="rr-sheet">
+                <div class="rr-row rr-library-head">
+                    <h2>{t('제작자 목록', 'Creators')} <small>({creatorList.length})</small></h2>
+                    <div class="rr-spacer"></div>
+                    <input type="search" bind:value={creatorFilter} placeholder={t('제작자 검색...', 'Filter creators...')} />
+                </div>
+                {#if !creatorList.length}
+                    <p class="rr-empty">{t('탐색 탭에서 목록을 불러오면 제작자 계정이 자동으로 모여요.', 'Browse characters first to populate creators.')}</p>
+                {:else}
+                    <div class="rr-creators-grid">
+                        {#each creatorList as c (c.name)}
+                            <button class="rr-creator-card" onclick={() => { const tok = safeSearchToken('author:', c.name); if (tok) go({ sort: 'downloads', q: tok }) }}>
+                                <strong>@{c.name}</strong>
+                                <small>{t(`발견된 작품 ${c.count}개 · 합계 다운로드 ${c.downloads.toLocaleString()}`, `${c.count} card(s) · ${c.downloads.toLocaleString()} downloads`)}</small>
+                            </button>
+                        {/each}
+                    </div>
+                {/if}
+            </div>
+        {:else if page === 'collection'}
             <div class="rr-sheet">
                 <div class="rr-row">
                     <button class="rr-icon" title={t('목록으로', 'Back')} aria-label={t('목록으로', 'Back')} onclick={homePage}><ArrowLeft size={17}/></button>
@@ -402,7 +456,7 @@
                                     <span class="rr-initial">{(item.name || item.id).slice(0, 1)}</span>
                                     <span>{item.name || item.id}<small>{item.id}</small></span><ArrowUpRight size={15}/>
                                 </button>
-                                <button class="rr-icon" title={t('북마크', 'Bookmark')} aria-label={t('북마크', 'Bookmark')} onclick={() => bookmark({ id: item.id, name: item.name || item.id })}><Bookmark size={16}/></button>
+                                <button class="rr-icon" title={t('좋아요', 'Favorite')} aria-label={t('좋아요', 'Favorite')} onclick={() => bookmark({ id: item.id, name: item.name || item.id })}><Heart size={16}/></button>
                             </div>
                         {/each}
                     </div>
@@ -415,13 +469,14 @@
         {:else if detail}
             <div class="rr-framebar rr-row">
                 <button class="rr-icon" title={t('목록으로', 'Back to results')} aria-label={t('목록으로', 'Back to results')} onclick={() => history.state?.regionDetail ? history.back() : homePage()}><ArrowLeft size={17}/></button>
-                <button class="rr-icon" title={t('북마크', 'Bookmark')} aria-label={t('북마크', 'Bookmark')} onclick={() => editBookmark(detail)}><Bookmark size={16}/></button>
+                <button class="rr-icon" title={t('좋아요(북마크)', 'Favorite')} aria-label={t('좋아요(북마크)', 'Favorite')} onclick={() => editBookmark(detail)}><Heart size={16}/></button>
                 {#each (['png-v3','json-v3'] as const) as format}
                     <a class="rr-button" href={downloadUrl(detail.id, format)} target="_blank" rel="noreferrer">{format.split('-')[0].toUpperCase()}</a>
                 {/each}
                 <div class="rr-spacer"></div>
-                {#if handoff}
-                    <a class="rr-button rr-post" href={handoff} title={t('RisuPost에서 열기', 'Open in RisuPost')} target="_blank" rel="noreferrer">RisuPost<ArrowUpRight size={14}/></a>
+                {#if !host && handoff}
+                    <button class="rr-button" title={t('열려 있는 RisuPost 탭으로 바로 전송', 'Send to open RisuPost tab')} onclick={() => sendToOpenRisuPost(detail.id)}>{t('열린 RisuPost로 전송', 'Send to tab')}</button>
+                    <a class="rr-button rr-primary rr-post" href={handoff} title={t('RisuPost에서 바로 열기/설치', 'Open / Install in RisuPost')} target="_blank" rel="noreferrer">{t('RisuPost로 설치', 'Install in RisuPost')}<ArrowUpRight size={14}/></a>
                 {/if}
                 <button class="rr-icon" title={t('새로고침', 'Refresh')} aria-label={t('새로고침', 'Refresh')} onclick={() => refresh++}><RefreshCw size={15}/></button>
                 <button class="rr-icon" title={t('원본 주소 복사', 'Copy original link')} aria-label={t('원본 주소 복사', 'Copy original link')} onclick={() => copy(url)}><Copy size={15}/></button>
@@ -431,8 +486,9 @@
                 <div class="rr-detail">
                     {#await import('./CardOverview.svelte') then mod}
                         {@const Overview = mod.default}
-                        <Overview item={detail} {ko} {sidecarUrl} expanded preview={preview?.id === detail.id ? preview : null}
+                        <Overview item={detail} {ko} {beta} sidecarUrl={beta ? sidecarUrl : ''} expanded preview={preview?.id === detail.id ? preview : null}
                             onName={syncResolvedName}
+                            onMetaChange={(id, m) => { liveMeta = { ...liveMeta, [id]: m } }}
                             onOpenCard={ref => visit(ref)}
                             tag={word => go({ sort: 'trending', q: 'tag:' + word })}/>
                     {:catch}
@@ -452,7 +508,7 @@
         {/if}
         {#if gridStarted}
             <div hidden={!showGrid}>
-                <NativeResults {host} {ko} {query} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} {handoff}/>
+                <NativeResults {host} {ko} {query} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} onCreators={mergeCreators} externalMeta={liveMeta}/>
             </div>
         {/if}
     </main>
@@ -481,7 +537,7 @@
                     <p class="rr-error">{t('카드 요약을 열 수 없어요. 새로고침해 주세요.', 'Reload to open the card summary.')}</p>
                 {/await}
                 <div class="rr-row">
-                    <button class="rr-primary" onclick={() => { const item = summary; summaryDialog.close(); editBookmark(item) }}><Bookmark size={16}/>{t('북마크와 메모', 'Bookmark and notes')}</button>
+                    <button class="rr-primary" onclick={() => { const item = summary; summaryDialog.close(); editBookmark(item) }}><Heart size={16}/>{t('북마크와 메모', 'Bookmark and notes')}</button>
                     <a class="rr-button" href={cardUrl(summary.id)} target="_blank" rel="noreferrer">{t('원본', 'Original')}<ExternalLink size={14}/></a>
                 </div>
             </div>
