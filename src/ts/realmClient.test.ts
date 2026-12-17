@@ -26,7 +26,8 @@ describe('shared RisuPost Realm reader', () => {
         expect(result).toEqual({cards: [{id:'b'}, {id:'a'}], notice:''})
         const [url, init] = fetch.mock.calls[0]
         expect(decodeURIComponent(String(url))).toContain('&&sort==recommended&&web==web')
-        expect(init).toMatchObject({ credentials:'omit', headers:{ 'x-risuai-info':'1.3;web' } })
+        expect(init).toMatchObject({ credentials:'omit', referrerPolicy:'no-referrer' })
+        expect(init?.headers).toBeUndefined()
     })
     it('rejects invalid requests locally and does not retry denied or malformed responses', async () => {
         const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, {status:429}))

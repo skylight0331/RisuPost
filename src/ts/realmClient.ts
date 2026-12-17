@@ -40,7 +40,8 @@ export async function loadRealmPage(base: typeof webHub | '/hub-proxy', version:
     const stringArg = `search==${search}&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==${web ? 'web' : 'other'}`
     const response = await fetch(base + '/realm/' + encodeURIComponent(stringArg) + '?cache=30', {
         signal: arg.signal, credentials: web ? 'omit' : 'same-origin',
-        referrerPolicy: 'no-referrer', headers: { 'x-risuai-info': version + (web ? ';web' : ';node') }
+        referrerPolicy: 'no-referrer',
+        ...(web ? {} : { headers: { 'x-risuai-info': version + ';node' } })
     })
     if (!response.ok) throw Error('RisuRealm HTTP ' + response.status)
     const json = await response.json()
