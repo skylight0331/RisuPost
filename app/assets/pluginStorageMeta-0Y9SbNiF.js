@@ -1,0 +1,1 @@
+export{n as getOwners,r as recordOwner}from"./pluginStorageMeta-CI_EALfH.js";

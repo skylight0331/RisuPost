@@ -1,0 +1,1 @@
+export{Mn as encodeWithTokenizer}from"./translator-BGV-sDVn.js";
