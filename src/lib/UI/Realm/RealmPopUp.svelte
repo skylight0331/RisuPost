@@ -3,7 +3,7 @@
     import BookIcon from '@lucide/svelte/icons/book'
     import FlagIcon from '@lucide/svelte/icons/flag'
     import PaperclipIcon from '@lucide/svelte/icons/paperclip'
-    import { ArrowLeft, ArrowRight, Bookmark, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, Smile as SmileIcon, Trash2 as TrashIcon, X as XIcon } from '../../Region/icons'
+    import { ArrowLeft, ArrowRight, Heart, Bookmark, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, Smile as SmileIcon, Trash2 as TrashIcon, X as XIcon } from '../../Region/icons'
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertNormal, notifyInfo } from "src/ts/alert";
     import { hubURL, type hubType, downloadRisuHub, getRealmInfo } from "src/ts/characterCards";
@@ -21,14 +21,19 @@
         onBlock?: (creatorId: string) => void;
         onMove?: (direction: number) => void
         onTag?: (name: string) => void
+        localCover?: string
+        favorite?: boolean
+        onFavorite?: (item: hubType) => void
         onBookmark?: (item: hubType) => void
         installedAt?: number
     }
 
-    let { openedData = $bindable(), onBlock = () => {}, onMove, onTag, onBookmark, installedAt }: Props = $props();
+    let { openedData = $bindable(), onBlock = () => {}, onMove, onTag, onBookmark, onFavorite, localCover, favorite = false, installedAt }: Props = $props();
     const ko = $derived(DBState.db.language === 'ko')
     const links = $derived(externalLinks(openedData?.desc || ''))
-    const thumbnail = $derived(realmImage(hubURL, openedData?.img))
+    import { localThumbnail } from '../../Region/thumbnail.svelte'
+    const custom = localThumbnail(() => localCover)
+    const thumbnail = $derived(custom.src || realmImage(hubURL, openedData?.img))
     function key(e: KeyboardEvent) {
         if ($alertStore.type !== 'none' || document.querySelector('dialog[open]')) return
         if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]')) return
@@ -73,6 +78,11 @@
                     <div class="rp-thumb-fallback">?</div>
                 {:else}
                     <img class="rp-thumb" alt={openedData.name} src={thumbnail} referrerpolicy="no-referrer" />
+                {/if}
+                {#if onFavorite}
+                    <button type="button" class="rp-heart" aria-label={ko ? '좋아요' : 'Favorite'} aria-pressed={favorite} onclick={() => onFavorite(openedData)}>
+                        <Heart size={16} fill={favorite ? 'currentColor' : 'none'}/>
+                    </button>
                 {/if}
             </div>
             <div class="rp-desc">
@@ -293,7 +303,10 @@
         gap: 14px;
         align-items: flex-start;
     }
+    .rp-heart { position:absolute; bottom:8px; right:8px; width:32px; height:32px; border-radius:50%; background:#fffffff0; color:#514854; display:grid; place-items:center; cursor:pointer }
+    .rp-heart[aria-pressed=true] { color:white; background:#c92c52 }
     .rp-thumb-box {
+        position: relative;
         flex-shrink: 0;
         width: 132px;
         height: 132px;

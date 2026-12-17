@@ -13,7 +13,6 @@
     import RealmPopUp from './RealmPopUp.svelte'
     import RealmBlockedCreators from './RealmBlockedCreators.svelte'
     import RealmTosGate from './RealmTosGate.svelte'
-    import { realmMode } from 'src/lib/NewUI/realmMode.svelte'
 
     let { link = '', consumeLink, expanded = false, toggleExpanded }: {
         link?: string, consumeLink?: () => void, expanded?: boolean, toggleExpanded?: () => void
@@ -44,6 +43,7 @@
             if (!signal.aborted) notice = stripHtmlEntities(hubAdditionalHTML)
             return cards
         },
+        get hideImages() { return DBState.db.hideAllImages },
         image: card => DBState.db.hideAllImages ? undefined : realmImage(hubURL, card.img),
         description(card) {
             const parsed = parseMultilangString(card.desc || '')
@@ -71,9 +71,9 @@
 </script>
 
 {#if $risuTosAccepted}
-    <Region bind:this={region} {host} korean={DBState.db.language === 'ko'} lang={DBState.db.language} beta={realmMode.regionBeta} {target}/>
+    <Region bind:this={region} {host} korean={DBState.db.language === 'ko'} lang={DBState.db.language} {target}/>
     {#if openedData}
-        <RealmPopUp bind:openedData onTag={tag} onMove={move} onBookmark={item => region.editBookmark(item)} installedAt={installed.get(openedData.id)}/>
+        <RealmPopUp bind:openedData onTag={tag} onMove={move} localCover={region?.localCoverKey(openedData.id)} favorite={region?.isFavorite(openedData.id)} onFavorite={item => region.bookmark(item)} onBookmark={item => region.editBookmark(item)} installedAt={installed.get(openedData.id)}/>
     {/if}
     {#if blocked}
         <RealmBlockedCreators onClose={() => blocked = false} onUnblock={() => { reload++ }}/>

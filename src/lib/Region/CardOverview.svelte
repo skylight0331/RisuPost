@@ -1,7 +1,9 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import { ArrowUpRight, Check, RefreshCw, ShieldAlert, ThumbsUp, Wrench } from './icons'
+    import { localThumbnail } from './thumbnail.svelte'
+    import { Image, ArrowUpRight, Check, Heart, RefreshCw, ShieldAlert, ThumbsUp, Wrench } from './icons'
     import { loadOverview, type summarizeCard } from './overview'
+    import { renderMarkdown } from './markdown'
     import { cardUrl, externalLinks } from './search'
     import { stripHtmlEntities, type Card, type Reference } from './library'
     import { realmImage, webHub } from '../../ts/realmClient'
@@ -24,12 +26,15 @@
         type SidecarCardMeta,
     } from './sidecar'
 
-    let { item, ko, tag, onName, onOpenCard, onMetaChange, expanded = false, preview = null, sidecarUrl = '', beta = true }: {
+    let { item, ko, tag, onName, onOpenCard, onMetaChange, onBookmark, onEditCover, localCover, coverId, bookmarked = false, expanded = false, preview = null, sidecarUrl = '', beta = true }: {
         item: Reference, ko: boolean, tag: (word: string) => void, onName?: (id: string, name: string) => void,
         onOpenCard?: (ref: Reference) => void, onMetaChange?: (id: string, meta: SidecarCardMeta) => void,
+        onBookmark?: () => void, onEditCover?: () => void, localCover?: string, coverId?: string, bookmarked?: boolean,
         expanded?: boolean, preview?: Card, sidecarUrl?: string, beta?: boolean
     } = $props()
-    const cover = $derived(preview && realmImage(webHub, preview.img))
+    const local = localThumbnail(() => localCover)
+    let broken = $state<string>()
+    const cover = $derived(local.src || realmImage(webHub, coverId || preview?.img || ''))
     let info = $state.raw<ReturnType<typeof summarizeCard>>()
     const creator = $derived(preview?.authorname || preview?.creatorName || info?.creator)
     let error = $state('')
@@ -222,10 +227,24 @@
 
 <article class="rr-sheet">
     <div class="headline">
-        {#if cover}
-            <a class="cover-zoom" href={cover} target="_blank" rel="noreferrer" title={t('원본 썸네일 보기', 'View full thumbnail')}>
-                <img src={cover} alt="" decoding="async" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute('hidden', '')}/>
-            </a>
+        {#if cover || onBookmark}
+            <div class="cover-wrap">
+                {#if cover && broken !== cover}
+                <a class="cover-zoom" href={cover} target="_blank" rel="noreferrer" title={t('원본 썸네일 보기', 'View full thumbnail')}>
+                    <img src={cover} alt="" decoding="async" referrerpolicy="no-referrer" onerror={() => broken = cover}/>
+                </a>
+                {:else}
+                    <div class="cover-placeholder" aria-hidden="true">{Array.from(info?.name || item.name)[0]}</div>
+                {/if}
+                {#if bookmarked && onEditCover}
+                    <button type="button" class="rr-button change-cover" onclick={onEditCover}><Image size={14}/>{t('썸네일 변경', 'Thumbnail')}</button>
+                {/if}
+                {#if onBookmark}
+                    <button type="button" class="rr-heart" aria-pressed={bookmarked} title={t('좋아요(북마크)', 'Favorite')} aria-label={t('좋아요', 'Favorite')} onclick={onBookmark}>
+                        <Heart size={16}/>
+                    </button>
+                {/if}
+            </div>
         {/if}
         <div class="headline-info">
             <h3><a href={cardUrl(item.id)} target="_blank" rel="noreferrer">{info?.name || item.name}<ArrowUpRight size={15}/></a></h3>
@@ -278,7 +297,7 @@
                 </div>
             {/if}
             {#if previewDesc}
-                <details open={expanded}><summary>{t('제작자 설명 (목록 요약)', 'Creator notes (list preview)')}</summary><p>{previewDesc}</p></details>
+                <details open={expanded}><summary>{t('제작자 설명 (목록 요약)', 'Creator notes (list preview)')}</summary><div class="rr-md">{@html renderMarkdown(previewDesc)}</div></details>
             {/if}
         {/if}
     {:else if info}
@@ -298,15 +317,18 @@
                     <span class="analysis-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
                 {/if}
             </div>
-            {#if info.analysis.detectedOutfits.length || info.analysis.detectedNames.length > 1}
-                <div class="analysis-sub">
-                    {#if info.analysis.detectedNames.length > 1}
+            {#if info.analysis.detectedOutfits.length || info.analysis.detectedEmotions.length || info.analysis.detectedNames.length}
+                <details class="analysis-sub"><summary>{t('인물·감정·복장 상세', 'Characters, emotions and outfits')}</summary>
+                    {#if info.analysis.detectedNames.length}
                         <small>{t('감지된 인물', 'Detected characters')}: {info.analysis.detectedNames.join(', ')}</small>
+                    {/if}
+                    {#if info.analysis.detectedEmotions.length}
+                        <small>{t('감지된 감정', 'Detected emotions')} · {info.analysis.detectedEmotions.join(', ')}</small>
                     {/if}
                     {#if info.analysis.detectedOutfits.length}
                         <small>{t('감지된 복장', 'Detected outfits')}: {info.analysis.detectedOutfits.join(', ')}</small>
                     {/if}
-                </div>
+                </details>
             {/if}
         {/if}
         {#if info.assets > 0}
@@ -338,10 +360,10 @@
             </div>
         {/if}
         {#if info.notes}
-            <details open={expanded}><summary>{t('제작자 설명', 'Creator notes')}</summary><p>{info.notes}</p></details>
+            <details open={expanded}><summary>{t('제작자 설명', 'Creator notes')}</summary><div class="rr-md">{@html renderMarkdown(info.notes)}</div></details>
         {/if}
         {#if previewDesc && (!info.notes || (previewLinks.length > 0 && !info.links.some(l => l.href === previewLinks[0].href)))}
-            <details open={!info.notes}><summary>{t('RisuRealm 게시 설명', 'RisuRealm page description')}</summary><p>{previewDesc}</p></details>
+            <details open={!info.notes}><summary>{t('RisuRealm 게시 설명', 'RisuRealm page description')}</summary><div class="rr-md">{@html renderMarkdown(previewDesc)}</div></details>
         {/if}
     {:else}
         <small role="status">{t('공개 카드 정보 읽는 중…', 'Loading public card details…')}</small>
@@ -416,8 +438,27 @@
 <style>
     article { min-width:0; overflow-wrap:anywhere }
     .headline { display:flex; align-items:flex-start; gap:18px; flex-wrap:wrap }
+    .cover-wrap .change-cover { position:absolute; left:8px; bottom:8px; padding:0 7px; gap:4px; height:32px; font-size:11px; border-radius:16px; background:var(--panel) }
+    .cover-wrap { position:relative; flex:none }
+    .cover-placeholder { width:clamp(158px,28vw,228px); aspect-ratio:1/1.2; border-radius:14px; background:var(--cover-bg); color:var(--accent); display:grid; place-items:center; font-size:36px }
+    .rr-md :global(pre) { overflow:auto; padding:10px; background:var(--panel-2); border-radius:8px }
+    .rr-md :global(ul) { list-style:disc }
+    .rr-md :global(ol) { list-style:decimal }
+    .rr-md :global(table) { display:block; overflow:auto; border-collapse:collapse }
+    .rr-md :global(:is(th,td)) { padding:4px 8px; border:1px solid var(--line) }
     .cover-zoom { flex:none; display:block }
-    .headline img { width:clamp(136px,28vw,204px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 22%; border-radius:14px; display:block; border:1px solid var(--line); box-shadow:var(--shadow-sm); transition:transform 0.25s var(--ease) }
+    .rr-md { padding-top:8px; line-height:1.7; color:var(--text-2); font-size:13.5px; overflow-wrap:anywhere }
+    .rr-md :global(h4), .rr-md :global(h5), .rr-md :global(h6) { margin:12px 0 6px; color:var(--text); font-weight:700; line-height:1.35 }
+    .rr-md :global(h4) { font-size:16px }
+    .rr-md :global(h5) { font-size:14.5px }
+    .rr-md :global(p) { margin:6px 0 }
+    .rr-md :global(ul), .rr-md :global(ol) { margin:6px 0; padding-left:20px }
+    .rr-md :global(li) { margin:3px 0 }
+    .rr-md :global(blockquote) { margin:8px 0; padding:6px 12px; border-left:3px solid var(--accent); background:var(--panel-2); border-radius:0 8px 8px 0 }
+    .rr-md :global(code) { padding:1px 5px; border-radius:5px; background:var(--panel-2); font-size:12px }
+    .rr-md :global(hr) { border:0; border-top:1px solid var(--line); margin:10px 0 }
+    .rr-md :global(a) { color:var(--accent); text-decoration:underline; display:inline }
+    .headline img { width:clamp(158px,28vw,228px); aspect-ratio:1/1.2; object-fit:cover; object-position:center 22%; border-radius:14px; display:block; border:1px solid var(--line); box-shadow:var(--shadow-sm); transition:transform 0.25s var(--ease) }
     .cover-zoom:hover img { transform:scale(1.025) }
     .headline-info { flex:1; min-width:180px }
     .headline h3 { margin:0 0 4px; font-size:20px; color:var(--text) }
@@ -428,9 +469,8 @@
     dd { margin:0; font-size:17px; color:var(--accent); font-weight:750 }
     .analysis-bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
     .analysis-pill { font-size:12px; padding:3px 10px; border-radius:999px; background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--on); font-weight:580 }
-    .analysis-sub { display:flex; flex-direction:column; gap:2px; margin-top:4px }
+    .analysis-sub small { display:block; margin-top:8px }
     summary { cursor:pointer; color:var(--accent); font-weight:600 }
-    details p { white-space:pre-wrap; max-height:280px; overflow:auto; padding-top:8px; color:var(--text-2) }
     .assets-box { margin-top:4px }
     .asset-chips { display:flex; flex-wrap:wrap; gap:5px; padding-top:8px }
     .asset-chips span { font-size:12px; padding:2px 9px; border-radius:999px; background:var(--panel-2); border:1px solid var(--line); color:var(--text-2) }

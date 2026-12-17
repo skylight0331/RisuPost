@@ -1,20 +1,23 @@
 <script lang="ts">
     import { onMount, tick, untrack } from 'svelte'
-    import { Maximize, Minimize, Compass, History, Heart, BookMarked, Settings, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages, ThumbsUp, Users, Sun, Moon } from './icons'
+    import { Maximize, Minimize, Compass, History, Heart, BookMarked, Settings, X, Sparkles, Clock3, TrendingUp, Download, Shuffle, ArrowUpRight, ExternalLink, Link2, ArrowLeft, RefreshCw, FolderPlus, Copy, Languages, ThumbsUp, Search, Sun, Moon } from './icons'
     import mark from './mark.svg?inline'
+    import { deleteCover, findRealmCover, resizeCover, saveCover } from './thumbnails'
+    import { localThumbnail } from './thumbnail.svelte'
+    import { realmImage, webHub } from '../../ts/realmClient'
     import NativeResults from './NativeResults.svelte'
     import { readRisuTosAccepted, rememberRisuTosAcceptance } from '../../ts/risuTerms'
     import SearchBox from './SearchBox.svelte'
     import LibraryView from './Library.svelte'
-    import { start, readRoute, asQuery, paramsFor, cardUrl, searchUrl, characterId, isCardInput, downloadUrl, validQuery, sorts, type Query, type Sort } from './search'
-    import { storageKey, parseLibrary, record, sameQuery, safeSearchToken, type Library, type Bookmark as Mark, type Reference, type Card } from './library'
+    import { start, readRoute, asQuery, paramsFor, cardUrl, searchUrl, characterId, isCardInput, validQuery, sorts, type Query, type Sort } from './search'
+    import { storageKey, parseLibrary, record, sameQuery, type Library, type Bookmark as Mark, type Reference, type Card } from './library'
     import type { RegionHost } from './host'
-    import { postBase, postLink, postKey, defaultPost, type parseHandoff } from './handoff'
+    import { postBase, postKey, defaultPost, type parseHandoff } from './handoff'
     import { sidecarKey, sidecarBase, fetchCollection, likeCollection, syncCooccurrence, type SidecarCollection, type SidecarCardMeta } from './sidecar'
     import './region.css'
 
     let { host, korean = true, lang = '', target, beta = true }: { host?: RegionHost, korean?: boolean, lang?: string, target?: ReturnType<typeof parseHandoff>, beta?: boolean } = $props()
-    type Page = 'home' | 'results' | 'creators' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
+    type Page = 'home' | 'results' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
     type UiLang = 'ko' | 'en' | 'ja' | 'zh'
     function detectBrowserLang(): UiLang {
         const nav = (typeof navigator !== 'undefined' && navigator.language || '').toLowerCase()
@@ -42,19 +45,63 @@
     let page = $state<Page>(initial ? 'results' : 'home')
     let query = $state.raw<Query>(initial || start)
     let pausedSearch = $state.raw<Query | null>(null)
-    let detail = $state<Reference | null>(null)
+    let detail = $state<(Reference & { coverId?: string }) | null>(null)
     let preview = $state.raw<Card | null>(null)
     let library = $state<Library>(parseLibrary('{}'))
     let storageError = $state(false)
     let message = $state('')
     let removed = $state<Mark | null>(null)
     let timer: ReturnType<typeof setTimeout>
+    let picker = $state<HTMLInputElement>()
     let dialog: HTMLDialogElement
     let summaryDialog: HTMLDialogElement
     let summary = $state<Reference | null>(null)
     let editing = $state(false)
     let link = $state('')
     let form = $state<Mark>({ id: '', name: '', folder: '', note: '' })
+    const activeMark = $derived(detail ? library.bookmarks.find(b => b.id === detail.id) : undefined)
+    const currentImage = localThumbnail(() => form.localCover)
+    let pendingImage = $state('')
+    let coverError = $state('')
+    let busy = $state(false)
+    let savingImage = $state(false)
+    let coverJob: AbortController | undefined
+    const editorImage = $derived(host?.hideImages ? undefined : pendingImage || currentImage.src || (form.coverId && (host ? host.image({img:form.coverId}) : realmImage(webHub, form.coverId))))
+    function cancelCover() {
+        coverJob?.abort()
+        coverJob = undefined
+        busy = false
+        pendingImage = coverError = ''
+    }
+    async function chooseImage(file?: File) {
+        if (busy) return
+        const job = coverJob = new AbortController()
+        busy = true
+        coverError = ''
+        try {
+            if (file) {
+                const data = await resizeCover(file)
+                if (!job.signal.aborted) pendingImage = data
+            } else {
+                let img = form.coverId
+                if (!img) {
+                    // A private bookmark label may differ from the published title.
+                    const { loadOverview } = await import('./overview')
+                    const { name } = await loadOverview(form.id, job.signal)
+                    if (!name) throw Error('Missing title')
+                    img = await findRealmCover(form.id, name, job.signal, host)
+                }
+                if (job.signal.aborted) return
+                form.coverId = img
+                delete form.localCover
+                pendingImage = ''
+            }
+        } catch {
+            if (!job.signal.aborted) coverError = file
+                ? t('12MB 이하의 이미지 파일을 선택해 주세요.', 'Choose an image up to 12 MB.')
+                : t('렐름 썸네일을 찾지 못했어요. 탐색에서 봇을 열거나 이미지를 선택해 주세요.', 'No matching Realm cover. Open the bot in Explore or choose an image.')
+        } finally { if (coverJob === job) busy = false }
+    }
     let root: HTMLElement
     let focusKey = $state(0)
     let box = $state<ReturnType<typeof SearchBox>>()
@@ -69,48 +116,29 @@
         theme = theme === 'light' ? 'dark' : 'light'
         try { localStorage.setItem(themeKey, theme) } catch {}
     }
-    let creatorsMap = $state<Record<string, { name: string, count: number, downloads: number }>>({})
-    let creatorFilter = $state('')
-    let creatorSort = $state<'downloads' | 'count' | 'name'>('downloads')
-    let creatorMultiOnly = $state(false)
     let liveMeta = $state<Record<string, SidecarCardMeta>>({})
-    const creatorList = $derived(
-        Object.values(creatorsMap)
-            .filter(c => (!creatorMultiOnly || c.count >= 2) && (!creatorFilter.trim() || c.name.toLowerCase().includes(creatorFilter.trim().toLowerCase())))
-            .sort((a, b) => creatorSort === 'name'
-                ? a.name.localeCompare(b.name)
-                : creatorSort === 'count'
-                    ? (b.count - a.count || b.downloads - a.downloads)
-                    : (b.downloads - a.downloads || b.count - a.count))
-    )
-    function mergeCreators(list: { name: string, count: number, downloads: number }[]) {
-        const next = { ...creatorsMap }
-        for (const item of list) {
-            const key = item.name.toLowerCase()
-            const prev = next[key]
-            next[key] = prev
-                ? { name: item.name, count: Math.max(prev.count, item.count), downloads: Math.max(prev.downloads, item.downloads) }
-                : item
-        }
-        creatorsMap = next
-    }
-    function sendToOpenRisuPost(cardId: string) {
-        try {
-            const ch = new BroadcastChannel('risupost:region:/RisuPost/app/')
-            const rid = String(Date.now())
-            ch.postMessage({ type: 'offer', id: rid, link: '#risuregion?character=' + cardId })
-            setTimeout(() => ch.close(), 1500)
-            notify(t('열려 있는 RisuPost 탭으로 카드를 보냈어요!', 'Sent card to open RisuPost tab!'))
-        } catch {
-            if (handoff) window.open(handoff, '_blank', 'noreferrer')
+    let cardCache = $state<Record<string, Card>>({})
+    function mergeCardCache(list: Card[]) {
+        const entries = new Map(Object.entries(cardCache))
+        for (const card of list) entries.set(card.id, card)
+        cardCache = Object.fromEntries([...entries].slice(-240))
+        for (const mark of library.bookmarks) {
+            const img = cardCache[mark.id]?.img
+            if (img && mark.coverId !== img) mark.coverId = img
         }
     }
     const home = $derived(page === 'home')
     const browse = $derived(home || page === 'results')
-    const landing = $derived(!host && browse && !detail)
+    const libraryTab = $derived(page === 'bookmarks' || page === 'recent' || page === 'saved')
+    const landing = $derived(libraryTab || (browse && !detail))
+    let libraryFilter = $state('')
+    let librarySort = $state<'recent' | 'oldest' | 'name'>('recent')
+    let libraryInput = $state<HTMLInputElement>()
+    const libraryPlaceholder = $derived(page === 'bookmarks' ? t('북마크 이름, 폴더, 메모 검색', 'Search bookmarks, folders and notes')
+        : page === 'recent' ? t('최근 검색어와 본 캐릭터 검색', 'Search recent queries and characters')
+        : t('저장한 검색어 찾기', 'Find saved searches'))
     const showGrid = $derived(browse && !detail)
     const url = $derived(detail ? cardUrl(detail.id) : searchUrl(query))
-    const handoff = $derived(postLink(post, query, detail?.id))
     const sortLabels = $derived({
         recommended: t('추천', 'For you', 'おすすめ', '推荐'),
         latest: t('최신', 'Latest', '最新', '最新'),
@@ -122,7 +150,6 @@
     const sortIcons = { recommended: Sparkles, latest: Clock3, trending: TrendingUp, downloads: Download, random: Shuffle, user_recommended: ThumbsUp }
     const nav = $derived([
         { key: 'home', label: t('탐색', 'Explore', '探索', '探索'), icon: Compass },
-        { key: 'creators', label: t('제작자', 'Creators', '制作者', '创作者'), icon: Users },
         { key: 'bookmarks', label: t('북마크', 'Bookmarks', 'ブックマーク', '书签'), icon: Heart },
         { key: 'recent', label: t('최근 기록', 'History', '履歴', '历史记录'), icon: History },
         { key: 'saved', label: t('저장한 검색', 'Saved searches', '保存済み検索', '已存搜索'), icon: BookMarked },
@@ -163,7 +190,12 @@
         document.documentElement.lang = uiLang
         try { localStorage.setItem('risuregion.lang', uiLang) } catch { storageError = true }
     }
+    function resetLibraryControls() {
+        libraryFilter = ''
+        librarySort = 'recent'
+    }
     function route() {
+        resetLibraryControls()
         const restoreScroll = !!detail
         const params = new URLSearchParams(currentSearch())
         const id = params.get('character')
@@ -225,6 +257,8 @@
         consent = true
     }
     function navigate(to: Page) {
+        if (to !== page) resetLibraryControls()
+        if (to !== 'results') detail = null
         page = to
         root.scrollTop = 0
         if (!host) {
@@ -286,17 +320,26 @@
         if (host) return host.openRef(item)
         returnScroll = root.scrollTop
         preview = 'img' in item ? item : null
-        detail = { id: item.id, name: item.name }
+        detail = { id: item.id, name: item.name, coverId: library.bookmarks.find(b => b.id === item.id)?.coverId }
         refresh++
         navigate('results')
     }
-    function bookmark(item: Reference) {
+    export function localCoverKey(id: string) { return library.bookmarks.find(b => b.id === id)?.localCover }
+    export function isFavorite(id: string) { return library.bookmarks.some(b => b.id === id) }
+    export function bookmark(item: Reference & { img?: string }) {
         const old = library.bookmarks.find(b => b.id === item.id)
         if (old) {
             library.bookmarks = library.bookmarks.filter(b => b.id !== item.id)
+            if (old.localCover) {
+                const key = old.localCover
+                setTimeout(() => {
+                    if (!library.bookmarks.some(mark => mark.localCover === key)) void deleteCover(key)
+                }, 7000)
+            }
             notify(t('북마크를 해제했어요.', 'Bookmark removed.'), old)
         } else {
-            library.bookmarks.unshift({ id: item.id, name: item.name, folder: '', note: '' })
+            const coverId = item.img || cardCache[item.id]?.img || (detail?.id === item.id ? detail.coverId : undefined)
+            library.bookmarks.unshift({ id: item.id, name: item.name, folder: '', note: '', ...(coverId ? {coverId} : {}) })
             notify(t('북마크에 추가했어요.', 'Bookmarked.'))
             if (sidecarBase(sidecarUrl) && library.bookmarks.length >= 2) {
                 void syncCooccurrence(sidecarUrl, library.bookmarks.map(b => b.id))
@@ -305,7 +348,7 @@
     }
     function syncResolvedName(id: string, name: string) {
         if (!name || name === id) return
-        if (detail?.id === id && detail.name === id) detail = { id, name }
+        if (detail?.id === id && detail.name === id) detail = { ...detail, name }
         if (summary?.id === id && summary.name === id) summary = { id, name }
         if (host && library.recent.some(r => r.id === id && r.name === id)) {
             library.recent = library.recent.map(r => r.id === id && r.name === id ? { ...r, name } : r)
@@ -316,9 +359,10 @@
         notify(t('북마크를 복원했어요.', 'Bookmark restored.'))
     }
     function add(item?: Mark, preset = '') {
+        cancelCover()
         editing = !!item
         link = item ? cardUrl(item.id) : preset
-        form = item ? { ...item } : { name: '', id: '', folder: '', note: '' }
+        form = item ? { ...item, coverId: cardCache[item.id]?.img || item.coverId } : { name: '', id: '', folder: '', note: '' }
         if (dialog && !dialog.open) dialog.showModal()
     }
     function inspect(item: Reference) {
@@ -330,12 +374,23 @@
         add(old, cardUrl(item.id))
         if (!old && item.name !== item.id) form.name = item.name.slice(0, 140)
     }
-    function submitLink() {
+    async function submitLink() {
+        if (busy) return
         const id = characterId(link)
         if (!id) return
         const old = library.bookmarks.find(b => b.id === id)
         if (old && !editing) { add(old); return }
-        const next = { id, name: form.name.trim() || id, folder: form.folder.trim(), note: form.note.trim() }
+        const next = { ...form, id, name: form.name.trim() || id, folder: form.folder.trim(), note: form.note.trim() }
+        if (pendingImage) {
+            busy = true
+            savingImage = true
+            try { next.localCover = await saveCover(pendingImage) }
+            catch {
+                coverError = t('이미지 저장에 실패했어요. 브라우저 저장 공간을 확인해 주세요.', 'Unable to save the image. Check browser storage.')
+                return
+            } finally { busy = savingImage = false }
+        }
+        if (old?.localCover && old.localCover !== next.localCover) void deleteCover(old.localCover)
         library.bookmarks = [next, ...library.bookmarks.filter(b => b.id !== id)]
         dialog.close()
         notify(t('북마크를 저장했어요.', 'Bookmark saved.'))
@@ -351,9 +406,10 @@
     }
     function keyboard(e: KeyboardEvent) {
         if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.ctrlKey || dialog?.open || summaryDialog?.open || host?.dialogOpen) return
-        if (e.key === '/' && browse && !(e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]')) {
+        if (e.key === '/' && (browse || libraryTab) && !(e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]')) {
             e.preventDefault()
-            focusKey++
+            if (libraryTab) libraryInput?.focus()
+            else focusKey++
             root.scrollTop = 0
         }
     }
@@ -370,9 +426,9 @@
             <nav>
                 {#each nav as tab}
                     {@const Icon = tab.icon}
-                    <button aria-current={(tab.key === 'home' ? browse : page === tab.key) ? 'page' : undefined}
+                    <button title={tab.label} aria-label={tab.label} aria-current={(tab.key === 'home' ? browse : page === tab.key) ? 'page' : undefined}
                         onclick={() => tab.key === 'home' ? homePage() : navigate(tab.key)}>
-                        <Icon size={16} />{tab.label}
+                        <Icon size={17} /><span class="rr-nav-label">{tab.label}</span>
                     </button>
                 {/each}
             </nav>
@@ -386,7 +442,7 @@
                     <button class="rr-button" title={t('링크로 설치', 'Import by link')} onclick={host.importById}><Download size={15}/><span>{t('링크로 설치', 'Import by link')}</span></button>
                 {:else}
                     {#if post}
-                        <a class="rr-go-post" href={post} target="_blank" rel="noreferrer">Go to RisuPost<ArrowUpRight size={13}/></a>
+                        <a class="rr-go-post" href={post} target="_blank" rel="noreferrer" title="Go to RisuPost" aria-label="Go to RisuPost"><span>Go to RisuPost</span><ArrowUpRight size={13}/></a>
                     {/if}
                     <button class="rr-icon" title={theme === 'light' ? t('다크 모드로 전환', 'Switch to dark mode') : t('라이트 모드로 전환', 'Switch to light mode')}
                         aria-label={theme === 'light' ? t('다크 모드', 'Dark mode') : t('라이트 모드', 'Light mode')} onclick={toggleTheme}>
@@ -404,61 +460,52 @@
             <button class="rr-button" onclick={resetCorruptedStorage}>{t('저장소 초기화', 'Reset storage')}</button>
         </p>
     {/if}
-    {#if browse}
+    {#if browse || libraryTab}
         <section class="rr-find">
             <div class="rr-wrap rr-controls">
                 {#if landing}
                     <h1 class="rr-brand"><img src={mark} alt=""/>Risu<span>Region</span></h1>
                 {/if}
-                <SearchBox bind:this={box} {ko} q={query.q} {run} {save} saved={isSaved} {home} {focusKey}
-                    share={q => copy(host || portable ? searchUrl(searchQuery(q)) : location.origin + location.pathname + '?' + paramsFor(searchQuery(q)))} />
-                <div class="rr-sorts">
-                    {#each (beta ? sorts : sorts.filter(s => s !== 'random' && s !== 'user_recommended')) as s}
-                        {@const Icon = sortIcons[s]}
-                        <button aria-pressed={!detail && query.sort === s} onclick={() => sort(s)}
-                            title={s === 'recommended' ? t('전체 캐릭터 추천', 'Recommendations across all characters') : undefined}><Icon size={15}/>{sortLabels[s]}</button>
-                    {/each}
-                </div>
-                {#if pausedSearch && !detail}
-                    <div class="rr-resume">
-                        <small>{t('전체 캐릭터 추천', 'All recommendations')}</small>
-                        <button title={pausedSearch.q} onclick={() => go(pausedSearch)}><ArrowLeft size={13}/>{t('이전 검색', 'Resume search')}<span>{pausedSearch.q}</span></button>
-                        <button aria-label={t('닫기','Dismiss')} onclick={() => pausedSearch = null}><X size={13}/></button>
+                {#if libraryTab}
+                    <div class="rr-form">
+                        <div class="rr-search">
+                            <Search size={18}/>
+                            <input bind:this={libraryInput} bind:value={libraryFilter} aria-label={libraryPlaceholder} placeholder={libraryPlaceholder}/>
+                            {#if libraryFilter}
+                                <button class="rr-icon" aria-label={t('검색어 지우기', 'Clear search')} onclick={() => { libraryFilter = ''; libraryInput?.focus() }}><X size={16}/></button>
+                            {/if}
+                        </div>
                     </div>
+                    <div class="rr-sorts">
+                        {#each ([['recent', t('최근순','Newest')], ['oldest', t('오래된순','Oldest')], ['name', t('가나다순','A–Z')]] as const) as [key, title]}
+                            <button aria-pressed={librarySort === key} onclick={() => librarySort = key}>{title}</button>
+                        {/each}
+                    </div>
+                {:else}
+                    <SearchBox bind:this={box} {ko} q={query.q} {run} {save} saved={isSaved} {home} {focusKey}
+                        share={q => copy(host || portable ? searchUrl(searchQuery(q)) : location.origin + location.pathname + '?' + paramsFor(searchQuery(q)))} />
+                    {#if !detail}
+                        <div class="rr-sorts">
+                            {#each (beta ? sorts : sorts.filter(s => s !== 'random' && s !== 'user_recommended')) as s}
+                                {@const Icon = sortIcons[s]}
+                                <button aria-pressed={query.sort === s} onclick={() => sort(s)}
+                                    title={s === 'recommended' ? t('전체 캐릭터 추천', 'Recommendations across all characters') : undefined}><Icon size={15}/>{sortLabels[s]}</button>
+                            {/each}
+                        </div>
+                    {/if}
+                    {#if pausedSearch && !detail}
+                        <div class="rr-resume">
+                            <small>{t('전체 캐릭터 추천', 'All recommendations')}</small>
+                            <button title={pausedSearch.q} onclick={() => go(pausedSearch)}><ArrowLeft size={13}/>{t('이전 검색', 'Resume search')}<span>{pausedSearch.q}</span></button>
+                            <button aria-label={t('닫기','Dismiss')} onclick={() => pausedSearch = null}><X size={13}/></button>
+                        </div>
+                    {/if}
                 {/if}
             </div>
         </section>
     {/if}
     <main class="rr-wrap rr-main">
-        {#if page === 'creators'}
-            <div class="rr-sheet">
-                <div class="rr-row rr-library-head">
-                    <h2>{t('제작자 목록', 'Creators')} <small>({creatorList.length})</small></h2>
-                    <div class="rr-spacer"></div>
-                    <select aria-label={t('제작자 정렬', 'Sort creators')} bind:value={creatorSort}>
-                        <option value="downloads">{t('다운로드순', 'Most downloads')}</option>
-                        <option value="count">{t('작품 수순', 'Most cards')}</option>
-                        <option value="name">{t('이름순', 'Name A-Z')}</option>
-                    </select>
-                    <button class="rr-button" aria-pressed={creatorMultiOnly} onclick={() => creatorMultiOnly = !creatorMultiOnly}>
-                        {t('2개 이상', '2+ cards')}
-                    </button>
-                    <input type="search" bind:value={creatorFilter} placeholder={t('제작자 검색...', 'Filter creators...')} />
-                </div>
-                {#if !creatorList.length}
-                    <p class="rr-empty">{t('탐색 탭에서 목록을 불러오면 제작자 계정이 자동으로 모여요.', 'Browse characters first to populate creators.')}</p>
-                {:else}
-                    <div class="rr-creators-grid">
-                        {#each creatorList as c (c.name)}
-                            <button class="rr-creator-card" onclick={() => { const tok = safeSearchToken('author:', c.name); if (tok) go({ sort: 'downloads', q: tok }) }}>
-                                <strong>@{c.name}</strong>
-                                <small>{t(`발견된 작품 ${c.count}개 · 합계 다운로드 ${c.downloads.toLocaleString()}`, `${c.count} card(s) · ${c.downloads.toLocaleString()} downloads`)}</small>
-                            </button>
-                        {/each}
-                    </div>
-                {/if}
-            </div>
-        {:else if page === 'collection'}
+        {#if page === 'collection'}
             <div class="rr-sheet">
                 <div class="rr-row">
                     <button class="rr-icon" title={t('목록으로', 'Back')} aria-label={t('목록으로', 'Back')} onclick={homePage}><ArrowLeft size={17}/></button>
@@ -491,28 +538,24 @@
                 {/if}
             </div>
         {:else if !browse}
-            {#key page}<LibraryView {page} bind:library bind:post bind:sidecarUrl {ko} {host} {visit} {go} {label} {copy} {bookmark} {add} {inspect} {notify}/>{/key}
+            {#key page}<LibraryView {page} filter={libraryFilter} order={librarySort} bind:library bind:post bind:sidecarUrl {cardCache} {ko} {host} {visit} {go} {label} {copy} {bookmark} {add} {inspect} {notify}/>{/key}
         {:else if detail}
             <div class="rr-framebar rr-row">
                 <button class="rr-icon" title={t('목록으로', 'Back to results')} aria-label={t('목록으로', 'Back to results')} onclick={() => history.state?.regionDetail ? history.back() : homePage()}><ArrowLeft size={17}/></button>
-                <button class="rr-icon" title={t('좋아요(북마크)', 'Favorite')} aria-label={t('좋아요(북마크)', 'Favorite')} onclick={() => editBookmark(detail)}><Heart size={16}/></button>
-                {#each (['png-v3','json-v3'] as const) as format}
-                    <a class="rr-button" href={downloadUrl(detail.id, format)} target="_blank" rel="noreferrer">{format.split('-')[0].toUpperCase()}</a>
-                {/each}
                 <div class="rr-spacer"></div>
-                {#if !host && handoff}
-                    <button class="rr-button" title={t('열려 있는 RisuPost 탭으로 바로 전송', 'Send to open RisuPost tab')} onclick={() => sendToOpenRisuPost(detail.id)}>{t('열린 RisuPost로 전송', 'Send to tab')}</button>
-                    <a class="rr-button rr-primary rr-post" href={handoff} title={t('RisuPost에서 바로 열기/설치', 'Open / Install in RisuPost')} target="_blank" rel="noreferrer">{t('RisuPost로 설치', 'Install in RisuPost')}<ArrowUpRight size={14}/></a>
-                {/if}
                 <button class="rr-icon" title={t('새로고침', 'Refresh')} aria-label={t('새로고침', 'Refresh')} onclick={() => refresh++}><RefreshCw size={15}/></button>
                 <button class="rr-icon" title={t('원본 주소 복사', 'Copy original link')} aria-label={t('원본 주소 복사', 'Copy original link')} onclick={() => copy(url)}><Copy size={15}/></button>
-                <a class="rr-button" href={url} target="_blank" rel="noreferrer">{t('원본', 'Original')}<ExternalLink size={14}/></a>
+                <a class="rr-icon" href={url} title={t('원본', 'Original')} aria-label={t('원본', 'Original')} target="_blank" rel="noreferrer"><ExternalLink size={15}/></a>
             </div>
             {#key url + ':' + refresh}
                 <div class="rr-detail">
                     {#await import('./CardOverview.svelte') then mod}
                         {@const Overview = mod.default}
-                        <Overview item={detail} {ko} {beta} sidecarUrl={beta ? sidecarUrl : ''} expanded preview={preview?.id === detail.id ? preview : null}
+                        <Overview item={detail} {ko} {beta} sidecarUrl={beta ? sidecarUrl : ''} expanded
+                            preview={preview?.id === detail.id ? preview : (cardCache[detail.id] ?? null)}
+                            bookmarked={!!activeMark} coverId={activeMark?.coverId || detail.coverId}
+                            localCover={activeMark?.localCover} onEditCover={() => editBookmark(detail)}
+                            onBookmark={() => bookmark(detail)}
                             onName={syncResolvedName}
                             onMetaChange={(id, m) => { liveMeta = { ...liveMeta, [id]: m } }}
                             onOpenCard={ref => visit(ref)}
@@ -534,11 +577,11 @@
         {/if}
         {#if gridStarted}
             <div hidden={!showGrid}>
-                <NativeResults {host} {ko} {query} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} onCreators={mergeCreators} externalMeta={liveMeta}/>
+                <NativeResults {host} {ko} {query} sidecarUrl={beta ? sidecarUrl : ''} {beta} bind:library {bookmark} {run} {go} {notify} {visit} onCards={mergeCardCache} externalMeta={liveMeta}/>
             </div>
         {/if}
     </main>
-    {#if landing}
+    {#if landing && !host}
         <footer class="rr-wrap">
             <span>RisuRegion · RisuPost</span>
             <a href="https://realm.risuai.net/help/search" target="_blank" rel="noreferrer">{t('검색 가이드', 'Search guide')}<ArrowUpRight size={13}/></a>
@@ -564,27 +607,50 @@
                 {/await}
                 <div class="rr-row">
                     <button class="rr-primary" onclick={() => { const item = summary; summaryDialog.close(); editBookmark(item) }}><Heart size={16}/>{t('북마크와 메모', 'Bookmark and notes')}</button>
-                    <a class="rr-button" href={cardUrl(summary.id)} target="_blank" rel="noreferrer">{t('원본', 'Original')}<ExternalLink size={14}/></a>
+                    <a class="rr-icon" title={t('원본', 'Original')} aria-label={t('원본', 'Original')} href={cardUrl(summary.id)} target="_blank" rel="noreferrer"><ExternalLink size={14}/></a>
                 </div>
             </div>
         {/if}
     </dialog>
-    <dialog bind:this={dialog} aria-label={t('북마크', 'Bookmark')}>
+    <dialog bind:this={dialog} onclose={() => { if (!dialog.open) { cancelCover(); editing = false; form.localCover = undefined } }} oncancel={e => { if (savingImage) e.preventDefault() }} aria-label={t('북마크', 'Bookmark')}>
         <form class="rr-sheet" onsubmit={e => { e.preventDefault(); submitLink() }}>
             <div class="rr-row">
                 <h2><FolderPlus size={18}/>{editing ? t('북마크 편집', 'Edit bookmark') : t('링크 추가', 'Add link')}</h2>
                 <div class="rr-spacer"></div>
-                <button type="button" class="rr-icon" title={t('닫기', 'Close')} onclick={() => dialog.close()}><X size={17}/></button>
+                <button type="button" class="rr-icon" title={t('닫기', 'Close')} disabled={savingImage} onclick={() => dialog.close()}><X size={17}/></button>
             </div>
             <label>{t('RisuRealm 캐릭터 링크 또는 ID', 'RisuRealm character link or ID')}
                 <input type="text" bind:value={link} disabled={editing} required placeholder="https://realm.risuai.net/character/…" />
             </label>
             {#if link && !characterId(link)}<small role="alert">{t('캐릭터 주소나 ID를 확인해 주세요.', 'Check the character link or ID.')}</small>{/if}
+            {#if editing}
+                <div class="rr-thumb-editor">
+                    <div class="rr-thumb-preview">
+                        {#key editorImage}
+                            {#if editorImage}<img src={editorImage} alt={t('썸네일 미리보기', 'Thumbnail preview')} referrerpolicy="no-referrer" onerror={e => { e.currentTarget.setAttribute('hidden', ''); form.coverId = undefined }}/>
+                            {:else}{Array.from(form.name)[0]}{/if}
+                        {/key}
+                    </div>
+                    <div>
+                        <div class="rr-row">
+                            <button type="button" class="rr-button" disabled={busy} onclick={() => chooseImage()}>{t('렐름 썸네일', 'Realm thumbnail')}</button>
+                            <button type="button" class="rr-button" disabled={busy} onclick={() => picker?.click()}>{t('이미지 선택', 'Choose image')}</button>
+                            <input hidden bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" onchange={e => {
+                                const file = e.currentTarget.files?.[0]
+                                if (file) void chooseImage(file)
+                                e.currentTarget.value = ''
+                            }}/>
+                        </div>
+                        <small>{busy ? t('처리 중…','Working…') : t('직접 선택한 사진은 이 브라우저에만 저장돼요.', 'Custom images stay in this browser.')}</small>
+                    </div>
+                </div>
+                {#if coverError}<small role="alert">{coverError}</small>{/if}
+            {/if}
             <label>{t('표시 이름', 'Display name')}<input type="text" bind:value={form.name} maxlength="140" placeholder={t('비워 두면 ID가 표시돼요', 'Defaults to ID')}/></label>
             <label>{t('폴더', 'Folder')}<input type="text" list="rr-folders" bind:value={form.folder} maxlength="50"/></label>
             <datalist id="rr-folders">{#each [...new Set(library.bookmarks.map(b => b.folder).filter(Boolean))] as name}<option value={name}></option>{/each}</datalist>
             <label>{t('개인 메모', 'Notes')}<textarea rows="3" bind:value={form.note} maxlength="1000"></textarea></label>
-            <button class="rr-primary" disabled={!characterId(link)}><Link2 size={16}/>{t('북마크 저장', 'Save bookmark')}</button>
+            <button class="rr-primary" disabled={busy || !characterId(link)}><Link2 size={16}/>{t('북마크 저장', 'Save bookmark')}</button>
         </form>
     </dialog>
     {#if message}

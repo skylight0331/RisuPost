@@ -29,11 +29,11 @@
 
     let {
         host, ko, query, library = $bindable(), bookmark, run, go, notify, visit,
-        sidecarUrl = '', beta = true, onCreators, externalMeta = {},
+        sidecarUrl = '', beta = true, onCards, externalMeta = {},
     }: {
         host?: RegionHost, ko: boolean, query: Query, library: Library, bookmark: (ref: Reference) => void,
         visit: (item: Card) => void, sidecarUrl?: string, beta?: boolean,
-        onCreators?: (list: { name: string, count: number, downloads: number }[]) => void,
+        onCards?: (list: Card[]) => void,
         externalMeta?: Record<string, SidecarCardMeta>,
         run: (q: string) => void, go?: (q: Query) => void, notify: (s: string) => void
     } = $props()
@@ -217,19 +217,7 @@
             if (!request.signal.aborted) {
                 const normalized = normalizePage(list)
                 cards = normalized
-                // Report creators to parent for the Creators tab
-                if (onCreators) {
-                    const map = new Map<string, { name: string, count: number, downloads: number }>()
-                    for (const c of normalized) {
-                        const name = (c.authorname || c.creatorName || '').trim()
-                        if (!name) continue
-                        const cur = map.get(name.toLowerCase()) ?? { name, count: 0, downloads: 0 }
-                        cur.count++
-                        cur.downloads += parseDownloadCount(c.download)
-                        map.set(name.toLowerCase(), cur)
-                    }
-                    onCreators([...map.values()])
-                }
+                onCards?.(normalized)
             }
         }).catch(error => {
             if (!request.signal.aborted) {
@@ -323,13 +311,6 @@
 
 <div class="rr-native" bind:this={anchor}>
     {#if beta}
-        <div class="rr-row rr-tag-bar" aria-label={ko ? '태그별 인기' : 'Popular tags'}>
-            <small>{ko ? '태그별 인기' : 'Popular tags'}</small>
-            {#each popularTagList as ptag}
-                {@const active = query.q.toLowerCase().split(/\s+/).includes('tag:' + ptag.toLowerCase())}
-                <button class="rr-tag-chip" aria-pressed={active} onclick={() => openPopularTag(ptag)}>#{ptag}</button>
-            {/each}
-        </div>
         {#if query.sort === 'trending'}
             <div class="rr-period-bar" aria-label={ko ? '인기 기간' : 'Trending period'}>
                 <small>{ko ? '기간' : 'Period'}</small>
@@ -372,6 +353,15 @@
         </button>
     </div>
     {#if showFilter}
+        {#if beta}
+        <div class="rr-row rr-tag-bar" aria-label={ko ? '태그별 인기' : 'Popular tags'}>
+            <small>{ko ? '태그별 인기' : 'Popular tags'}</small>
+            {#each popularTagList as ptag}
+                {@const active = query.q.toLowerCase().split(/\s+/).includes('tag:' + ptag.toLowerCase())}
+                <button class="rr-tag-chip" aria-pressed={active} onclick={() => openPopularTag(ptag)}>#{ptag}</button>
+            {/each}
+        </div>
+        {/if}
         <div class="rr-inline">
             <small>{ko ? '현재 페이지에서만' : 'On this page'}</small>
             {#each filters.filter(([key]) => (host || key !== 'uninstalled') && (!nsfw || key !== 'strictSafe')) as [key, label]}
@@ -445,7 +435,7 @@
                             </div>
                         {/if}
                         <div class="rr-tags">
-                            {#each card.tags?.slice(0, isLargeGrid ? 6 : 4) ?? [] as tag}
+                            {#each card.tags?.slice(0, isLargeGrid ? 4 : 2) ?? [] as tag}
                                 <button onclick={() => { const tok = safeSearchToken('tag:', tag); if (tok) run(toggleWord(query.q, tok)) }}>#{tag}</button>
                             {/each}
                             {#if extra?.tags?.length}

@@ -18,7 +18,7 @@
     import SliderInput from "src/lib/UI/GUI/SliderInput.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import { setUiMode, uiMode } from "src/lib/NewUI/uiMode.svelte";
-    import { realmMode, setRealmEnabled, setRegionBeta } from "src/lib/NewUI/realmMode.svelte";
+    import { realmMode, setRealmEnabled } from "src/lib/NewUI/realmMode.svelte";
     import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, setUiScale, uiScale } from "src/ts/gui/uiScale.svelte";
     import { plainDisplayState, setPlainDisplay } from "src/ts/gui/plainDisplay.svelte";
     import SegmentedControl from "src/lib/UI/GUI/SegmentedControl.svelte";
@@ -34,7 +34,7 @@
 </script>
 
 <SettingPage title={language.display}>
-<!-- Per-device display controls (UI mode, UI scale, RisuRealm tab) -->
+<!-- Per-device display controls (UI mode, UI scale, RisuRegion tab) -->
 <div class="flex flex-col gap-3 mb-4 pb-4 border-b border-darkborderc">
     <div class="flex flex-col gap-1">
         <CheckInput check={uiMode.current === 'new'} name={language.newUi.tryNewUi} onChange={(v) => setUiMode(v ? 'new' : 'classic')} />
@@ -71,15 +71,13 @@
             <span class="text-xs text-textcolor2">{language.newUi.showRealmDesc}</span>
         </div>
         <div class="flex flex-col gap-1 pl-2 border-l-2 border-darkborderc/60">
-            <CheckInput check={realmMode.regionBeta} name={language.newUi.tryRegionBeta} onChange={(v) => setRegionBeta(v)} />
-            <span class="text-xs text-textcolor2">{language.newUi.tryRegionBetaDesc}</span>
             <a
-                href="https://skylight0331.github.io/RisuPost/risuregion/beta"
+                href="https://skylight0331.github.io/RisuPost/risuregion/"
                 target="_blank"
                 rel="noreferrer"
                 class="text-xs text-blue-400 hover:underline w-fit"
             >
-                https://skylight0331.github.io/RisuPost/risuregion/beta ↗
+                https://skylight0331.github.io/RisuPost/risuregion/ ↗
             </a>
         </div>
     </div>

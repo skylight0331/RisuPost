@@ -38,3 +38,30 @@ describe('On-demand comparison', () => {
         } finally { fetch.mockRestore() }
     })
 })
+
+describe('character asset labels', () => {
+    const analyze = (names: string[], tags: string[] = []) => summarizeCard({
+        spec: 'chara_card_v3', data: {
+            name: 'Haru', tags, description: '## Introduction\n## Personality',
+            assets: names.map(name => ({type:'image', name})),
+            character_book: {entries:[{name:'NPC A'},{name:'NPC B'}]}
+        }
+    }).analysis
+    it('keeps full names, outfit phrases and emotions intact', () => {
+        const result = analyze(['Ahn Do-hyun_school uniform_acting coy.png',
+            'Ahn Do-hyun_school uniform_crying with eyes closed', '김 민지/여름 교복/활짝 웃음', '김 민지/여름 교복/슬픔'])
+        expect(result.detectedNames).toEqual(['Ahn Do-hyun','김 민지'])
+        expect(result.detectedOutfits).toEqual(['school uniform','여름 교복'])
+        expect(result.detectedEmotions).toEqual(['acting coy','crying with eyes closed','활짝 웃음','슬픔'])
+        expect(result).toMatchObject({botType:'multi',characterCount:2,outfitsPerChar:1,emotionsPerChar:2})
+    })
+    it('separates names and clothing in space-only labels', () => {
+        const result = analyze(['Park Ji Woo school uniform happy','Kim Min-ji evening dress sad'])
+        expect(result.detectedNames).toEqual(['Park Ji Woo','Kim Min-ji'])
+        expect(result.detectedOutfits).toEqual(['school uniform','evening dress'])
+    })
+    it('treats anonymous outfits and locations as a single bot even with noisy metadata', () => {
+        const result = analyze(['backalley_am','beach_pm','living room_am','bikini_acting coy','school uniform_happy','casual_sad','smiling'], ['multi'])
+        expect(result).toMatchObject({botType:'single',characterCount:1,detectedNames:[]})
+    })
+})

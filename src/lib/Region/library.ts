@@ -2,7 +2,7 @@ import { asQuery, validId, validQuery, type Query } from './search'
 
 export const storageKey = 'risuregion.v1'
 export type Reference = { id: string, name: string }
-export type Bookmark = Reference & { folder: string, note: string }
+export type Bookmark = Reference & { folder: string, note: string, coverId?: string, localCover?: string }
 export type Library = {
     bookmarks: Bookmark[]
     recent: Reference[]
@@ -34,7 +34,7 @@ export function parseLibrary(raw: string, native = false): Library {
     const searches = (list: unknown) => array(list)
         .filter(q => typeof q?.q === 'string' && validQuery(q.q)).map(q => asQuery(q, native))
     return {
-        bookmarks: refs(data.bookmarks).slice(0, MAX_BOOKMARKS).map(r => ({ ...reference(r), folder: text(r.folder, 50), note: text(r.note, 1000) })),
+        bookmarks: refs(data.bookmarks).slice(0, MAX_BOOKMARKS).map(r => ({ ...reference(r), ...(typeof r.localCover === 'string' && /^[a-f0-9-]{36}$/.test(r.localCover) ? {localCover:r.localCover} : {}), ...(typeof r.coverId === 'string' && /^[\w.-]{1,255}$/.test(r.coverId) ? {coverId:r.coverId} : {}), folder: text(r.folder, 50), note: text(r.note, 1000) })),
         recent: refs(data.recent).slice(0, 100).map(reference),
         hidden: refs(data.hidden).slice(0, MAX_HIDDEN).map(reference),
         searches: searches(data.searches).slice(0, 20),
@@ -50,12 +50,13 @@ export const sameQuery = (a: Query, b: Query) => a.q === b.q && a.sort === b.sor
 // browsing history, downloaded characters, muted words or app credentials.
 export function exportCollection(library: Library) {
     const { bookmarks, saved } = library
-    return JSON.stringify({ format: storageKey, bookmarks, saved }, null, 2)
+    return JSON.stringify({ format: storageKey, bookmarks: bookmarks.map(({id,name,folder,note}) => ({id,name,folder,note})), saved }, null, 2)
 }
 export function mergeCollection(library: Library, raw: string, native = false) {
     const data = JSON.parse(raw)
     if (data?.format !== storageKey || !Array.isArray(data.bookmarks) || !Array.isArray(data.saved)) throw Error('Invalid file')
     const incoming = parseLibrary(raw, native)
+    for (const mark of incoming.bookmarks) delete mark.localCover
     const known = new Set(library.bookmarks.map(item => item.id))
     const keys = new Set(library.saved.map(item => JSON.stringify(item)))
     const additions = incoming.bookmarks.filter(b => !known.has(b.id))

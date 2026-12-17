@@ -1,21 +1,31 @@
 <script lang="ts">
-    import { Bookmark, Edit3, X, History, Search, ArrowUpRight, Trash2, MessageCircle, Download, Link2, ChevronRight, BookMarked, BookOpen, EyeOff, Settings } from './icons'
-    import { sameQuery, mergeCollection, exportCollection, type Library, type Reference, type Bookmark as Mark } from './library'
-    import { cardUrl, downloadUrl, type Query } from './search'
+    import { Bookmark, Edit3, X, History, Search, ArrowUpRight, Trash2, MessageCircle, Download, Link2, ChevronRight, BookMarked, BookOpen, EyeOff, Settings, Heart, LayoutGrid, List } from './icons'
+    import { sameQuery, mergeCollection, exportCollection, type Library, type Reference, type Bookmark as Mark, type Card } from './library'
+    import BookmarkImage from './BookmarkImage.svelte'
+    import { cardUrl, type Query } from './search'
     import type { RegionHost } from './host'
     import { postBase, postKey, defaultPost } from './handoff'
+    import { realmImage, webHub } from '../../ts/realmClient'
     import { sidecarBase, sidecarKey, syncCodeKey, publishCollection, pushCloudSync, pullCloudSync } from './sidecar'
     import { untrack } from 'svelte'
 
-    let { ko, host, page, library = $bindable(), post = $bindable(), sidecarUrl = $bindable(''), visit, go, label, add, copy, bookmark, inspect, notify }: {
-        post: string, sidecarUrl?: string,
+    let { ko, host, page, filter = '', order = 'recent', library = $bindable(), post = $bindable(), sidecarUrl = $bindable(''), cardCache = {}, visit, go, label, add, copy, bookmark, inspect, notify }: {
+        filter?: string, order?: 'recent' | 'oldest' | 'name',
+        post: string, sidecarUrl?: string, cardCache?: Record<string, Card>,
         ko: boolean, host?: RegionHost, page: string, library: Library, visit: (ref: Reference) => void,
         go: (q: Query) => void, label: (q: Query) => string, add: (ref?: Mark) => void, copy: (text: string) => void,
         bookmark: (ref: Reference) => void, inspect: (ref: Reference) => void, notify?: (s: string) => void
     } = $props()
 
-    let filter = $state('')
     let folder = $state('')
+    let bookmarkView = $state<'cards' | 'list'>('cards')
+    const gridSize = untrack(() => {
+        try {
+            const size = Number(localStorage.getItem('risuregion.gridSize.v1'))
+            if (size >= 130 && size <= 340) return size
+        } catch {}
+        return 200
+    })
     let confirm = $state(false)
     let comparing = $state(false)
     let selection = $state<string[]>([])
@@ -144,12 +154,19 @@
     $effect(() => { if (folder && !folders.includes(folder)) folder = '' })
     const marked = $derived(new Map(library.bookmarks.map(b => [b.id, b])))
     const history = $derived(page === 'recent')
-    const list = $derived((history ? library.recent : library.bookmarks).filter((r: Mark) => {
+    const needle = $derived(filter.trim().toLowerCase())
+    function sorted<T>(items: T[], title: (item: T) => string) {
+        if (order === 'oldest') return items.reverse()
+        if (order === 'name') return items.sort((a,b) => title(a).localeCompare(title(b), ko ? 'ko' : 'en'))
+        return items
+    }
+    const queries = $derived(sorted((history ? library.searches : library.saved)
+        .filter(entry => (entry.q + ' ' + label(entry)).toLowerCase().includes(needle)), entry => entry.q || label(entry)))
+    const list = $derived(sorted((history ? library.recent : library.bookmarks).filter((r: Mark) => {
         const m = history ? marked.get(r.id) : r
-        const q = filter.toLowerCase()
         return (history || !folder || folder === r.folder)
-            && [r.name, r.id, m?.name, m?.note, m?.folder].filter(Boolean).join(' ').toLowerCase().includes(q)
-    }))
+            && [r.name, r.id, m?.name, m?.note, m?.folder].filter(Boolean).join(' ').toLowerCase().includes(needle)
+    }), r => marked.get(r.id)?.name || r.name))
 </script>
 
 {#if page === 'settings'}
@@ -211,9 +228,12 @@
     </div>
 {:else}
     {#if history || page === 'saved'}
-        <h2>{#if history}<History size={20}/>{ko ? '최근 검색' : 'Recent searches'}{:else}<BookMarked size={20}/>{ko ? '저장한 검색' : 'Saved searches'}{/if}</h2>
+        <div class="rr-row rr-tools rr-library-head">
+            <h2>{#if history}<History size={20}/>{ko ? '최근 검색' : 'Recent searches'}{:else}<BookMarked size={20}/>{ko ? '저장한 검색' : 'Saved searches'}{/if}</h2>
+            <small>{queries.length}</small>
+        </div>
         <div class="rr-list">
-            {#each history ? library.searches : library.saved as entry}
+            {#each queries as entry}
                 <div class="rr-entry">
                     <button class="rr-item" onclick={() => go(entry)}>
                         <Search size={17}/><span>{entry.q || label(entry)}{#if entry.q}<small>{label(entry)}</small>{/if}</span><ChevronRight size={16}/>
@@ -224,13 +244,14 @@
                     }}><X size={16}/></button>
                 </div>
             {:else}
-                <div class="rr-empty">{history ? (ko ? '아직 검색 기록이 없어요.' : 'No recent searches.') : (ko ? '검색한 뒤 ‘검색 저장’을 눌러 자주 쓰는 조건을 모아보세요.' : 'Use Save search to keep your favorite queries here.')}</div>
+                <div class="rr-empty">{needle ? (ko ? '일치하는 검색어가 없어요.' : 'No matching searches.') : history ? (ko ? '아직 검색 기록이 없어요.' : 'No recent searches.') : (ko ? '검색한 뒤 ‘검색 저장’을 눌러 자주 쓰는 조건을 모아보세요.' : 'Use Save search to keep your favorite queries here.')}</div>
             {/each}
         </div>
     {/if}
     {#if page !== 'saved'}
-        <div class="rr-row rr-library-head">
+        <div class="rr-row rr-tools rr-library-head">
             <h2><Bookmark size={20}/>{history ? (ko ? '최근 본 캐릭터' : 'Recently viewed') : (ko ? '북마크' : 'Bookmarks')}</h2>
+            <small>{list.length}</small>
             {#if !history}
                 <button class="rr-button" onclick={() => add()}><Link2 size={15}/>{ko ? '링크 추가' : 'Add link'}</button>
             {/if}
@@ -251,7 +272,13 @@
                     {#each folders as f}<option>{f}</option>{/each}
                 </select>
             {/if}
-            <input type="text" aria-label={ko ? '목록 검색' : 'Filter library'} placeholder={ko ? '목록 검색' : 'Filter library'} bind:value={filter} />
+            {#if !history}
+                <button class="rr-icon" title={bookmarkView === 'cards' ? (ko ? '목록 보기' : 'List view') : (ko ? '카드 보기' : 'Card view')}
+                    aria-label={bookmarkView === 'cards' ? (ko ? '목록 보기' : 'List view') : (ko ? '카드 보기' : 'Card view')}
+                    onclick={() => bookmarkView = bookmarkView === 'cards' ? 'list' : 'cards'}>
+                    {#if bookmarkView === 'cards'}<List size={17}/>{:else}<LayoutGrid size={17}/>{/if}
+                </button>
+            {/if}
         </div>
         {#if comparing && !history}
             <div class="rr-row">
@@ -272,6 +299,62 @@
                 {/if}
             </div>
         {/if}
+        {#if !history && bookmarkView === 'cards'}
+            {#if list.length}
+                <div class="rr-cards" data-layout="grid" style:--card-w="{gridSize}px">
+                    {#each list as item, position (item.id)}
+                        {@const mark = marked.get(item.id)}
+                        {@const cached = cardCache[item.id]}
+                        {@const src = cached?.img || mark?.coverId}
+                        {@const img = src ? (host ? host.image({img:src}) : realmImage(webHub, src)) : undefined}
+                        {@const index = host?.installed.get(item.id)}
+                        <article class="rr-card" style:--i={position}>
+                            <div class="rr-cover-wrap" style="position:relative">
+                                <button class="rr-cover" onclick={() => visit(item)} aria-label={mark?.name || item.name}>
+                                    <span class="rr-fallback" aria-hidden="true">{Array.from(mark?.name || item.name)[0]}</span>
+                                    <BookmarkImage localKey={host?.hideImages ? undefined : mark?.localCover} fallback={img}/>
+                                </button>
+                                <button class="rr-heart" aria-pressed={!!mark} title={ko ? '좋아요(북마크)' : 'Favorite'} aria-label={ko ? '좋아요' : 'Favorite'} onclick={() => bookmark(item)}>
+                                    <Heart size={15}/>
+                                </button>
+                            </div>
+                            {#if comparing}
+                                <div class="rr-card-actions">
+                                    <input type="checkbox" aria-label={item.name} value={item.id} bind:group={selection} disabled={!selection.includes(item.id) && chosen.length >= 3}/>
+                                </div>
+                            {/if}
+                            <div class="rr-body">
+                                <button class="rr-card-title" title={mark?.name || item.name} onclick={() => visit(item)}>{mark?.name || item.name}</button>
+                                {#if cached?.authorname || cached?.creatorName}
+                                    <small class="rr-author">@{cached.authorname || cached.creatorName}</small>
+                                {/if}
+                                {#if mark?.folder || mark?.note}
+                                    <p>{[mark?.folder ? `[${mark.folder}]` : '', mark?.note].filter(Boolean).join(' ')}</p>
+                                {:else if cached?.desc}
+                                    <p>{host ? host.description(cached) : cached.desc}</p>
+                                {/if}
+                                <div class="rr-meta">
+                                    {#if index !== undefined}
+                                        <button onclick={() => host.openChat(index)}><MessageCircle size={13}/>{ko ? '채팅' : 'Chat'}</button>
+                                    {/if}
+                                    {#if !host}
+                                        <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={14}/></button>
+                                    {/if}
+                                    {#if mark}
+                                        <button class="rr-icon" title={ko ? '북마크 편집' : 'Edit bookmark'} onclick={() => add(mark)}><Edit3 size={14}/></button>
+                                    {/if}
+                                    <button class="rr-icon" title={ko ? '링크 복사' : 'Copy link'} onclick={() => copy(cardUrl(item.id))}><Link2 size={14}/></button>
+                                </div>
+                            </div>
+                        </article>
+                    {/each}
+                </div>
+            {:else}
+                <div class="rr-empty">
+                    {filter || folder ? (ko ? '표시할 캐릭터가 없어요.' : 'No matching characters.') : (ko ? '다시 보고 싶은 캐릭터의 하트를 눌러 보관하세요.' : 'Tap the heart on characters to save them here.')}
+                </div>
+            {/if}
+        {:else}
         <div class="rr-list">
             {#each list as item (item.id)}
                 {@const mark = marked.get(item.id)}
@@ -291,7 +374,6 @@
                         {#if !host}
                             <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={16}/></button>
                             <a class="rr-icon" title={ko ? '원본 열기' : 'Open original'} href={cardUrl(item.id)} target="_blank" rel="noreferrer"><ArrowUpRight size={16}/></a>
-                            <a class="rr-icon" title="PNG V3" href={downloadUrl(item.id, 'png-v3')} target="_blank" rel="noreferrer"><Download size={16}/></a>
                         {/if}
                         <button class="rr-icon" title={ko ? '링크 복사' : 'Copy link'} onclick={() => copy(cardUrl(item.id))}><Link2 size={16}/></button>
                         {#if mark}<button class="rr-icon" title={ko ? '북마크 편집' : 'Edit bookmark'} onclick={() => add(mark)}><Edit3 size={15}/></button>{/if}
@@ -305,5 +387,6 @@
                 </div>
             {/each}
         </div>
+        {/if}
     {/if}
 {/if}

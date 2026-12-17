@@ -28,7 +28,7 @@ vi.mock('src/ts/globalApi.svelte', () => ({ openURL: vi.fn() }))
 vi.mock('src/ts/gui/tooltip', () => ({ tooltip: vi.fn() }))
 
 const card: hubType = {
-    id: 'alpha', name: 'Iris', desc: 'Notes https://example.com/module', tags: ['magic'], download: '30',
+    id: 'alpha', name: 'Iris', desc: 'Notes https://example.com/module', tags: ['magic', 'OC'], download: '30',
     img: 'alpha.png', viewScreen: 'none', hasLore: false, hasEmotion: false, hasAsset: true,
     hot: 5, license: '', type: 'character', creator: 'user'
 }
@@ -87,6 +87,10 @@ it('protects duplicate installs and opens a prefilled bookmark from details', as
     await click('.rp-primary + .rp-primary')
     expect(downloadRisuHub).not.toHaveBeenCalled()
     expect(document.querySelector('.rp-tools a')?.getAttribute('href')).toBe('https://realm.risuai.net/character/alpha')
+    await click('.rp-heart')
+    expect(document.querySelector('.rp-heart')?.getAttribute('aria-pressed')).toBe('true')
+    await click('.rp-heart')
+    expect(document.querySelector('.rp-heart')?.getAttribute('aria-pressed')).toBe('false')
     await click('.rp-tools button[title="북마크와 메모"]')
     const inputs = document.querySelectorAll<HTMLInputElement>('dialog[open] input')
     expect(inputs[0].value).toBe('https://realm.risuai.net/character/alpha')
@@ -110,4 +114,17 @@ it('provides an exit from the dedicated layout before and after accepting terms'
     await click('button[title="RisuPost로 돌아가기"]')
     expect(toggleExpanded).toHaveBeenCalledTimes(2)
     expect(document.querySelector('iframe')).toBeNull()
+})
+
+it('always shows the current RisuRegion layout regardless of the old beta preference', async () => {
+    localStorage.setItem('risupost-region-beta', '0')
+    risuTosAccepted.set(true)
+    app = mount(RealmMain, {target: document.body})
+    await vi.waitFor(() => expect(document.querySelector('.rr-card')).toBeTruthy())
+    expect(document.querySelector('.rr-home .rr-controls h1')?.textContent).toBe('RisuRegion')
+    expect(document.querySelectorAll('.rr-sorts button')).toHaveLength(6)
+    expect(document.querySelectorAll('.rr-top nav button')).toHaveLength(4)
+    await click('.rr-top nav button:nth-child(2)')
+    expect(document.querySelector('.rr-home .rr-controls .rr-search input')).toBeTruthy()
+    expect(document.querySelector('.rr-library-head')).toBeTruthy()
 })

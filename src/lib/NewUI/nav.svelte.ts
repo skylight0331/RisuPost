@@ -35,7 +35,7 @@ export const nuState = $state({
     navOpen: false,
     /** Wide windows: the navigator folded to an icon rail (0.7.5, SidebarRail.svelte). Remembered per device. */
     navCollapsed: readPref('navCollapsed', 'open') === 'collapsed',
-    /** Desktop/narrow RisuRealm view open (when realmMode.enabled). */
+    /** Desktop/narrow RisuRegion view open (when realmMode.enabled). */
     realmOpen: false,
     paletteOpen: false,
     globalSearchOpen: false,

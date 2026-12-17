@@ -1,3 +1,4 @@
+import * as thumbnails from './thumbnails'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, tick, unmount } from 'svelte'
 import Region from './Region.svelte'
@@ -51,7 +52,8 @@ it('filters on device, launches an existing chat, bookmarks a reference and mana
     await press('숨김 해제')
     expect(host.load).toHaveBeenCalledTimes(1)
     await press('북마크')
-    select('.rr-item').click()
+    expect(select('.rr-library-head')).toBeTruthy()
+    select('.rr-main .rr-cards .rr-cover').click()
     expect(host.openRef).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
 })
 it('cancels a slow load and ignores late results while editing a tag', async () => {
@@ -185,7 +187,7 @@ it('opens the saved default grid at startup, keeps the page while bookmarking an
         await press('한국어 설명')
         expect(document.querySelectorAll('.rr-card')).toHaveLength(1)
         expect(document.body.textContent).not.toContain('설치한 카드 제외')
-        select('.rr-card-actions button').click()
+        select('.rr-heart').click()
         await tick()
         expect(fetch).toHaveBeenCalledTimes(1)
         await press('새로고침')
@@ -221,11 +223,19 @@ it('opens a character URL directly as a Region card without embedding the origin
     try {
         history.replaceState(null, '', '?character=abc')
         app = mount(Region, { target: document.body })
-        await vi.waitFor(() => expect(select('.rr-detail h3')?.textContent).toBe('Aster'))
+        await vi.waitFor(() => expect(select('.rr-detail h3')?.textContent).toBe('Aster'), {timeout:5000})
         expect(fetch).toHaveBeenCalledTimes(1)
-        expect(select('.rr-detail details')?.hasAttribute('open')).toBe(true)
+        expect(select('.rr-detail details:has(.rr-md)')?.hasAttribute('open')).toBe(true)
         expect(document.querySelector('iframe')).toBeNull()
-        expect(select('.rr-post').getAttribute('href')).toContain('#risuregion?character=abc')
+        expect(select('.rr-framebar .rr-post')).toBeNull()
+        expect(select('.rr-framebar a[aria-label="원본"]').textContent).toBe('')
+        const heart = select('.rr-detail .cover-wrap .rr-heart')
+        heart.click()
+        await tick()
+        expect(heart.getAttribute('aria-pressed')).toBe('true')
+        heart.click()
+        await tick()
+        expect(heart.getAttribute('aria-pressed')).toBe('false')
     } finally {
         history.replaceState(null, '', before)
         fetch.mockRestore()
@@ -299,6 +309,143 @@ it('fetches a standalone bookmark summary only when clicked and retains no card 
         await press('북마크와 메모')
         expect(document.querySelector<HTMLInputElement>('dialog[open] input')?.value).toContain('/character/abc')
         expect(document.querySelector('iframe')).toBeNull()
+    } finally {
+        history.replaceState(null, '', before)
+        fetch.mockRestore()
+    }
+})
+
+it('keeps the cover reference and favorite state across a reload and both bookmark layouts', async () => {
+    const before = location.href
+    const fetch = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json([{...cards[0], img:'iris.webp'}]))
+        .mockResolvedValueOnce(Response.json({spec:'chara_card_v3', data:{name:'Iris',creator_notes:'**hello**'}}))
+    try {
+        localStorage.setItem(RISU_TOS_STORAGE_KEY, RISU_TOS_REVISION)
+        app = mount(Region, {target: document.body})
+        await ready()
+        select('.rr-heart').click()
+        await tick()
+        await press('북마크')
+        await unmount(app)
+        app = mount(Region, {target: document.body})
+        await tick()
+        expect(select('.rr-cards .rr-cover img')?.getAttribute('src')).toBe('https://sv.risuai.xyz/resource/iris.webp')
+        await press('목록 보기')
+        expect(select('.rr-list .rr-item')).toBeTruthy()
+        await press('카드 보기')
+        select('.rr-cover').click()
+        await vi.waitFor(() => expect(select('.rr-detail .rr-md strong')?.textContent).toBe('hello'), {timeout:5000})
+        expect(select('.rr-detail .rr-heart').getAttribute('aria-pressed')).toBe('true')
+        expect(select('.rr-detail img').getAttribute('src')).toContain('iris.webp')
+        expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+        history.replaceState(null,'',before)
+        fetch.mockRestore()
+    }
+})
+
+it('edits a missing Realm cover by exact ID, saves a custom image, and resets it from details', async () => {
+    const before = location.href
+    const key = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
+    const data = 'data:image/webp;base64,QUJD'
+    const overview = () => Response.json({spec:'chara_card_v3', data:{name:'Iris'}})
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(overview())
+        .mockResolvedValueOnce(Response.json([{...cards[1], name:'Iris', img:'wrong'}, {...cards[0], img:'poster'}]))
+        .mockResolvedValueOnce(overview())
+    vi.spyOn(thumbnails, 'resizeCover').mockResolvedValue(data)
+    vi.spyOn(thumbnails, 'saveCover').mockResolvedValue(key)
+    vi.spyOn(thumbnails, 'readCover').mockResolvedValue(data)
+    vi.spyOn(thumbnails, 'deleteCover').mockResolvedValue(undefined)
+    const stored = () => JSON.parse(localStorage.getItem(storageKey)!).bookmarks[0]
+    try {
+        localStorage.setItem(storageKey, JSON.stringify({bookmarks:[{id:'one',name:'Private label',folder:'',note:''}]}))
+        app = mount(Region, {target:document.body})
+        await tick()
+        await press('북마크')
+        await press('북마크 편집')
+        await press('렐름 썸네일')
+        await vi.waitFor(() => expect(select('.rr-thumb-preview img')?.getAttribute('src')).toContain('/resource/poster'))
+        expect(decodeURIComponent(String(fetch.mock.calls[1][0]))).toContain('search==Iris')
+        await press('북마크 저장')
+        expect(stored().coverId).toBe('poster')
+        await press('북마크 편집')
+        const upload = () => {
+            const input = select('.rr-thumb-editor input')
+            Object.defineProperty(input, 'files', {value:[new File(['x'],'x.png',{type:'image/png'})], configurable:true})
+            input.dispatchEvent(new Event('change', {bubbles:true}))
+            expect(thumbnails.resizeCover).toHaveBeenCalled()
+        }
+        upload()
+        await vi.waitFor(() => expect(select('.rr-thumb-preview img')?.getAttribute('src')).toBe(data))
+        select('dialog[open] [title="닫기"]').click()
+        await tick()
+        expect(thumbnails.saveCover).not.toHaveBeenCalled()
+        await press('북마크 편집')
+        upload()
+        await vi.waitFor(() => expect(select('.rr-thumb-preview img')?.getAttribute('src')).toBe(data))
+        await press('북마크 저장')
+        await vi.waitFor(() => expect(stored().localCover).toBe(key))
+        expect(localStorage.getItem(storageKey)).not.toContain('base64')
+        await unmount(app)
+        app = mount(Region, {target:document.body})
+        await vi.waitFor(() => expect(select('.rr-cover img')?.getAttribute('src')).toBe(data))
+        select('.rr-cover').click()
+        await vi.waitFor(() => expect(select('.rr-detail img')?.getAttribute('src')).toBe(data))
+        expect(select('.rr-framebar').textContent).not.toMatch(/PNG|JSON/)
+        await press('썸네일 변경')
+        await press('렐름 썸네일')
+        await press('북마크 저장')
+        await vi.waitFor(() => expect(select('.rr-detail img')?.getAttribute('src')).toContain('/resource/poster'))
+        expect(stored().localCover).toBeUndefined()
+        expect(thumbnails.deleteCover).toHaveBeenCalledWith(key)
+    } finally {
+        history.replaceState(null,'',before)
+        vi.restoreAllMocks()
+    }
+})
+
+it('uses the same navigation and search layout across all four tabs without contacting Realm for local filters', async () => {
+    const before = location.href
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    localStorage.setItem(storageKey, JSON.stringify({
+        bookmarks: [{id:'z', name:'Zed'}, {id:'a', name:'Amy', note:'magic'}],
+        recent: [{id:'a', name:'Amy'}],
+        searches: [{q:'forest',sort:'latest'}],
+        saved: [{q:'lake',sort:'latest'}, {q:'forest',sort:'latest'}]
+    }))
+    try {
+        app = mount(Region, {target:document.body})
+        await tick()
+        expect([...document.querySelectorAll<HTMLButtonElement>('nav button')].map(b => b.title)).toEqual(['탐색','북마크','최근 기록','저장한 검색'])
+        const filter = async (value: string) => {
+            const input = select('.rr-controls .rr-search input') as HTMLInputElement
+            expect(input.value).toBe('')
+            input.value = value
+            input.dispatchEvent(new Event('input', {bubbles:true}))
+            await tick()
+        }
+        for (const tab of ['탐색','북마크','최근 기록','저장한 검색']) {
+            await press(tab)
+            expect(select('.rr-top .rr-brand')).toBeNull()
+            expect(select('.rr-controls .rr-brand')).toBeTruthy()
+            expect(select('.rr-controls .rr-sorts')).toBeTruthy()
+            expect(select('.rr-controls .rr-search')).toBeTruthy()
+            if (tab === '북마크') {
+                await press('가나다순')
+                expect(select('.rr-card-title').textContent).toBe('Amy')
+                await filter('magic')
+                expect(document.querySelectorAll('.rr-card')).toHaveLength(1)
+            } else if (tab === '최근 기록') {
+                await filter('Amy')
+                expect(select('.rr-item').textContent).toContain('Amy')
+            } else if (tab === '저장한 검색') {
+                await filter('forest')
+                expect(document.querySelectorAll('.rr-item')).toHaveLength(1)
+                expect(select('.rr-item').textContent).toContain('forest')
+            }
+        }
+        expect(fetch).not.toHaveBeenCalled()
     } finally {
         history.replaceState(null, '', before)
         fetch.mockRestore()
