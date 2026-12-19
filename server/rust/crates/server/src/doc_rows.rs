@@ -680,6 +680,47 @@ fn write_split(c: &Connection, split: &SplitDoc, threshold: usize) -> KvResult<u
     Ok(written)
 }
 
+/// Replaces the live rows directly from an already-decoded [`Value`],
+/// streaming each row through `split_into` and writing its blob before moving
+/// on so large imports never hold an entire encoded [`SplitDoc`] in RAM.
+fn write_value_streaming(c: &Connection, full: &Value, threshold: usize) -> KvResult<usize> {
+    let existing: HashMap<String, String> = c.prepare_cached("SELECT id, hash FROM doc_rows")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<KvResult<_>>()?;
+    let mut keep: HashSet<String> = HashSet::new();
+    let mut old: HashSet<String> = HashSet::new();
+    let mut written = 0usize;
+    let now = now_ms();
+    let mut write_one = |id: String, b: Bytes| -> KvResult<()> {
+        if !keep.insert(id.clone()) {
+            return Err(kerr(format!("document row {id} appears twice")));
+        }
+        let h = sha_hex(&b);
+        if existing.get(&id) == Some(&h) {
+            return Ok(());
+        }
+        put_blob(c, &h, &b, threshold)?;
+        c.prepare_cached("INSERT OR REPLACE INTO doc_rows (id, hash, size, updated_at) VALUES (?, ?, ?, ?)")?.execute(params![id, h, b.len() as i64, now])?;
+        if let Some(o) = existing.get(&id) {
+            old.insert(o.clone());
+        }
+        written += b.len();
+        Ok(())
+    };
+    let root = split_into(full, &|_| true, &mut |id, b| {
+        let b = b.ok_or_else(|| kerr("unencoded row"))?;
+        write_one(id, b)
+    })?;
+    write_one(ROOT_ROW.into(), root)?;
+    for (id, h) in &existing {
+        if !keep.contains(id) {
+            c.prepare_cached("DELETE FROM doc_rows WHERE id = ?")?.execute([id])?;
+            old.insert(h.clone());
+        }
+    }
+    gc_hashes(c, &old)?;
+    bump_meta(c)?;
+    Ok(written)
+}
+
 /// The document in legacy bytes `data` written into the rows (a hex save
 /// folder or backup import, a restored legacy snapshot), REMOTE blocks
 /// resolved from `remotes/<name>.local.bin` the way `migrate_remote_blocks`
@@ -845,9 +886,14 @@ impl DocStore for RowsDoc {
             Some(s) => self.write_split_in(c, s).map(|_| ()),
             None => {
                 let v = decode_stored(c, doc.encoded())?;
-                self.write_split_in(c, &split(&v, &|_| true)).map(|_| ())
+                self.write_value_in(c, &v)
             }
         }
+    }
+    fn write_value_in(&self, c: &Connection, full: &Value) -> KvResult<()> {
+        self.bump();
+        ensure_tables(c)?;
+        write_value_streaming(c, full, self.kv.threshold()).map(|_| ())
     }
     fn persist(&self, full: &Value, changes: &DocChanges) -> Result<usize, PersistError> {
         let t0 = std::time::Instant::now();

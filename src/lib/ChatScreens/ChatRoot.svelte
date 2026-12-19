@@ -32,7 +32,7 @@
     let appliedTo: ReturnType<typeof Chat> | undefined
 
     export function updateStreamingDisplay(state: StreamingState) {
-        lastStreaming = state
+        lastStreaming = lastStreaming ? { ...lastStreaming, ...state } : state
         lastRaw = state.rawStreamingText
         inner?.updateStreamingDisplay(state)
     }

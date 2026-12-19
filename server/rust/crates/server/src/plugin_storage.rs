@@ -173,6 +173,27 @@ pub struct Migration {
     pub bytes: usize,
 }
 
+/// Writes every entry of `storage` (an already-normalized `pluginCustomStorage`
+/// object) into `kv` inside an existing transaction (used by single-pass backup
+/// import after clearing `PREFIX`).
+pub fn write_from_obj_in(c: &Connection, storage: &crate::value::Obj) -> KvResult<Migration> {
+    if storage.is_empty() {
+        return Ok(Migration { migrated: false, keys: 0, bytes: 0 });
+    }
+    let mut keys = 0usize;
+    let mut bytes = 0usize;
+    for (k, v) in storage.iter() {
+        let kk = kv_key_for(k);
+        let buf = serialize_value(v);
+        raw::set(c, &kk, &buf, usize::MAX)?;
+        keys += 1;
+        bytes += buf.len();
+    }
+    let marker = format!(r#"{{"version":1,"at":{},"keys":{keys}}}"#, crate::auth::now_ms());
+    raw::set(c, MARKER_KEY, marker.as_bytes(), usize::MAX)?;
+    Ok(Migration { migrated: true, keys, bytes })
+}
+
 /// migrateFromDb (one transaction, verified). `snapshot` runs first on a
 /// first migration. Caller empties `pluginCustomStorage` when `migrated`.
 pub fn migrate_from_db(kv: &crate::kv::Kv, db: &Value, kv_wins_on_remigration: bool, snapshot: impl FnOnce()) -> Result<Migration, String> {

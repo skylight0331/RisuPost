@@ -2,7 +2,7 @@
 //! /api/migrate/save-folder/* (server.cjs 5530-6360, 6745-7030, 8644-8895).
 
 use crate::lock::LockExt;
-use crate::backup::{self, ExportPlan, FrameParser, ImportResult, Importer};
+use crate::backup::{self, ExportPlan, ImportResult, Importer, StreamEvent, StreamFrameParser};
 use crate::body::{self, JsBody};
 use crate::express::{self, Resp};
 use crate::jsobj;
@@ -17,10 +17,19 @@ use bytes::Bytes;
 use http_body_util::BodyExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+
+/// RAII guard that clears `import_in_progress` whenever an import handler
+/// returns early, finishes, or is cancelled mid-await on client disconnect.
+struct ImportFlagGuard(AppState);
+impl Drop for ImportFlagGuard {
+    fn drop(&mut self) {
+        self.0.import_in_progress.store(false, Ordering::SeqCst);
+    }
+}
 
 fn now_ms() -> i64 {
     crate::auth::now_ms()
@@ -46,6 +55,51 @@ pub fn backups_dir(s: &AppState) -> PathBuf {
 /// `BACKUP_FILENAME_REGEX` = `/^risu-backup-\d+\.bin$/`.
 pub fn is_backup_filename(n: &str) -> bool {
     n.strip_prefix("risu-backup-").and_then(|r| r.strip_suffix(".bin")).map(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())).unwrap_or(false)
+}
+
+/// Safe flat `.bin` filename inside `backupsDir` (allows server-created
+/// `risu-backup-<ts>.bin` as well as user-placed `*.bin` archives for zero-upload
+/// local restore of multi-GB backups).
+pub fn is_restorable_backup_filename(n: &str) -> bool {
+    if n.is_empty()
+        || n.starts_with('.')
+        || !n.to_ascii_lowercase().ends_with(".bin")
+        || n.contains('/')
+        || n.contains('\\')
+        || n.contains('\0')
+        || n.contains("..")
+        || n.contains(':')
+        || n.contains('"')
+        || n.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return false;
+    }
+    let mut comps = std::path::Path::new(n).components();
+    matches!(comps.next(), Some(std::path::Component::Normal(c)) if c == std::ffi::OsStr::new(n))
+        && comps.next().is_none()
+}
+
+/// Build an RFC 5987 safe `Content-Disposition: attachment` header that handles
+/// non-ASCII filenames without ever panicking.
+fn content_disposition_attachment(filename: &str) -> HeaderValue {
+    let ascii_fallback: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ';') { c } else { '_' })
+        .collect();
+    let ascii_fallback = if ascii_fallback.is_empty() { "backup.bin".to_string() } else { ascii_fallback };
+    let encoded: String = filename
+        .as_bytes()
+        .iter()
+        .map(|&b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let value = format!("attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}");
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"backup.bin\""))
 }
 
 /// Boot sweep of `risu-backup-<ts>.bin.tmp` older than an hour.
@@ -117,19 +171,35 @@ async fn build_plan(s: &AppState, upstream: bool, settings: bool, module_assets:
 }
 
 /// Frames of `plan` streamed from a blocking producer (one value in memory at a time).
-fn stream_plan(s: &AppState, plan: ExportPlan) -> mpsc::Receiver<Bytes> {
-    let (tx, rx) = mpsc::channel::<Bytes>(4);
+fn stream_plan(s: &AppState, plan: ExportPlan) -> mpsc::Receiver<Result<Bytes, std::io::Error>> {
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
     let kv = s.kv.clone();
     tokio::task::spawn_blocking(move || {
         for e in &plan.entries {
             let Some(v) = backup::read_entry(&kv, e) else { continue };
-            if tx.blocking_send(Bytes::from(backup::entry_header(&e.name, v.len()))).is_err() || tx.blocking_send(v).is_err() {
+            let hdr = match backup::try_entry_header(&e.name, v.len() as u64) {
+                Ok(h) => h,
+                Err(msg) => {
+                    log::error!("[Backup Export] {msg}");
+                    let _ = tx.blocking_send(Err(std::io::Error::other(msg)));
+                    return;
+                }
+            };
+            if tx.blocking_send(Ok(Bytes::from(hdr))).is_err() || tx.blocking_send(Ok(v)).is_err() {
                 return;
             }
         }
         if let Some(db) = plan.db.filter(|d| !d.is_empty()) {
-            let _ = tx.blocking_send(Bytes::from(backup::entry_header("database.risudat", db.len())));
-            let _ = tx.blocking_send(db);
+            let hdr = match backup::try_entry_header("database.risudat", db.len() as u64) {
+                Ok(h) => h,
+                Err(msg) => {
+                    log::error!("[Backup Export] {msg}");
+                    let _ = tx.blocking_send(Err(std::io::Error::other(msg)));
+                    return;
+                }
+            };
+            let _ = tx.blocking_send(Ok(Bytes::from(hdr)));
+            let _ = tx.blocking_send(Ok(db));
         }
     });
     rx
@@ -165,16 +235,28 @@ pub async fn export(State(s): State<AppState>, Query(q): Query<HashMap<String, S
         Ok(None) => ExportPlan { entries: backup::export_entries(&s.kv, &s.cfg.save_dir(), upstream, None, true).unwrap_or_default(), db: None },
         Err(e) => return err500(e),
     };
+    if let Some(oversized) = plan.entries.iter().find(|e| e.size > u32::MAX as u64) {
+        return express::json(
+            400,
+            &serde_json::json!({"error": format!("Backup entry '{}' ({} bytes) exceeds 4 GiB `.bin` frame limit", oversized.name, oversized.size)}),
+        );
+    }
+    if let Some(db) = plan.db.as_ref().filter(|d| d.len() as u64 > u32::MAX as u64) {
+        return express::json(
+            400,
+            &serde_json::json!({"error": format!("database.risudat ({} bytes) exceeds 4 GiB `.bin` frame limit", db.len())}),
+        );
+    }
     let total = plan.total_bytes();
     let count = plan.entries.len();
     let base = if settings { "risu-settings" } else { "risu-backup" };
     let suffix = if !settings && upstream { "-upstream" } else { "" };
     let rx = stream_plan(&s, plan);
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<_, std::io::Error>(b), rx)) });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) });
     let mut r = Response::new(Body::from_stream(stream));
     let h = r.headers_mut();
     h.insert("content-type", HeaderValue::from_static("application/octet-stream"));
-    h.insert("content-disposition", HeaderValue::from_str(&format!("attachment; filename=\"{base}-{}{suffix}.bin\"", now_ms())).unwrap());
+    h.insert("content-disposition", content_disposition_attachment(&format!("{base}-{}{suffix}.bin", now_ms())));
     h.insert("content-length", HeaderValue::from(total));
     h.insert("x-risu-backup-assets", HeaderValue::from(count));
     r
@@ -183,46 +265,113 @@ pub async fn export(State(s): State<AppState>, Query(q): Query<HashMap<String, S
 // ── import ───────────────────────────────────────────────────────────────
 
 enum Msg {
-    Entry(String, Bytes),
+    Small(String, Bytes),
+    LargeStart(String, u64),
+    LargeChunk(Bytes),
+    LargeEnd,
     End { incomplete: bool, bytes: u64 },
 }
 
-/// Runs the import engine on a blocking thread holding the storage queue.
-/// Returns the sender for entries and the join handle with the result.
-async fn spawn_importer(s: &AppState) -> (mpsc::Sender<Msg>, tokio::task::JoinHandle<Result<ImportResult, backup::ImportError>>) {
+/// Stack size for the dedicated backup import OS thread (16 MiB). Tokio's
+/// default blocking pool uses 1 MiB stacks (`server.rs`), which can overflow
+/// while decoding deeply nested MessagePack/JSON in huge `database.risudat`.
+const IMPORT_THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
+/// Default chunk size advertised by the half-duplex resumable upload API (16 MiB).
+const CHUNK_SESSION_SIZE: u64 = 16 * 1024 * 1024;
+/// Idle timeout for abandoned chunked upload sessions (10 minutes).
+const CHUNK_SESSION_IDLE_MS: u64 = 600_000;
+
+struct ImportThreadGuard(Arc<crate::state::Inner>);
+impl Drop for ImportThreadGuard {
+    fn drop(&mut self) {
+        self.0.import_threads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Runs the import engine on a dedicated 16 MiB-stack OS thread holding the
+/// storage queue. Returns the sender for streamed events and the oneshot
+/// receiver with the final [`ImportResult`].
+async fn spawn_importer(
+    s: &AppState,
+) -> Result<(mpsc::Sender<Msg>, tokio::sync::oneshot::Receiver<Result<ImportResult, backup::ImportError>>), backup::ImportError> {
     let (tx, mut rx) = mpsc::channel::<Msg>(16);
+    let (res_tx, res_rx) = tokio::sync::oneshot::channel();
     let guard = s.storage_queue.clone().lock_owned().await;
     let ctx = s.db.clone();
     let save = s.cfg.save_dir();
-    let handle = tokio::task::spawn_blocking(move || {
-        let mut st = guard;
-        if let Err(e) = ctx.flush_pending(&mut st) {
-            return Err(backup::ImportError { message: e.message, code: None });
-        }
-        ctx.create_backup(&mut st, true);
-        let mut imp = Importer::begin(ctx.kv.clone(), ctx.doc.clone(), &save)?;
-        loop {
-            match rx.blocking_recv() {
-                Some(Msg::Entry(n, d)) => {
-                    if let Err(e) = imp.entry(n, d) {
-                        imp.abort();
-                        return Err(e);
+    let inner = s.0.clone();
+    inner.import_threads.fetch_add(1, Ordering::SeqCst);
+    let spawned = std::thread::Builder::new()
+        .name("risupost-backup-import".into())
+        .stack_size(IMPORT_THREAD_STACK_BYTES)
+        .spawn(move || {
+            let _thread_guard = ImportThreadGuard(inner);
+            let outcome = (|| -> Result<ImportResult, backup::ImportError> {
+                let mut st = guard;
+                if let Err(e) = ctx.flush_pending(&mut st) {
+                    return Err(backup::ImportError { message: e.message, code: None });
+                }
+                ctx.create_backup(&mut st, true);
+                let mut imp = Importer::begin(ctx.kv.clone(), ctx.doc.clone(), &save)?;
+                loop {
+                    match rx.blocking_recv() {
+                        Some(Msg::Small(n, d)) => {
+                            if let Err(e) = imp.entry(n, d) {
+                                imp.abort();
+                                return Err(e);
+                            }
+                        }
+                        Some(Msg::LargeStart(n, len)) => {
+                            if let Err(e) = imp.begin_large(n, len) {
+                                imp.abort();
+                                return Err(e);
+                            }
+                        }
+                        Some(Msg::LargeChunk(d)) => {
+                            if let Err(e) = imp.write_large(&d) {
+                                imp.abort();
+                                return Err(e);
+                            }
+                        }
+                        Some(Msg::LargeEnd) => {
+                            if let Err(e) = imp.end_large() {
+                                imp.abort();
+                                return Err(e);
+                            }
+                        }
+                        Some(Msg::End { incomplete, bytes }) => {
+                            imp.bytes_received = bytes;
+                            return imp.finish_with_ctx(incomplete, &ctx, &mut st);
+                        }
+                        None => {
+                            imp.abort();
+                            return Err(backup::ImportError { message: "Backup upload aborted".into(), code: None });
+                        }
                     }
                 }
-                Some(Msg::End { incomplete, bytes }) => {
-                    imp.bytes_received = bytes;
-                    let mut r = imp.finish(incomplete)?;
-                    backup::after_import(&ctx, &mut st, &mut r);
-                    return Ok(r);
-                }
-                None => {
-                    imp.abort();
-                    return Err(backup::ImportError { message: "Backup upload aborted".into(), code: None });
-                }
-            }
+            })();
+            let _ = res_tx.send(outcome);
+        });
+    if let Err(e) = spawned {
+        s.0.import_threads.fetch_sub(1, Ordering::SeqCst);
+        return Err(backup::ImportError { message: format!("Failed to start backup importer thread: {e}"), code: None });
+    }
+    Ok((tx, res_rx))
+}
+
+async fn send_events(tx: &mpsc::Sender<Msg>, events: &mut Vec<StreamEvent>) -> bool {
+    for ev in events.drain(..) {
+        let msg = match ev {
+            StreamEvent::Small { name, data } => Msg::Small(name, data),
+            StreamEvent::LargeStart { name, total_len } => Msg::LargeStart(name, total_len),
+            StreamEvent::LargeChunk(data) => Msg::LargeChunk(data),
+            StreamEvent::LargeEnd => Msg::LargeEnd,
+        };
+        if tx.send(msg).await.is_err() {
+            return false;
         }
-    });
-    (tx, handle)
+    }
+    true
 }
 
 fn result_json(r: &ImportResult, ndjson: bool) -> Value {
@@ -237,14 +386,15 @@ fn result_json(r: &ImportResult, ndjson: bool) -> Value {
     v
 }
 
-/// Feed a byte stream into the importer. `on_progress(bytes)`.
+/// Feed a byte stream into the importer via the fail-fast O(1)-RAM parser.
 async fn pump<S, E>(mut src: S, tx: &mpsc::Sender<Msg>, max: u64, stall: Duration, mut on_progress: impl FnMut(u64)) -> Result<(), String>
 where
     S: futures_util::Stream<Item = Result<Bytes, E>> + Unpin,
     E: std::fmt::Display,
 {
     use futures_util::StreamExt;
-    let mut parser = FrameParser::default();
+    let mut parser = StreamFrameParser::default();
+    let mut events = Vec::new();
     let mut total = 0u64;
     loop {
         let next = match tokio::time::timeout(stall, src.next()).await {
@@ -258,14 +408,12 @@ where
             return Err(format!("Backup exceeds max allowed size ({max} bytes)"));
         }
         on_progress(total);
-        parser.push(&chunk);
-        while let Some((n, d)) = parser.next_entry() {
-            if tx.send(Msg::Entry(n, d)).await.is_err() {
-                return Ok(()); // importer stopped with an error; the join reports it
-            }
+        parser.feed(chunk, &mut events)?;
+        if !send_events(tx, &mut events).await {
+            return Ok(()); // importer stopped with an error; the join reports it
         }
     }
-    let _ = tx.send(Msg::End { incomplete: parser.remaining() > 0, bytes: total }).await;
+    let _ = tx.send(Msg::End { incomplete: !parser.is_at_boundary(), bytes: total }).await;
     Ok(())
 }
 
@@ -333,10 +481,10 @@ pub async fn import_prepare(State(s): State<AppState>, req: Request) -> Resp {
         return express::json(413, &serde_json::json!({"error": format!("Backup exceeds max allowed size ({max} bytes)")}));
     }
     if size > 0.0 {
-        let req_bytes = size * backup::DISK_HEADROOM as f64;
-        let (ok, free) = disk_ok(&s, req_bytes as u64);
+        let req_bytes = backup::required_import_disk_bytes(size as u64);
+        let (ok, free) = disk_ok(&s, req_bytes);
         if !ok {
-            return express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => req_bytes});
+            return express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => req_bytes as f64});
         }
     }
     express::ok_json(serde_json::json!({"ok": true}))
@@ -353,22 +501,26 @@ pub async fn import(State(s): State<AppState>, req: Request) -> Resp {
     if s.import_in_progress.swap(true, Ordering::SeqCst) {
         return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
     }
+    let flag_guard = ImportFlagGuard(s.clone());
     let h = req.headers().clone();
     let ct = header_str(&h, "content-type").unwrap_or("").to_string();
     if !ct.is_empty() && !ct.contains("application/x-risu-backup") && !ct.contains("application/octet-stream") {
-        s.import_in_progress.store(false, Ordering::SeqCst);
         return express::json(415, &serde_json::json!({"error": "Unsupported backup content-type"}));
     }
     let max = max_import_bytes(&s);
     let len: Option<u64> = header_str(&h, "content-length").and_then(|v| v.trim().parse().ok());
     if max > 0 && len.map(|l| l > max).unwrap_or(false) {
-        s.import_in_progress.store(false, Ordering::SeqCst);
         return express::json(413, &serde_json::json!({"error": format!("Backup exceeds max allowed size ({max} bytes)")}));
     }
     let stall = Duration::from_millis(env_u64(&s, "POCKETRISU_BACKUP_UPLOAD_STALL_MS").filter(|v| *v > 0).unwrap_or(120_000));
     let wants_ndjson = header_str(&h, "accept").unwrap_or("").contains("application/x-ndjson");
     let body_stream = req.into_body().into_data_stream();
-    let (tx, handle) = spawn_importer(&s).await;
+    let (tx, handle) = match spawn_importer(&s).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            return err500(e.message);
+        }
+    };
     if !wants_ndjson {
         let pj = ImportJob::start(0);
         let r = pump(body_stream, &tx, max, stall, |b| pj.received(b)).await;
@@ -376,8 +528,8 @@ pub async fn import(State(s): State<AppState>, req: Request) -> Resp {
         let res = handle.await.unwrap_or_else(|e| Err(backup::ImportError { message: e.to_string(), code: None }));
         let out = import_outcome(r, res);
         pj.end(&out, |e| e.message.clone());
-        s.import_in_progress.store(false, Ordering::SeqCst);
         drop(guard);
+        drop(flag_guard);
         return match out {
             Ok(r) => express::json_value(200, &result_json(&r, false)),
             Err(e) => err500(e.message),
@@ -386,9 +538,9 @@ pub async fn import(State(s): State<AppState>, req: Request) -> Resp {
     let (otx, orx) = mpsc::channel::<Bytes>(64);
     let heartbeat_ms = env_u64(&s, "BACKUP_NDJSON_HEARTBEAT_MS").map(|v| v.max(100)).unwrap_or(5000);
     let total = len.unwrap_or(0);
-    let s2 = s.clone();
     tokio::spawn(async move {
         let _guard = guard;
+        let _flag_guard = flag_guard;
         let hb_tx = otx.clone();
         let hb = tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(heartbeat_ms));
@@ -421,9 +573,545 @@ pub async fn import(State(s): State<AppState>, req: Request) -> Resp {
             Err(e) => import_err_value(&e),
         };
         let _ = otx.send(line(&out)).await;
-        s2.import_in_progress.store(false, Ordering::SeqCst);
     });
     ndjson(orx, &[("cache-control", "no-cache, no-transform"), ("x-accel-buffering", "no")])
+}
+
+// ── desktop local file zero-copy streaming import ────────────────────────
+
+pub async fn import_local(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    if req.headers().contains_key("x-forwarded-for") {
+        return express::json(403, &serde_json::json!({"error": "Only the local desktop app can do this"}));
+    }
+    if let Some(ci) = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>() {
+        if !crate::state::is_loopback(ci.0, req.headers()) {
+            return express::json(403, &serde_json::json!({"error": "Only the local desktop app can do this"}));
+        }
+    }
+    let guard = match s.check_active_session(req.headers(), ActiveOpts { replaces_data: true, ..Default::default() }) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    if s.import_in_progress.swap(true, Ordering::SeqCst) {
+        return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
+    }
+    let flag_guard = ImportFlagGuard(s.clone());
+    let (parts, b) = req.into_parts();
+    let body = match body::parse_js(&parts.headers, b).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let token = match &body {
+        JsBody::Json(v) => v.get("token").as_str().map(str::to_string),
+        _ => None,
+    };
+    let Some(token) = token.filter(|t| !t.is_empty()) else {
+        return express::json(400, &serde_json::json!({"error": "Missing local backup token"}));
+    };
+    let Some((path, _)) = crate::app_shell::bridge(&s.cfg.data_dir).take_picked_backup(&token) else {
+        return express::json(404, &serde_json::json!({"error": "Backup file selection expired or invalid"}));
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return express::json(404, &serde_json::json!({"error": "Backup file not found"}));
+    };
+    let total = meta.len();
+    let max = max_import_bytes(&s);
+    if max > 0 && total > max {
+        return express::json(413, &serde_json::json!({"error": format!("Backup exceeds max allowed size ({max} bytes)")}));
+    }
+    let req_bytes = backup::required_import_disk_bytes(total);
+    let (ok, free) = disk_ok(&s, req_bytes);
+    if !ok {
+        return express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => req_bytes as f64});
+    }
+    let Ok(file) = tokio::fs::File::open(&path).await else {
+        return express::json(404, &serde_json::json!({"error": "Backup file could not be opened"}));
+    };
+    let (otx, orx) = mpsc::channel::<Bytes>(64);
+    let heartbeat_ms = env_u64(&s, "BACKUP_NDJSON_HEARTBEAT_MS").map(|v| v.max(100)).unwrap_or(5000);
+    let s2 = s.clone();
+    tokio::spawn(async move {
+        let _g = guard;
+        let _flag_guard = flag_guard;
+        let (tx, handle) = match spawn_importer(&s2).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = otx.send(line(&import_err_value(&e))).await;
+                return;
+            }
+        };
+        let hb_tx = otx.clone();
+        let hb = tokio::spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_millis(heartbeat_ms));
+            iv.tick().await;
+            loop {
+                iv.tick().await;
+                if hb_tx.send(Bytes::from_static(b"{\"type\":\"heartbeat\"}\n")).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let src = tokio_util_like(file);
+        let mut last = Instant::now() - Duration::from_secs(1);
+        let ptx = otx.clone();
+        let pj = ImportJob::start(total);
+        let r = pump(src, &tx, max, Duration::from_secs(3600), |bytes| {
+            pj.received(bytes);
+            if last.elapsed() >= Duration::from_millis(200) {
+                last = Instant::now();
+                let _ = ptx.try_send(line(&jsobj! {"type" => "progress", "bytes" => bytes as f64, "totalBytes" => total as f64}));
+            }
+        })
+        .await;
+        drop(tx);
+        let res = handle.await.unwrap_or_else(|e| Err(backup::ImportError { message: e.to_string(), code: None }));
+        hb.abort();
+        let res = import_outcome(r, res);
+        pj.end(&res, |e| e.message.clone());
+        let out = match res {
+            Ok(r) => result_json(&r, true),
+            Err(e) => import_err_value(&e),
+        };
+        let _ = otx.send(line(&out)).await;
+    });
+    ndjson(orx, &[("cache-control", "no-cache, no-transform"), ("x-accel-buffering", "no")])
+}
+
+// ── half-duplex resumable chunked upload session API ─────────────────────
+
+/// Maximum allowed size of a single chunk `PUT` request body (64 MiB).
+const MAX_CHUNK_BODY_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum time allowed to receive a single chunk `PUT` request body.
+const CHUNK_BODY_READ_TIMEOUT: Duration = Duration::from_secs(120);
+/// Retention period for finished chunked upload sessions before pruning.
+const CHUNK_SESSION_RETAIN_SECS: u64 = 300;
+
+#[derive(Clone)]
+enum SessionOutcome {
+    Uploading,
+    Finalizing,
+    Done(ImportResult),
+    Error { message: String, code: Option<&'static str> },
+}
+
+struct ChunkedWriter {
+    parser: StreamFrameParser,
+    tx: Option<mpsc::Sender<Msg>>,
+    received: u64,
+    pj: Option<ImportJob>,
+}
+
+pub struct ChunkedSession {
+    total: u64,
+    max: u64,
+    writer: Arc<tokio::sync::Mutex<ChunkedWriter>>,
+    received: AtomicU64,
+    status: Mutex<SessionOutcome>,
+    done_notify: tokio::sync::Notify,
+    cleaned_up: AtomicBool,
+    cleanup_notify: tokio::sync::Notify,
+    last_activity: Mutex<Instant>,
+}
+
+fn record_session_outcome(sess: &ChunkedSession, outcome: SessionOutcome) {
+    {
+        let mut st = sess.status.lock_or_recover();
+        if matches!(*st, SessionOutcome::Done(_) | SessionOutcome::Error { .. }) {
+            return;
+        }
+        *st = outcome;
+    }
+    sess.done_notify.notify_waiters();
+}
+
+fn session_err_resp(status_code: u16, message: &str, code: Option<&'static str>) -> Resp {
+    let mut v = jsobj! {"error" => message};
+    if let Some(c) = code {
+        v.set("code", Value::from(c));
+    }
+    express::json_value(status_code, &v)
+}
+
+async fn wait_for_session_error(sess: &ChunkedSession, fallback: &str) -> (String, Option<&'static str>) {
+    let notified = sess.done_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if let SessionOutcome::Error { ref message, code } = *sess.status.lock_or_recover() {
+        return (message.clone(), code);
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
+    if let SessionOutcome::Error { ref message, code } = *sess.status.lock_or_recover() {
+        (message.clone(), code)
+    } else {
+        (fallback.to_string(), None)
+    }
+}
+
+async fn read_bounded_body(mut body: Body, max_bytes: usize, timeout: Duration) -> Result<Bytes, (u16, String)> {
+    let mut buf = Vec::new();
+    let read = async {
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|e| (400u16, format!("Chunk read error: {e}")))?;
+            if let Ok(data) = frame.into_data() {
+                if buf.len().saturating_add(data.len()) > max_bytes {
+                    return Err((413u16, format!("Chunk exceeds maximum allowed size ({max_bytes} bytes)")));
+                }
+                buf.extend_from_slice(&data);
+            }
+        }
+        Ok::<Bytes, (u16, String)>(Bytes::from(buf))
+    };
+    match tokio::time::timeout(timeout, read).await {
+        Ok(r) => r,
+        Err(_) => Err((408u16, "Chunk upload timed out".into())),
+    }
+}
+
+fn sweep_finished_sessions(s: &AppState) {
+    let mut map = s.backup_sessions.lock_or_recover();
+    map.retain(|_, sess| {
+        let idle = sess.last_activity.lock_or_recover().elapsed();
+        let done = matches!(*sess.status.lock_or_recover(), SessionOutcome::Done(_) | SessionOutcome::Error { .. });
+        if done {
+            idle < Duration::from_secs(CHUNK_SESSION_RETAIN_SECS)
+        } else {
+            true
+        }
+    });
+}
+
+pub async fn import_session_create(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let guard = match s.check_active_session(req.headers(), ActiveOpts { replaces_data: true, ..Default::default() }) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    sweep_finished_sessions(&s);
+    if s.import_in_progress.swap(true, Ordering::SeqCst) {
+        return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
+    }
+    let flag_guard = ImportFlagGuard(s.clone());
+    let (parts, b) = req.into_parts();
+    let body = match body::parse_js(&parts.headers, b).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let size = match &body {
+        JsBody::Json(v) => crate::jsjson::to_number(v.get("size")),
+        _ => 0.0,
+    };
+    let total = if size.is_finite() && size > 0.0 { size as u64 } else { 0 };
+    let max = max_import_bytes(&s);
+    if max > 0 && total > max {
+        return express::json(413, &serde_json::json!({"error": format!("Backup exceeds max allowed size ({max} bytes)")}));
+    }
+    if total > 0 {
+        let req_bytes = backup::required_import_disk_bytes(total);
+        let (ok, free) = disk_ok(&s, req_bytes);
+        if !ok {
+            return express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => req_bytes as f64});
+        }
+    }
+    let (tx, handle) = match spawn_importer(&s).await {
+        Ok(pair) => pair,
+        Err(e) => return err500(e.message),
+    };
+    let id = crate::auth::random_hex(16);
+    let sess = Arc::new(ChunkedSession {
+        total,
+        max,
+        writer: Arc::new(tokio::sync::Mutex::new(ChunkedWriter {
+            parser: StreamFrameParser::default(),
+            tx: Some(tx),
+            received: 0,
+            pj: Some(ImportJob::start(total)),
+        })),
+        received: AtomicU64::new(0),
+        status: Mutex::new(SessionOutcome::Uploading),
+        done_notify: tokio::sync::Notify::new(),
+        cleaned_up: AtomicBool::new(false),
+        cleanup_notify: tokio::sync::Notify::new(),
+        last_activity: Mutex::new(Instant::now()),
+    });
+    s.backup_sessions.lock_or_recover().insert(id.clone(), sess.clone());
+
+    // Single authoritative waiter: owns `guard` and `flag_guard` and releases them
+    // strictly AFTER the importer OS thread has finished and exited.
+    let sess_wait = sess.clone();
+    let weak_inner = Arc::downgrade(&s.0);
+    let id_wait = id.clone();
+    tokio::spawn(async move {
+        let res = handle.await.unwrap_or_else(|e| Err(backup::ImportError { message: e.to_string(), code: None }));
+        let outcome = match &res {
+            Ok(r) => SessionOutcome::Done(r.clone()),
+            Err(e) => SessionOutcome::Error { message: e.message.clone(), code: e.code },
+        };
+        record_session_outcome(&sess_wait, outcome);
+        {
+            let mut w = sess_wait.writer.lock().await;
+            if let Some(pj) = w.pj.take() {
+                pj.end(&res, |e| e.message.clone());
+            }
+            w.tx = None;
+        }
+        *sess_wait.last_activity.lock_or_recover() = Instant::now();
+        drop(guard);
+        drop(flag_guard);
+        sess_wait.cleaned_up.store(true, Ordering::Release);
+        sess_wait.cleanup_notify.notify_waiters();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(CHUNK_SESSION_RETAIN_SECS)).await;
+            if let Some(inner) = weak_inner.upgrade() {
+                inner.backup_sessions.lock_or_recover().remove(&id_wait);
+            }
+        });
+    });
+
+    // Idle watchdog: closes the channel on abandoned uploading sessions; the
+    // importer thread aborts cleanly and the waiter task releases locks.
+    let sess_wd = sess.clone();
+    tokio::spawn(async move {
+        let idle_limit = Duration::from_millis(CHUNK_SESSION_IDLE_MS);
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let uploading = matches!(*sess_wd.status.lock_or_recover(), SessionOutcome::Uploading);
+            if !uploading {
+                break;
+            }
+            if sess_wd.last_activity.lock_or_recover().elapsed() >= idle_limit {
+                let mut w = sess_wd.writer.lock().await;
+                if matches!(*sess_wd.status.lock_or_recover(), SessionOutcome::Uploading)
+                    && sess_wd.last_activity.lock_or_recover().elapsed() >= idle_limit
+                {
+                    if let Some(pj) = w.pj.take() {
+                        pj.job.fail("Backup upload timed out");
+                    }
+                    record_session_outcome(&sess_wd, SessionOutcome::Error { message: "Backup upload timed out".into(), code: None });
+                    w.tx = None;
+                    break;
+                }
+            }
+        }
+    });
+
+    express::ok_json(serde_json::json!({
+        "ok": true,
+        "sessionId": id,
+        "chunkSize": CHUNK_SESSION_SIZE,
+    }))
+}
+
+pub async fn import_session_chunk(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    req: Request,
+) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let sess = { s.backup_sessions.lock_or_recover().get(&id).cloned() };
+    let Some(sess) = sess else {
+        return express::json(404, &serde_json::json!({"error": "Import session not found"}));
+    };
+    *sess.last_activity.lock_or_recover() = Instant::now();
+    let offset: u64 = match q.get("offset").and_then(|v| v.parse().ok()) {
+        Some(o) => o,
+        None => return express::json(400, &serde_json::json!({"error": "Missing or invalid offset"})),
+    };
+    // Fast-fail if the session already terminated before reading the body.
+    match sess.status.lock_or_recover().clone() {
+        SessionOutcome::Error { message, code } => return session_err_resp(400, &message, code),
+        SessionOutcome::Finalizing | SessionOutcome::Done(_) => {
+            return express::json(409, &serde_json::json!({"error": "Import session is no longer accepting chunks"}));
+        }
+        SessionOutcome::Uploading => {}
+    }
+    // Read and cap the chunk body BEFORE acquiring `sess.writer` so a stalled TCP
+    // peer can never deadlock the watchdog, `/status`, or `/delete`.
+    let body_bytes = match read_bounded_body(req.into_body(), MAX_CHUNK_BODY_BYTES, CHUNK_BODY_READ_TIMEOUT).await {
+        Ok(b) => b,
+        Err((status, msg)) => return express::json(status, &serde_json::json!({"error": msg})),
+    };
+    let clen = body_bytes.len() as u64;
+    let Some(end_offset) = offset.checked_add(clen) else {
+        return express::json(400, &serde_json::json!({"error": "Chunk offset overflow"}));
+    };
+    // Run parser feed + channel send + `received` advance inside a non-cancellable
+    // task so client disconnect mid-backpressure cannot leave the parser half-fed
+    // with a stale `w.received` offset on retry.
+    let sess_task = sess.clone();
+    let join = tokio::spawn(async move {
+        let mut w = sess_task.writer.clone().lock_owned().await;
+        if let SessionOutcome::Error { ref message, code } = *sess_task.status.lock_or_recover() {
+            return session_err_resp(400, message, code);
+        }
+        if w.tx.is_none() {
+            return express::json(409, &serde_json::json!({"error": "Import session is no longer accepting chunks"}));
+        }
+        // Idempotent retry: client resent a chunk that was already committed.
+        if end_offset <= w.received {
+            return express::ok_json(serde_json::json!({"ok": true, "received": w.received, "total": sess_task.total}));
+        }
+        // Partial overlap on retry: advance slice to `w.received`.
+        let slice = if offset < w.received {
+            let skip = (w.received - offset) as usize;
+            body_bytes.slice(skip..)
+        } else if offset == w.received {
+            body_bytes
+        } else {
+            return express::json(409, &serde_json::json!({
+                "error": format!("Chunk offset mismatch: expected {}, got {}", w.received, offset),
+                "expectedOffset": w.received,
+            }));
+        };
+        let Some(next_received) = w.received.checked_add(slice.len() as u64) else {
+            return express::json(400, &serde_json::json!({"error": "Backup size overflow"}));
+        };
+        if sess_task.max > 0 && next_received > sess_task.max {
+            let msg = format!("Backup exceeds max allowed size ({} bytes)", sess_task.max);
+            record_session_outcome(&sess_task, SessionOutcome::Error { message: msg.clone(), code: None });
+            w.tx = None;
+            return express::json(413, &serde_json::json!({"error": msg}));
+        }
+        let mut events = Vec::new();
+        if let Err(e) = w.parser.feed(slice, &mut events) {
+            record_session_outcome(&sess_task, SessionOutcome::Error { message: e.clone(), code: None });
+            w.tx = None;
+            return express::json(400, &serde_json::json!({"error": e}));
+        }
+        if let Some(ref tx) = w.tx {
+            if !send_events(tx, &mut events).await {
+                w.tx = None;
+                drop(w);
+                let (message, code) = wait_for_session_error(&sess_task, "Backup importer rejected an entry").await;
+                return session_err_resp(400, &message, code);
+            }
+        }
+        w.received = next_received;
+        sess_task.received.store(next_received, Ordering::Release);
+        if let Some(ref pj) = w.pj {
+            pj.received(w.received);
+        }
+        *sess_task.last_activity.lock_or_recover() = Instant::now();
+        express::ok_json(serde_json::json!({"ok": true, "received": w.received, "total": sess_task.total}))
+    })
+    .await;
+    match join {
+        Ok(resp) => resp,
+        Err(e) => err500(e),
+    }
+}
+
+pub async fn import_session_commit(State(s): State<AppState>, Path(id): Path<String>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let sess = { s.backup_sessions.lock_or_recover().get(&id).cloned() };
+    let Some(sess) = sess else {
+        return express::json(404, &serde_json::json!({"error": "Import session not found"}));
+    };
+    *sess.last_activity.lock_or_recover() = Instant::now();
+    let mut w = sess.writer.lock().await;
+    if let Some(tx) = w.tx.take() {
+        let incomplete = !w.parser.is_at_boundary();
+        let bytes = w.received;
+        if let Some(ref pj) = w.pj {
+            pj.job.update(Some(bytes as f64), (sess.total > 0).then_some(sess.total as f64), Some("apply"));
+        }
+        {
+            let mut st = sess.status.lock_or_recover();
+            if matches!(*st, SessionOutcome::Uploading) {
+                *st = SessionOutcome::Finalizing;
+            }
+        }
+        if tx.send(Msg::End { incomplete, bytes }).await.is_err() {
+            drop(w);
+            let (message, code) = wait_for_session_error(&sess, "Backup importer rejected an entry").await;
+            return session_err_resp(400, &message, code);
+        }
+        return express::ok_json(serde_json::json!({"ok": true, "state": "finalizing"}));
+    }
+    drop(w);
+    let outcome = sess.status.lock_or_recover().clone();
+    match outcome {
+        SessionOutcome::Error { message, code } => session_err_resp(400, &message, code),
+        SessionOutcome::Done(r) => {
+            let mut v = jsobj! {"ok" => true, "state" => "done"};
+            v.set("result", result_json(&r, false));
+            express::json_value(200, &v)
+        }
+        SessionOutcome::Finalizing => express::ok_json(serde_json::json!({"ok": true, "state": "finalizing"})),
+        SessionOutcome::Uploading => {
+            let (message, code) = wait_for_session_error(&sess, "Import session is no longer active").await;
+            session_err_resp(400, &message, code)
+        }
+    }
+}
+
+pub async fn import_session_status(State(s): State<AppState>, Path(id): Path<String>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let sess = { s.backup_sessions.lock_or_recover().get(&id).cloned() };
+    let Some(sess) = sess else {
+        return express::json(404, &serde_json::json!({"error": "Import session not found"}));
+    };
+    *sess.last_activity.lock_or_recover() = Instant::now();
+    let received = sess.received.load(Ordering::Acquire);
+    let outcome = sess.status.lock_or_recover().clone();
+    match outcome {
+        SessionOutcome::Uploading => express::ok_json(serde_json::json!({"ok": true, "state": "uploading", "received": received, "total": sess.total})),
+        SessionOutcome::Finalizing => express::ok_json(serde_json::json!({"ok": true, "state": "finalizing", "received": received, "total": sess.total})),
+        SessionOutcome::Done(r) => {
+            let mut v = jsobj! {"ok" => true, "state" => "done", "received" => received as f64, "total" => sess.total as f64};
+            v.set("result", result_json(&r, false));
+            express::json_value(200, &v)
+        }
+        SessionOutcome::Error { message, code } => {
+            let mut v = jsobj! {"ok" => false, "state" => "error", "message" => message.as_str()};
+            if let Some(c) = code {
+                v.set("code", Value::from(c));
+            }
+            express::json_value(200, &v)
+        }
+    }
+}
+
+pub async fn import_session_delete(State(s): State<AppState>, Path(id): Path<String>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let sess = { s.backup_sessions.lock_or_recover().get(&id).cloned() };
+    if let Some(sess) = sess {
+        {
+            let mut w = sess.writer.lock().await;
+            if matches!(*sess.status.lock_or_recover(), SessionOutcome::Finalizing) {
+                return express::json(409, &serde_json::json!({"error": "Import is finalizing and cannot be cancelled"}));
+            }
+            if matches!(*sess.status.lock_or_recover(), SessionOutcome::Uploading) {
+                if let Some(pj) = w.pj.take() {
+                    pj.job.fail("Backup upload cancelled");
+                }
+                record_session_outcome(&sess, SessionOutcome::Error { message: "Backup upload cancelled".into(), code: None });
+            }
+            w.tx = None;
+        }
+        s.backup_sessions.lock_or_recover().remove(&id);
+        // Wait briefly for the importer thread + waiter task to finish rollback and release locks.
+        let notified = sess.cleanup_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !sess.cleaned_up.load(Ordering::Acquire) {
+            let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
+        }
+    }
+    express::ok_json(serde_json::json!({"ok": true}))
 }
 
 // ── server-side backups ──────────────────────────────────────────────────
@@ -485,7 +1173,8 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
             let mut bytes = 0u64;
             for e in &plan.entries {
                 if let Some(v) = backup::read_entry(&kv, e) {
-                    f.write_all(&backup::entry_header(&e.name, v.len()))?;
+                    let hdr = backup::try_entry_header(&e.name, v.len() as u64).map_err(std::io::Error::other)?;
+                    f.write_all(&hdr)?;
                     f.write_all(&v)?;
                     bytes += v.len() as u64;
                 }
@@ -497,7 +1186,8 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
                 }
             }
             if let Some(db) = plan.db.as_ref().filter(|d| !d.is_empty()) {
-                f.write_all(&backup::entry_header("database.risudat", db.len()))?;
+                let hdr = backup::try_entry_header("database.risudat", db.len() as u64).map_err(std::io::Error::other)?;
+                f.write_all(&hdr)?;
                 f.write_all(db)?;
                 bytes += db.len() as u64;
             }
@@ -530,11 +1220,19 @@ pub async fn server_list(State(s): State<AppState>, req: Request) -> Resp {
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if !e.file_type().map(|t| t.is_file()).unwrap_or(false) || !is_backup_filename(&n) {
+            if !e.file_type().map(|t| t.is_file()).unwrap_or(false) || !is_restorable_backup_filename(&n) {
                 continue;
             }
             let m = e.metadata().ok();
-            let ts: f64 = n["risu-backup-".len()..n.len() - 4].parse().unwrap_or(0.0);
+            let ts: f64 = if is_backup_filename(&n) {
+                n["risu-backup-".len()..n.len() - 4].parse().unwrap_or(0.0)
+            } else {
+                m.as_ref()
+                    .and_then(|md| md.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as f64)
+                    .unwrap_or(0.0)
+            };
             list.push((n, m.map(|m| m.len()).unwrap_or(0), ts));
         }
     }
@@ -554,42 +1252,56 @@ pub async fn server_restore(State(s): State<AppState>, req: Request) -> Resp {
     if s.import_in_progress.swap(true, Ordering::SeqCst) {
         return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
     }
+    let flag_guard = ImportFlagGuard(s.clone());
     let (parts, b) = req.into_parts();
     let body = match body::parse_js(&parts.headers, b).await {
         Ok(v) => v,
-        Err(e) => {
-            s.import_in_progress.store(false, Ordering::SeqCst);
-            return e;
-        }
-    };
-    let fail = |r: Resp| {
-        s.import_in_progress.store(false, Ordering::SeqCst);
-        r
+        Err(e) => return e,
     };
     let filename = match &body {
         JsBody::Json(v) => v.get("filename").as_str().map(str::to_string),
         _ => None,
     };
-    let Some(filename) = filename.filter(|f| is_backup_filename(f)) else {
-        return fail(express::json(400, &serde_json::json!({"error": "Invalid backup filename"})));
+    let Some(filename) = filename.filter(|f| is_restorable_backup_filename(f)) else {
+        return express::json(400, &serde_json::json!({"error": "Invalid backup filename"}));
     };
     let path = backups_dir(&s).join(&filename);
     let Ok(meta) = std::fs::metadata(&path) else {
-        return fail(express::json(404, &serde_json::json!({"error": "Backup file not found"})));
+        return express::json(404, &serde_json::json!({"error": "Backup file not found"}));
     };
-    let (ok, free) = disk_ok(&s, meta.len() * backup::DISK_HEADROOM);
+    let req_bytes = backup::required_import_disk_bytes(meta.len());
+    let (ok, free) = disk_ok(&s, req_bytes);
     if !ok {
-        return fail(express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => (meta.len() * backup::DISK_HEADROOM) as f64}));
+        return express::json_value(507, &jsobj! {"error" => "Insufficient disk space", "available" => free as f64, "required" => req_bytes as f64});
     }
     let Ok(file) = tokio::fs::File::open(&path).await else {
-        return fail(express::json(404, &serde_json::json!({"error": "Backup file not found"})));
+        return express::json(404, &serde_json::json!({"error": "Backup file not found"}));
     };
     let (otx, orx) = mpsc::channel::<Bytes>(64);
+    let heartbeat_ms = env_u64(&s, "BACKUP_NDJSON_HEARTBEAT_MS").map(|v| v.max(100)).unwrap_or(5000);
     let total = meta.len();
     let s2 = s.clone();
     tokio::spawn(async move {
         let _g = guard;
-        let (tx, handle) = spawn_importer(&s2).await;
+        let _flag_guard = flag_guard;
+        let (tx, handle) = match spawn_importer(&s2).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = otx.send(line(&import_err_value(&e))).await;
+                return;
+            }
+        };
+        let hb_tx = otx.clone();
+        let hb = tokio::spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_millis(heartbeat_ms));
+            iv.tick().await;
+            loop {
+                iv.tick().await;
+                if hb_tx.send(Bytes::from_static(b"{\"type\":\"heartbeat\"}\n")).await.is_err() {
+                    break;
+                }
+            }
+        });
         let src = tokio_util_like(file);
         let mut last = Instant::now() - Duration::from_secs(1);
         let ptx = otx.clone();
@@ -604,16 +1316,16 @@ pub async fn server_restore(State(s): State<AppState>, req: Request) -> Resp {
         .await;
         drop(tx);
         let res = handle.await.unwrap_or_else(|e| Err(backup::ImportError { message: e.to_string(), code: None }));
+        hb.abort();
         let res = import_outcome(r, res);
         pj.end(&res, |e| e.message.clone());
         let out = match res {
             Ok(r) => result_json(&r, true),
-            Err(e) => jsobj! {"type" => "error", "message" => e.message.as_str()},
+            Err(e) => import_err_value(&e),
         };
         let _ = otx.send(line(&out)).await;
-        s2.import_in_progress.store(false, Ordering::SeqCst);
     });
-    ndjson(orx, &[])
+    ndjson(orx, &[("cache-control", "no-cache, no-transform"), ("x-accel-buffering", "no")])
 }
 
 /// 256 KiB reads of a file as a byte stream.
@@ -640,7 +1352,7 @@ pub async fn server_delete(State(s): State<AppState>, Path(filename): Path<Strin
         Ok(g) => g,
         Err(r) => return r,
     };
-    if !is_backup_filename(&filename) {
+    if !is_restorable_backup_filename(&filename) {
         return express::json(400, &serde_json::json!({"error": "Invalid backup filename"}));
     }
     match std::fs::remove_file(backups_dir(&s).join(&filename)) {
@@ -654,7 +1366,7 @@ pub async fn server_download(State(s): State<AppState>, Path(filename): Path<Str
     if let Err(r) = download_auth(&s, req.headers()) {
         return r;
     }
-    if !is_backup_filename(&filename) {
+    if !is_restorable_backup_filename(&filename) {
         return express::json(400, &serde_json::json!({"error": "Invalid backup filename"}));
     }
     let path = backups_dir(&s).join(&filename);
@@ -664,7 +1376,7 @@ pub async fn server_download(State(s): State<AppState>, Path(filename): Path<Str
     let mut r = Response::new(Body::from_stream(tokio_util_like(file)));
     let h = r.headers_mut();
     h.insert("content-type", HeaderValue::from_static("application/octet-stream"));
-    h.insert("content-disposition", HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")).unwrap());
+    h.insert("content-disposition", content_disposition_attachment(&filename));
     h.insert("content-length", HeaderValue::from(meta.len()));
     r
 }
@@ -1069,6 +1781,7 @@ pub async fn migrate_execute(State(s): State<AppState>, req: Request) -> Resp {
     if s.import_in_progress.swap(true, Ordering::SeqCst) {
         return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
     }
+    let _flag_guard = ImportFlagGuard(s.clone());
     let r = async {
         let (dir, _g) = folder_arg(&s, req).await?;
         let (files, _, has_db) = scan_hex_files(&dir);
@@ -1085,7 +1798,6 @@ pub async fn migrate_execute(State(s): State<AppState>, req: Request) -> Resp {
         import_hex(&s, entries).await.map_err(|e| express::json(400, &serde_json::json!({"error": e})))
     }
     .await;
-    s.import_in_progress.store(false, Ordering::SeqCst);
     match r {
         Ok(n) => express::json_value(200, &jsobj! {"ok" => true, "imported" => n as f64}),
         Err(r) => r,
@@ -1103,6 +1815,7 @@ pub async fn migrate_upload(State(s): State<AppState>, req: Request) -> Resp {
     if s.import_in_progress.swap(true, Ordering::SeqCst) {
         return express::json(409, &serde_json::json!({"error": "Another import is already in progress"}));
     }
+    let _flag_guard = ImportFlagGuard(s.clone());
     let max = max_import_bytes(&s);
     // Node's global json/raw/text parsers consume those bodies before the
     // route reads the stream (the client sends application/zip).
@@ -1151,7 +1864,6 @@ pub async fn migrate_upload(State(s): State<AppState>, req: Request) -> Resp {
         import_hex(&s, entries).await.map_err(|e| express::json(400, &serde_json::json!({"error": e})))
     }
     .await;
-    s.import_in_progress.store(false, Ordering::SeqCst);
     match r {
         Ok(n) => express::json_value(200, &jsobj! {"ok" => true, "imported" => n as f64}),
         Err(r) => r,
@@ -1217,9 +1929,8 @@ pub fn account_apply_fn(state: &AppState) -> ApplyFn {
             if s.import_in_progress.swap(true, Ordering::SeqCst) {
                 return Err(AccErr { message: "Another import is already in progress".into(), code: "ACCOUNT_IMPORT_BUSY", status: 409 });
             }
-            let r = account_apply(&s, entries, db, total, progress).await;
-            s.import_in_progress.store(false, Ordering::SeqCst);
-            r
+            let _flag_guard = ImportFlagGuard(s.clone());
+            account_apply(&s, entries, db, total, progress).await
         }) as futures_util::future::BoxFuture<'static, Result<Value, AccErr>>
     })
 }
@@ -1229,22 +1940,48 @@ async fn account_apply(s: &AppState, entries: Vec<(String, PathBuf)>, db: PathBu
     if s.db.locked() {
         return Err(AccErr { message: crate::storage_format::MESSAGE.into(), code: crate::storage_format::ERROR_CODE, status: 409 });
     }
-    let (ok, _) = disk_ok(s, total * backup::DISK_HEADROOM);
+    let (ok, _) = disk_ok(s, backup::required_import_disk_bytes(total));
     if !ok {
         return Err(AccErr { message: "Not enough free disk space to apply the import".into(), code: "ACCOUNT_DISK_FULL", status: 507 });
     }
     // spawn_importer waits for the storage queue: earlier writes run first.
-    let (tx, handle) = spawn_importer(s).await;
+    let (tx, handle) = spawn_importer(s).await.map_err(|e| AccErr { message: e.message, code: e.code.unwrap_or(""), status: 500 })?;
     let pj = ImportJob::start(total);
     let feed = async {
+        use tokio::io::AsyncReadExt;
         let mut received = 0u64;
         for (name, path) in entries.into_iter().chain(std::iter::once(("database.risudat".to_string(), db))) {
-            let data = Bytes::from(tokio::fs::read(&path).await.map_err(io)?);
-            received += 8 + name.len() as u64 + data.len() as u64;
-            pj.received(received);
-            progress(received);
-            if tx.send(Msg::Entry(name, data)).await.is_err() {
-                return Ok(received); // importer failed; the join reports it
+            let meta_len = tokio::fs::metadata(&path).await.map_err(io)?.len();
+            if name == "database.risudat" || meta_len > backup::STREAM_SPILL_BYTES {
+                if tx.send(Msg::LargeStart(name.clone(), meta_len)).await.is_err() {
+                    return Ok(received);
+                }
+                let mut f = tokio::fs::File::open(&path).await.map_err(io)?;
+                let mut buf = vec![0u8; 256 * 1024];
+                loop {
+                    let n = f.read(&mut buf).await.map_err(io)?;
+                    if n == 0 {
+                        break;
+                    }
+                    received += n as u64;
+                    pj.received(received);
+                    progress(received);
+                    if tx.send(Msg::LargeChunk(Bytes::copy_from_slice(&buf[..n]))).await.is_err() {
+                        return Ok(received);
+                    }
+                }
+                received += 8 + name.len() as u64;
+                if tx.send(Msg::LargeEnd).await.is_err() {
+                    return Ok(received);
+                }
+            } else {
+                let data = Bytes::from(tokio::fs::read(&path).await.map_err(io)?);
+                received += 8 + name.len() as u64 + data.len() as u64;
+                pj.received(received);
+                progress(received);
+                if tx.send(Msg::Small(name, data)).await.is_err() {
+                    return Ok(received); // importer failed; the join reports it
+                }
             }
         }
         Ok::<u64, AccErr>(received)
@@ -1366,6 +2103,12 @@ pub fn router() -> axum::Router<AppState> {
         .route("/api/backup/export/settings-estimate", get(settings_estimate))
         .route("/api/backup/export", get(export))
         .route("/api/backup/import/prepare", post(import_prepare))
+        .route("/api/backup/import/local", post(import_local))
+        .route("/api/backup/import/sessions", post(import_session_create))
+        .route("/api/backup/import/sessions/{id}/chunks", axum::routing::put(import_session_chunk))
+        .route("/api/backup/import/sessions/{id}/commit", post(import_session_commit))
+        .route("/api/backup/import/sessions/{id}/status", get(import_session_status))
+        .route("/api/backup/import/sessions/{id}", delete(import_session_delete))
         .route("/api/backup/import", post(import))
         .route("/api/backup/server/save", post(server_save))
         .route("/api/backup/server/list", get(server_list))

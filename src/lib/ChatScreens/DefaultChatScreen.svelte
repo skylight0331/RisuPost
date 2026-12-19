@@ -1118,13 +1118,22 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
     function updateInputTranslateSize() {
         if(inputTranslateEle) {
-            inputTranslateEle.style.height = "0";
-            inputTranslateHeight = (inputTranslateEle.scrollHeight) + "px";
-            inputTranslateEle.style.height = inputTranslateHeight
+            const prevTransition = inputTranslateEle.style.getPropertyValue('transition')
+            const prevPriority = inputTranslateEle.style.getPropertyPriority('transition')
+            inputTranslateEle.style.setProperty('transition', 'none', 'important')
+            try {
+                inputTranslateEle.style.height = "0";
+                inputTranslateHeight = (inputTranslateEle.scrollHeight) + "px";
+                inputTranslateEle.style.height = inputTranslateHeight
+                void inputTranslateEle.offsetHeight
+            } finally {
+                if(prevTransition) inputTranslateEle.style.setProperty('transition', prevTransition, prevPriority)
+                else inputTranslateEle.style.removeProperty('transition')
+            }
         }
     }
     // Measure the textarea's content height at a given css width (empty = current
-    // flex width), restoring the override afterwards.
+    // flex width), restoring the override afterwards. Caller disables transition.
     function measureHeightAt(cssWidth:string):number {
         const prev = inputEle.style.width
         inputEle.style.height = "0"
@@ -1155,32 +1164,44 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
     function updateInputSize() {
         if(inputEle){
-            const col = inlineColWidth()
-            const ref = col > 0 ? col + "px" : ""
-            // Gemini-style hysteresis: once the text grows past one line it stays
-            // multiline until the input is fully cleared. Reflow is therefore a
-            // one-way latch (cleared only on empty), so the layout toggle can never
-            // feed back into the width measurement and flip-flop 1↔2 lines.
-            // Locals instead of re-reading the state just written: a state the
-            // effect read and then changed makes it run (and measure) again.
-            let isMultiline = multiline
-            let inlineHeight: number | undefined
-            if(messageInput === ''){
-                isMultiline = false
-            } else if(!isMultiline){
-                inlineHeight = measureHeightAt(ref)
-                if(inlineHeight > 50) isMultiline = true
+            // Guard against user/theme CSS setting transitions on `*` or `textarea`
+            // across the entire measure + final height write + layout commit so a
+            // non-zero transition-duration can never inflate `scrollHeight`.
+            const prevTransition = inputEle.style.getPropertyValue('transition')
+            const prevPriority = inputEle.style.getPropertyPriority('transition')
+            inputEle.style.setProperty('transition', 'none', 'important')
+            try {
+                const col = inlineColWidth()
+                const ref = col > 0 ? col + "px" : ""
+                // Gemini-style hysteresis: once the text grows past one line it stays
+                // multiline until the input is fully cleared. Reflow is therefore a
+                // one-way latch (cleared only on empty), so the layout toggle can never
+                // feed back into the width measurement and flip-flop 1↔2 lines.
+                // Locals instead of re-reading the state just written: a state the
+                // effect read and then changed makes it run (and measure) again.
+                let isMultiline = multiline
+                let inlineHeight: number | undefined
+                if(messageInput === ''){
+                    isMultiline = false
+                } else if(!isMultiline){
+                    inlineHeight = measureHeightAt(ref)
+                    if(inlineHeight > 50) isMultiline = true
+                }
+                multiline = isMultiline
+                // Height for the width that will actually be shown; a composer that
+                // stays inline already measured it above.
+                const sh = isMultiline ? measureHeightAt("100%") : (inlineHeight ?? measureHeightAt(ref))
+                // Cap the composer at ~60% of the viewport; beyond that it scrolls.
+                const maxH = Math.max(44, Math.round((frameHeight || window.innerHeight) * 0.55))
+                const height = Math.min(sh, maxH) + "px"
+                inputHeight = height
+                inputEle.style.height = height
+                void inputEle.offsetHeight
+                inputOverflow = sh > maxH
+            } finally {
+                if(prevTransition) inputEle.style.setProperty('transition', prevTransition, prevPriority)
+                else inputEle.style.removeProperty('transition')
             }
-            multiline = isMultiline
-            // Height for the width that will actually be shown; a composer that
-            // stays inline already measured it above.
-            const sh = isMultiline ? measureHeightAt("100%") : (inlineHeight ?? measureHeightAt(ref))
-            // Cap the composer at ~60% of the viewport; beyond that it scrolls.
-            const maxH = Math.max(44, Math.round((frameHeight || window.innerHeight) * 0.55))
-            const height = Math.min(sh, maxH) + "px"
-            inputHeight = height
-            inputEle.style.height = height
-            inputOverflow = sh > maxH
         }
     }
 

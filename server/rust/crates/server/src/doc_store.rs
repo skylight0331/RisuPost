@@ -155,6 +155,13 @@ pub trait DocStore: Send + Sync {
     fn write(&self, doc: &PreparedDoc) -> KvResult<()>;
     /// [`Self::write`] inside a [`Kv::tx`] transaction.
     fn write_in(&self, c: &Connection, doc: &PreparedDoc) -> KvResult<()>;
+    /// Replaces the whole document directly from an already-decoded [`Value`]
+    /// inside a [`Kv::tx`] transaction. Row stores stream rows one at a time
+    /// without materializing all encoded rows in RAM or re-decoding.
+    fn write_value_in(&self, c: &Connection, full: &Value) -> KvResult<()> {
+        let doc = PreparedDoc::from_encoded(Bytes::from(risusave::encode_legacy(full)));
+        self.write_in(c, &doc)
+    }
 
     /// The debounced write of the server's document (`persistDbCacheWithChats`):
     /// `full` is the whole document, `changes` what changed since the last
@@ -474,6 +481,9 @@ impl DocStore for DocSwitch {
     }
     fn write_in(&self, c: &Connection, doc: &PreparedDoc) -> KvResult<()> {
         self.current().write_in(c, doc)
+    }
+    fn write_value_in(&self, c: &Connection, full: &Value) -> KvResult<()> {
+        self.current().write_value_in(c, full)
     }
     fn persist(&self, full: &Value, changes: &DocChanges) -> Result<usize, PersistError> {
         self.current().persist(full, changes)

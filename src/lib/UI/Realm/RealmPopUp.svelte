@@ -93,7 +93,7 @@
     })
 
     function commitMeta(id: string, next: SidecarCardMeta) {
-        meta = next
+        if (openedData?.id === id) meta = next
         if (!hasSidecar) writeLocalCardMeta(id, next)
         onMetaChange?.(id, next)
     }
@@ -135,32 +135,48 @@
     async function toggleRecommend() {
         const id = openedData?.id
         if (!id || sidecarBusy) return
-        const nextActive = !meta.myRecommend
+        const baseMeta = $state.snapshot(meta)
+        const nextActive = !baseMeta.myRecommend
         sidecarBusy = true
         sidecarNotice = ''
         try {
             if (hasSidecar) {
                 const res = await voteRecommend(sidecarUrl, id, nextActive)
-                commitMeta(id, { ...meta, recommends: res.recommends, myRecommend: res.myRecommend })
+                commitMeta(id, { ...baseMeta, recommends: res.recommends, myRecommend: res.myRecommend })
             } else {
-                const count = Math.max(0, (meta.recommends ?? 0) + (nextActive ? 1 : -1))
-                commitMeta(id, { ...meta, recommends: count, myRecommend: nextActive })
+                const count = Math.max(0, (baseMeta.recommends ?? 0) + (nextActive ? 1 : -1))
+                commitMeta(id, { ...baseMeta, recommends: count, myRecommend: nextActive })
             }
         } catch {
-            sidecarNotice = t('추천 반영에 실패했어요.', 'Could not save recommendation.')
+            if (openedData?.id === id) sidecarNotice = t('추천 반영에 실패했어요.', 'Could not save recommendation.')
         } finally {
             sidecarBusy = false
         }
+    }
+
+    function applyLocalTagVote(tagsIn: SidecarCardMeta['tags'], cleaned: string, nextVote: 1 | 0) {
+        const tags = tagsIn.map(x => ({ ...x }))
+        const idx = tags.findIndex(x => x.tag.toLowerCase() === cleaned)
+        if (idx >= 0) {
+            tags[idx].up = Math.max(0, tags[idx].up + (nextVote === 1 ? 1 : -1))
+            tags[idx].mine = nextVote
+            if (tags[idx].up === 0) tags.splice(idx, 1)
+        } else if (nextVote === 1) {
+            tags.push({ tag: cleaned, up: 1, down: 0, mine: 1 })
+        }
+        tags.sort((a, b) => b.up - a.up)
+        return tags
     }
 
     async function addOrAgreeTag(rawTag: string, forceAdd = false) {
         const id = openedData?.id
         const cleaned = rawTag.trim().replace(/^#+/, '').toLowerCase().slice(0, 32)
         if (!id || !cleaned || sidecarBusy) return
-        const existing = meta.tags.find(x => x.tag.toLowerCase() === cleaned)
+        const baseMeta = $state.snapshot(meta)
+        const existing = baseMeta.tags.find(x => x.tag.toLowerCase() === cleaned)
         const currentMine = existing?.mine === 1
         const nextVote: 1 | 0 = (forceAdd && !currentMine) ? 1 : (currentMine ? 0 : 1)
-        if (nextVote === 1 && !currentMine && myTagCount >= MAX_USER_TAGS_PER_CARD) {
+        if (nextVote === 1 && !currentMine && baseMeta.tags.filter(tg => tg.mine === 1).length >= MAX_USER_TAGS_PER_CARD) {
             sidecarNotice = t(`한 봇당 최대 ${MAX_USER_TAGS_PER_CARD}개까지만 태그를 달 수 있어요.`, `You can add up to ${MAX_USER_TAGS_PER_CARD} tags per bot.`)
             return
         }
@@ -169,50 +185,52 @@
         try {
             if (hasSidecar) {
                 const tags = await voteTag(sidecarUrl, id, cleaned, nextVote)
-                commitMeta(id, { ...meta, tags })
+                commitMeta(id, { ...baseMeta, tags })
             } else {
-                const tags = meta.tags.map(x => ({ ...x }))
-                const idx = tags.findIndex(x => x.tag.toLowerCase() === cleaned)
-                if (idx >= 0) {
-                    tags[idx].up = Math.max(0, tags[idx].up + (nextVote === 1 ? 1 : -1))
-                    tags[idx].mine = nextVote
-                    if (tags[idx].up === 0) tags.splice(idx, 1)
-                } else if (nextVote === 1) {
-                    tags.push({ tag: cleaned, up: 1, down: 0, mine: 1 })
-                }
-                tags.sort((a, b) => b.up - a.up)
-                commitMeta(id, { ...meta, tags })
+                const tags = applyLocalTagVote(baseMeta.tags, cleaned, nextVote)
+                commitMeta(id, { ...baseMeta, tags })
             }
-            if (forceAdd) newTag = ''
+            if (forceAdd && openedData?.id === id) newTag = ''
         } catch {
-            sidecarNotice = t('태그 반영에 실패했어요. (최대 5개 제한)', 'Could not save tag (max 5 per card).')
+            if (openedData?.id === id) sidecarNotice = t('태그 반영에 실패했어요. (최대 5개 제한)', 'Could not save tag (max 5 per card).')
         } finally {
             sidecarBusy = false
         }
     }
 
-    async function toggleFlag(flag: 'nsfw_unflagged' | 'broken_link') {
+    async function toggleFlagWithTag(tagName: string, flag: 'nsfw_unflagged' | 'broken_link') {
         const id = openedData?.id
         if (!id || sidecarBusy) return
-        const active = !(meta.myFlags ?? []).includes(flag)
+        const baseMeta = $state.snapshot(meta)
+        const cleaned = tagName.trim().toLowerCase()
+        const tagMine = baseMeta.tags.some(tg => tg.tag.toLowerCase() === cleaned && tg.mine === 1)
+        const flagMine = (baseMeta.myFlags ?? []).includes(flag)
+        const nextActive = !(tagMine || flagMine)
+        const nextVote: 1 | 0 = nextActive ? 1 : 0
+        const currentMineCount = baseMeta.tags.filter(tg => tg.mine === 1).length
+        const shouldVoteTag = (nextActive && !tagMine && currentMineCount < MAX_USER_TAGS_PER_CARD) || (!nextActive && tagMine)
         sidecarBusy = true
         sidecarNotice = ''
         try {
+            let nextTags = baseMeta.tags
+            let nextFlags = baseMeta.flags
             if (hasSidecar) {
-                const flags = await voteFlag(sidecarUrl, id, flag, active)
-                const myFlags = active
-                    ? [...new Set([...(meta.myFlags ?? []), flag])]
-                    : (meta.myFlags ?? []).filter(f => f !== flag)
-                commitMeta(id, { ...meta, flags, myFlags })
+                if (shouldVoteTag) {
+                    nextTags = await voteTag(sidecarUrl, id, cleaned, nextVote)
+                }
+                nextFlags = await voteFlag(sidecarUrl, id, flag, nextActive)
             } else {
-                const flags = { ...meta.flags, [flag]: Math.max(0, (meta.flags[flag] ?? 0) + (active ? 1 : -1)) }
-                const myFlags = active
-                    ? [...new Set([...(meta.myFlags ?? []), flag])]
-                    : (meta.myFlags ?? []).filter(f => f !== flag)
-                commitMeta(id, { ...meta, flags, myFlags })
+                if (shouldVoteTag) {
+                    nextTags = applyLocalTagVote(baseMeta.tags, cleaned, nextVote)
+                }
+                nextFlags = { ...baseMeta.flags, [flag]: Math.max(0, (baseMeta.flags[flag] ?? 0) + (nextActive ? 1 : -1)) }
             }
+            const myFlags = nextActive
+                ? [...new Set([...(baseMeta.myFlags ?? []), flag])]
+                : (baseMeta.myFlags ?? []).filter(f => f !== flag)
+            commitMeta(id, { ...baseMeta, tags: nextTags, flags: nextFlags, myFlags })
         } catch {
-            sidecarNotice = t('신고 반영에 실패했어요.', 'Could not update flag.')
+            if (openedData?.id === id) sidecarNotice = t('신고 반영에 실패했어요.', 'Could not update flag.')
         } finally {
             sidecarBusy = false
         }
@@ -221,12 +239,13 @@
     async function rateCompat(model: CompatModel, rating: CompatRating) {
         const id = openedData?.id
         if (!id || !hasSidecar || sidecarBusy) return
+        const baseMeta = $state.snapshot(meta)
         sidecarBusy = true
         try {
             const compat = await voteCompat(sidecarUrl, id, model, rating)
-            commitMeta(id, { ...meta, compat })
+            commitMeta(id, { ...baseMeta, compat })
         } catch {
-            sidecarNotice = t('모델 궁합 투표에 실패했어요.', 'Could not save compatibility vote.')
+            if (openedData?.id === id) sidecarNotice = t('모델 궁합 투표에 실패했어요.', 'Could not save compatibility vote.')
         } finally {
             sidecarBusy = false
         }
@@ -352,12 +371,12 @@
             <div class="rp-community-head">
                 <strong>{t('유저 태그', 'User tags')} <small>({myTagCount}/{MAX_USER_TAGS_PER_CARD})</small></strong>
                 <div class="rp-community-flags">
-                    <button type="button" class="rp-flag-btn" aria-pressed={meta.tags.some(tg => /^nsfw$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('nsfw_unflagged')}
-                        onclick={() => { void addOrAgreeTag('nsfw'); void toggleFlag('nsfw_unflagged') }}>
+                    <button type="button" class="rp-flag-btn" disabled={sidecarBusy} aria-pressed={meta.tags.some(tg => /^nsfw$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('nsfw_unflagged')}
+                        onclick={() => void toggleFlagWithTag('nsfw', 'nsfw_unflagged')}>
                         <ShieldAlert size={12}/>NSFW ({Math.max(meta.flags.nsfw_unflagged, meta.tags.find(tg => /^nsfw$/i.test(tg.tag))?.up ?? 0)})
                     </button>
-                    <button type="button" class="rp-flag-btn" aria-pressed={meta.tags.some(tg => /^(?:고장|broken)$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('broken_link')}
-                        onclick={() => { void addOrAgreeTag('고장'); void toggleFlag('broken_link') }}>
+                    <button type="button" class="rp-flag-btn" disabled={sidecarBusy} aria-pressed={meta.tags.some(tg => /^(?:고장|broken)$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('broken_link')}
+                        onclick={() => void toggleFlagWithTag('고장', 'broken_link')}>
                         <Wrench size={12}/>{t('고장', 'Broken')} ({Math.max(meta.flags.broken_link, meta.tags.find(tg => /^(?:고장|broken)$/i.test(tg.tag))?.up ?? 0)})
                     </button>
                 </div>
@@ -370,7 +389,7 @@
                         {:else}
                             <span class="rp-vote-jump">#{tg.tag}</span>
                         {/if}
-                        <button type="button" class="rp-agree-btn" aria-pressed={tg.mine === 1} onclick={() => addOrAgreeTag(tg.tag)}>
+                        <button type="button" class="rp-agree-btn" disabled={sidecarBusy} aria-pressed={tg.mine === 1} onclick={() => addOrAgreeTag(tg.tag)}>
                             <Check size={11}/>{t('동의', 'Agree')} {tg.up}
                         </button>
                     </span>
@@ -391,9 +410,9 @@
                             {@const row = meta.compat.find(c => c.model === model) ?? { model, great: 0, ok: 0, poor: 0 }}
                             <div class="rp-compat-row">
                                 <span class="rp-compat-model">{model.toUpperCase()}</span>
-                                <button type="button" aria-pressed={row.mine === 'great'} onclick={() => rateCompat(model, 'great')}>{t('최고', 'Great')} {row.great}</button>
-                                <button type="button" aria-pressed={row.mine === 'ok'} onclick={() => rateCompat(model, 'ok')}>{t('무난', 'OK')} {row.ok}</button>
-                                <button type="button" aria-pressed={row.mine === 'poor'} onclick={() => rateCompat(model, 'poor')}>{t('아쉬움', 'Poor')} {row.poor}</button>
+                                <button type="button" disabled={sidecarBusy} aria-pressed={row.mine === 'great'} onclick={() => rateCompat(model, 'great')}>{t('최고', 'Great')} {row.great}</button>
+                                <button type="button" disabled={sidecarBusy} aria-pressed={row.mine === 'ok'} onclick={() => rateCompat(model, 'ok')}>{t('무난', 'OK')} {row.ok}</button>
+                                <button type="button" disabled={sidecarBusy} aria-pressed={row.mine === 'poor'} onclick={() => rateCompat(model, 'poor')}>{t('아쉬움', 'Poor')} {row.poor}</button>
                             </div>
                         {/each}
                     </div>

@@ -11,7 +11,6 @@
     import { getShownCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc, resolvePrioritizedAssetManifestNames } from "src/ts/globalApi.svelte";
     import { get } from "svelte/store";
-    import { isShownChatGenerating } from "src/ts/process/generationPin";
 
     interface Props {
         character?: simpleCharacterArgument|string|null
@@ -48,6 +47,7 @@
 
     // svelte-ignore non_reactive_update
     let lastParsed = ''
+    let cameFromRawStreaming = false
     let lastCharArg:string|simpleCharacterArgument = null
     let lastChatId = -10
     type TranslationRequest = {
@@ -158,11 +158,12 @@
         let finalResult = fallbackParsed
 
         translationFlight = (async () => {
-            // While a generation streams, every chunk re-parses; swapping the
-            // rendered text for the spinner each time is the flicker of #21,
-            // so the spinner then only fills an empty slot. A translation the
-            // user asked for, or one outside streaming, shows it as upstream.
-            if (DBState.db.showTranslationLoading && !request.preserveContent && (!hasRenderableResult(lastParsed) || request.retranslate || !isShownChatGenerating())) {
+            // While a generation streams or finishes into background auto-translate,
+            // swapping already-rendered text for the 48px spinner collapses the
+            // message height and causes the scroll position to jump. Show the
+            // spinner only for an empty slot or an explicit user retranslate.
+            const hasExistingDisplay = hasRenderableResult(lastParsed) || (cameFromRawStreaming && hasRenderableResult(rawStreamingText))
+            if (DBState.db.showTranslationLoading && !request.preserveContent && (!hasExistingDisplay || request.retranslate)) {
                 lastParsed = translationLoadingHTML
             }
             // Leave the $derived sync section before writing bound state (state_unsafe_mutation)
@@ -224,6 +225,13 @@
     }
 
     let shouldRenderRawStreaming = $derived(renderRawStreaming && !translated && !retranslate)
+
+    $effect.pre(() => {
+        if (shouldRenderRawStreaming) {
+            cameFromRawStreaming = true
+            lastParsed = ''
+        }
+    })
 
     const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number) => {
         // track 'translated' and 'retranslate' state
@@ -322,8 +330,9 @@
         }
         finally{
             //since trimMarkdown is fast, we don't need to cache it
-            if(hasRenderableResult(lastParsedQueue)){
+            if(hasRenderableResult(lastParsedQueue) && lastParsedQueue !== translationLoadingHTML){
                 lastParsed = lastParsedQueue
+                cameFromRawStreaming = false
             }
             lastRenderedRevision = requestedRevision
         }
@@ -448,8 +457,16 @@
     <span class="whitespace-pre-wrap">{rawStreamingText}</span>
 {:else}
     {#await markParsingResult}
-        {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}
+        {#if hasRenderableResult(lastParsed)}
+            {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}
+        {:else if cameFromRawStreaming && hasRenderableResult(rawStreamingText)}
+            <span class="whitespace-pre-wrap">{rawStreamingText}</span>
+        {/if}
     {:then md}
-        {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {#if hasRenderableResult(md)}
+            {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {:else if cameFromRawStreaming && hasRenderableResult(rawStreamingText)}
+            <span class="whitespace-pre-wrap">{rawStreamingText}</span>
+        {/if}
     {/await}
 {/if}

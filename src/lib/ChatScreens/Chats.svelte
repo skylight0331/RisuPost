@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { character, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
+    import type { character, Message, MessageGenerationInfo, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
     import { mount, onDestroy, unmount, untrack } from 'svelte';
     // Each message is its own root; ChatRoot keeps a render error inside it (0.8.3).
     import ChatRoot from './ChatRoot.svelte';
@@ -8,7 +8,8 @@
     import { chatFoldedStateMessageIndex } from 'src/ts/globalApi.svelte';
     import { get } from 'svelte/store';
     import { scrollWithinContainer } from './scrollWithin';
-    import { createScrollAnchorKeeper, isScrollgodPluginActive, MESSAGE_KEY_ATTR, type ScrollAnchorKeeper } from 'src/ts/gui/scrollAnchor';
+    import { createScrollAnchorKeeper, distanceFromBottom, isScrollgodPluginActive, MESSAGE_KEY_ATTR, type ScrollAnchorKeeper } from 'src/ts/gui/scrollAnchor';
+    import { holdElementHeight } from 'src/ts/gui/bodyHeightHold';
     import { createOffscreenSkipper, revealMessage, type OffscreenSkipper } from 'src/ts/gui/offscreenMessages';
 
     // Keeps the message being read in place when the list re-renders under it
@@ -141,6 +142,8 @@
             isOptimizedStreamingMessage: boolean
             streamingOptimizationMode: StreamingDisplayOptimizationMode
             rawStreamingText: string
+            message?: string
+            messageGenerationInfo?: MessageGenerationInfo | null
         }) => void
         updateRerollTarget?: (state: {
             rerollIcon: boolean|'dynamic'|'force'
@@ -169,6 +172,7 @@
         mode: StreamingDisplayOptimizationMode
         active: boolean
         reroll: boolean
+        genInfo: Message['generationInfo']
     }
     const rows = new Map<number, Row>()
     let pass = 0
@@ -297,13 +301,17 @@
             const swipe = message.swipeId ?? 0
             const swipeCount = message.swipes?.length ?? 0
             const row = rows.get(i)
+            // Keep the row mounted in place when streaming ends (`active` flips
+            // true → false), post-stream scripts/edits update `text`, generation
+            // info arrives, or reroll updates `swipe` / `swipeCount`. Destroying
+            // and remounting the DOM collapses the message height while markdown
+            // re-parses asynchronously, slamming flex-col-reverse scrollTop to 0.
             if (!row || freshRender || row.id !== message.chatId || row.role !== message.role ||
                 row.comment !== message.isComment || row.large !== messageLargePortrait ||
-                row.disabled !== message.disabled || row.reload !== reloadPointer ||
-                row.swipe !== swipe || row.swipeCount !== swipeCount || row.active !== activeStreamingMessage ||
-                (!activeStreamingMessage && row.text !== text)) {
+                row.disabled !== message.disabled || row.reload !== reloadPointer) {
                 const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`
                 const replaces = freshRender ? null : byKey.get(messageKey) ?? null
+                const prevHeight = replaces && replaces.isConnected ? replaces.getBoundingClientRect().height : 0
                 const b = document.createElement('div');
                 b.setAttribute('x-hashed', String(++serial));
                 b.classList.add('chat-message-container');
@@ -334,12 +342,14 @@
 
                 })
                 chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild)
+                if (prevHeight > 0) holdElementHeight(b, prevHeight)
                 previous = b
                 byKey.set(messageKey, b)
                 rows.set(i, { element: b, inst, key: messageKey, text,
                     id: message.chatId, role: message.role, comment: message.isComment, disabled: message.disabled,
                     large: messageLargePortrait, reload: reloadPointer, swipe, swipeCount, seen: pass,
-                    mode: performanceMode, active: activeStreamingMessage, reroll: isRerollTarget })
+                    mode: performanceMode, active: activeStreamingMessage, reroll: isRerollTarget,
+                    genInfo: message.generationInfo })
                 anchorKeeper?.observe(b);
                 const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
                 offscreenSkipper?.observe(b, mountedFar, replaces);
@@ -348,17 +358,24 @@
             else{
                 previous = row.element
                 row.seen = pass
-                if (row.text !== text || row.mode !== performanceMode) {
+                if (row.text !== text || row.mode !== performanceMode ||
+                    row.active !== activeStreamingMessage || row.genInfo !== message.generationInfo) {
                     row.text = text
                     row.mode = performanceMode
+                    row.active = activeStreamingMessage
+                    row.genInfo = message.generationInfo
                     row.inst.updateStreamingDisplay?.({
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
                         rawStreamingText: text,
+                        message: text,
+                        messageGenerationInfo: message.generationInfo,
                     })
                 }
-                if (row.reroll || isRerollTarget) {
+                if (row.reroll || isRerollTarget || row.swipe !== swipe || row.swipeCount !== swipeCount) {
                     row.reroll = isRerollTarget
+                    row.swipe = swipe
+                    row.swipeCount = swipeCount
                     row.inst.updateRerollTarget?.(rerollTargetState(message, isRerollTarget))
                 }
             }
@@ -373,8 +390,33 @@
         offscreenSkipper?.setNewest(chatBody.firstElementChild)
     };
 
+    let cancelAutoScrollCleanup: (() => void) | null = null;
+    const ensureAutoScrollCancelListeners = () => {
+        if (cancelAutoScrollCleanup || !chatBody?.parentElement) return;
+        const sc = chatBody.parentElement;
+        const cancelOnUserScroll = () => {
+            if (autoScrollTimer !== undefined) {
+                clearTimeout(autoScrollTimer);
+                autoScrollTimer = undefined;
+            }
+        };
+        const onPointerDown = (e: PointerEvent) => {
+            if (e.target === sc) cancelOnUserScroll();
+        };
+        sc.addEventListener('wheel', cancelOnUserScroll, { passive: true });
+        sc.addEventListener('touchstart', cancelOnUserScroll, { passive: true });
+        sc.addEventListener('pointerdown', onPointerDown, { passive: true });
+        cancelAutoScrollCleanup = () => {
+            sc.removeEventListener('wheel', cancelOnUserScroll);
+            sc.removeEventListener('touchstart', cancelOnUserScroll);
+            sc.removeEventListener('pointerdown', onPointerDown);
+        };
+    };
+
     onDestroy(() => {
         clearTimeout(autoScrollTimer)
+        cancelAutoScrollCleanup?.()
+        cancelAutoScrollCleanup = null
         cancelReveal()
         anchorKeeper?.destroy()
         offscreenSkipper?.destroy()
@@ -386,11 +428,8 @@
     function checkIfAtBottom() {
         if (!chatBody || !chatBody.parentElement) return true;
         const sc = chatBody.parentElement;
-        const lastEl = chatBody.firstElementChild;
-        if (!lastEl) return true;
-        const rect = lastEl.getBoundingClientRect();
-        const scRect = sc.getBoundingClientRect();
-        return rect.top <= scRect.bottom + 100;
+        if (!chatBody.firstElementChild) return true;
+        return distanceFromBottom(sc.scrollTop, sc.scrollHeight, sc.clientHeight) <= 100;
     }
 
     function scrollLatestIntoChatScreen() {
@@ -426,6 +465,7 @@
         void revealTick; // the next batch of a staged fresh render
         ensureAnchorKeeper();
         ensureOffscreenSkipper();
+        ensureAutoScrollCancelListeners();
         untrack(() => anchorKeeper?.beforeMutation());
         const wasAtBottom = checkIfAtBottom();
         updateChatBody()
@@ -435,15 +475,22 @@
         untrack(() => anchorKeeper?.afterMutation({ sameChat: isSameChat }));
 
         // Only auto-scroll if it's the same chat and new messages were added
-        if (!isSameChat || messages.length !== previousLength) clearTimeout(autoScrollTimer)
+        if (!isSameChat || messages.length !== previousLength) {
+            clearTimeout(autoScrollTimer)
+            autoScrollTimer = undefined
+        }
         if (range && range.end < messages.length) {
             clearTimeout(autoScrollTimer)
+            autoScrollTimer = undefined
         } else if(isSameChat && messages.length > previousLength){
             const lastMsg = messages[messages.length - 1];
-            if(lastMsg && lastMsg.role === 'char' && DBState.db.autoScrollToNewMessage){
+            if(lastMsg && lastMsg.role === 'char' && !lastMsg.isComment && DBState.db.autoScrollToNewMessage){
                 if(wasAtBottom || DBState.db.alwaysScrollToNewMessage){
                     autoScrollTimer = setTimeout(() => {
-                        if (getCurrentChatRoomId() === currentChatRoomId) scrollLatestIntoChatScreen();
+                        autoScrollTimer = undefined;
+                        if (getCurrentChatRoomId() !== currentChatRoomId) return;
+                        if (!DBState.db.alwaysScrollToNewMessage && !checkIfAtBottom()) return;
+                        scrollLatestIntoChatScreen();
                     }, 700);
                 } else {
                     hasNewUnreadMessage = true;

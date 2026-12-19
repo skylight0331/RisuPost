@@ -131,10 +131,18 @@
         isOptimizedStreamingMessage: boolean
         streamingOptimizationMode: StreamingDisplayOptimizationMode
         rawStreamingText: string
+        message?: string
+        messageGenerationInfo?: MessageGenerationInfo | null
     }){
         isOptimizedStreamingMessage = state.isOptimizedStreamingMessage
         streamingOptimizationMode = state.streamingOptimizationMode
         rawStreamingText = state.rawStreamingText
+        if (state.message !== undefined && !editMode) {
+            message = state.message
+        }
+        if ('messageGenerationInfo' in state) {
+            messageGenerationInfo = state.messageGenerationInfo ?? null
+        }
     }
 
     // The reroll/swipe controls follow whichever message is currently the last
@@ -967,6 +975,12 @@
     {/if}
     {#if editMode}
         <AutoresizeArea bind:value={message} onConfirm={() => toggleOriginalEdit()} handleLongPress={() => {
+            const saved = idx >= 0
+                ? DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId].chatPage]?.message?.[idx]?.data
+                : undefined
+            if (typeof saved === 'string') {
+                message = saved
+            }
             editMode = false
         }} />
     {:else if isComment}
@@ -1198,7 +1212,8 @@
             </button>
         {:else}
             <!-- Normal messages: ← counter → ↻ -->
-            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-unreroll" class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} onclick={async () => {
+            <button class={"flex items-center shrink-0 transition-colors button-icon-unreroll " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')} class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} disabled={editMode} onclick={async () => {
+                if (editMode) return
                 await sleep(1)
                 if (totalPages <= 1) {
                     if (!DBState.db.confirmReroll || await alertConfirm(language.noSwipesRerollConfirm)) onReroll()
@@ -1211,7 +1226,8 @@
             {#if !DBState.db.hideMessagePageCount}
                 <span class="flex items-center text-xs text-textcolor2 shrink overflow-hidden whitespace-nowrap min-w-0" class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'}>{currentPage}/{totalPages}</span>
             {/if}
-            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} onclick={async () => {
+            <button class={"flex items-center shrink-0 transition-colors button-icon-reroll " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')} class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} disabled={editMode} onclick={async () => {
+                if (editMode) return
                 await sleep(1)
                 if (totalPages <= 1) {
                     if (!DBState.db.confirmReroll || await alertConfirm(language.noSwipesRerollConfirm)) onReroll()
@@ -1221,7 +1237,8 @@
             }}>
                 <ArrowRight size={22}/>
             </button>
-            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} onclick={async () => {
+            <button class={"flex items-center shrink-0 transition-colors button-icon-reroll " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')} class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'} disabled={editMode} onclick={async () => {
+                if (editMode) return
                 await sleep(1)
                 if (!DBState.db.confirmReroll || await alertConfirm(language.rerollConfirm)) onReroll()
             }}>
@@ -1246,7 +1263,8 @@
     {/if}
 
     {#if totalPages > 1}
-        <button class="flex items-center hover:text-red-500 transition-colors" onclick={async () => {
+        <button class={"flex items-center transition-colors " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-red-500')} disabled={editMode} onclick={async () => {
+            if (editMode) return
             await sleep(1)
             if(await alertConfirm(language.deleteRerollMessageConfirm)){
                 onDeleteSwipe()

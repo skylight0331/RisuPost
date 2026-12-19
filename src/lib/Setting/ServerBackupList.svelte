@@ -104,8 +104,13 @@
         {#each backups as backup, i (backup.filename)}
             <div class="flex items-center text-textcolor px-3 py-2 {i > 0 ? 'border-t border-darkborderc/50' : ''}">
                 <div class="flex flex-col min-w-0">
-                    <span class="text-sm">{new Date(backup.createdAt).toLocaleString()}</span>
-                    <span class="text-xs text-textcolor2 tabular-nums">{formatBytes(backup.size)}</span>
+                    {#if !/^risu-backup-\d+\.bin$/.test(backup.filename)}
+                        <span class="text-sm font-medium truncate" title={backup.filename}>{backup.filename}</span>
+                        <span class="text-xs text-textcolor2 tabular-nums">{new Date(backup.createdAt).toLocaleString()} · {formatBytes(backup.size)}</span>
+                    {:else}
+                        <span class="text-sm">{new Date(backup.createdAt).toLocaleString()}</span>
+                        <span class="text-xs text-textcolor2 tabular-nums">{formatBytes(backup.size)}</span>
+                    {/if}
                 </div>
                 <div class="grow flex justify-end items-center gap-2">
                     <button class="text-textcolor2 hover:text-primary cursor-pointer" title={language.serverBackupRestore} aria-label={language.serverBackupRestore}

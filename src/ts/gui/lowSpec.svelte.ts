@@ -5,17 +5,35 @@
 
 const STORAGE_KEY = 'risupost-low-spec-mode'
 
-function detectLowSpecHardware(): boolean {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+export function detectLowSpecHardware(
+    env: {
+        innerWidth?: number
+        coarsePointer?: boolean
+        deviceMemory?: number
+    } = {},
+): boolean {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+        if (env.innerWidth === undefined && env.coarsePointer === undefined && env.deviceMemory === undefined) {
+            return false
+        }
+    }
     let touchOrCompact = false
-    try {
-        touchOrCompact = window.innerWidth <= 900 || window.matchMedia('(pointer: coarse)').matches
-    } catch { /* ignore */ }
+    if (env.innerWidth !== undefined || env.coarsePointer !== undefined) {
+        touchOrCompact = (env.innerWidth ?? 9999) <= 900 || Boolean(env.coarsePointer)
+    } else {
+        try {
+            touchOrCompact = window.innerWidth <= 900 || window.matchMedia('(pointer: coarse)').matches
+        } catch { /* ignore */ }
+    }
     if (!touchOrCompact) return false
-    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-    const cores = navigator.hardwareConcurrency
-    if (typeof mem === 'number' && mem <= 4) return true
-    if (typeof cores === 'number' && cores > 0 && cores <= 4) return true
+    const mem = 'deviceMemory' in env
+        ? env.deviceMemory
+        : (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+    // Note: Do NOT check `navigator.hardwareConcurrency <= 4`: Safari/iOS clamps
+    // it to 4 on all iPhones (even Pro models) for anti-fingerprinting, and
+    // Chromium's `deviceMemory` rounds 6GB Android phones down to 4. Only
+    // auto-enable on genuinely low-RAM mobile devices (<= 2 GiB reported, i.e. <4GB RAM).
+    if (typeof mem === 'number' && mem > 0 && mem <= 2) return true
     return false
 }
 

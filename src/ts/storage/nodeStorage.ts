@@ -316,7 +316,11 @@ export class NodeStorage{
         private readonly retryOptions: Partial<AuthFetchRetryOptions> = {}
     ) {}
 
-    async createAuth(){
+    async createAuth(forceRefresh = false){
+        if (forceRefresh) {
+            this.authChecked = false
+            this.cachedJwt = null
+        }
         // Sync indicators can mount before the first storage read. Join the
         // same login instead of refreshing with an empty token. initSession
         // calls back here only once runAuthCheck has marked us authenticated.
@@ -1135,10 +1139,229 @@ export class NodeStorage{
         if (da.status < 200 || da.status >= 300) throw new Error(`backup prepare error: ${da.status}`)
     }
 
+    async importBackupFromLocalToken(
+        token: string,
+        totalSize: number,
+        onProgress?: (loaded: number, total: number, phase?: string) => void
+    ): Promise<{ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number}> {
+        const headers: Record<string, string> = {
+            'content-type': 'application/json',
+            'x-session-id': NodeStorage.sessionId,
+        }
+        if (isUserActive()) headers['x-user-active'] = '1'
+        const da = await this.authFetch('/api/backup/import/local', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ token }),
+        })
+        if (da.status === 409) {
+            const body = await da.json().catch(() => ({}))
+            throw new BackupImportError(
+                typeof body.error === 'string' ? body.error : 'Another import is already in progress',
+                typeof body.code === 'string' ? body.code : null,
+            )
+        }
+        if (da.status === 507) {
+            const body = await da.json().catch(() => ({}))
+            const avail = body.available != null ? ` (available: ${Math.round(body.available / 1024 / 1024)} MB)` : ''
+            throw new Error(`Insufficient disk space${avail}`)
+        }
+        if (da.status < 200 || da.status >= 300) {
+            const body = await da.json().catch(() => ({}))
+            throw new Error(body.error || `local backup import error: ${da.status}`)
+        }
+
+        const reader = da.body!.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let result: {ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number} | null = null
+
+        while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const lines = buffer.split('\n')
+            buffer = lines.pop()!
+            for (const line of lines) {
+                if (!line) continue
+                let msg: any
+                try { msg = JSON.parse(line) } catch { continue }
+                if (msg.type === 'progress') {
+                    const tot = msg.totalBytes || totalSize
+                    onProgress?.(msg.bytes, tot, msg.bytes >= tot && tot > 0 ? 'apply' : 'upload')
+                } else if (msg.type === 'done') {
+                    result = msg
+                } else if (msg.type === 'error') {
+                    throw new BackupImportError(
+                        typeof msg.message === 'string' ? msg.message : 'backup import failed',
+                        typeof msg.code === 'string' ? msg.code : null,
+                    )
+                }
+            }
+        }
+        if (!result) throw new Error('local backup import: no result received')
+        return result
+    }
+
+    private async importBackupChunked(
+        file: Blob,
+        onProgress?: (loaded: number, total: number, phase?: string) => void
+    ): Promise<{ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number} | null> {
+        const headers: Record<string, string> = {
+            'content-type': 'application/json',
+            'x-session-id': NodeStorage.sessionId,
+        }
+        if (isUserActive()) headers['x-user-active'] = '1'
+        const init = await this.authFetch('/api/backup/import/sessions', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ size: file.size }),
+        })
+        if (init.status === 404 || init.status === 405) {
+            return null // older server without chunked session API
+        }
+        if (init.status === 409) {
+            const body = await init.json().catch(() => ({}))
+            throw new BackupImportError(
+                typeof body.error === 'string' ? body.error : 'Another import is already in progress',
+                typeof body.code === 'string' ? body.code : null,
+            )
+        }
+        if (init.status === 413) {
+            const body = await init.json().catch(() => ({}))
+            throw new Error(body.error || 'Backup exceeds max allowed size')
+        }
+        if (init.status === 507) {
+            const body = await init.json().catch(() => ({}))
+            const avail = body.available != null ? ` (available: ${Math.round(body.available / 1024 / 1024)} MB)` : ''
+            throw new Error(`Insufficient disk space${avail}`)
+        }
+        if (init.status < 200 || init.status >= 300) {
+            const body = await init.json().catch(() => ({}))
+            throw new Error(body.error || `backup session error: ${init.status}`)
+        }
+
+        const { sessionId, chunkSize: rawChunkSize } = await init.json()
+        const chunkSize = Math.max(1024 * 1024, Math.min(32 * 1024 * 1024, Number(rawChunkSize) || (16 * 1024 * 1024)))
+        let committed = false
+        try {
+            let offset = 0
+            while (offset < file.size) {
+                const end = Math.min(file.size, offset + chunkSize)
+                const slice = file.slice(offset, end)
+                let attempt = 0
+                while (true) {
+                    attempt++
+                    const ac = new AbortController()
+                    const timer = setTimeout(() => ac.abort(), 120_000)
+                    try {
+                        const res = await this.authFetch(
+                            `/api/backup/import/sessions/${encodeURIComponent(sessionId)}/chunks?offset=${offset}`,
+                            {
+                                method: 'PUT',
+                                headers: { 'content-type': 'application/octet-stream' },
+                                body: slice,
+                                signal: ac.signal,
+                            },
+                        )
+                        if (res.status >= 200 && res.status < 300) {
+                            const body = await res.json().catch(() => ({}))
+                            offset = typeof body.received === 'number' ? Math.max(end, body.received) : end
+                            onProgress?.(offset, file.size, 'upload')
+                            break
+                        }
+                        const body = await res.json().catch(() => ({}))
+                        if (res.status === 409 && typeof body.expectedOffset === 'number') {
+                            offset = body.expectedOffset
+                            break
+                        }
+                        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+                            throw new BackupImportError(
+                                typeof body.error === 'string' ? body.error : `backup chunk error: ${res.status}`,
+                                typeof body.code === 'string' ? body.code : null,
+                            )
+                        }
+                        throw new Error(typeof body.error === 'string' ? body.error : `backup chunk error: ${res.status}`)
+                    } catch (err) {
+                        if (err instanceof BackupImportError || attempt >= 4) throw err
+                        await new Promise(r => setTimeout(r, 1000 * attempt))
+                    } finally {
+                        clearTimeout(timer)
+                    }
+                }
+            }
+
+            onProgress?.(file.size, file.size, 'apply')
+            const commitRes = await this.authFetch(`/api/backup/import/sessions/${encodeURIComponent(sessionId)}/commit`, {
+                method: 'POST',
+            })
+            if (commitRes.status < 200 || commitRes.status >= 300) {
+                const body = await commitRes.json().catch(() => ({}))
+                throw new BackupImportError(
+                    typeof body.error === 'string' ? body.error : `backup commit error: ${commitRes.status}`,
+                    typeof body.code === 'string' ? body.code : null,
+                )
+            }
+            committed = true
+
+            // Poll half-duplex status until database decode + streaming row apply finishes.
+            let consecutivePollFailures = 0
+            while (true) {
+                await new Promise(r => setTimeout(r, 400))
+                let st: Response
+                try {
+                    st = await this.authFetch(`/api/backup/import/sessions/${encodeURIComponent(sessionId)}/status`)
+                } catch (err) {
+                    consecutivePollFailures++
+                    if (consecutivePollFailures >= 10) throw err
+                    continue
+                }
+                if (st.status < 200 || st.status >= 300) {
+                    const errBody = await st.json().catch(() => ({}))
+                    if (st.status === 404) throw new Error('backup import session expired')
+                    if (st.status >= 400 && st.status < 500) {
+                        throw new BackupImportError(
+                            typeof errBody.error === 'string' ? errBody.error : `backup status error: ${st.status}`,
+                            typeof errBody.code === 'string' ? errBody.code : null,
+                        )
+                    }
+                    consecutivePollFailures++
+                    if (consecutivePollFailures >= 10) {
+                        throw new Error(typeof errBody.error === 'string' ? errBody.error : `backup status error: ${st.status}`)
+                    }
+                    continue
+                }
+                consecutivePollFailures = 0
+                const body = await st.json()
+                if (body.state === 'done' && body.result) {
+                    return body.result
+                }
+                if (body.state === 'error') {
+                    throw new BackupImportError(
+                        typeof body.message === 'string' ? body.message : 'backup import failed',
+                        typeof body.code === 'string' ? body.code : null,
+                    )
+                }
+                onProgress?.(file.size, file.size, 'apply')
+            }
+        } catch (err) {
+            if (!committed) {
+                void this.authFetch(`/api/backup/import/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }).catch(() => {})
+            }
+            throw err
+        }
+    }
+
     async importBackup(
         file: Blob,
-        onProgress?: (loaded: number, total: number) => void
+        onProgress?: (loaded: number, total: number, phase?: string) => void
     ): Promise<{ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number}> {
+        // Use the half-duplex 16 MiB resumable chunked session API so multi-GB
+        // backups pass cleanly through Safari/WKWebView, Cloudflare, nginx, and
+        // mobile WebViews without full-duplex stalls or 413 limits.
+        const chunked = await this.importBackupChunked(file, onProgress)
+        if (chunked) return chunked
+
         await this.prepareImport(file.size)
         const authHeader = await this.createAuth()
 
@@ -1156,10 +1379,13 @@ export class NodeStorage{
             let uploadComplete = false
             xhr.upload.onprogress = (event) => {
                 if (event.lengthComputable) {
-                    onProgress?.(event.loaded, event.total)
+                    onProgress?.(event.loaded, event.total, 'upload')
                 }
             }
-            xhr.upload.onload = () => { uploadComplete = true }
+            xhr.upload.onload = () => {
+                uploadComplete = true
+                onProgress?.(file.size, file.size, 'apply')
+            }
 
             let parsedIndex = 0
             let leftover = ''
@@ -1181,7 +1407,7 @@ export class NodeStorage{
                     if (msg.type === 'progress' && uploadComplete) {
                         // After upload finishes, surface server-side processing
                         // progress through the same callback for UI continuity.
-                        onProgress?.(msg.bytes, msg.totalBytes)
+                        onProgress?.(msg.bytes, msg.totalBytes, 'apply')
                     } else if (msg.type === 'done') {
                         result = msg
                     } else if (msg.type === 'error') {
@@ -1277,7 +1503,13 @@ export class NodeStorage{
             body: JSON.stringify({ filename }),
         })
         if (da.status === 404) throw new Error('Backup file not found')
-        if (da.status === 409) throw new Error('Another import is already in progress')
+        if (da.status === 409) {
+            const body = await da.json().catch(() => ({}))
+            throw new BackupImportError(
+                typeof body.error === 'string' ? body.error : 'Another import is already in progress',
+                typeof body.code === 'string' ? body.code : null,
+            )
+        }
         if (da.status < 200 || da.status >= 300) {
             const body = await da.json().catch(() => ({}))
             throw new Error(body.error || `server backup restore error: ${da.status}`)
@@ -1296,13 +1528,17 @@ export class NodeStorage{
             buffer = lines.pop()!
             for (const line of lines) {
                 if (!line) continue
-                const msg = JSON.parse(line)
+                let msg: any
+                try { msg = JSON.parse(line) } catch { continue }
                 if (msg.type === 'progress') {
                     onProgress?.(msg.bytes, msg.totalBytes)
                 } else if (msg.type === 'done') {
                     result = msg
                 } else if (msg.type === 'error') {
-                    throw new Error(msg.message)
+                    throw new BackupImportError(
+                        typeof msg.message === 'string' ? msg.message : 'backup restore failed',
+                        typeof msg.code === 'string' ? msg.code : null,
+                    )
                 }
             }
         }

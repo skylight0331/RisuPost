@@ -15,7 +15,15 @@ vi.mock('src/ts/stores.svelte', async () => {
     }
 })
 vi.mock('src/ts/gui/scrollAnchor', () => ({
-    MESSAGE_KEY_ATTR: 'data-msg-key', createScrollAnchorKeeper: () => null, isScrollgodPluginActive: () => false,
+    MESSAGE_KEY_ATTR: 'data-msg-key',
+    createScrollAnchorKeeper: () => null,
+    distanceFromBottom: (scrollTop: number, scrollHeight: number, clientHeight: number) => {
+        const max = Math.max(0, scrollHeight - clientHeight)
+        if (scrollTop < 0) return -scrollTop
+        if (scrollTop > 0) return Math.max(0, max - scrollTop)
+        return 0
+    },
+    isScrollgodPluginActive: () => false,
 }))
 vi.mock('src/ts/gui/offscreenMessages', () => ({ createOffscreenSkipper: () => null }))
 
@@ -59,9 +67,11 @@ test('streaming reuses 500 mounted rows and updates only the last, then handles 
         expect(rows().every((el, i) => el === first[i])).toBe(true)
         expect(applied.filter(x => x.kind === 'streaming')).toHaveLength(1)
         expect(applied.filter(x => x.kind === 'reroll').length).toBeLessThanOrEqual(1)
-        messages[498].data = 'BB' // same rolling hash as Aa
+        applied.length = 0
+        messages[498].data = 'BB' // same rolling hash as Aa — updated in place without remount
         await refresh()
-        expect(rows()[1]).not.toBe(first[1])
+        expect(rows()[1]).toBe(first[1])
+        expect(applied.filter(x => x.kind === 'streaming')).toHaveLength(1)
         messages.splice(20, 1)
         await refresh()
         expect(rows().map(el => el.getAttribute('data-msg-key'))).toEqual(messages.map(m => 'id:' + m.chatId).reverse())

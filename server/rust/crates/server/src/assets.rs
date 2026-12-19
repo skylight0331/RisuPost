@@ -99,12 +99,16 @@ pub struct Stats {
     pub bytes: i64,
 }
 
-/// Count and total bytes of `assets/` rows (one indexed range scan, no values read).
+/// Count and total bytes of `assets/` rows (resolving logical bytes for CDC-chunked rows).
 pub fn stats(kv: &Kv) -> KvResult<Stats> {
     let c = kv.lock();
     let r = c
-        .prepare_cached("SELECT COUNT(*), COALESCE(SUM(LENGTH(value)), 0) FROM kv WHERE key >= ? AND key < ?")?
-        .query_row(params!["assets/", "assets0"], |r| Ok(Stats { count: r.get(0)?, bytes: r.get(1)? }));
+        .prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN typeof(value) = 'blob' AND LENGTH(value) = 13 AND value = ? \
+             THEN COALESCE((SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = kv.key), LENGTH(value)) \
+             ELSE LENGTH(value) END), 0) FROM kv WHERE key >= ? AND key < ?",
+        )?
+        .query_row(params![crate::kv::CHUNK_MARKER, "assets/", "assets0"], |r| Ok(Stats { count: r.get(0)?, bytes: r.get(1)? }));
     r
 }
 
@@ -148,9 +152,9 @@ pub fn probe(kv: &Kv, key: &str) -> KvResult<Option<Probe>> {
         .prepare_cached("SELECT rowid, updated_at, typeof(value), CASE typeof(value) WHEN 'blob' THEN LENGTH(value) ELSE LENGTH(CAST(value AS BLOB)) END FROM kv WHERE key = ?")?
         .query_row([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0))))
         .optional()?;
-    let Some((rowid, updated_at, t, len)) = row else { return Ok(None) };
-    let head = if t == "blob" {
-        let n = (len.max(0) as usize).min(12);
+    let Some((rowid, updated_at, t, mut len)) = row else { return Ok(None) };
+    let mut head = if t == "blob" {
+        let n = (len.max(0) as usize).min(13);
         let mut buf = vec![0u8; n];
         if n > 0 {
             let blob = c.blob_open(rusqlite::MAIN_DB, "kv", "value", rowid, true)?;
@@ -162,13 +166,33 @@ pub fn probe(kv: &Kv, key: &str) -> KvResult<Option<Probe>> {
             .query_row([rowid], |r| r.get::<_, Option<Vec<u8>>>(0))?
             .unwrap_or_default()
     };
+    // CDC-chunked asset (`value == CHUNK_MARKER`): read logical total length and
+    // first 12 bytes from `manifest_chunks` + `chunks` so Range streaming & MIME
+    // magic sniffing work transparently on multi-hundred-MB assets.
+    if t == "blob" && len == crate::kv::CHUNK_MARKER.len() as i64 && head.as_slice() == crate::kv::CHUNK_MARKER {
+        let chunk_total: Option<i64> = c
+            .prepare_cached("SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ?")?
+            .query_row([key], |r| r.get(0))
+            .optional()?
+            .flatten();
+        if let Some(total) = chunk_total {
+            len = total;
+            head = c
+                .prepare_cached("SELECT substr(c.data, 1, 12) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ? ORDER BY m.seq LIMIT 1")?
+                .query_row([key], |r| r.get::<_, Option<Vec<u8>>>(0))
+                .optional()?
+                .flatten()
+                .unwrap_or_default();
+        }
+    }
+    head.truncate(12);
     Ok(Some(Probe { updated_at, len, is_text: t == "text", is_blob: t == "blob", head }))
 }
 
-/// Stream a blob row as an HTTP body. The value is read in 256 KiB pieces
-/// on the blocking pool from a separate read-only connection that holds one
-/// read transaction (WAL snapshot), so the body is consistent even if the
-/// row is replaced meanwhile and the shared kv connection is never held.
+/// Stream a blob row (or CDC-chunked asset) as an HTTP body. The value is read
+/// in 256 KiB pieces on a dedicated thread from a separate read-only connection
+/// that holds one read transaction (WAL snapshot), so the body is consistent
+/// even if the row is replaced meanwhile and the shared kv connection is never held.
 /// Err = the row vanished / changed size since `expected_len` was probed.
 /// `range` = the bytes `start..end` only (a Range request), else all.
 pub fn open_stream(db_path: &Path, key: &str, expected_len: i64, range: Option<(u64, u64)>) -> Result<Body, String> {
@@ -181,6 +205,73 @@ pub fn open_stream(db_path: &Path, key: &str, expected_len: i64, range: Option<(
         .optional()
         .map_err(|e| e.to_string())?;
     let Some((rowid, len)) = row else { return Err("asset row vanished".into()) };
+
+    // Detect CDC-chunked asset (value == CHUNK_MARKER) and stream its chunks.
+    let mut is_chunked = false;
+    if len == crate::kv::CHUNK_MARKER.len() as i64 {
+        let mut marker = [0u8; 13];
+        if let Ok(blob) = conn.blob_open(rusqlite::MAIN_DB, "kv", "value", rowid, true) {
+            if blob.read_at_exact(&mut marker, 0).is_ok() && marker == crate::kv::CHUNK_MARKER {
+                is_chunked = true;
+            }
+        }
+    }
+    if is_chunked {
+        let chunks: Vec<(i64, usize)> = conn
+            .prepare("SELECT c.rowid, LENGTH(c.data) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = ? ORDER BY m.seq")
+            .and_then(|mut st| st.query_map([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize)))?.collect())
+            .map_err(|e| e.to_string())?;
+        if !chunks.is_empty() {
+            let total: i64 = chunks.iter().map(|(_, n)| *n as i64).sum();
+            if total != expected_len {
+                return Err("asset row changed".into());
+            }
+            let (start, end) = match range {
+                Some((a, b)) => (a as usize, (b as usize).min(total as usize)),
+                None => (0, total as usize),
+            };
+            let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+            std::thread::Builder::new()
+                .name("asset-stream".into())
+                .spawn(move || {
+                    let mut cursor = 0usize;
+                    for (chunk_rowid, clen) in chunks {
+                        let c_start = cursor;
+                        let c_end = cursor + clen;
+                        cursor = c_end;
+                        if c_end <= start {
+                            continue;
+                        }
+                        if c_start >= end {
+                            break;
+                        }
+                        let blob = match conn.blob_open(rusqlite::MAIN_DB, "chunks", "data", chunk_rowid, true) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                let _ = tx.blocking_send(Err(std::io::Error::other(e.to_string())));
+                                return;
+                            }
+                        };
+                        let mut local_off = start.saturating_sub(c_start);
+                        let local_end = (end - c_start).min(clen);
+                        while local_off < local_end {
+                            let n = STREAM_PIECE.min(local_end - local_off);
+                            let mut buf = vec![0u8; n];
+                            let r = blob.read_at_exact(&mut buf, local_off).map(|_| Bytes::from(buf)).map_err(|e| std::io::Error::other(e.to_string()));
+                            let failed = r.is_err();
+                            if tx.blocking_send(r).is_err() || failed {
+                                return;
+                            }
+                            local_off += n;
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|r| (r, rx)) });
+            return Ok(Body::from_stream(stream));
+        }
+    }
+
     if len != expected_len {
         return Err("asset row changed".into());
     }

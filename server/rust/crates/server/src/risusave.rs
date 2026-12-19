@@ -899,62 +899,18 @@ fn decode_internal(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeEr
 }
 
 fn decode_blocks(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeError> {
-    struct Block {
-        name: String,
-        ty: i32,
-        content: Vec<u8>,
-    }
-    let mut blocks: Vec<Block> = Vec::new();
-    let mut off = MAGIC_BLOCKS.len();
-    while off < data.len() {
-        let res = (|| -> Option<(Result<Block, (String, i32)>, usize)> {
-            let ty = *data.get(off)? as i32;
-            let compressed = *data.get(off + 1)? == 1;
-            let nl = *data.get(off + 2)? as usize;
-            let name_end = off + 3 + nl;
-            let name = String::from_utf8_lossy(data.get(off + 3..name_end.min(data.len()))?).into_owned();
-            let mut lb = [0u8; 4];
-            for (i, b) in lb.iter_mut().enumerate() {
-                *b = data.get(name_end + i).copied().unwrap_or(0);
-            }
-            let len = u32::from_le_bytes(lb) as usize;
-            let start = name_end + 4;
-            let end = (start + len).min(data.len());
-            let raw = data.get(start.min(data.len())..end)?;
-            let content = if compressed {
-                match gunzip(raw) {
-                    Ok(c) => c,
-                    Err(_) => return Some((Err((name, ty)), start + len)),
-                }
-            } else {
-                raw.to_vec()
-            };
-            Some((Ok(Block { name, ty, content }), start + len))
-        })();
-        match res {
-            Some((b, next)) => {
-                match b {
-                    Ok(b) => blocks.push(b),
-                    Err((n, t)) => {
-                        if let Some(h) = opts.on_block_error {
-                            h(&n, t);
-                        }
-                    }
-                }
-                off = next;
-            }
-            None => break,
-        }
-    }
     let mut db = Obj::new();
+    // Queue remote block references (name, ty) rather than eagerly buffering
+    // every resolved remote byte payload in memory simultaneously.
+    let mut pending_remotes: std::collections::VecDeque<(String, i32)> = std::collections::VecDeque::new();
+    let mut visited_remotes: std::collections::HashSet<(String, i32)> = std::collections::HashSet::new();
     let parse = |c: &[u8]| crate::jsjson::parse(c);
-    let mut i = 0;
-    while i < blocks.len() {
-        let ty = blocks[i].ty;
+
+    let mut apply_block = |name: &str, ty: i32, content: Vec<u8>, remotes: &mut std::collections::VecDeque<(String, i32)>, visited: &mut std::collections::HashSet<(String, i32)>| -> Result<(), DecodeError> {
         let r: Result<(), String> = (|| {
             match ty {
                 1 => {
-                    let root = parse(&blocks[i].content)?;
+                    let root = parse(&content)?;
                     if let Some(o) = root.as_obj() {
                         for (k, v) in o.iter() {
                             if !db.get(k).map(|x| x.truthy()).unwrap_or(false) && !k.starts_with("__") {
@@ -964,7 +920,7 @@ fn decode_blocks(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeErro
                     }
                 }
                 2 | 7 => {
-                    let c = parse(&blocks[i].content)?;
+                    let c = parse(&content)?;
                     if !db.get("characters").map(|v| !v.is_nullish()).unwrap_or(false) {
                         db.insert("characters", Value::new_arr());
                     }
@@ -972,17 +928,17 @@ fn decode_blocks(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeErro
                         a.push(c);
                     }
                 }
-                4 => db.insert("botPresets", parse(&blocks[i].content)?),
-                5 => db.insert("modules", parse(&blocks[i].content)?),
-                9 => db.insert("plugins", parse(&blocks[i].content)?),
-                10 => db.insert("loadouts", parse(&blocks[i].content)?),
+                4 => db.insert("botPresets", parse(&content)?),
+                5 => db.insert("modules", parse(&content)?),
+                9 => db.insert("plugins", parse(&content)?),
+                10 => db.insert("loadouts", parse(&content)?),
                 11 => {
-                    if !blocks[i].content.is_empty() {
-                        db.insert("pluginCustomStorage", parse(&blocks[i].content)?)
+                    if !content.is_empty() {
+                        db.insert("pluginCustomStorage", parse(&content)?)
                     }
                 }
                 8 => {
-                    let c = parse(&blocks[i].content)?;
+                    let c = parse(&content)?;
                     let key = match c.get("key") {
                         Value::Str(s) => s.to_string(),
                         Value::Num(n) => crate::jsjson::number_to_string(*n),
@@ -991,31 +947,80 @@ fn decode_blocks(data: &Bytes, opts: &DecodeOptions) -> Result<Value, DecodeErro
                     db.insert(key, c.get("data").clone());
                 }
                 6 => {
-                    if let Some(resolve) = opts.resolve_remote {
-                        let info = parse(&blocks[i].content)?;
-                        let name = info.get("name").as_str().unwrap_or("").to_string();
-                        let ty = info.get("type").as_f64().unwrap_or(-1.0) as i32;
-                        match resolve(&name, ty) {
-                            Some(b) => blocks.push(Block { name, ty, content: b.to_vec() }),
-                            None => log::warn!("[RisuSaveDecoder] Remote block {name} could not be resolved"),
+                    if opts.resolve_remote.is_some() {
+                        let info = parse(&content)?;
+                        let rname = info.get("name").as_str().unwrap_or("").to_string();
+                        let rty = info.get("type").as_f64().unwrap_or(-1.0) as i32;
+                        if visited.insert((rname.clone(), rty)) {
+                            remotes.push_back((rname, rty));
                         }
                     }
                 }
-                12 => log::warn!("[RisuSaveDecoder] Skipping upstream SaveKV block {}: not supported", blocks[i].name),
+                12 => log::warn!("[RisuSaveDecoder] Skipping upstream SaveKV block {name}: not supported"),
                 _ => {}
             }
             Ok(())
         })();
+        // `content` is dropped right here before moving to the next block,
+        // avoiding holding every decompressed JSON block in RAM simultaneously.
+        drop(content);
         if let Err(e) = r {
-            log::error!("[RisuSaveDecoder] Error processing block {}: {e}", blocks[i].name);
+            log::error!("[RisuSaveDecoder] Error processing block {name}: {e}");
             if let Some(h) = opts.on_block_error {
-                h(&blocks[i].name, ty);
+                h(name, ty);
             }
             if ty == 1 {
                 return derr("Failed to decode root block, cannot proceed with decoding RisuSave data");
             }
         }
-        i += 1;
+        Ok(())
+    };
+
+    // Stream blocks one at a time directly from `data` so huge RISUSAVE\0
+    // databases never hold all decompressed JSON buffers in memory at once.
+    let mut off = MAGIC_BLOCKS.len();
+    while off < data.len() {
+        let Some(&ty_b) = data.get(off) else { break };
+        let Some(&comp_b) = data.get(off + 1) else { break };
+        let Some(&nl_b) = data.get(off + 2) else { break };
+        let ty = ty_b as i32;
+        let compressed = comp_b == 1;
+        let nl = nl_b as usize;
+        let name_end = off + 3 + nl;
+        let Some(name_slice) = data.get(off + 3..name_end.min(data.len())) else { break };
+        let name = String::from_utf8_lossy(name_slice).into_owned();
+        let mut lb = [0u8; 4];
+        for (idx, b) in lb.iter_mut().enumerate() {
+            *b = data.get(name_end + idx).copied().unwrap_or(0);
+        }
+        let len = u32::from_le_bytes(lb) as usize;
+        let start = name_end + 4;
+        let end = start.saturating_add(len).min(data.len());
+        let Some(raw) = data.get(start.min(data.len())..end) else { break };
+        off = start.saturating_add(len);
+        let content = if compressed {
+            match gunzip(raw) {
+                Ok(c) => c,
+                Err(_) => {
+                    if let Some(h) = opts.on_block_error {
+                        h(&name, ty);
+                    }
+                    continue;
+                }
+            }
+        } else {
+            raw.to_vec()
+        };
+        apply_block(&name, ty, content, &mut pending_remotes, &mut visited_remotes)?;
+    }
+
+    if let Some(resolve) = opts.resolve_remote {
+        while let Some((name, ty)) = pending_remotes.pop_front() {
+            match resolve(&name, ty) {
+                Some(b) => apply_block(&name, ty, b.to_vec(), &mut pending_remotes, &mut visited_remotes)?,
+                None => log::warn!("[RisuSaveDecoder] Remote block {name} could not be resolved"),
+            }
+        }
     }
     if !db.get("characters").map(|v| v.is_arr()).unwrap_or(false) {
         db.insert("characters", Value::new_arr());

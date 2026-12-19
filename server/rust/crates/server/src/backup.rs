@@ -15,17 +15,46 @@ use crate::risusave::{self, DecodeOptions};
 use crate::value::{Obj, Value};
 use bytes::{Buf, Bytes, BytesMut};
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const ENTRY_NAME_MAX_BYTES: usize = 1024;
 pub const DISK_HEADROOM: u64 = 2;
+/// Entries above this size (and `database.risudat` regardless of size) are
+/// streamed chunk-by-chunk straight to disk / SQLite so peak RAM stays O(1)
+/// even on 10+ GB `.bin` backups.
+pub const STREAM_SPILL_BYTES: u64 = 8 * 1024 * 1024;
 
-pub fn entry_header(name: &str, len: usize) -> Vec<u8> {
+/// Required free disk space before importing a `.bin` archive of `archive_bytes`.
+/// Periodic PASSIVE WAL checkpoints and disk-spooled `database.risudat` cleanup
+/// keep peak disk growth well below 2x for multi-GB archives (~1.17x + 256 MiB,
+/// capped at 2x for small archives).
+pub fn required_import_disk_bytes(archive_bytes: u64) -> u64 {
+    if archive_bytes == 0 {
+        return 0;
+    }
+    let scaled = archive_bytes
+        .saturating_add(archive_bytes / 6)
+        .saturating_add(256 * 1024 * 1024);
+    scaled.min(archive_bytes.saturating_mul(DISK_HEADROOM))
+}
+
+pub fn try_entry_header(name: &str, len: u64) -> Result<Vec<u8>, String> {
+    if name.len() > u32::MAX as usize {
+        return Err(format!("Backup entry name exceeds 4 GiB limit: {}", name.len()));
+    }
+    if len > u32::MAX as u64 {
+        return Err(format!("Backup entry '{name}' ({len} bytes) exceeds 4 GiB `.bin` frame limit"));
+    }
     let mut h = Vec::with_capacity(8 + name.len());
     h.extend_from_slice(&(name.len() as u32).to_le_bytes());
     h.extend_from_slice(name.as_bytes());
     h.extend_from_slice(&(len as u32).to_le_bytes());
-    h
+    Ok(h)
+}
+
+pub fn entry_header(name: &str, len: usize) -> Vec<u8> {
+    try_entry_header(name, len as u64).unwrap_or_else(|e| panic!("{e}"))
 }
 
 pub fn encode_entry(name: &str, data: &[u8]) -> Vec<u8> {
@@ -72,6 +101,144 @@ impl FrameParser {
     }
     pub fn remaining(&self) -> usize {
         self.buf.len()
+    }
+}
+
+/// Output event of [`StreamFrameParser`].
+#[derive(Debug)]
+pub enum StreamEvent {
+    Small { name: String, data: Bytes },
+    LargeStart { name: String, total_len: u64 },
+    LargeChunk(Bytes),
+    LargeEnd,
+}
+
+enum StreamState {
+    NameLen { buf: [u8; 4], filled: usize },
+    Name { buf: Vec<u8>, len: usize },
+    DataLen { name: String, buf: [u8; 4], filled: usize },
+    SmallData { name: String, buf: Vec<u8>, len: usize },
+    LargeData { remaining: u64 },
+}
+
+/// Fail-fast, O(1)-RAM streaming parser for `.bin` backup archives.
+///
+/// Validates `name_len` (1..=1024) on the very first 4 bytes of every frame so
+/// corrupt/misaligned/non-`.bin` files fail immediately instead of buffering
+/// gigabytes into memory. Entries larger than `spill_bytes` (and
+/// `database.risudat`) are streamed in slices without ever assembling a giant
+/// contiguous buffer in RAM.
+pub struct StreamFrameParser {
+    state: StreamState,
+    spill_bytes: u64,
+}
+
+impl Default for StreamFrameParser {
+    fn default() -> Self {
+        Self::with_spill_bytes(STREAM_SPILL_BYTES)
+    }
+}
+
+impl StreamFrameParser {
+    pub fn with_spill_bytes(spill_bytes: u64) -> Self {
+        Self {
+            state: StreamState::NameLen { buf: [0u8; 4], filled: 0 },
+            spill_bytes,
+        }
+    }
+
+    pub fn is_at_boundary(&self) -> bool {
+        matches!(self.state, StreamState::NameLen { filled: 0, .. })
+    }
+
+    pub fn feed(&mut self, chunk: Bytes, out: &mut Vec<StreamEvent>) -> Result<(), String> {
+        let mut pos = 0usize;
+        let total = chunk.len();
+        while pos < total {
+            let avail = total - pos;
+            match &mut self.state {
+                StreamState::NameLen { buf, filled } => {
+                    let take = (4 - *filled).min(avail);
+                    buf[*filled..*filled + take].copy_from_slice(&chunk[pos..pos + take]);
+                    *filled += take;
+                    pos += take;
+                    if *filled == 4 {
+                        let nl = u32::from_le_bytes(*buf) as usize;
+                        if nl == 0 || nl > ENTRY_NAME_MAX_BYTES {
+                            return Err(format!(
+                                "Invalid backup file header (entry name length {nl} out of range 1..={ENTRY_NAME_MAX_BYTES}). The file may be corrupted or not a RisuAI .bin backup."
+                            ));
+                        }
+                        self.state = StreamState::Name { buf: Vec::with_capacity(nl), len: nl };
+                    }
+                }
+                StreamState::Name { buf, len } => {
+                    let need = *len - buf.len();
+                    let take = need.min(avail);
+                    buf.extend_from_slice(&chunk[pos..pos + take]);
+                    pos += take;
+                    if buf.len() == *len {
+                        let raw = std::mem::take(buf);
+                        let name = String::from_utf8_lossy(&raw).into_owned();
+                        self.state = StreamState::DataLen { name, buf: [0u8; 4], filled: 0 };
+                    }
+                }
+                StreamState::DataLen { name, buf, filled } => {
+                    let take = (4 - *filled).min(avail);
+                    buf[*filled..*filled + take].copy_from_slice(&chunk[pos..pos + take]);
+                    *filled += take;
+                    pos += take;
+                    if *filled == 4 {
+                        let dl = u32::from_le_bytes(*buf) as u64;
+                        let entry_name = std::mem::take(name);
+                        let spill = entry_name == "database.risudat" || dl > self.spill_bytes;
+                        if spill {
+                            out.push(StreamEvent::LargeStart { name: entry_name, total_len: dl });
+                            if dl == 0 {
+                                out.push(StreamEvent::LargeEnd);
+                                self.state = StreamState::NameLen { buf: [0u8; 4], filled: 0 };
+                            } else {
+                                self.state = StreamState::LargeData { remaining: dl };
+                            }
+                        } else if dl == 0 {
+                            out.push(StreamEvent::Small { name: entry_name, data: Bytes::new() });
+                            self.state = StreamState::NameLen { buf: [0u8; 4], filled: 0 };
+                        } else {
+                            let dl_usize = usize::try_from(dl)
+                                .map_err(|_| format!("Backup entry '{entry_name}' ({dl} bytes) exceeds addressable memory"))?;
+                            self.state = StreamState::SmallData {
+                                name: entry_name,
+                                buf: Vec::with_capacity(dl_usize),
+                                len: dl_usize,
+                            };
+                        }
+                    }
+                }
+                StreamState::SmallData { name, buf, len } => {
+                    let need = *len - buf.len();
+                    let take = need.min(avail);
+                    buf.extend_from_slice(&chunk[pos..pos + take]);
+                    pos += take;
+                    if buf.len() == *len {
+                        let entry_name = std::mem::take(name);
+                        let data = Bytes::from(std::mem::take(buf));
+                        out.push(StreamEvent::Small { name: entry_name, data });
+                        self.state = StreamState::NameLen { buf: [0u8; 4], filled: 0 };
+                    }
+                }
+                StreamState::LargeData { remaining } => {
+                    let take = ((*remaining).min(avail as u64)) as usize;
+                    out.push(StreamEvent::LargeChunk(chunk.slice(pos..pos + take)));
+                    pos += take;
+                    *remaining -= take as u64;
+                    if *remaining == 0 {
+                        out.push(StreamEvent::LargeEnd);
+                        self.state = StreamState::NameLen { buf: [0u8; 4], filled: 0 };
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -577,14 +744,40 @@ fn ierr(m: impl Into<String>) -> ImportError {
 pub const ENCRYPTED_MESSAGE: &str = "This backup was exported from the RisuAI web version (risuai.xyz), so its database is encrypted and can only be opened on risuai.xyz. Turn on \"Save Data in Account\" in RisuAI, then use \"Import from RisuAI account\" in Data Migration. Your existing database was not replaced.";
 
 const REPLACED_PREFIXES: [&str; 8] = ["assets/", "inlay/", "inlay_thumb/", "inlay_meta/", "inlay_info/", "coldstorage/", "drafts/", "remotes/"];
-const BATCH_SIZE: usize = 5000;
-const BATCH_BYTES: usize = 64 * 1024 * 1024;
+const BATCH_SIZE: usize = 2000;
+const BATCH_BYTES: usize = 16 * 1024 * 1024;
+/// Run a non-blocking PASSIVE WAL checkpoint every 256 MiB written so the
+/// SQLite WAL does not balloon to the full 9+ GB size of a huge backup.
+const WAL_CHECKPOINT_BYTES: u64 = 256 * 1024 * 1024;
+/// Threshold above which a streamed non-DB kv asset is stored via CDC chunks
+/// (preventing SQLITE_MAX_LENGTH 1 GiB failures on huge assets).
+const LARGE_ASSET_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(Clone, Debug)]
 pub struct ImportResult {
     pub assets_restored: u64,
     pub bytes_received: u64,
     pub cold_storage_failed: u64,
     pub plugin_storage_cold_failed: u64,
+}
+
+enum ActiveLarge {
+    Skip,
+    Database {
+        writer: std::io::BufWriter<std::fs::File>,
+    },
+    InlayFile {
+        id: String,
+        ext: String,
+        writer: std::io::BufWriter<std::fs::File>,
+    },
+    SpoolFile {
+        name: String,
+        key: String,
+        path: PathBuf,
+        len: u64,
+        writer: std::io::BufWriter<std::fs::File>,
+    },
 }
 
 fn sidecar_json(id: &str, info: &Value) -> Vec<u8> {
@@ -599,7 +792,9 @@ fn sidecar_json(id: &str, info: &Value) -> Vec<u8> {
 }
 
 /// The import engine (`importBackupFromSource`), fed entry by entry on a
-/// blocking thread. kv rows are committed in batches (5000 entries / 64 MB).
+/// dedicated thread. kv rows are committed in bounded 16 MiB batches with
+/// periodic PASSIVE WAL checkpoints; `database.risudat` and >8 MiB entries
+/// stream directly to disk so multi-GB backups use O(1) RAM while streaming.
 pub struct Importer {
     kv: std::sync::Arc<Kv>,
     /// Where the imported database document goes (R11 S1).
@@ -607,6 +802,10 @@ pub struct Importer {
     save: PathBuf,
     staging: PathBuf,
     backup_inlays: PathBuf,
+    db_spool_path: PathBuf,
+    entry_spool_path: PathBuf,
+    has_spooled_db: bool,
+    active_large: Option<ActiveLarge>,
     seen: HashSet<String>,
     imported_inlays: HashSet<String>,
     imported_sidecars: HashSet<String>,
@@ -616,6 +815,7 @@ pub struct Importer {
     created_keys: HashSet<String>,
     pending: Vec<(String, Vec<u8>)>,
     pending_bytes: usize,
+    flushed_since_checkpoint: u64,
     pending_db: Option<Bytes>,
     encrypted: bool,
     pub assets_restored: u64,
@@ -627,8 +827,12 @@ impl Importer {
     pub fn begin(kv: std::sync::Arc<Kv>, doc: std::sync::Arc<dyn DocStore>, save: &Path) -> Result<Importer, ImportError> {
         let staging = save.join("inlays_import_staging");
         let backup_inlays = save.join("inlays_import_backup");
+        let db_spool_path = save.join("import_db.tmp");
+        let entry_spool_path = save.join("import_entry.tmp");
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_dir_all(&backup_inlays);
+        let _ = std::fs::remove_file(&db_spool_path);
+        let _ = std::fs::remove_file(&entry_spool_path);
         std::fs::create_dir_all(&staging).map_err(|e| ierr(e.to_string()))?;
         let _ = kv.lock().pragma_update(None, "synchronous", "OFF");
         Ok(Importer {
@@ -637,6 +841,10 @@ impl Importer {
             save: save.to_path_buf(),
             staging,
             backup_inlays,
+            db_spool_path,
+            entry_spool_path,
+            has_spooled_db: false,
+            active_large: None,
             seen: HashSet::new(),
             imported_inlays: HashSet::new(),
             imported_sidecars: HashSet::new(),
@@ -646,11 +854,20 @@ impl Importer {
             created_keys: HashSet::new(),
             pending: Vec::new(),
             pending_bytes: 0,
+            flushed_since_checkpoint: 0,
             pending_db: None,
             encrypted: false,
             assets_restored: 0,
             bytes_received: 0,
         })
+    }
+
+    fn maybe_checkpoint_wal(&mut self, bytes_written: u64) {
+        self.flushed_since_checkpoint += bytes_written;
+        if self.flushed_since_checkpoint >= WAL_CHECKPOINT_BYTES {
+            self.flushed_since_checkpoint = 0;
+            let _ = self.kv.checkpoint("PASSIVE");
+        }
     }
 
     fn stage_inlay(&self, id: &str, ext: &str, data: &[u8], info: &Value) -> Result<(), ImportError> {
@@ -672,21 +889,165 @@ impl Importer {
             return Ok(());
         }
         let rows = std::mem::take(&mut self.pending);
+        let bytes = self.pending_bytes as u64;
         self.pending_bytes = 0;
         let th = self.kv.threshold();
         let created = &mut self.created_keys;
         self.kv
             .tx(|c| {
                 for (k, v) in &rows {
-                    if c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([k])? {
-                    } else {
+                    if !c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([k])? {
                         created.insert(k.clone());
                     }
-                    raw::set(c, k, v, th)?;
+                    if v.len() >= LARGE_ASSET_CHUNK_BYTES {
+                        raw::set_chunked(c, k, v, th)?;
+                    } else {
+                        raw::set(c, k, v, th)?;
+                    }
                 }
                 Ok(())
             })
-            .map_err(|e| ierr(e.to_string()))
+            .map_err(|e| ierr(e.to_string()))?;
+        self.maybe_checkpoint_wal(bytes);
+        Ok(())
+    }
+
+    /// Start streaming a large entry (`database.risudat` or >8 MiB asset/inlay).
+    pub fn begin_large(&mut self, name: String, len: u64) -> Result<(), ImportError> {
+        if self.active_large.is_some() {
+            return Err(ierr("Nested large backup entry"));
+        }
+        if self.encrypted {
+            self.active_large = Some(ActiveLarge::Skip);
+            return Ok(());
+        }
+        if !self.seen.insert(name.clone()) {
+            return Err(ierr(format!("Duplicate backup entry: {name}")));
+        }
+        if name == "database.risudat" {
+            let f = std::fs::File::create(&self.db_spool_path).map_err(|e| ierr(e.to_string()))?;
+            self.active_large = Some(ActiveLarge::Database {
+                writer: std::io::BufWriter::with_capacity(256 * 1024, f),
+            });
+            return Ok(());
+        }
+        if name.starts_with("inlay_thumb/") {
+            self.active_large = Some(ActiveLarge::Skip);
+            return Ok(());
+        }
+        let inlay_raw = name.strip_prefix("inlay/").filter(|s| !s.is_empty() && !s.contains('/')).map(|s| match s.rfind('.') {
+            Some(i) if i > 0 => (s[..i].to_string(), Some(s[i + 1..].to_string())),
+            _ => (s.to_string(), None),
+        });
+        if let Some((id, Some(ext))) = inlay_raw {
+            if !is_safe_inlay_id(&id) {
+                return Err(ierr(format!("Invalid inlay backup entry name: {name}")));
+            }
+            let norm_ext = normalize_inlay_ext(&Value::from(ext.as_str()));
+            let p = self.staging.join(format!("{id}.{norm_ext}"));
+            let f = std::fs::File::create(&p).map_err(|e| ierr(e.to_string()))?;
+            self.active_large = Some(ActiveLarge::InlayFile {
+                id,
+                ext: norm_ext,
+                writer: std::io::BufWriter::with_capacity(256 * 1024, f),
+            });
+            return Ok(());
+        }
+        // Validate non-inlay key upfront before reading gigabytes of payload.
+        let key = if name.starts_with("inlay/") || name.starts_with("inlay_sidecar/") || name.starts_with("inlay_info/") || name == "encryption.risudat" {
+            String::new()
+        } else {
+            resolve_storage_key(&name).map_err(ierr)?
+        };
+        let f = std::fs::File::create(&self.entry_spool_path).map_err(|e| ierr(e.to_string()))?;
+        self.active_large = Some(ActiveLarge::SpoolFile {
+            name,
+            key,
+            path: self.entry_spool_path.clone(),
+            len,
+            writer: std::io::BufWriter::with_capacity(256 * 1024, f),
+        });
+        Ok(())
+    }
+
+    pub fn write_large(&mut self, chunk: &[u8]) -> Result<(), ImportError> {
+        let Some(active) = self.active_large.as_mut() else {
+            return Err(ierr("Unexpected large entry chunk"));
+        };
+        match active {
+            ActiveLarge::Skip => Ok(()),
+            ActiveLarge::Database { writer }
+            | ActiveLarge::InlayFile { writer, .. }
+            | ActiveLarge::SpoolFile { writer, .. } => writer.write_all(chunk).map_err(|e| ierr(e.to_string())),
+        }
+    }
+
+    pub fn end_large(&mut self) -> Result<(), ImportError> {
+        let Some(active) = self.active_large.take() else {
+            return Err(ierr("Unexpected large entry end"));
+        };
+        match active {
+            ActiveLarge::Skip => Ok(()),
+            ActiveLarge::Database { mut writer } => {
+                writer.flush().map_err(|e| ierr(e.to_string()))?;
+                drop(writer);
+                self.has_spooled_db = true;
+                self.pending_db = None;
+                Ok(())
+            }
+            ActiveLarge::InlayFile { id, ext, mut writer } => {
+                writer.flush().map_err(|e| ierr(e.to_string()))?;
+                drop(writer);
+                self.imported_inlays.insert(id.clone());
+                let legacy = self.legacy_info.get(&id).cloned();
+                let mut info = legacy.unwrap_or_else(|| crate::jsobj! {"ext" => ext.as_str(), "name" => id.as_str(), "type" => "image"});
+                if !info.is_obj() {
+                    info = Value::new_obj();
+                }
+                info.set("ext", Value::from(ext.as_str()));
+                self.stage_sidecar(&id, &info)?;
+                if let Some(s) = self.explicit_sidecars.get(&id).cloned() {
+                    self.stage_sidecar(&id, &s)?;
+                } else if !self.imported_sidecars.contains(&id) {
+                    if let Some(l) = self.legacy_info.get(&id).cloned() {
+                        self.stage_sidecar(&id, &l)?;
+                    }
+                }
+                self.assets_restored += 1;
+                Ok(())
+            }
+            ActiveLarge::SpoolFile { name, key, path, len, mut writer } => {
+                writer.flush().map_err(|e| ierr(e.to_string()))?;
+                drop(writer);
+                // Plain large asset (the common case for >8 MiB images/audio/video):
+                // stream straight into CDC-chunked kv without holding it in RAM.
+                if !key.is_empty() && !key.starts_with("coldstorage/") {
+                    self.flush_batch()?;
+                    let mut f = std::fs::File::open(&path).map_err(|e| ierr(e.to_string()))?;
+                    let created = &mut self.created_keys;
+                    self.kv
+                        .tx(|c| {
+                            if !c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([&key])? {
+                                created.insert(key.clone());
+                            }
+                            raw::set_chunked_stream(c, &key, &mut f)
+                        })
+                        .map_err(|e| ierr(e.to_string()))?;
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    self.imported_keys.insert(key);
+                    self.assets_restored += 1;
+                    self.maybe_checkpoint_wal(len);
+                    return Ok(());
+                }
+                // Fallback for legacy JSON inlay / coldstorage >8 MiB: process via `entry`
+                // (already validated as unique in `begin_large`, so remove from `seen` first).
+                let data = std::fs::read(&path).map_err(|e| ierr(e.to_string()))?;
+                let _ = std::fs::remove_file(&path);
+                self.seen.remove(&name);
+                self.entry(name, Bytes::from(data))
+            }
+        }
     }
 
     /// One backup entry.
@@ -789,6 +1150,171 @@ impl Importer {
         Ok(())
     }
 
+    fn take_db_bytes(&mut self) -> Result<Option<Bytes>, ImportError> {
+        if let Some(b) = self.pending_db.take() {
+            return Ok(Some(b));
+        }
+        if self.has_spooled_db {
+            self.has_spooled_db = false;
+            let raw = std::fs::read(&self.db_spool_path).map_err(|e| ierr(format!("Failed to read spooled database.risudat: {e}")))?;
+            let _ = std::fs::remove_file(&self.db_spool_path);
+            return Ok(Some(Bytes::from(raw)));
+        }
+        Ok(None)
+    }
+
+    fn swap_inlays(&self) -> Result<(), ImportError> {
+        let dir = inlay_dir(&self.save);
+        let _ = std::fs::create_dir_all(&dir);
+        let swap = (|| -> std::io::Result<()> {
+            if dir.exists() {
+                std::fs::rename(&dir, &self.backup_inlays)?;
+            }
+            std::fs::rename(&self.staging, &dir)?;
+            std::fs::write(dir.join(".migrated_to_fs"), crate::kv::httpdate_iso(std::time::SystemTime::now()))?;
+            let _ = std::fs::remove_dir_all(&self.backup_inlays);
+            Ok(())
+        })();
+        if let Err(e) = swap {
+            if self.backup_inlays.exists() {
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::rename(&self.backup_inlays, &dir);
+            }
+            let _ = std::fs::remove_dir_all(&self.staging);
+            return Err(ierr(e.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Single-decode, streaming-row finish path used by `/api/backup/import*`
+    /// and `/api/backup/server/restore`: decodes `database.risudat` ONCE, runs
+    /// post-import normalizations in place, writes rows via `write_value_in`
+    /// without building a full `SplitDoc`, and invalidates caches so chats load
+    /// lazily on demand instead of decoding three times.
+    pub fn finish_with_ctx(mut self, incomplete: bool, ctx: &DbCtx, st: &mut DbState) -> Result<ImportResult, ImportError> {
+        let r = self.finish_with_ctx_inner(incomplete, ctx, st);
+        let _ = self.kv.lock().pragma_update(None, "synchronous", "NORMAL");
+        if r.is_err() {
+            self.rollback();
+        }
+        r
+    }
+
+    fn finish_with_ctx_inner(&mut self, incomplete: bool, ctx: &DbCtx, st: &mut DbState) -> Result<ImportResult, ImportError> {
+        if self.encrypted {
+            return Err(ImportError { message: ENCRYPTED_MESSAGE.into(), code: Some("BACKUP_ENCRYPTED") });
+        }
+        if incomplete || self.active_large.is_some() {
+            return Err(ierr("Backup stream ended with incomplete entry"));
+        }
+        let Some(raw_db) = self.take_db_bytes()? else {
+            return Err(ierr("Backup does not contain database.risudat"));
+        };
+        // Flush all assets/coldstorage/remotes into SQLite BEFORE decoding so
+        // remote blocks and cold-storage characters can be resolved in one pass.
+        self.flush_batch()?;
+
+        let has_remote = crate::db::has_remote_blocks(&raw_db);
+        // Restrict REMOTE and coldstorage lookups strictly to keys that arrived
+        // in THIS backup archive so stale rows from the previous DB can never
+        // contaminate a fresh import.
+        let imported_ref = &self.imported_keys;
+        let resolver = |name: &str, _ty: i32| {
+            let key = format!("remotes/{name}.local.bin");
+            if !imported_ref.contains(&key) {
+                return None;
+            }
+            self.kv.get(&key).ok().flatten().map(Bytes::from)
+        };
+        let opts = DecodeOptions {
+            normalize: true,
+            resolve_remote: if has_remote { Some(&resolver) } else { None },
+            ..Default::default()
+        };
+        let mut db = match risusave::decode(&raw_db, &opts) {
+            Ok(v) if v.is_obj() => v,
+            Ok(_) => {
+                return Err(ImportError {
+                    message: "Backup database is not a RisuAI database. The file may be corrupted or encrypted. Your existing database was not replaced.".into(),
+                    code: Some("BACKUP_DATABASE_UNREADABLE"),
+                })
+            }
+            Err(e) => {
+                return Err(ImportError {
+                    message: format!("Backup database could not be decoded ({e}). The file may be corrupted or encrypted. Your existing database was not replaced."),
+                    code: Some("BACKUP_DATABASE_UNREADABLE"),
+                })
+            }
+        };
+        // Free the raw compressed/uncompressed database.risudat buffer before
+        // running normalizations and streaming rows to SQLite.
+        drop(raw_db);
+
+        ctx.normalize_imported_db(st, &mut db, &|k| imported_ref.contains(k));
+
+        let plugin_obj = db.get("pluginCustomStorage").as_obj().filter(|o| !o.is_empty()).cloned();
+        if plugin_obj.is_some() {
+            db.set("pluginCustomStorage", Value::new_obj());
+        }
+
+        for (id, info) in self.legacy_info.clone() {
+            if self.imported_inlays.contains(&id) && !self.imported_sidecars.contains(&id) {
+                self.stage_sidecar(&id, &info)?;
+            }
+        }
+        let imported = &self.imported_keys;
+        let doc = &self.doc;
+        let th = self.kv.threshold();
+        self.kv
+            .tx(|c| {
+                raw::del_prefix(c, plugin_storage::PREFIX)?;
+                if let Some(ref po) = plugin_obj {
+                    let m = plugin_storage::write_from_obj_in(c, po)?;
+                    if m.migrated {
+                        log::info!("[PluginStorage] Migrated {} key(s), {:.1}MB from imported backup to kv", m.keys, m.bytes as f64 / 1048576.0);
+                    }
+                }
+                doc.write_value_in(c, &db)?;
+                for p in REPLACED_PREFIXES {
+                    for k in raw::list(c, p)? {
+                        if !imported.contains(&k) {
+                            raw::del(c, &k)?;
+                        }
+                    }
+                }
+                // DB is already normalized inline with no unresolved REMOTE blocks;
+                // mark migration done so post-import reload uses fast view-only / LazyRows.
+                raw::set(c, crate::db::REMOTE_MIGRATION_MARKER, b"done", th)?;
+                let _ = c.execute_batch("DELETE FROM characters; DELETE FROM chats; DELETE FROM settings; DELETE FROM presets; DELETE FROM modules");
+                Ok(())
+            })
+            .map_err(|e| ierr(e.to_string()))?;
+        drop(plugin_obj);
+        drop(db);
+
+        // SQLite transaction is now durably committed: never delete newly
+        // committed assets if `swap_inlays()` below fails, and invalidate the
+        // old in-memory DB cache right away.
+        self.created_keys.clear();
+        ctx.invalidate(st);
+
+        self.swap_inlays()?;
+        let _ = ctx.kv.gc_chunks();
+        let _ = ctx.kv.checkpoint("TRUNCATE");
+        let res = ImportResult {
+            assets_restored: self.assets_restored,
+            bytes_received: self.bytes_received,
+            cold_storage_failed: st.last_cold_failed,
+            plugin_storage_cold_failed: st.last_plugin_cold_failed,
+        };
+        log::info!(
+            "[Backup Import] Complete: {} assets restored, {:.1}MB processed",
+            res.assets_restored,
+            res.bytes_received as f64 / 1048576.0
+        );
+        Ok(res)
+    }
+
     /// Validate, commit the final transaction and swap the inlay folder.
     /// The caller then invalidates the DB cache and re-decodes.
     pub fn finish(mut self, incomplete: bool) -> Result<ImportResult, ImportError> {
@@ -804,10 +1330,10 @@ impl Importer {
         if self.encrypted {
             return Err(ImportError { message: ENCRYPTED_MESSAGE.into(), code: Some("BACKUP_ENCRYPTED") });
         }
-        if incomplete {
+        if incomplete || self.active_large.is_some() {
             return Err(ierr("Backup stream ended with incomplete entry"));
         }
-        let Some(db) = self.pending_db.take() else { return Err(ierr("Backup does not contain database.risudat")) };
+        let Some(db) = self.take_db_bytes()? else { return Err(ierr("Backup does not contain database.risudat")) };
         match risusave::decode(&db, &DecodeOptions::default()) {
             Ok(v) if v.is_obj() => {}
             Ok(_) => {
@@ -848,31 +1374,13 @@ impl Importer {
                 Ok(())
             })
             .map_err(|e| ierr(e.to_string()))?;
-        // inlay folder swap
-        let dir = inlay_dir(&self.save);
-        let _ = std::fs::create_dir_all(&dir);
-        let swap = (|| -> std::io::Result<()> {
-            if dir.exists() {
-                std::fs::rename(&dir, &self.backup_inlays)?;
-            }
-            std::fs::rename(&self.staging, &dir)?;
-            std::fs::write(dir.join(".migrated_to_fs"), crate::kv::httpdate_iso(std::time::SystemTime::now()))?;
-            let _ = std::fs::remove_dir_all(&self.backup_inlays);
-            Ok(())
-        })();
-        if let Err(e) = swap {
-            if self.backup_inlays.exists() {
-                let _ = std::fs::remove_dir_all(&dir);
-                let _ = std::fs::rename(&self.backup_inlays, &dir);
-            }
-            let _ = std::fs::remove_dir_all(&self.staging);
-            return Err(ierr(e.to_string()));
-        }
+        self.swap_inlays()?;
         Ok(ImportResult { assets_restored: self.assets_restored, bytes_received: self.bytes_received, cold_storage_failed: 0, plugin_storage_cold_failed: 0 })
     }
 
-    /// Failure path: drop rows created by committed batches, staging dirs.
+    /// Failure path: drop rows created by committed batches, staging dirs and temp spools.
     pub fn rollback(&mut self) {
+        self.active_large = None;
         self.pending.clear();
         let created: Vec<String> = self.created_keys.drain().collect();
         if !created.is_empty() {
@@ -882,7 +1390,10 @@ impl Importer {
                 }
                 Ok(())
             });
+            let _ = self.kv.gc_chunks();
         }
+        let _ = std::fs::remove_file(&self.db_spool_path);
+        let _ = std::fs::remove_file(&self.entry_spool_path);
         let _ = std::fs::remove_dir_all(&self.staging);
         let _ = std::fs::remove_dir_all(&self.backup_inlays);
     }
@@ -890,6 +1401,14 @@ impl Importer {
     pub fn abort(mut self) {
         let _ = self.kv.lock().pragma_update(None, "synchronous", "NORMAL");
         self.rollback();
+    }
+}
+
+impl Drop for Importer {
+    fn drop(&mut self) {
+        self.active_large = None;
+        let _ = std::fs::remove_file(&self.db_spool_path);
+        let _ = std::fs::remove_file(&self.entry_spool_path);
     }
 }
 
@@ -936,5 +1455,36 @@ mod tests {
         assert_eq!(resolve_storage_key("coldstorage_12345678-1234-1234-1234-123456789abc.json").unwrap(), "coldstorage/12345678-1234-1234-1234-123456789abc");
         // one backslash matches; a JSON-escaped `\\` does not (same as the JS regex)
         assert_eq!(asset_refs_in_text(r#"{"a":"assets/abc-1.png x assets\q_2.webp assets\\r.png assets/.no"}"#), vec!["assets/abc-1.png", r"assets\q_2.webp"]);
+    }
+    #[test]
+    fn stream_parser_small_large_and_fail_fast() {
+        let mut all = encode_entry("a.png", b"1234");
+        all.extend(encode_entry("big.bin", &[7u8; 40]));
+        all.extend(encode_entry("database.risudat", &[9u8; 25]));
+        let mut p = StreamFrameParser::with_spill_bytes(16);
+        let mut events = Vec::new();
+        for ch in all.chunks(5) {
+            p.feed(Bytes::copy_from_slice(ch), &mut events).unwrap();
+        }
+        assert!(p.is_at_boundary());
+        // Small entry
+        assert!(matches!(&events[0], StreamEvent::Small { name, data } if name == "a.png" && &data[..] == b"1234"));
+        // Large asset streamed
+        assert!(matches!(&events[1], StreamEvent::LargeStart { name, total_len: 40 } if name == "big.bin"));
+        // Corrupt header (huge name_len) fails immediately on first 4 bytes without buffering
+        let mut bad = StreamFrameParser::default();
+        let mut out = Vec::new();
+        let err = bad.feed(Bytes::from_static(&[0xff, 0xff, 0xff, 0x7f]), &mut out);
+        assert!(err.is_err());
+    }
+    #[test]
+    fn disk_headroom_scales_for_multi_gb() {
+        // 9 GiB archive requires ~10.75 GiB instead of 18 GiB
+        let nine_gib = 9u64 * 1024 * 1024 * 1024;
+        let req = required_import_disk_bytes(nine_gib);
+        assert!(req > nine_gib);
+        assert!(req < 11 * 1024 * 1024 * 1024);
+        // Small archive stays capped at 2x
+        assert_eq!(required_import_disk_bytes(1024), 2048);
     }
 }

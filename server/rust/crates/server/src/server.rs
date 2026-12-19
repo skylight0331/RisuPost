@@ -99,6 +99,7 @@ pub(crate) fn init_state(cfg: Config) -> Result<AppState, StartError> {
         backups_dir: std::sync::Mutex::new(backups.clone()),
         stopping: AtomicBool::new(false),
         import_threads: std::sync::atomic::AtomicUsize::new(0),
+        backup_sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
         cfg,
     }));
     state.account_import.set_apply(crate::routes::backup::account_apply_fn(&state));
@@ -173,7 +174,15 @@ struct InFlight {
 fn waits_outside(path: &str) -> bool {
     matches!(
         path,
-        "/api/app/page-events" | "/api/app/shell-events" | "/api/app/pick-folder" | "/api/app/phone-window" | "/api/app/update/check" | "/api/app/update/install" | "/proxy" | "/proxy2"
+        "/api/app/page-events"
+            | "/api/app/shell-events"
+            | "/api/app/pick-folder"
+            | "/api/app/pick-backup"
+            | "/api/app/phone-window"
+            | "/api/app/update/check"
+            | "/api/app/update/install"
+            | "/proxy"
+            | "/proxy2"
     )
 }
 

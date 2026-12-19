@@ -1207,6 +1207,50 @@ impl DbCtx {
         self.finish_decoded(st, db, create_backup)
     }
 
+    /// In-place post-decode normalization for a freshly imported `db` Value
+    /// (chat IDs, folder IDs, cold storage characters, duplicate IDs, upstream
+    /// cold plugin storage resolution). `allowed_cold_key` restricts cold-storage
+    /// reads strictly to keys belonging to this import so leftover rows from the
+    /// previous database can never leak in, and skips pre-commit `.json` kv writes.
+    pub fn normalize_imported_db(&self, st: &mut DbState, db: &mut Value, allowed_cold_key: &dyn Fn(&str) -> bool) {
+        assign_missing_chat_ids(db);
+        normalize_orphan_folder_ids(db);
+        let (_restored, failed) = self.restore_cold_storage_characters_filtered(db, Some(allowed_cold_key));
+        let renamed = dedupe_ids(db);
+        if !renamed.is_empty() {
+            log::warn!(
+                "[Load] Renamed {} duplicate character/chat id(s), keeping each chat's content: {}",
+                renamed.len(),
+                renamed.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+            );
+        }
+        st.last_cold_failed = failed as u64;
+        st.last_plugin_cold_failed = 0;
+        if plugin_storage::has_reserved_keys(db.get("pluginCustomStorage")) {
+            let storage = db.get("pluginCustomStorage").clone();
+            let present = |k: &str| storage.has(k);
+            let r = plugin_storage::resolve_upstream(
+                &storage,
+                &|id| self.read_cold_result_filtered(id, Some(allowed_cold_key)),
+                &present,
+                "database",
+            );
+            let mut ns = storage.clone();
+            for k in plugin_storage::RESERVED_KEYS {
+                ns.delete(k);
+            }
+            for (k, v) in &r.assign {
+                ns.set(k, v.clone());
+            }
+            db.set("pluginCustomStorage", ns);
+            if let Some(rec) = r.record.clone() {
+                append_recovery(db, rec);
+            }
+            st.last_plugin_cold_failed += r.failed as u64;
+            log_plugin_restore("Restored", &r);
+        }
+    }
+
     /// The rest of [`Self::decode_with_persistent_ids`] after the msgpack
     /// decode: id fixes, cold storage, plugin storage split/recovery, and the
     /// blob rewrite when any of them changed the document.
@@ -1316,18 +1360,34 @@ impl DbCtx {
 
     /// readColdPluginItem: Ok(None) = no such item, Err = unreadable.
     fn read_cold_result(&self, name: &str) -> Result<Option<Value>, String> {
+        self.read_cold_result_filtered(name, None)
+    }
+
+    fn read_cold_result_filtered(&self, name: &str, allowed: Option<&dyn Fn(&str) -> bool>) -> Result<Option<Value>, String> {
         let canonical = match crate::backup::cold_storage_key(name) {
             Ok(k) => k,
             Err(e) => return Err(e),
         };
-        let exists = self.kv.size(&canonical).ok().flatten().is_some() || self.kv.size(&format!("{canonical}.json")).ok().flatten().is_some();
+        if let Some(allow) = allowed {
+            if !allow(&canonical) {
+                return Ok(None);
+            }
+        }
+        let exists = self.kv.size(&canonical).ok().flatten().is_some()
+            || (allowed.is_none() && self.kv.size(&format!("{canonical}.json")).ok().flatten().is_some());
         if !exists {
             return Ok(None);
         }
-        self.read_cold_entry(name).map(Some).ok_or_else(|| format!("[ColdStorage] cold item {name} could not be read"))
+        self.read_cold_entry_opts(name, allowed.is_none(), allowed)
+            .map(Some)
+            .ok_or_else(|| format!("[ColdStorage] cold item {name} could not be read"))
     }
 
     fn read_cold_entry(&self, name: &str) -> Option<Value> {
+        self.read_cold_entry_opts(name, true, None)
+    }
+
+    fn read_cold_entry_opts(&self, name: &str, allow_migrate: bool, allowed: Option<&dyn Fn(&str) -> bool>) -> Option<Value> {
         let mut key = name.strip_prefix("coldstorage/").map(str::to_string).unwrap_or_else(|| {
             let re_ok = name.strip_prefix("coldstorage_").map(|r| r.trim_end_matches(".json"));
             match re_ok {
@@ -1342,17 +1402,23 @@ impl DbCtx {
             return None;
         }
         let canonical = format!("coldstorage/{key}");
+        if let Some(allow) = allowed {
+            if !allow(&canonical) {
+                return None;
+            }
+        }
         let legacy = format!("{canonical}.json");
         let (sk, value) = match self.kv.get(&canonical).ok().flatten() {
             Some(v) => (canonical.clone(), v),
-            None => (legacy.clone(), self.kv.get(&legacy).ok().flatten()?),
+            None if allow_migrate => (legacy.clone(), self.kv.get(&legacy).ok().flatten()?),
+            None => return None,
         };
         let (data, gz) = match risusave::gunzip(&value).ok().and_then(|t| crate::jsjson::parse(&t).ok()) {
             Some(v) => (v, true),
             None if sk != canonical => (crate::jsjson::parse(&value).ok()?, false),
             None => return None,
         };
-        if sk != canonical || !gz {
+        if allow_migrate && (sk != canonical || !gz) {
             let _ = self.kv.set(&canonical, &risusave::gzip(&crate::jsjson::to_vec(&data)));
             if sk != canonical {
                 let _ = self.kv.del(&sk);
@@ -1385,12 +1451,16 @@ impl DbCtx {
     }
 
     fn restore_cold_storage_characters(&self, db: &mut Value) -> (usize, usize) {
+        self.restore_cold_storage_characters_filtered(db, None)
+    }
+
+    fn restore_cold_storage_characters_filtered(&self, db: &mut Value, allowed: Option<&dyn Fn(&str) -> bool>) -> (usize, usize) {
         let idx: Vec<usize> = db.get("characters").as_arr().map(|a| a.iter().enumerate().filter(|(_, c)| c.get("coldstorage").truthy()).map(|(i, _)| i).collect()).unwrap_or_default();
         let (mut ok, mut bad) = (0, 0);
         for i in idx {
             let Some(c) = db.obj_mut().and_then(|o| o.get_mut("characters")).and_then(|v| v.arr_mut()).and_then(|a| a.get_mut(i)) else { continue };
             let key = crate::jsjson::to_js_string(c.get("coldstorage"));
-            match self.read_cold_entry(&key).filter(|d| d.get("character").is_obj()) {
+            match self.read_cold_entry_opts(&key, allowed.is_none(), allowed).filter(|d| d.get("character").is_obj()) {
                 Some(d) => {
                     if let (Some(o), Some(src)) = (c.obj_mut(), d.get("character").as_obj()) {
                         for (k, v) in src.iter() {

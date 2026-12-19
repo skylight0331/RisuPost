@@ -261,10 +261,10 @@
         void metaRevision
         if (!base || query.sort !== 'user_recommended') { topRecCounts = {}; return }
         const ctrl = new AbortController()
-        void fetchTopRecommended(base, 40, ctrl.signal).then(rows => {
+        void fetchTopRecommended(base, ctrl.signal).then(rows => {
             if (ctrl.signal.aborted) return
             const next: Record<string, number> = {}
-            for (const row of rows) next[row.card_id] = row.count
+            for (const row of rows) next[row.cardId] = row.count
             topRecCounts = next
         }).catch(() => {})
         return () => ctrl.abort()

@@ -761,7 +761,9 @@ export const getV2PluginAPIs = () => {
                             async close() {
                                 if (closed) return;
                                 closed = true;
-                                await downloadFile(suggested, new Blob(chunks, { type: mimeType }));
+                                const rawName = typeof suggested === 'string' ? suggested.trim() : '';
+                                const safeName = (rawName.replace(/[\r\n\0\\/]+/g, '_').replace(/^\.+$/, '') || 'download').slice(0, 180);
+                                await downloadFile(safeName, new Blob(chunks, { type: mimeType }));
                             },
                             async abort() {
                                 closed = true;
@@ -771,8 +773,8 @@ export const getV2PluginAPIs = () => {
                     }
                 };
             };
-            safeGlobal.downloadFile = (filename: string, data: Uint8Array | ArrayBuffer | string | Blob) =>
-                globalThis.__pluginApis__.downloadFile(filename, data);
+            safeGlobal.downloadFile = (filename: string, data: Uint8Array | ArrayBuffer | string | Blob, mimeType?: string) =>
+                globalThis.__pluginApis__.downloadFile(filename, data, mimeType);
 
             safeGlobal.DBState = {
                 db: toGetter(
@@ -993,7 +995,8 @@ export const getV2PluginAPIs = () => {
             } else if (data instanceof ArrayBuffer) {
                 await downloadFile(safeName, new Blob([data], { type: mimeType || 'application/octet-stream' }));
             } else if (ArrayBuffer.isView(data)) {
-                await downloadFile(safeName, new Blob([new Uint8Array(data.buffer, data.byteOffset, data.byteLength)], { type: mimeType || 'application/octet-stream' }));
+                const copy = new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+                await downloadFile(safeName, new Blob([copy], { type: mimeType || 'application/octet-stream' }));
             } else {
                 throw new Error('Invalid data for downloadFile');
             }

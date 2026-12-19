@@ -1838,7 +1838,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             } else if (data instanceof ArrayBuffer) {
                 await downloadFile(safeName, new Blob([data], { type: mimeType || 'application/octet-stream' }));
             } else if (ArrayBuffer.isView(data)) {
-                await downloadFile(safeName, new Blob([new Uint8Array(data.buffer, data.byteOffset, data.byteLength)], { type: mimeType || 'application/octet-stream' }));
+                const copy = new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+                await downloadFile(safeName, new Blob([copy], { type: mimeType || 'application/octet-stream' }));
             } else {
                 throw new Error('Invalid data for downloadFile');
             }

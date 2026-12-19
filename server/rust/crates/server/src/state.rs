@@ -43,6 +43,9 @@ pub struct Inner {
     /// Card imports running on their own threads (`routes::containers`);
     /// shutdown waits for them, as it waited for the blocking pool.
     pub import_threads: std::sync::atomic::AtomicUsize,
+    /// Per-server chunked backup upload sessions (owned by `AppState` so
+    /// shutting down a server drops every session without leaking `Kv` handles).
+    pub backup_sessions: Mutex<std::collections::HashMap<String, Arc<crate::routes::backup::ChunkedSession>>>,
 }
 
 impl std::ops::Deref for AppState {

@@ -445,17 +445,7 @@ impl Kv {
 
     pub fn list_with_sizes(&self, prefix: &str) -> KvResult<Vec<(String, i64)>> {
         let conn = self.lock();
-        let map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0)));
-        match prefix_range(prefix) {
-            Some((lo, hi)) => conn
-                .prepare_cached("SELECT key, LENGTH(value) as size FROM kv WHERE key >= ? AND key < ?")?
-                .query_map(params![lo, hi], map)?
-                .collect(),
-            None => conn
-                .prepare_cached("SELECT key, LENGTH(value) as size FROM kv WHERE key LIKE ? ESCAPE '\\'")?
-                .query_map([like_prefix(prefix)], map)?
-                .collect(),
-        }
+        raw::list_with_sizes(&conn, prefix)
     }
 
     /// Logical size (reassembled for chunked values).
@@ -922,6 +912,45 @@ pub mod raw {
     pub fn set_chunked(c: &Connection, key: &str, value: &[u8], threshold: usize) -> KvResult<()> {
         put_value_tx(c, key, value, threshold)
     }
+    /// Streams a large value from `reader` straight into fixed 2 MiB chunks in
+    /// `chunks` + `manifest_chunks`, keeping peak RAM at O(1) even for entries
+    /// that exceed SQLite's 1 GiB `SQLITE_MAX_LENGTH` limit.
+    pub fn set_chunked_stream(c: &Connection, key: &str, reader: &mut impl std::io::Read) -> KvResult<()> {
+        const BLOCK: usize = 2 * 1024 * 1024;
+        let now = now_ms();
+        c.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?.execute([key])?;
+        let mut ins_chunk = c.prepare_cached("INSERT OR IGNORE INTO chunks (hash, data) VALUES (?, ?)")?;
+        let mut put_manifest = c.prepare_cached("INSERT OR REPLACE INTO manifest_chunks (manifest_key, seq, hash) VALUES (?, ?, ?)")?;
+        let mut buf = vec![0u8; BLOCK];
+        let mut seq = 0i64;
+        loop {
+            let mut filled = 0usize;
+            while filled < BLOCK {
+                match reader.read(&mut buf[filled..]) {
+                    Ok(0) => break,
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(e))),
+                }
+            }
+            if filled == 0 {
+                break;
+            }
+            let slice = &buf[..filled];
+            let hash = hex::encode(Sha256::digest(slice));
+            ins_chunk.execute(params![hash, slice])?;
+            put_manifest.execute(params![key, seq, hash])?;
+            seq += 1;
+        }
+        if seq == 0 {
+            c.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                .execute(params![key, &[][..], now])?;
+        } else {
+            c.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                .execute(params![key, CHUNK_MARKER, now])?;
+        }
+        Ok(())
+    }
     pub fn insert_ignore(c: &Connection, key: &str, value: &[u8]) -> KvResult<usize> {
         c.prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
             .execute(params![key, value, now_ms()])
@@ -951,15 +980,27 @@ pub mod raw {
         v
     }
     pub fn list_with_sizes(c: &Connection, prefix: &str) -> KvResult<Vec<(String, i64)>> {
+        // Report reassembled logical byte length for CDC-chunked rows (value == CHUNK_MARKER)
+        // so backup export Content-Length, backup-selftest, sync batching, and stats stay exact.
         let map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0)));
         let v = match prefix_range(prefix) {
             Some((lo, hi)) => c
-                .prepare_cached("SELECT key, LENGTH(value) as size FROM kv WHERE key >= ? AND key < ?")?
-                .query_map(params![lo, hi], map)?
+                .prepare_cached(
+                    "SELECT key, CASE WHEN typeof(value) = 'blob' AND LENGTH(value) = 13 AND value = ? \
+                     THEN COALESCE((SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = kv.key), LENGTH(value)) \
+                     ELSE LENGTH(value) END as size \
+                     FROM kv WHERE key >= ? AND key < ?",
+                )?
+                .query_map(params![CHUNK_MARKER, lo, hi], map)?
                 .collect(),
             None => c
-                .prepare_cached("SELECT key, LENGTH(value) as size FROM kv WHERE key LIKE ? ESCAPE '\\'")?
-                .query_map([like_prefix(prefix)], map)?
+                .prepare_cached(
+                    "SELECT key, CASE WHEN typeof(value) = 'blob' AND LENGTH(value) = 13 AND value = ? \
+                     THEN COALESCE((SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = kv.key), LENGTH(value)) \
+                     ELSE LENGTH(value) END as size \
+                     FROM kv WHERE key LIKE ? ESCAPE '\\'",
+                )?
+                .query_map(params![CHUNK_MARKER, like_prefix(prefix)], map)?
                 .collect(),
         };
         v

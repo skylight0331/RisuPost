@@ -521,7 +521,7 @@ async function runSaveDb() {
             // there are zero unsaved edits and no active generation.
             if (level < 15) return
             if (run.changed || run.saveInFlight || run.editSeq !== run.savedEditSeq) return
-            if (run.changeTracker.chats.length > 0 || get(isAnyGenerating)) return
+            if (run.changeTracker.chat.length > 0 || get(isAnyGenerating)) return
             const chars = DBState.db?.characters
             if (!Array.isArray(chars) || chars.length === 0) return
             const activeIdx = get(selectedCharID)

@@ -57,7 +57,7 @@ fn same_device(a: &Path, b: &Path) -> bool {
 }
 
 fn is_backup_filename(n: &str) -> bool {
-    n.strip_prefix("risu-backup-").and_then(|r| r.strip_suffix(".bin")).map(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())).unwrap_or(false)
+    crate::routes::backup::is_restorable_backup_filename(n)
 }
 
 fn mtime_ms(md: &std::fs::Metadata) -> f64 {

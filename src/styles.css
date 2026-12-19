@@ -257,6 +257,14 @@
   }
 }
 
+/* Keep auto-resized textareas free of CSS height transitions so synchronous
+   `height = 0; scrollHeight` measurement always reads the true content height. */
+textarea.text-input-area,
+#messageInputTranslate,
+textarea.message-edit-area {
+  transition: none;
+}
+
 body {
   margin: 0;
   padding: 0;
@@ -767,15 +775,23 @@ annotation {
 }
 
 /* Low-spec device optimization mode (src/ts/gui/lowSpec.svelte.ts):
-   Eliminate expensive GPU backdrop-filter blur readbacks and heavy transitions
-   on older/low-RAM phones without breaking layout or readability. */
+   Eliminate expensive GPU backdrop-filter blur readbacks and smooth-scroll
+   overhead on older/low-RAM phones without breaking layout, loading spinners,
+   character-card animations, or synchronous textarea scrollHeight measurement.
+   (Never set `transition-duration: 0.01ms` on `*`: default `transition-property: all`
+   causes `el.style.height = "0"; el.scrollHeight` to read the pre-transition height!) */
+html.rp-low-spec {
+  --risu-animation-speed: 0.01s !important;
+}
+html.rp-low-spec .nu-root {
+  --nu-t-hover: 0ms;
+  --nu-t-overlay: 0ms;
+  --nu-t-pane: 0ms;
+}
 html.rp-low-spec *,
 html.rp-low-spec *::before,
 html.rp-low-spec *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }

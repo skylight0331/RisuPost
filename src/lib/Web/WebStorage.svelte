@@ -5,6 +5,7 @@
     import { offlineState, registerOffline, applyWebUpdate, restoreRequested } from 'src/ts/web/offline'
     import { vault, StaleLibrary } from 'src/ts/web/vault'
     import { exportLibrary, prepareRestore, type RestorePlan, BadBackup } from 'src/ts/web/backup'
+    import { EncryptedBackupError } from 'src/ts/web/legacy'
     import { isAnyGenerating, preparingGenerations } from 'src/ts/process/generationState'
     import { flushSaves } from 'src/ts/storage/saveLoop.svelte'
     import { checkpointChatDraft } from 'src/ts/storage/chatDraft'
@@ -76,7 +77,8 @@
         try { await action() }
         catch (e) {
             status = ''
-            error = e instanceof BadBackup ? t('파일을 확인하지 못했어요. 백업 형식과 비밀번호를 확인하세요.', 'Check the file format and password.')
+            error = e instanceof EncryptedBackupError ? t('RisuAI 웹에서 암호화된 백업(encryption.risudat)은 직접 불러올 수 없어요. 데스크톱/서버 버전의 RisuAI 계정 가져오기 기능을 이용해 주세요.', 'Encrypted backups exported from RisuAI web (encryption.risudat) cannot be imported directly. Use RisuAI Account Import in the desktop or server edition.')
+                : e instanceof BadBackup ? t('파일을 확인하지 못했어요. 백업 형식과 비밀번호를 확인하세요.', 'Check the file format and password.')
                 : (e as Error)?.name === 'QuotaExceededError' ? t('저장 공간이 부족해요. 기존 데이터는 그대로입니다.', 'Storage is full. Your current data is unchanged.')
                 : e instanceof StaleLibrary ? t('작업 중 데이터가 변경됐어요. 현재 데이터를 유지했으니 다른 작업이 끝난 뒤 다시 시도하세요.', 'Data changed during this operation. Nothing was replaced. Try again once other work finishes.')
                 : t('완료하지 못했어요. 저장 공간과 파일을 확인하고 다시 시도하세요.', 'Could not finish. Check available space and the file, then try again.')

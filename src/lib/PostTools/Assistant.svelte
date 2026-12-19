@@ -340,7 +340,12 @@
         saving = true
         const release = beginTool('assistant')
         undoStack = undo ? undoStack.slice(0,-1) : [...undoStack.slice(-7), { s: batch.s, ops }]
-        if (!undo) plan = undefined
+        if (!undo) {
+            plan = undefined
+            if (variants[variantIndex]) {
+                variants[variantIndex] = { ...variants[variantIndex], plan: undefined, chosen: [] }
+            }
+        }
         try {
             for (const op of ops) {
                 if (op.addedCharacter && !undo) {
@@ -388,7 +393,7 @@
 <div class="rp-stack assistant">
     <div class="rp-row rp-spread">
         <div class="modes" role="group" aria-label={t('사용 방식', 'Mode')}>
-            <button aria-pressed={!local} disabled={busy} onclick={() => { local = false; resetPlan() }}><BotIcon size={16} />{t('대화', 'Ask AI')}</button>
+            <button aria-pressed={!local} disabled={busy} onclick={() => { local = false; resetPlan(); if (variants.length > 0) applyVariant(variantIndex) }}><BotIcon size={16} />{t('대화', 'Ask AI')}</button>
             <button aria-pressed={local && !report} disabled={busy} onclick={() => { local = true; resetPlan() }}><SearchIcon size={15} />{t('앱에서 찾기', 'Search app')}</button>
             <button aria-pressed={!!report} disabled={busy} onclick={inspect}><GaugeIcon size={15} />{t('성능 점검', 'Performance')}</button>
         </div>
@@ -478,7 +483,12 @@
                     <button class="rp-primary" disabled={!chosen.length || !!conflict || busy || unavailable} onclick={() => apply()}>
                         <CheckIcon size={16}/>{t(chosen.length + '건 적용', 'Apply ' + chosen.length)}
                     </button>
-                    <button disabled={busy} onclick={() => { plan = undefined; skipped = 0 }}>{t('취소', 'Dismiss')}</button>
+                    <button disabled={busy} onclick={() => {
+                        plan = undefined; skipped = 0
+                        if (variants[variantIndex]) {
+                            variants[variantIndex] = { ...variants[variantIndex], plan: undefined, chosen: [], skipped: 0 }
+                        }
+                    }}>{t('취소', 'Dismiss')}</button>
                 </div>
                 <p class="rp-muted">{unavailable ? t('생성이 끝나거나 이 화면이 활성화되면 적용할 수 있습니다.', 'Wait for generation to finish and activate this screen.') :
                     t('이 창을 닫기 전까지 최근 변경을 되돌릴 수 있어요.', 'You can undo recent edits until you close this panel.')}</p>

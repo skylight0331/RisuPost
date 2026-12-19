@@ -134,6 +134,25 @@ function tick() {
     if (holds.size > 0) frame = requestAnimationFrame(tick)
 }
 
+export function holdElementHeight(el: HTMLElement | null | undefined, height: number) {
+    if (typeof requestAnimationFrame === 'undefined') return
+    if (!el || !el.isConnected) return
+    if (el.closest('[data-offscreen-skip]')) return
+    if (!Number.isFinite(height) || height <= 0) return
+    const now = performance.now()
+    const existing = holds.get(el)
+    const held = existing ? Math.max(existing.held, height) : height
+    holds.set(el, {
+        held,
+        start: now,
+        lastNatural: existing?.lastNatural ?? held,
+        lastChange: now,
+        prevMinHeight: existing ? existing.prevMinHeight : el.style.minHeight,
+    })
+    el.style.minHeight = `${held}px`
+    if (frame === null) frame = requestAnimationFrame(tick)
+}
+
 /**
  * Call right before the body is rebuilt (an $effect.pre on the {#key}
  * value): the old content is still in the DOM.
@@ -143,21 +162,11 @@ export function holdHeightWhileRerendering(body: Element) {
     const el = holdTarget(body)
     if (!el || !el.isConnected) return
     if (el.closest('[data-offscreen-skip]')) return
-    const now = performance.now()
     const existing = holds.get(el)
     // Already held (a second rebuild before the first caught up): keep the
     // original height and restart the clock.
     const height = existing ? existing.held : (heights.get(el) ?? el.getBoundingClientRect().height)
-    if (height <= 0) return
-    holds.set(el, {
-        held: height,
-        start: now,
-        lastNatural: existing?.lastNatural ?? height,
-        lastChange: now,
-        prevMinHeight: existing ? existing.prevMinHeight : el.style.minHeight,
-    })
-    el.style.minHeight = `${height}px`
-    if (frame === null) frame = requestAnimationFrame(tick)
+    holdElementHeight(el, height)
 }
 
 /** Test helper: drop every hold without touching the DOM. */

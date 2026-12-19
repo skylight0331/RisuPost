@@ -33,6 +33,9 @@ export const USER_INPUT_GRACE_MS = 250
 export const USER_SCROLL_TAIL_MS = 160
 /** Ignore sub-pixel noise. */
 export const MIN_CORRECTION_PX = 1
+/** Maximum time a clamped/replaced anchor snapshot is held while async content
+ * (markdown, inlays, images, translations) settles back to its final height. */
+export const HOLD_WINDOW_MS = 2500
 /** Fine anchor search limits. */
 const FINE_MAX_DEPTH = 12
 const FINE_MAX_CHILDREN = 400
@@ -141,9 +144,18 @@ export function snapshotConsistent(o: {
     observedDelta: number
 }): boolean {
     if (!snapshotCurrent(o)) return false
-    // scrollHeight is clamped to clientHeight, so a list shorter than the
-    // viewport can't be checked — but then nothing scrolls anyway.
-    return Math.abs((o.scrollHeight - o.snapScrollHeight) - o.observedDelta) <= 2
+    const dh = o.scrollHeight - o.snapScrollHeight
+    if (Math.abs(dh - o.observedDelta) <= 2) return true
+    // scrollHeight is clamped to clientHeight when a short list transiently
+    // collapses below the viewport. When the message grows back, scrollHeight
+    // only increases by the portion above clientHeight (0 <= dh <= observedDelta).
+    if (o.snapScrollHeight <= o.snapClientHeight + 1 && o.observedDelta > 0) {
+        return dh >= -2 && dh <= o.observedDelta + 2
+    }
+    if (o.scrollHeight <= o.clientHeight + 1 && o.observedDelta < 0) {
+        return dh <= 2 && dh >= o.observedDelta - 2
+    }
+    return false
 }
 
 const SCROLLGOD_NAME = 'scrollgod'
@@ -188,6 +200,11 @@ interface Snapshot {
     scrollHeight: number
     clientHeight: number
     scrollTop: number
+    /** True while waiting for a replaced or transiently collapsed message to
+     * finish rendering asynchronously so intermediate clamped frames do not
+     * overwrite the pre-collapse anchor at scrollTop = 0. */
+    holding?: boolean
+    holdUntil?: number
 }
 
 export interface ScrollAnchorKeeper {
@@ -297,7 +314,7 @@ export function createScrollAnchorKeeper(opts: {
     function beforeMutation() {
         syncNative()
         if (!enabled()) { snap = null; return }
-        if (!snap || !snapshotCurrent({
+        if (!snap || isExpiredHold(snap) || !snapshotCurrent({
             snapClientHeight: snap.clientHeight,
             clientHeight: scroller.clientHeight,
             snapScrollTop: snap.scrollTop,
@@ -319,41 +336,55 @@ export function createScrollAnchorKeeper(opts: {
 
     /** Move scrollTop so the snapshot's element is back where it was. Returns
      * the message container used when the fine anchor was gone (its content
-     * was replaced), else null. */
-    function restore(s: Snapshot): Element | null {
+     * was replaced) and whether the browser clamped the written scrollTop
+     * (e.g. slammed to 0 while a message transiently collapsed). */
+    function restore(s: Snapshot): { replaced: Element | null, clamped: boolean } {
         let delta = 0
         let replaced: Element | null = null
         if (s.fineEl.isConnected && s.msgEl.parentElement === body) {
             delta = correctionFor(s.fineTop, s.fineEl.getBoundingClientRect().top)
         } else {
             const el = s.msgEl.parentElement === body ? s.msgEl : findMessage(s.key)
-            if (!el) return null // the message itself is gone (deleted / folded away)
+            if (!el) return { replaced: null, clamped: false } // the message itself is gone (deleted / folded away)
             replaced = el
             delta = correctionFor(s.msgTop, el.getBoundingClientRect().top)
         }
+        let clamped = false
         if (delta !== 0) {
-            scroller.scrollTop = scroller.scrollTop + delta
+            const target = scroller.scrollTop + delta
+            scroller.scrollTop = target
             lastWrite = scroller.scrollTop
+            clamped = Math.abs(scroller.scrollTop - target) >= MIN_CORRECTION_PX
         }
-        return replaced
+        return { replaced, clamped }
     }
 
-    /** After a correction on a message whose content was just replaced, keep
-     * holding that message's top until its new content has settled: chat
-     * messages render their markdown asynchronously, so right now the
-     * container may be nearly empty and anything captured from it is moot. */
-    function holdMessage(s: Snapshot, el: Element) {
+    /** Keep holding an anchor snapshot across transient collapses / async
+     * markdown re-renders so intermediate clamped frames (scrollTop = 0) never
+     * overwrite the user's pre-collapse reading position. Preserves the
+     * original deadline so repeated resizes cannot extend a hold indefinitely. */
+    function holdSnapshot(s: Snapshot, el: Element, replaced: boolean) {
         snap = {
             key: s.key,
             msgEl: el,
             msgTop: s.msgTop,
-            fineEl: el,
-            fineTop: s.msgTop,
+            fineEl: replaced ? el : s.fineEl,
+            fineTop: replaced ? s.msgTop : s.fineTop,
             distance: s.distance,
             scrollHeight: scroller.scrollHeight,
             clientHeight: scroller.clientHeight,
             scrollTop: scroller.scrollTop,
+            holding: true,
+            holdUntil: s.holding && s.holdUntil !== undefined ? s.holdUntil : now() + HOLD_WINDOW_MS,
         }
+    }
+
+    function isHolding(s: Snapshot | null): boolean {
+        return !!s?.holding && now() < (s.holdUntil ?? 0)
+    }
+
+    function isExpiredHold(s: Snapshot | null): boolean {
+        return !!s?.holding && now() >= (s.holdUntil ?? 0)
     }
 
     function recordHeights() {
@@ -372,14 +403,21 @@ export function createScrollAnchorKeeper(opts: {
     }
 
     function afterMutation({ sameChat }: { sameChat: boolean }) {
-        const s = snap
-        const replaced = reason(sameChat) === null && s ? restore(s) : null
+        const s = isExpiredHold(snap) ? null : snap
+        const res = reason(sameChat) === null && s ? restore(s) : { replaced: null, clamped: false }
         // Record container heights so a ResizeObserver report that merely
         // reflects this mutation isn't treated as a later change.
         recordHeights()
         observeOthers()
-        if (replaced && s) holdMessage(s, replaced)
-        else capture()
+        if (s && sameChat && (res.replaced || res.clamped)) {
+            holdSnapshot(s, res.replaced ?? s.msgEl, !!res.replaced)
+        } else if (s && sameChat && isHolding(s) && distanceFromBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight) < NEAR_BOTTOM_PX) {
+            // A second reactive flush arrived while we are still clamped at 0
+            // waiting for async markdown/translation to finish expanding.
+            holdSnapshot(s, s.msgEl.parentElement === body ? s.msgEl : (findMessage(s.key) ?? s.msgEl), false)
+        } else {
+            capture()
+        }
         syncNative()
     }
 
@@ -402,16 +440,30 @@ export function createScrollAnchorKeeper(opts: {
             observedDelta += h - prev
         }
         if (!changed) return
-        if (snap && reason() === null && snapshotConsistent({
-            snapClientHeight: snap.clientHeight,
+        const s = isExpiredHold(snap) ? null : snap
+        const holding = isHolding(s)
+        let restored = false
+        let stillClamped = false
+        if (s && reason() === null && snapshotConsistent({
+            snapClientHeight: s.clientHeight,
             clientHeight: scroller.clientHeight,
-            snapScrollHeight: snap.scrollHeight,
+            snapScrollHeight: s.scrollHeight,
             scrollHeight: scroller.scrollHeight,
-            snapScrollTop: snap.scrollTop,
+            snapScrollTop: s.scrollTop,
             scrollTop: scroller.scrollTop,
             observedDelta,
         })) {
-            restore(snap)
+            const res = restore(s)
+            restored = true
+            stillClamped = res.clamped
+        }
+        if (s && (stillClamped || (holding && !restored && Math.abs(scroller.clientHeight - s.clientHeight) <= 1 && distanceFromBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight) < NEAR_BOTTOM_PX))) {
+            // Either restore() was clamped to 0 on a transient collapse, or an
+            // intermediate resize arrived while we are still clamped waiting
+            // for async content to finish expanding; keep holding the original
+            // pre-collapse anchor instead of capturing distance = 0.
+            holdSnapshot(s, s.msgEl.parentElement === body ? s.msgEl : (findMessage(s.key) ?? s.msgEl), false)
+            return
         }
         capture()
     })
@@ -470,6 +522,20 @@ export function createScrollAnchorKeeper(opts: {
         if (!enabled()) { snap = null; setNativeOff(false); return }
         // Our own correction: the snapshot taken right after it still stands.
         if (!userScrolling && Math.abs(scroller.scrollTop - lastWrite) < 1) return
+        // Browser clamp scroll event while holding an anchor across transient
+        // collapse: preserve the hold only when scrollHeight actually shrank
+        // and pushed scrollTop to a clamp boundary; programmatic jumps (search,
+        // "New Message", nav buttons) happen without shrinking and cancel hold.
+        if (!userScrolling && isHolding(snap)) {
+            const shrank = scroller.scrollHeight < snap!.scrollHeight - 1
+            const dist = distanceFromBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight)
+            const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+            const atClampEdge = dist < NEAR_BOTTOM_PX || dist >= maxScroll - 2
+            if (shrank && atClampEdge) {
+                snap = { ...snap!, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight }
+                return
+            }
+        }
         lastWrite = Number.NaN
         capture()
     }

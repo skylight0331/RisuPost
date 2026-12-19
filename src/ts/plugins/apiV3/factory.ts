@@ -498,6 +498,7 @@ await (async function() {
                     const oldest = trackedBlobUrls.get(oldestKey);
                     if (oldest && oldest.timer) clearTimeout(oldest.timer);
                     trackedBlobUrls.delete(oldestKey);
+                    try { origRevokeObjectURL(oldestKey); } catch (_) {}
                 }
                 trackedBlobUrls.set(url, { blob: obj, timer: null });
             }
@@ -518,20 +519,24 @@ await (async function() {
         };
 
         function decodeDataUrl(href) {
-            const comma = href.indexOf(',');
-            if (comma < 0) return null;
-            const header = href.slice(5, comma);
-            const payload = href.slice(comma + 1);
-            const isBase64 = /;base64$/i.test(header);
-            const mimeType = header.replace(/;base64$/i, '').trim() || 'application/octet-stream';
-            if (isBase64) {
-                const binary = atob(payload.replace(/\s+/g, ''));
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                return { bytes, mimeType };
+            try {
+                const comma = href.indexOf(',');
+                if (comma < 0) return null;
+                const header = href.slice(5, comma);
+                const payload = href.slice(comma + 1);
+                const isBase64 = /;base64$/i.test(header);
+                const mimeType = header.replace(/;base64$/i, '').trim() || 'application/octet-stream';
+                if (isBase64) {
+                    const binary = atob(payload.replace(/\s+/g, ''));
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                    return { bytes, mimeType };
+                }
+                const decoded = decodeURIComponent(payload);
+                return { bytes: new TextEncoder().encode(decoded), mimeType };
+            } catch (_) {
+                return null;
             }
-            const decoded = decodeURIComponent(payload);
-            return { bytes: new TextEncoder().encode(decoded), mimeType };
         }
 
         function triggerHostBlobDownload(filename, blobOrBytes, mimeType) {
@@ -1154,17 +1159,18 @@ export class SandboxHost {
                 try {
                     const rawName = typeof data.filename === 'string' ? data.filename.trim() : '';
                     const safeName = (rawName.replace(/[\r\n\0\\/]+/g, '_').replace(/^\.+$/, '') || 'download').slice(0, 180);
-                    const mime = typeof data.mimeType === 'string' && data.mimeType ? data.mimeType : 'application/octet-stream';
+                    const explicitMime = typeof data.mimeType === 'string' && data.mimeType ? data.mimeType : '';
                     const payload = data.data;
                     let blob: Blob;
                     if (payload instanceof Blob) {
                         blob = payload;
                     } else if (payload instanceof ArrayBuffer) {
-                        blob = new Blob([payload], { type: mime });
+                        blob = new Blob([payload], { type: explicitMime || 'application/octet-stream' });
                     } else if (ArrayBuffer.isView(payload)) {
-                        blob = new Blob([new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)], { type: mime });
+                        const copy = new Uint8Array(new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength));
+                        blob = new Blob([copy], { type: explicitMime || 'application/octet-stream' });
                     } else if (typeof payload === 'string') {
-                        blob = new Blob([payload], { type: mime || 'text/plain;charset=utf-8' });
+                        blob = new Blob([payload], { type: explicitMime || 'text/plain;charset=utf-8' });
                     } else {
                         throw new Error('Invalid download payload');
                     }

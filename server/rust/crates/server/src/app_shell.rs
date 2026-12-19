@@ -74,6 +74,11 @@ pub trait ShellHooks: Send + Sync + 'static {
     /// Native folder dialog. Blocking is fine (called on the blocking pool,
     /// cut off after 10 minutes). `None` = cancelled.
     fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf>;
+    /// Native file picker (used by desktop backup import to stream multi-GB `.bin`
+    /// files straight from disk without crossing WebView or loopback HTTP).
+    fn pick_file(&self, _title: &str, _filter_name: &str, _exts: &[&str]) -> Option<PathBuf> {
+        None
+    }
     /// Only a desktop shell with network access should probe a phone.
     fn supports_phone_windows(&self) -> bool { false }
     /// Open a separate, non-privileged view of a verified phone server.
@@ -107,6 +112,7 @@ pub struct ShellBridge {
     page_events: EventQueue,
     pending_picks: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     open_files: Mutex<HashMap<String, OpenFile>>,
+    picked_backups: Mutex<HashMap<String, OpenFile>>,
     last_shell_poll: Mutex<i64>,
     active_polls: AtomicUsize,
     size_cache: Mutex<Option<(i64, (u64, u64))>>,
@@ -137,6 +143,7 @@ pub fn bridge(data_dir: &Path) -> Arc<ShellBridge> {
         page_events: EventQueue::default(),
         pending_picks: Mutex::new(HashMap::new()),
         open_files: Mutex::new(HashMap::new()),
+        picked_backups: Mutex::new(HashMap::new()),
         last_shell_poll: Mutex::new(0),
         active_polls: AtomicUsize::new(0),
         size_cache: Mutex::new(None),
@@ -154,6 +161,26 @@ impl ShellBridge {
     }
     fn hooks(&self) -> Option<Arc<dyn ShellHooks>> {
         self.hooks.read_or_recover().clone()
+    }
+
+    /// Registers a desktop-picked `.bin` backup path under a one-time token
+    /// (valid for 1 hour, no 2 GiB cap) so `/api/backup/import/local` can stream
+    /// multi-GB files directly from disk without ever accepting arbitrary paths.
+    pub fn register_picked_backup(&self, path: PathBuf, size: u64) -> String {
+        let now = crate::auth::now_ms();
+        let mut map = self.picked_backups.lock_or_recover();
+        map.retain(|_, e| e.expires >= now);
+        let id = crate::auth::random_hex(16);
+        map.insert(id.clone(), OpenFile { path, size, expires: now + 3_600_000 });
+        id
+    }
+
+    /// Consumes a one-time token previously issued by [`Self::register_picked_backup`].
+    pub fn take_picked_backup(&self, id: &str) -> Option<(PathBuf, u64)> {
+        let now = crate::auth::now_ms();
+        let mut map = self.picked_backups.lock_or_recover();
+        map.retain(|_, e| e.expires >= now);
+        map.remove(id).map(|e| (e.path, e.size))
     }
 
     /// Files opened with the app (the in-process form of POST /api/app/open-files).
@@ -543,6 +570,7 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/info", get(info))
             .route("/api/app/data-location", post(data_location))
             .route("/api/app/pick-folder", post(pick_folder))
+            .route("/api/app/pick-backup", post(pick_backup))
             .route("/api/app/notify", post(notify))
             .route("/api/app/keep-awake", post(keep_awake))
             .route("/api/app/phone-window", post(phone::connect))
@@ -817,6 +845,38 @@ async fn pick_folder(State(s): State<AppState>, axum::Extension(c): Ext, Connect
         r
     };
     express::ok_json(json!({"path": picked.filter(|p| !p.is_empty())}))
+}
+
+async fn pick_backup(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else {
+        return express::json(404, &json!({"supported": false}));
+    };
+    let body = match json_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let title = js_or_empty(body.get("title"));
+    let job = tokio::task::spawn_blocking(move || h.pick_file(&title, "RisuAI Backup", &["bin"]));
+    let picked = match tokio::time::timeout(PICK_TIMEOUT, job).await {
+        Ok(Ok(p)) => p,
+        _ => return express::json(504, &json!({"error": "File picker timed out"})),
+    };
+    let Some(path) = picked else {
+        return express::ok_json(json!({"ok": true, "cancelled": true}));
+    };
+    let Ok(md) = std::fs::metadata(&path) else {
+        return express::json(404, &json!({"error": "Selected backup file could not be read"}));
+    };
+    if !md.is_file() {
+        return express::json(400, &json!({"error": "Selected path is not a file"}));
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "backup.bin".into());
+    let size = md.len();
+    let token = c.bridge.register_picked_backup(path, size);
+    express::ok_json(json!({"ok": true, "cancelled": false, "token": token, "name": name, "size": size}))
 }
 
 /// `String(v || '')`.

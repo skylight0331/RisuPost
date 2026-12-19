@@ -6,6 +6,7 @@ import { getDatabase, type Chat } from "../storage/database.svelte";
 import { fetchChatFromServer } from "../storage/chatStorage";
 import * as pluginStorageStore from "../plugins/pluginStorageStore";
 import { language } from "src/lang";
+import { appShellKind, pickBackupFile, reportMobileWork } from "../native/shell";
 
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
@@ -298,54 +299,93 @@ export async function SavePartialLocalBackup(){
     }
 }
 
-export function LoadLocalBackup(){
+async function finishLocalBackupImport(
+    run: (onProgress: (loaded: number, total: number, phase?: string) => void) => Promise<Awaited<ReturnType<typeof forageStorage.importBackup>>>,
+    label: string,
+) {
+    reportMobileWork(true)
+    alertWait(`Loading local Backup... (${label})`)
+    let result: Awaited<ReturnType<typeof forageStorage.importBackup>>
     try {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.bin';
-        input.onchange = async () => {
-            if (!input.files || input.files.length === 0) {
-                input.remove();
-                return;
-            }
-            const file = input.files[0];
-            input.remove();
-            alertWait(`Loading local Backup... (Uploading ${file.name})`);
-            let result: Awaited<ReturnType<typeof forageStorage.importBackup>>
-            try {
-                result = await forageStorage.importBackup(file, (loaded, total) => {
-                    const progress = total > 0 ? ((loaded / total) * 100).toFixed(2) : '0.00'
-                    alertWait(`Loading local Backup... (${progress}%)`)
-                })
-            } catch (error) {
-                // The server rejected the file before replacing the database
-                // (encrypted upstream account backup, corrupt payload, ...).
-                // Explain why instead of surfacing it as an uncaught error.
-                console.error(error)
-                const code = (error as { code?: unknown })?.code
-                alertError(code === 'BACKUP_ENCRYPTED'
-                    ? language.errors.backupEncryptedAccount
-                    : String((error as Error)?.message ?? error))
+        result = await run((loaded, total, phase) => {
+            if (phase === 'apply') {
+                alertWait('Loading local Backup... (Applying database...)')
                 return
             }
-            const coldStorageWarnings = [
-                result.coldStorageFailed ? `${result.coldStorageFailed} character(s)` : '',
-                result.pluginStorageColdFailed ? `${result.pluginStorageColdFailed} plugin storage item(s)` : '',
-            ].filter(Boolean)
-            if (coldStorageWarnings.length > 0) {
-                alertError(`Warning: ${coldStorageWarnings.join(' and ')} could not be restored from cold storage. The imported save may be incomplete. The app will now reload.`)
-                await waitAlert()
-            } else {
-                alertStore.set({
-                    type: "wait",
-                    msg: "Success, Refreshing your app."
-                });
-            }
-            location.search = ''
-            location.reload()
-        };
+            const progress = total > 0 ? ((loaded / total) * 100).toFixed(2) : '0.00'
+            alertWait(`Loading local Backup... (${progress}%)`)
+        })
+    } catch (error) {
+        // The server rejected the file before replacing the database
+        // (encrypted upstream account backup, corrupt payload, ...).
+        // Explain why instead of surfacing it as an uncaught error.
+        console.error(error)
+        const code = (error as { code?: unknown })?.code
+        alertError(code === 'BACKUP_ENCRYPTED'
+            ? language.errors.backupEncryptedAccount
+            : String((error as Error)?.message ?? error))
+        return
+    } finally {
+        reportMobileWork(false)
+    }
+    const coldStorageWarnings = [
+        result.coldStorageFailed ? `${result.coldStorageFailed} character(s)` : '',
+        result.pluginStorageColdFailed ? `${result.pluginStorageColdFailed} plugin storage item(s)` : '',
+    ].filter(Boolean)
+    if (coldStorageWarnings.length > 0) {
+        alertError(`Warning: ${coldStorageWarnings.join(' and ')} could not be restored from cold storage. The imported save may be incomplete. The app will now reload.`)
+        await waitAlert()
+    } else {
+        alertStore.set({
+            type: "wait",
+            msg: "Success, Refreshing your app."
+        });
+    }
+    location.search = ''
+    location.reload()
+}
 
-        input.click();
+function openBrowserBackupInput() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.bin';
+    input.onchange = async () => {
+        if (!input.files || input.files.length === 0) {
+            input.remove();
+            return;
+        }
+        const file = input.files[0];
+        input.remove();
+        await finishLocalBackupImport(
+            (onProgress) => forageStorage.importBackup(file, onProgress),
+            `Uploading ${file.name}`,
+        )
+    };
+    input.click();
+}
+
+export function LoadLocalBackup(){
+    try {
+        // Synchronously check desktop shell so web/Safari/Android/iOS call
+        // `input.click()` directly inside the user's click gesture without
+        // awaiting an async boundary first.
+        const kind = appShellKind()
+        if (kind === 'windows' || kind === 'linux' || kind === 'macos') {
+            void (async () => {
+                const picked = await pickBackupFile('RisuAI Backup (.bin)')
+                if (picked) {
+                    if ('cancelled' in picked) return
+                    await finishLocalBackupImport(
+                        (onProgress) => forageStorage.importBackupFromLocalToken(picked.token, picked.size, onProgress),
+                        `Reading ${picked.name}`,
+                    )
+                    return
+                }
+                openBrowserBackupInput()
+            })()
+            return
+        }
+        openBrowserBackupInput()
     } catch (error) {
         console.error(error);
         alertError('Failed, Is file corrupted?')

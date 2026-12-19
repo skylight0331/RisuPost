@@ -88,6 +88,21 @@ pub fn pick_folder(app: &AppHandle, title: &str, start: &Path) -> Option<PathBuf
     dialog.blocking_pick_folder().and_then(|path| path.into_path().ok())
 }
 
+/// Native file dialog over the main window (blocks the calling thread).
+pub fn pick_file(app: &AppHandle, title: &str, filter_name: &str, exts: &[&str]) -> Option<PathBuf> {
+    let mut dialog = app.dialog().file();
+    if !title.is_empty() {
+        dialog = dialog.set_title(title);
+    }
+    if !exts.is_empty() {
+        dialog = dialog.add_filter(if filter_name.is_empty() { "Files" } else { filter_name }, exts);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.blocking_pick_file().and_then(|path| path.into_path().ok())
+}
+
 /// Keeps the desktop display and system awake on demand (per-device toggle).
 pub fn set_keep_awake(on: bool) {
     #[cfg(windows)]
@@ -170,6 +185,9 @@ impl risupost_server::app_shell::ShellHooks for Hooks {
     }
     fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf> {
         pick_folder(&self.0, title, start)
+    }
+    fn pick_file(&self, title: &str, filter_name: &str, exts: &[&str]) -> Option<PathBuf> {
+        pick_file(&self.0, title, filter_name, exts)
     }
     #[cfg(windows)]
     fn update_status(&self) -> Option<serde_json::Value> {

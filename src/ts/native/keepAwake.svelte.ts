@@ -28,8 +28,9 @@ type WakeLockSentinelLike = {
 
 let sentinel: WakeLockSentinelLike | null = null
 let initialized = false
+let applySeq = 0
 
-async function acquireWebWakeLock(): Promise<boolean> {
+async function acquireWebWakeLock(seq: number): Promise<boolean> {
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return false
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false
     if (sentinel && !sentinel.released) return true
@@ -37,6 +38,10 @@ async function acquireWebWakeLock(): Promise<boolean> {
         const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<WakeLockSentinelLike> } }
         const lock = await nav.wakeLock?.request('screen')
         if (!lock) return false
+        if (seq !== applySeq || !keepAwakeState.on) {
+            try { await lock.release() } catch { /* ignore */ }
+            return false
+        }
         sentinel = lock
         lock.addEventListener?.('release', () => {
             if (sentinel === lock) {
@@ -59,13 +64,16 @@ async function releaseWebWakeLock(): Promise<void> {
 }
 
 async function applyKeepAwake(on: boolean): Promise<void> {
+    const seq = ++applySeq
     const kind = appShellKind()
     if (kind === 'android') {
         try {
             const bridge = (globalThis as { RisuPostApp?: { setKeepScreenOn?(enabled: boolean): void } }).RisuPostApp
-            bridge?.setKeepScreenOn?.(on)
-            keepAwakeState.active = on
-            return
+            if (typeof bridge?.setKeepScreenOn === 'function') {
+                bridge.setKeepScreenOn(on)
+                keepAwakeState.active = on
+                return
+            }
         } catch {
             // Fall through to web wakeLock
         }
@@ -74,9 +82,11 @@ async function applyKeepAwake(on: boolean): Promise<void> {
         try {
             const handler = (globalThis as { webkit?: { messageHandlers?: { risupostIOS?: { postMessage(msg: unknown): void } } } })
                 .webkit?.messageHandlers?.risupostIOS
-            handler?.postMessage({ type: 'keepAwake', on })
-            keepAwakeState.active = on
-            return
+            if (typeof handler?.postMessage === 'function') {
+                handler.postMessage({ type: 'keepAwake', on })
+                keepAwakeState.active = on
+                return
+            }
         } catch {
             // Fall through to web wakeLock
         }
@@ -89,20 +99,22 @@ async function applyKeepAwake(on: boolean): Promise<void> {
         } catch {
             // Fall back to WebView Screen Wake Lock API below
         }
+        if (seq !== applySeq) return
         if (on) {
-            const webOk = await acquireWebWakeLock()
-            keepAwakeState.active = serverOk || webOk
+            const webOk = await acquireWebWakeLock(seq)
+            if (seq === applySeq) keepAwakeState.active = serverOk || webOk
         } else {
             await releaseWebWakeLock()
-            keepAwakeState.active = false
+            if (seq === applySeq) keepAwakeState.active = false
         }
         return
     }
     if (on) {
-        keepAwakeState.active = await acquireWebWakeLock()
+        const webOk = await acquireWebWakeLock(seq)
+        if (seq === applySeq) keepAwakeState.active = webOk
     } else {
         await releaseWebWakeLock()
-        keepAwakeState.active = false
+        if (seq === applySeq) keepAwakeState.active = false
     }
 }
 

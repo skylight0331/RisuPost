@@ -42,9 +42,9 @@ export class AutoStorage{
         }
     }
 
-    async createAuth(): Promise<string> {
+    async createAuth(forceRefresh = false): Promise<string> {
         await this.Init()
-        return this.realStorage.createAuth()
+        return this.realStorage.createAuth(forceRefresh)
     }
 
     async getSessionId(): Promise<string> {
@@ -62,9 +62,14 @@ export class AutoStorage{
         return this.realStorage.settingsBackupEstimate()
     }
 
-    async importBackup(file: Blob, onProgress?: (loaded: number, total: number) => void) {
+    async importBackup(file: Blob, onProgress?: (loaded: number, total: number, phase?: string) => void) {
         await this.Init()
         return this.realStorage.importBackup(file, onProgress)
+    }
+
+    async importBackupFromLocalToken(token: string, totalSize: number, onProgress?: (loaded: number, total: number, phase?: string) => void) {
+        await this.Init()
+        return this.realStorage.importBackupFromLocalToken(token, totalSize, onProgress)
     }
 
     async patchItem(key: string, patchData: { patch: any[], expectedHash: string }): Promise<PatchItemResult> {

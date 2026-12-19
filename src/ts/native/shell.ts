@@ -71,15 +71,23 @@ export function appShellKind(): 'android' | 'windows' | 'linux' | 'macos' | 'ios
 }
 
 export async function appApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
-    const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
-    if (path === '/api/browser-server' || path === '/api/app/phone-window' || path === '/api/app/keep-awake') {
-        const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
-        headers['x-risupost-shell'] = shell?.token ?? ''
+    const run = async (forceRefresh: boolean) => {
+        const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth(forceRefresh) }
+        if (path === '/api/browser-server' || path === '/api/app/phone-window' || path === '/api/app/keep-awake' || path === '/api/app/pick-backup') {
+            const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
+            headers['x-risupost-shell'] = shell?.token ?? ''
+        }
+        if (body !== undefined) headers['content-type'] = 'application/json'
+        const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+        const data = await res.json().catch(() => ({}))
+        return { ok: res.ok, status: res.status, data }
     }
-    if (body !== undefined) headers['content-type'] = 'application/json'
-    const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-    const data = await res.json().catch(() => ({}))
-    return { ok: res.ok, status: res.status, data }
+    const first = await run(false)
+    if ((first.status === 400 || first.status === 401) &&
+        ['No auth header', 'Invalid Signature', 'Token Expired'].includes(first.data?.error)) {
+        return await run(true)
+    }
+    return first
 }
 
 /** The shell's info, or null when this page has no app shell (404 in a plain server). */
@@ -87,6 +95,33 @@ export async function fetchAppInfo(): Promise<AppInfo | null> {
     try {
         const result = await appApi('/api/app/info')
         return result.ok ? result.data as AppInfo : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Opens the desktop shell's native `.bin` file picker and returns a one-time
+ * server-side token so multi-GB backups can stream directly from disk without
+ * crossing WebView or loopback HTTP. Returns `null` when unavailable (web/mobile).
+ */
+export async function pickBackupFile(
+    title?: string
+): Promise<{ token: string, name: string, size: number } | { cancelled: true } | null> {
+    const kind = appShellKind()
+    if (kind !== 'windows' && kind !== 'linux' && kind !== 'macos') return null
+    try {
+        const result = await appApi('/api/app/pick-backup', { title: title ?? '' })
+        if (!result.ok) return null
+        if (result.data?.cancelled) return { cancelled: true }
+        if (typeof result.data?.token === 'string' && result.data.token) {
+            return {
+                token: result.data.token,
+                name: String(result.data.name || 'backup.bin'),
+                size: Number(result.data.size) || 0,
+            }
+        }
+        return null
     } catch {
         return null
     }
