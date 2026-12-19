@@ -110,7 +110,10 @@ describe('buildSandboxDocument', () => {
         const source = buildGuestScript('/*user*/')
         expect(source).toContain("document.querySelector('meta#csp-meta')?.remove();")
         expect(source).toContain('RISUPOST_BACK')
+        expect(source).toContain('DOWNLOAD_FILE')
+        expect(source).toContain('showSaveFilePicker')
         expect(source.indexOf('RISUPOST_BACK')).toBeLessThan(source.indexOf('/*user*/'))
+        expect(source.indexOf('DOWNLOAD_FILE')).toBeLessThan(source.indexOf('/*user*/'))
     })
 
     test('keeps the CSP meta and the nonce on the loader', () => {

@@ -2,9 +2,10 @@ import { loadRealmPage, realmImage, webHub } from '../../ts/realmClient'
 import type { RegionHost } from './host'
 
 export async function findRealmCover(id: string, title: string, signal: AbortSignal, host?: RegionHost) {
+    // RisuRealm's 'recommended' sort ignores search terms, so query via 'downloads'.
     const cards = host
-        ? await host.load({q:title, sort:'recommended'}, 0, false, signal)
-        : (await loadRealmPage(webHub, '', {search:title, sort:'recommended', nsfw:false, page:0, signal})).cards
+        ? await host.load({q:title, sort:'downloads'}, 0, false, signal)
+        : (await loadRealmPage(webHub, '', {search:title, sort:'downloads', nsfw:false, page:0, signal})).cards
     const img = cards.find(card => card.id === id)?.img
     if (!img || !realmImage(webHub, img)) throw Error('No matching cover')
     return img

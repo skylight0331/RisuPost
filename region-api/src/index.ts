@@ -5,14 +5,26 @@
 export interface Env {
     DB: D1Database
     ALLOWED_ORIGIN?: string
+    STATS_TOKEN?: string
 }
 
 const VALID_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const VALID_TAG = /^[\p{L}\p{N}_\- ]{1,32}$/u
 const VALID_SLUG = /^[a-z0-9]{6,24}$/
+const VALID_VERSION = /^[0-9a-zA-Z._-]{1,24}$/
+const VALID_LANG = /^[a-zA-Z-]{2,8}$/
+const TELEMETRY_PLATFORMS = new Set(['android', 'ios', 'windows', 'macos', 'linux', 'web', 'personal-web', 'region-web', 'unknown'])
 const COMPAT_MODELS = new Set(['claude', 'gemini', 'gpt', 'deepseek', 'local'])
 const COMPAT_RATINGS = new Set(['great', 'ok', 'poor'])
 const FLAGS = new Set(['nsfw_unflagged', 'broken_link'])
+
+function kstDay(nowMs = Date.now()): string {
+    return new Date(nowMs + 9 * 3600_000).toISOString().slice(0, 10)
+}
+
+function kstDayOffset(daysAgo: number): string {
+    return kstDay(Date.now() - daysAgo * 86_400_000)
+}
 
 const MAX_JSON_BYTES = 524_288 // 512 KiB (for cloud sync payloads)
 const COOCCUR_COOLDOWN_MS = 6 * 60 * 60 * 1000 // 6 hours per voter
@@ -22,7 +34,7 @@ function corsHeaders(env: Env, req: Request): Record<string, string> {
     return {
         'Access-Control-Allow-Origin': origin,
         'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Voter-Token',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Voter-Token, Authorization',
         'Access-Control-Max-Age': '86400',
         'Vary': 'Origin',
     }
@@ -534,6 +546,87 @@ export default {
                         .bind(keyHash).first<{ payload: string }>()
                     return json({ payload: row?.payload ?? null }, 200, env, req)
                 }
+            }
+
+            // 9. Anonymous active-user telemetry (DAU/WAU/MAU + platform/version)
+            if (req.method === 'POST' && path === '/api/telemetry/ping') {
+                const body = await readJson<{ clientId?: unknown, platform?: unknown, version?: unknown, lang?: unknown }>(req, 4096)
+                const rawClientId = typeof body?.clientId === 'string' ? body.clientId.trim() : ''
+                if (rawClientId.length < 16 || rawClientId.length > 64) {
+                    return json({ error: 'Invalid clientId' }, 400, env, req)
+                }
+                const rawPlatform = typeof body?.platform === 'string' ? body.platform.trim().toLowerCase() : 'unknown'
+                const platform = TELEMETRY_PLATFORMS.has(rawPlatform) ? rawPlatform : 'unknown'
+                const rawVersion = typeof body?.version === 'string' ? body.version.trim() : '0.0.0'
+                const version = VALID_VERSION.test(rawVersion) ? rawVersion : '0.0.0'
+                const rawLang = typeof body?.lang === 'string' ? body.lang.trim() : ''
+                const lang = VALID_LANG.test(rawLang) ? rawLang : ''
+
+                const clientHash = (await sha256Hex(`telemetry:${rawClientId}`)).slice(0, 32)
+                const day = kstDay()
+                const now = Date.now()
+
+                await env.DB.batch([
+                    env.DB.prepare(`
+                        INSERT INTO app_pings (day, client_hash, platform, version, lang, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(day, client_hash)
+                        DO UPDATE SET platform = excluded.platform, version = excluded.version, lang = excluded.lang, updated_at = excluded.updated_at
+                    `).bind(day, clientHash, platform, version, lang, now),
+                    env.DB.prepare(`
+                        INSERT INTO app_clients (client_hash, first_day, last_day, platform, version, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(client_hash)
+                        DO UPDATE SET last_day = excluded.last_day, platform = excluded.platform, version = excluded.version, updated_at = excluded.updated_at
+                    `).bind(clientHash, day, day, platform, version, now),
+                ])
+
+                // Keep ping table bounded (~90 days retention, occasional low-cost cleanup)
+                if (Math.random() < 0.02) {
+                    const cutoff = kstDayOffset(90)
+                    await env.DB.prepare('DELETE FROM app_pings WHERE day < ?').bind(cutoff).run()
+                }
+                return json({ ok: true, day }, 200, env, req)
+            }
+
+            if (req.method === 'GET' && path === '/api/telemetry/stats') {
+                if (env.STATS_TOKEN) {
+                    const authHeader = req.headers.get('Authorization') || ''
+                    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+                    const queryToken = url.searchParams.get('token') || ''
+                    if (bearer !== env.STATS_TOKEN && queryToken !== env.STATS_TOKEN) {
+                        return json({ error: 'Unauthorized' }, 401, env, req)
+                    }
+                }
+                const today = kstDay()
+                const yesterday = kstDayOffset(1)
+                const weekStart = kstDayOffset(6)
+                const monthStart = kstDayOffset(29)
+
+                const [dauRow, yestRow, wauRow, mauRow, totalRow, newTodayRow, platformRows, versionRows, dailyRows] = await Promise.all([
+                    env.DB.prepare('SELECT COUNT(DISTINCT client_hash) AS cnt FROM app_pings WHERE day = ?').bind(today).first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT COUNT(DISTINCT client_hash) AS cnt FROM app_pings WHERE day = ?').bind(yesterday).first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT COUNT(DISTINCT client_hash) AS cnt FROM app_pings WHERE day >= ?').bind(weekStart).first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT COUNT(DISTINCT client_hash) AS cnt FROM app_pings WHERE day >= ?').bind(monthStart).first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT COUNT(*) AS cnt FROM app_clients').first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT COUNT(*) AS cnt FROM app_clients WHERE first_day = ?').bind(today).first<{ cnt: number }>(),
+                    env.DB.prepare('SELECT platform, COUNT(*) AS cnt FROM app_clients WHERE last_day >= ? GROUP BY platform ORDER BY cnt DESC').bind(monthStart).all<{ platform: string, cnt: number }>(),
+                    env.DB.prepare('SELECT version, COUNT(*) AS cnt FROM app_clients WHERE last_day >= ? GROUP BY version ORDER BY cnt DESC LIMIT 20').bind(monthStart).all<{ version: string, cnt: number }>(),
+                    env.DB.prepare('SELECT day, COUNT(DISTINCT client_hash) AS cnt FROM app_pings WHERE day >= ? GROUP BY day ORDER BY day ASC').bind(monthStart).all<{ day: string, cnt: number }>(),
+                ])
+
+                return json({
+                    today,
+                    dau: Number(dauRow?.cnt || 0),
+                    yesterdayDau: Number(yestRow?.cnt || 0),
+                    wau: Number(wauRow?.cnt || 0),
+                    mau: Number(mauRow?.cnt || 0),
+                    totalInstalls: Number(totalRow?.cnt || 0),
+                    newToday: Number(newTodayRow?.cnt || 0),
+                    platforms: Object.fromEntries((platformRows.results || []).map(r => [r.platform, Number(r.cnt || 0)])),
+                    versions: Object.fromEntries((versionRows.results || []).map(r => [r.version, Number(r.cnt || 0)])),
+                    daily: (dailyRows.results || []).map(r => ({ day: r.day, active: Number(r.cnt || 0) })),
+                }, 200, env, req)
             }
 
             return json({ error: 'Not found' }, 404, env, req)

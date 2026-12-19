@@ -23,6 +23,7 @@ type AndroidBridge = {
     readIncoming?(id: string, offset: number, length: number): string
     releaseIncoming?(id: string): void
     setBusy?(busy: boolean): void
+    setKeepScreenOn?(on: boolean): void
 }
 
 export type AppInfo = {
@@ -71,7 +72,7 @@ export function appShellKind(): 'android' | 'windows' | 'linux' | 'macos' | 'ios
 
 export async function appApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
     const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
-    if (path === '/api/browser-server' || path === '/api/app/phone-window') {
+    if (path === '/api/browser-server' || path === '/api/app/phone-window' || path === '/api/app/keep-awake') {
         const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
         headers['x-risupost-shell'] = shell?.token ?? ''
     }

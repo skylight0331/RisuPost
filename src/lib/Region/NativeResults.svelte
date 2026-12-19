@@ -9,6 +9,7 @@
     import { risupostVer } from '../../ts/appVersion'
     import {
         fetchBatchMeta,
+        fetchTopRecommended,
         fetchTrendingTags,
         isCommunityBroken,
         isCommunityNsfw,
@@ -54,6 +55,7 @@
     let attempt = $state(0)
     let anchor: HTMLDivElement
     let metaMap = $state.raw<Record<string, SidecarCardMeta>>({})
+    let topRecCounts = $state.raw<Record<string, number>>({})
     let communityTrending = $state<string[]>([])
     let sessionBlurred = $state<Set<string>>(new Set())
 
@@ -144,7 +146,10 @@
             return true
         })
         if (beta && query.sort === 'user_recommended') {
-            return [...baseList].sort((a, b) => (cardMeta(b.id)?.recommends ?? 0) - (cardMeta(a.id)?.recommends ?? 0))
+            return [...baseList].sort((a, b) =>
+                Math.max(cardMeta(b.id)?.recommends ?? 0, topRecCounts[b.id] ?? 0)
+                - Math.max(cardMeta(a.id)?.recommends ?? 0, topRecCounts[a.id] ?? 0)
+            )
         }
         if (beta && query.sort === 'trending' && trendPeriod !== 'default') {
             return [...baseList].sort((a, b) => parseDownloadCount(b.download) - parseDownloadCount(a.download))
@@ -247,6 +252,20 @@
         const ctrl = new AbortController()
         void fetchBatchMeta(base, ids, ctrl.signal).then(items => {
             if (!ctrl.signal.aborted) metaMap = { ...localSubset, ...items }
+        }).catch(() => {})
+        return () => ctrl.abort()
+    })
+
+    $effect(() => {
+        const base = sidecarBase(sidecarUrl)
+        void metaRevision
+        if (!base || query.sort !== 'user_recommended') { topRecCounts = {}; return }
+        const ctrl = new AbortController()
+        void fetchTopRecommended(base, 40, ctrl.signal).then(rows => {
+            if (ctrl.signal.aborted) return
+            const next: Record<string, number> = {}
+            for (const row of rows) next[row.card_id] = row.count
+            topRecCounts = next
         }).catch(() => {})
         return () => ctrl.abort()
     })

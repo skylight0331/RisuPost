@@ -1,13 +1,29 @@
 import type { AssetManifestDescriptor, AssetManifestTuple } from './nodeStorage'
+import { isLowSpecDevice } from '../gui/lowSpec.svelte'
+import { registerMemoryTrimHook } from '../memoryTrim'
 
 // Sized so a heavy setup (character + dozens of asset modules) fits without
 // thrashing: entries are name→path tuples (~1MB per 5,000 assets), and the
 // local name resolver serves the chat render path straight from this cache —
 // an evicted manifest costs a full re-download on the next parse.
+// Scaled down on low-spec / mobile devices so WebView JS heap stays lean.
 const MAX_ENTRIES = 64
-const MAX_BYTES = 32 * 1024 * 1024
+function maxCacheBytes(): number {
+    if (isLowSpecDevice()) return 4 * 1024 * 1024
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) return 10 * 1024 * 1024
+    return 32 * 1024 * 1024
+}
 const fullManifestCache = new Map<string, { items: AssetManifestTuple[]; bytes: number }>()
 let fullManifestCacheBytes = 0
+
+export function clearAssetManifestCache() {
+    fullManifestCache.clear()
+    fullManifestCacheBytes = 0
+}
+
+registerMemoryTrimHook(() => {
+    clearAssetManifestCache()
+})
 
 function estimateTupleBytes(items: AssetManifestTuple[]) {
     let bytes = 0
@@ -23,10 +39,11 @@ export function cacheFullAssetManifest(id: string, items: AssetManifestTuple[]) 
     if (previous) fullManifestCacheBytes -= previous.bytes
     fullManifestCache.delete(id)
     const bytes = estimateTupleBytes(items)
-    if (bytes > MAX_BYTES) return
+    const limit = maxCacheBytes()
+    if (bytes > limit) return
     fullManifestCache.set(id, { items, bytes })
     fullManifestCacheBytes += bytes
-    while (fullManifestCache.size > MAX_ENTRIES || fullManifestCacheBytes > MAX_BYTES) {
+    while (fullManifestCache.size > MAX_ENTRIES || fullManifestCacheBytes > limit) {
         const oldestId = fullManifestCache.keys().next().value as string | undefined
         if (!oldestId) break
         const oldest = fullManifestCache.get(oldestId)

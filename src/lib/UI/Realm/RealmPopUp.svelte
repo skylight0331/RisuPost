@@ -3,7 +3,7 @@
     import BookIcon from '@lucide/svelte/icons/book'
     import FlagIcon from '@lucide/svelte/icons/flag'
     import PaperclipIcon from '@lucide/svelte/icons/paperclip'
-    import { ArrowLeft, ArrowRight, Heart, Bookmark, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, Smile as SmileIcon, Trash2 as TrashIcon, X as XIcon } from '../../Region/icons'
+    import { ArrowLeft, ArrowRight, Heart, Bookmark, Check, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, ShieldAlert, Smile as SmileIcon, ThumbsUp, Trash2 as TrashIcon, Wrench, X as XIcon } from '../../Region/icons'
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertNormal, notifyInfo } from "src/ts/alert";
     import { hubURL, type hubType, downloadRisuHub, getRealmInfo } from "src/ts/characterCards";
@@ -15,6 +15,26 @@
     import { changeChar } from 'src/ts/characters'
     import { cardUrl, externalLinks } from '../../Region/search'
     import { realmImage } from 'src/ts/realmClient'
+    import { loadOverview, type summarizeCard } from '../../Region/overview'
+    import { renderMarkdown } from '../../Region/markdown'
+    import {
+        COMPAT_MODELS,
+        MAX_USER_TAGS_PER_CARD,
+        fetchBatchMeta,
+        fetchRecommendations,
+        isCommunityBroken,
+        isCommunityNsfw,
+        readLocalMeta,
+        sidecarBase,
+        voteCompat,
+        voteFlag,
+        voteRecommend,
+        voteTag,
+        writeLocalCardMeta,
+        type CompatModel,
+        type CompatRating,
+        type SidecarCardMeta,
+    } from '../../Region/sidecar'
 
     interface Props {
         openedData: hubType;
@@ -25,15 +45,192 @@
         favorite?: boolean
         onFavorite?: (item: hubType) => void
         onBookmark?: (item: hubType) => void
+        sidecarUrl?: string
+        onMetaChange?: (id: string, meta: SidecarCardMeta) => void
         installedAt?: number
     }
 
-    let { openedData = $bindable(), onBlock = () => {}, onMove, onTag, onBookmark, onFavorite, localCover, favorite = false, installedAt }: Props = $props();
+    let { openedData = $bindable(), onBlock = () => {}, onMove, onTag, onBookmark, onFavorite, localCover, favorite = false, sidecarUrl = '', onMetaChange, installedAt }: Props = $props();
     const ko = $derived(DBState.db.language === 'ko')
-    const links = $derived(externalLinks(openedData?.desc || ''))
+    const t = (kr: string, en: string) => ko ? kr : en
     import { localThumbnail } from '../../Region/thumbnail.svelte'
     const custom = localThumbnail(() => localCover)
     const thumbnail = $derived(custom.src || realmImage(hubURL, openedData?.img))
+
+    let info = $state.raw<ReturnType<typeof summarizeCard> | null>(null)
+    let infoLoading = $state(false)
+    const emptyMeta = (): SidecarCardMeta => ({ tags: [], flags: { nsfw_unflagged: 0, broken_link: 0 }, myFlags: [], compat: [], recommends: 0, myRecommend: false })
+    let meta = $state<SidecarCardMeta>(emptyMeta())
+    let recIds = $state<string[]>([])
+    let newTag = $state('')
+    let sidecarBusy = $state(false)
+    let sidecarNotice = $state('')
+
+    const hasSidecar = $derived(!!sidecarBase(sidecarUrl))
+    const myTagCount = $derived(meta.tags.filter(tg => tg.mine === 1).length)
+    const links = $derived.by(() => {
+        const seen = new Map<string, { href: string, host: string }>()
+        for (const l of [...externalLinks(openedData?.desc || ''), ...(info?.links ?? [])]) {
+            if (!seen.has(l.href)) seen.set(l.href, l)
+        }
+        return Array.from(seen.values())
+    })
+    const assetSummary = $derived.by(() => {
+        if (!info) return ''
+        const b = info.assetBreakdown
+        const parts: string[] = []
+        if (b.image) parts.push(`${t('이미지', 'Images')} ${b.image}`)
+        if (b.audio) parts.push(`${t('오디오', 'Audio')} ${b.audio}`)
+        if (b.video) parts.push(`${t('비디오', 'Video')} ${b.video}`)
+        if (b.other) parts.push(`${t('기타', 'Other')} ${b.other}`)
+        return parts.join(' · ')
+    })
+    const botTypeLabel = $derived.by(() => {
+        const bt = info?.analysis?.botType
+        if (bt === 'simulation') return t('시뮬레이션봇', 'Simulation')
+        if (bt === 'multi') return t('다인봇', 'Multi-char')
+        return t('단일봇', 'Single')
+    })
+
+    function commitMeta(id: string, next: SidecarCardMeta) {
+        meta = next
+        if (!hasSidecar) writeLocalCardMeta(id, next)
+        onMetaChange?.(id, next)
+    }
+
+    $effect(() => {
+        const id = openedData?.id
+        if (!id) return
+        info = null
+        infoLoading = true
+        recIds = []
+        sidecarNotice = ''
+        newTag = ''
+        const ac = new AbortController()
+        const timer = setTimeout(() => ac.abort(), 18000)
+        void loadOverview(id, ac.signal).then(res => {
+            if (!ac.signal.aborted && openedData?.id === id) info = res
+        }).catch(() => {}).finally(() => {
+            clearTimeout(timer)
+            if (!ac.signal.aborted) infoLoading = false
+        })
+
+        const base = sidecarBase(sidecarUrl)
+        if (!base) {
+            meta = { ...emptyMeta(), ...readLocalMeta()[id] }
+        } else {
+            meta = emptyMeta()
+            void fetchBatchMeta(base, [id], ac.signal).then(batch => {
+                if (!ac.signal.aborted && openedData?.id === id) {
+                    meta = { ...emptyMeta(), ...(batch[id] ?? {}) }
+                }
+            }).catch(() => {})
+            void fetchRecommendations(base, id, ac.signal).then(ids => {
+                if (!ac.signal.aborted && openedData?.id === id) recIds = ids
+            }).catch(() => {})
+        }
+        return () => { clearTimeout(timer); ac.abort() }
+    })
+
+    async function toggleRecommend() {
+        const id = openedData?.id
+        if (!id || sidecarBusy) return
+        const nextActive = !meta.myRecommend
+        sidecarBusy = true
+        sidecarNotice = ''
+        try {
+            if (hasSidecar) {
+                const res = await voteRecommend(sidecarUrl, id, nextActive)
+                commitMeta(id, { ...meta, recommends: res.recommends, myRecommend: res.myRecommend })
+            } else {
+                const count = Math.max(0, (meta.recommends ?? 0) + (nextActive ? 1 : -1))
+                commitMeta(id, { ...meta, recommends: count, myRecommend: nextActive })
+            }
+        } catch {
+            sidecarNotice = t('추천 반영에 실패했어요.', 'Could not save recommendation.')
+        } finally {
+            sidecarBusy = false
+        }
+    }
+
+    async function addOrAgreeTag(rawTag: string, forceAdd = false) {
+        const id = openedData?.id
+        const cleaned = rawTag.trim().replace(/^#+/, '').toLowerCase().slice(0, 32)
+        if (!id || !cleaned || sidecarBusy) return
+        const existing = meta.tags.find(x => x.tag.toLowerCase() === cleaned)
+        const currentMine = existing?.mine === 1
+        const nextVote: 1 | 0 = (forceAdd && !currentMine) ? 1 : (currentMine ? 0 : 1)
+        if (nextVote === 1 && !currentMine && myTagCount >= MAX_USER_TAGS_PER_CARD) {
+            sidecarNotice = t(`한 봇당 최대 ${MAX_USER_TAGS_PER_CARD}개까지만 태그를 달 수 있어요.`, `You can add up to ${MAX_USER_TAGS_PER_CARD} tags per bot.`)
+            return
+        }
+        sidecarBusy = true
+        sidecarNotice = ''
+        try {
+            if (hasSidecar) {
+                const tags = await voteTag(sidecarUrl, id, cleaned, nextVote)
+                commitMeta(id, { ...meta, tags })
+            } else {
+                const tags = meta.tags.map(x => ({ ...x }))
+                const idx = tags.findIndex(x => x.tag.toLowerCase() === cleaned)
+                if (idx >= 0) {
+                    tags[idx].up = Math.max(0, tags[idx].up + (nextVote === 1 ? 1 : -1))
+                    tags[idx].mine = nextVote
+                    if (tags[idx].up === 0) tags.splice(idx, 1)
+                } else if (nextVote === 1) {
+                    tags.push({ tag: cleaned, up: 1, down: 0, mine: 1 })
+                }
+                tags.sort((a, b) => b.up - a.up)
+                commitMeta(id, { ...meta, tags })
+            }
+            if (forceAdd) newTag = ''
+        } catch {
+            sidecarNotice = t('태그 반영에 실패했어요. (최대 5개 제한)', 'Could not save tag (max 5 per card).')
+        } finally {
+            sidecarBusy = false
+        }
+    }
+
+    async function toggleFlag(flag: 'nsfw_unflagged' | 'broken_link') {
+        const id = openedData?.id
+        if (!id || sidecarBusy) return
+        const active = !(meta.myFlags ?? []).includes(flag)
+        sidecarBusy = true
+        sidecarNotice = ''
+        try {
+            if (hasSidecar) {
+                const flags = await voteFlag(sidecarUrl, id, flag, active)
+                const myFlags = active
+                    ? [...new Set([...(meta.myFlags ?? []), flag])]
+                    : (meta.myFlags ?? []).filter(f => f !== flag)
+                commitMeta(id, { ...meta, flags, myFlags })
+            } else {
+                const flags = { ...meta.flags, [flag]: Math.max(0, (meta.flags[flag] ?? 0) + (active ? 1 : -1)) }
+                const myFlags = active
+                    ? [...new Set([...(meta.myFlags ?? []), flag])]
+                    : (meta.myFlags ?? []).filter(f => f !== flag)
+                commitMeta(id, { ...meta, flags, myFlags })
+            }
+        } catch {
+            sidecarNotice = t('신고 반영에 실패했어요.', 'Could not update flag.')
+        } finally {
+            sidecarBusy = false
+        }
+    }
+
+    async function rateCompat(model: CompatModel, rating: CompatRating) {
+        const id = openedData?.id
+        if (!id || !hasSidecar || sidecarBusy) return
+        sidecarBusy = true
+        try {
+            const compat = await voteCompat(sidecarUrl, id, model, rating)
+            commitMeta(id, { ...meta, compat })
+        } catch {
+            sidecarNotice = t('모델 궁합 투표에 실패했어요.', 'Could not save compatibility vote.')
+        } finally {
+            sidecarBusy = false
+        }
+    }
     function key(e: KeyboardEvent) {
         if ($alertStore.type !== 'none' || document.querySelector('dialog[open]')) return
         if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]')) return
@@ -54,6 +251,9 @@
                     {#if openedData.authorname}
                         <span>{ko ? `제작: ${openedData.authorname}` : `Made by ${openedData.authorname}`}</span>
                     {/if}
+                    {#if info?.version}
+                        <span>· {info.version}</span>
+                    {/if}
                     {#if openedData.original}
                         <button type="button" class="rp-fork" onclick={() => {
                             const original = openedData.original
@@ -61,6 +261,13 @@
                             if (original) void getRealmInfo(original)
                         }}>{ko ? '원본 보기' : 'Forked'}</button>
                     {/if}
+                </div>
+                <div class="rp-rec-row">
+                    <button type="button" class="rp-rec-btn" aria-pressed={!!meta.myRecommend} disabled={sidecarBusy} onclick={toggleRecommend}>
+                        <ThumbsUp size={13}/>{t('유저 추천', 'Recommend')} · {meta.recommends ?? 0}
+                    </button>
+                    {#if isCommunityNsfw(meta)}<span class="rp-warn">NSFW</span>{/if}
+                    {#if isCommunityBroken(meta)}<span class="rp-warn">{t('고장난 봇', 'Broken')}</span>{/if}
                 </div>
             </div>
             {#if onMove}
@@ -77,7 +284,9 @@
                 {#if DBState.db.hideAllImages || !thumbnail}
                     <div class="rp-thumb-fallback">?</div>
                 {:else}
-                    <img class="rp-thumb" alt={openedData.name} src={thumbnail} referrerpolicy="no-referrer" />
+                    <a class="rp-thumb-zoom" href={thumbnail} target="_blank" rel="noreferrer" title={t('원본 썸네일 보기', 'View full thumbnail')}>
+                        <img class="rp-thumb" alt={openedData.name} src={thumbnail} referrerpolicy="no-referrer" />
+                    </a>
                 {/if}
                 {#if onFavorite}
                     <button type="button" class="rp-heart" aria-label={ko ? '좋아요' : 'Favorite'} aria-pressed={favorite} onclick={() => onFavorite(openedData)}>
@@ -89,6 +298,119 @@
                 <MultiLangDisplay value={openedData.desc} markdown={true} />
             </div>
         </div>
+
+        {#if info}
+            <div class="rp-stats">
+                <div><span>{t('첫 메시지', 'Greetings')}</span><strong>{info.greetings}</strong></div>
+                <div><span>{t('에셋', 'Assets')}</span><strong>{info.assets}</strong></div>
+                <div><span>{t('로어북 항목', 'Lore entries')}</span><strong>{info.lore}</strong></div>
+            </div>
+            {#if info.analysis}
+                <div class="rp-analysis">
+                    <span class="rp-pill">{botTypeLabel}</span>
+                    <span class="rp-pill">{t(`인물 약 ${info.analysis.characterCount}명`, `~${info.analysis.characterCount} char(s)`)}</span>
+                    {#if info.analysis.emotionsPerChar > 0}
+                        <span class="rp-pill">{t(`인당 감정 약 ${info.analysis.emotionsPerChar}개`, `~${info.analysis.emotionsPerChar} emotions/char`)}</span>
+                    {/if}
+                    {#if info.analysis.outfitsPerChar > 0}
+                        <span class="rp-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
+                    {/if}
+                </div>
+                {#if info.analysis.detectedNames.length || info.analysis.detectedEmotions.length || info.analysis.detectedOutfits.length}
+                    <details class="rp-details">
+                        <summary>{t('인물·감정·복장 상세', 'Characters, emotions and outfits')}</summary>
+                        {#if info.analysis.detectedNames.length}<small>{t('감지된 인물', 'Detected characters')}: {info.analysis.detectedNames.join(', ')}</small>{/if}
+                        {#if info.analysis.detectedEmotions.length}<small>{t('감지된 감정', 'Detected emotions')}: {info.analysis.detectedEmotions.join(', ')}</small>{/if}
+                        {#if info.analysis.detectedOutfits.length}<small>{t('감지된 복장', 'Detected outfits')}: {info.analysis.detectedOutfits.join(', ')}</small>{/if}
+                    </details>
+                {/if}
+            {/if}
+            {#if info.assets > 0}
+                <details class="rp-details">
+                    <summary>{t('에셋 구성 미리보기', 'Asset breakdown')} ({assetSummary || `${info.assets}`})</summary>
+                    {#if info.assetNames.length}
+                        <div class="rp-asset-chips">
+                            {#each info.assetNames as name}<span>{name}</span>{/each}
+                            {#if info.assets > info.assetNames.length}<small>+{info.assets - info.assetNames.length} {t('개 더', 'more')}</small>{/if}
+                        </div>
+                    {:else}
+                        <small>{t('이름 메타데이터가 없는 에셋이에요.', 'No asset names in card metadata.')}</small>
+                    {/if}
+                </details>
+            {/if}
+            {#if info.notes && info.notes.trim() && info.notes.trim() !== (openedData.desc || '').trim()}
+                <details class="rp-details">
+                    <summary>{t('카드 내 제작자 노트', 'Embedded creator notes')}</summary>
+                    <div class="rp-md">{@html renderMarkdown(info.notes)}</div>
+                </details>
+            {/if}
+        {:else if infoLoading}
+            <small class="rp-loading">{t('카드 상세 구성 분석 중…', 'Analyzing card details…')}</small>
+        {/if}
+
+        <section class="rp-community" aria-label={t('유저 태그 및 커뮤니티', 'User tags & community')}>
+            <div class="rp-community-head">
+                <strong>{t('유저 태그', 'User tags')} <small>({myTagCount}/{MAX_USER_TAGS_PER_CARD})</small></strong>
+                <div class="rp-community-flags">
+                    <button type="button" class="rp-flag-btn" aria-pressed={meta.tags.some(tg => /^nsfw$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('nsfw_unflagged')}
+                        onclick={() => { void addOrAgreeTag('nsfw'); void toggleFlag('nsfw_unflagged') }}>
+                        <ShieldAlert size={12}/>NSFW ({Math.max(meta.flags.nsfw_unflagged, meta.tags.find(tg => /^nsfw$/i.test(tg.tag))?.up ?? 0)})
+                    </button>
+                    <button type="button" class="rp-flag-btn" aria-pressed={meta.tags.some(tg => /^(?:고장|broken)$/i.test(tg.tag) && tg.mine === 1) || (meta.myFlags ?? []).includes('broken_link')}
+                        onclick={() => { void addOrAgreeTag('고장'); void toggleFlag('broken_link') }}>
+                        <Wrench size={12}/>{t('고장', 'Broken')} ({Math.max(meta.flags.broken_link, meta.tags.find(tg => /^(?:고장|broken)$/i.test(tg.tag))?.up ?? 0)})
+                    </button>
+                </div>
+            </div>
+            <div class="rp-vote-tags">
+                {#each meta.tags as tg}
+                    <span class="rp-vote-pill">
+                        {#if onTag}
+                            <button type="button" class="rp-vote-jump" onclick={() => { onTag(tg.tag); openedData = null }}>#{tg.tag}</button>
+                        {:else}
+                            <span class="rp-vote-jump">#{tg.tag}</span>
+                        {/if}
+                        <button type="button" class="rp-agree-btn" aria-pressed={tg.mine === 1} onclick={() => addOrAgreeTag(tg.tag)}>
+                            <Check size={11}/>{t('동의', 'Agree')} {tg.up}
+                        </button>
+                    </span>
+                {:else}
+                    <small class="rp-muted-note">{t('아직 유저 태그가 없어요. 봇당 최대 5개까지 직접 달 수 있어요!', 'No user tags yet. Add up to 5 tags per bot!')}</small>
+                {/each}
+            </div>
+            <form class="rp-tag-form" onsubmit={e => { e.preventDefault(); void addOrAgreeTag(newTag, true) }}>
+                <input type="text" maxlength="32" bind:value={newTag} disabled={myTagCount >= MAX_USER_TAGS_PER_CARD}
+                    placeholder={myTagCount >= MAX_USER_TAGS_PER_CARD ? t('이 봇에는 최대 5개까지 등록했어요', 'Reached 5 tags limit') : t('태그 입력 (예: 순애, 시뮬, 상태창)', 'Add tag (e.g. romance, sim)')} />
+                <button type="submit" class="rp-add-tag" disabled={!newTag.trim() || sidecarBusy || myTagCount >= MAX_USER_TAGS_PER_CARD}>{t('태그 추가', 'Add')}</button>
+            </form>
+            {#if hasSidecar}
+                <details class="rp-details">
+                    <summary>{t('모델별 궁합 투표 (ProtonDB 스타일)', 'Model compatibility votes')}</summary>
+                    <div class="rp-compat-list">
+                        {#each COMPAT_MODELS as model}
+                            {@const row = meta.compat.find(c => c.model === model) ?? { model, great: 0, ok: 0, poor: 0 }}
+                            <div class="rp-compat-row">
+                                <span class="rp-compat-model">{model.toUpperCase()}</span>
+                                <button type="button" aria-pressed={row.mine === 'great'} onclick={() => rateCompat(model, 'great')}>{t('최고', 'Great')} {row.great}</button>
+                                <button type="button" aria-pressed={row.mine === 'ok'} onclick={() => rateCompat(model, 'ok')}>{t('무난', 'OK')} {row.ok}</button>
+                                <button type="button" aria-pressed={row.mine === 'poor'} onclick={() => rateCompat(model, 'poor')}>{t('아쉬움', 'Poor')} {row.poor}</button>
+                            </div>
+                        {/each}
+                    </div>
+                </details>
+            {/if}
+            {#if recIds.length}
+                <div class="rp-also">
+                    <small>{t('이 봇을 찜한 사람들이 함께 고른 봇', 'Also favorited by readers')}</small>
+                    <div class="rp-also-list">
+                        {#each recIds.slice(0, 6) as rid}
+                            <button type="button" onclick={() => { openedData = null; void getRealmInfo(rid) }}>{rid.slice(0, 12)}…</button>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
+            {#if sidecarNotice}<small class="rp-muted-note" role="status">{sidecarNotice}</small>{/if}
+        </section>
 
         {#if links.length}
             <div class="rp-links">
@@ -230,11 +552,12 @@
         padding: 16px;
     }
     .rp-dialog {
-        --nu-accent: #8350dc;
-        --nu-accent-text: #b695ff;
+        --nu-accent: #c92c52;
+        --nu-accent-text: #e85678;
+        --nu-accent-soft: rgba(201, 44, 82, 0.14);
         width: 100%;
-        max-width: 640px;
-        max-height: 90vh;
+        max-width: 760px;
+        max-height: 92vh;
         overflow-y: auto;
         border-radius: 16px;
         border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc));
@@ -308,12 +631,51 @@
     .rp-thumb-box {
         position: relative;
         flex-shrink: 0;
-        width: 132px;
-        height: 132px;
-        border-radius: 12px;
+        width: 164px;
+        height: 196px;
+        border-radius: 14px;
         overflow: hidden;
         background: var(--nu-bg-2, var(--risu-theme-darkbutton));
     }
+    .rp-thumb-zoom { display: block; width: 100%; height: 100%; }
+    .rp-rec-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+    .rp-rec-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: var(--nu-bg-2, var(--risu-theme-darkbutton)); color: var(--nu-text-1, var(--risu-theme-textcolor)); font-size: 12px; font-weight: 600; cursor: pointer; }
+    .rp-rec-btn[aria-pressed=true] { background: #c92c52; border-color: #c92c52; color: #fff; }
+    .rp-warn { padding: 2px 7px; border-radius: 999px; background: rgba(201, 44, 82, 0.18); color: #fb7185; font-size: 11px; font-weight: 700; }
+    .rp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--nu-bg-2, var(--risu-theme-darkbutton)); border: 1px solid var(--nu-line, var(--risu-theme-darkborderc)); text-align: center; }
+    .rp-stats span { display: block; font-size: 11px; color: var(--nu-text-2, var(--risu-theme-textcolor2)); }
+    .rp-stats strong { display: block; font-size: 17px; font-weight: 800; color: var(--nu-accent-text); margin-top: 2px; }
+    .rp-analysis { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rp-pill { padding: 3px 10px; border-radius: 999px; background: var(--nu-accent-soft); color: var(--nu-accent-text); font-size: 12px; font-weight: 600; border: 1px solid rgba(201, 44, 82, 0.25); }
+    .rp-details { font-size: 12.5px; color: var(--nu-text-2, var(--risu-theme-textcolor2)); }
+    .rp-details summary { cursor: pointer; font-weight: 600; color: var(--nu-text-1, var(--risu-theme-textcolor)); }
+    .rp-details small { display: block; margin-top: 4px; line-height: 1.5; }
+    .rp-asset-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .rp-asset-chips span { padding: 2px 8px; border-radius: 999px; font-size: 11px; background: var(--nu-bg-2, var(--risu-theme-darkbutton)); border: 1px solid var(--nu-line, var(--risu-theme-darkborderc)); color: var(--nu-text-1, var(--risu-theme-textcolor)); }
+    .rp-md { margin-top: 6px; line-height: 1.6; max-height: 220px; overflow-y: auto; }
+    .rp-loading, .rp-muted-note { font-size: 12px; color: var(--nu-text-2, var(--risu-theme-textcolor2)); }
+    .rp-community { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--nu-bg-2, var(--risu-theme-darkbutton)); border: 1px solid var(--nu-line, var(--risu-theme-darkborderc)); }
+    .rp-community-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+    .rp-community-flags { display: inline-flex; gap: 6px; }
+    .rp-flag-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: transparent; color: var(--nu-text-2, var(--risu-theme-textcolor2)); font-size: 11.5px; cursor: pointer; }
+    .rp-flag-btn[aria-pressed=true] { border-color: #c92c52; background: var(--nu-accent-soft); color: var(--nu-accent-text); }
+    .rp-vote-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rp-vote-pill { display: inline-flex; align-items: center; border-radius: 999px; overflow: hidden; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: var(--nu-bg-0, var(--risu-theme-darkbg)); font-size: 12px; }
+    .rp-vote-jump { border: 0; background: transparent; color: var(--nu-text-1, var(--risu-theme-textcolor)); padding: 3px 8px; cursor: pointer; font-weight: 600; }
+    .rp-agree-btn { border: 0; border-left: 1px solid var(--nu-line, var(--risu-theme-darkborderc)); background: transparent; color: var(--nu-text-2, var(--risu-theme-textcolor2)); padding: 3px 8px; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-size: 11.5px; }
+    .rp-agree-btn[aria-pressed=true] { background: #c92c52; color: #fff; }
+    .rp-tag-form { display: flex; gap: 6px; }
+    .rp-tag-form input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: var(--nu-bg-0, var(--risu-theme-darkbg)); color: var(--nu-text-1, var(--risu-theme-textcolor)); font-size: 12.5px; }
+    .rp-add-tag { height: 34px; padding: 0 12px; border-radius: 8px; border: 0; background: #c92c52; color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .rp-add-tag:disabled { opacity: 0.45; cursor: not-allowed; }
+    .rp-compat-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+    .rp-compat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .rp-compat-model { min-width: 66px; font-size: 11.5px; font-weight: 700; color: var(--nu-text-1, var(--risu-theme-textcolor)); }
+    .rp-compat-row button { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: transparent; color: var(--nu-text-2, var(--risu-theme-textcolor2)); font-size: 11.5px; cursor: pointer; }
+    .rp-compat-row button[aria-pressed=true] { background: #c92c52; border-color: #c92c52; color: #fff; }
+    .rp-also { display: flex; flex-direction: column; gap: 4px; }
+    .rp-also-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rp-also-list button { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc)); background: var(--nu-bg-0, var(--risu-theme-darkbg)); color: var(--nu-accent-text); font-size: 11.5px; cursor: pointer; }
     .rp-thumb {
         width: 100%;
         height: 100%;

@@ -92,6 +92,17 @@ pub fn release_memory() -> Released {
             let _ = malloc_trim(0);
         }
     }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetProcessWorkingSetSize(h_process: *mut std::ffi::c_void, min: usize, max: usize) -> i32;
+        }
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
     log::info!(
         "[Server] release memory: {} server(s), {} manifest cache entr(ies), {} DB cache(s) dropped{}, {} SQLite cache(s) shrunk, {} hook(s)",
         r.servers,

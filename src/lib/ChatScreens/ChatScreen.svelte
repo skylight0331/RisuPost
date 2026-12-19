@@ -2,6 +2,7 @@
     import { getCustomBackground, getEmotion } from "../../ts/util";
     
     import { DBState } from 'src/ts/stores.svelte';
+    import { lowSpecState } from 'src/ts/gui/lowSpec.svelte';
     import { displayTheme } from 'src/ts/gui/plainDisplay.svelte';
     import { CharEmotion, selectedCharID, openModuleListStore, chatEditorOverlay } from "../../ts/stores.svelte";
     import ResizeBox from './ResizeBox.svelte'
@@ -62,7 +63,7 @@
             {/if}
         {/if}
         <div class="h-full w-2xl" style:width="{42 * (DBState.db.waifuWidth / 100)}rem" class:halfwp={$selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none'}>
-            <DefaultChatScreen customStyle={`${externalStyles}backdrop-filter: blur(4px);`} bind:openChatList bind:openModuleList/>
+            <DefaultChatScreen customStyle={`${externalStyles}${lowSpecState.on ? '' : 'backdrop-filter: blur(4px);'}`} bind:openChatList bind:openModuleList/>
         </div>
     </div>
 {:else if DBState.db.theme === 'waifuMobile'}
@@ -73,7 +74,7 @@
             class:per33={$selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none'}
             class:h-full={!($selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none')}
         >
-            <DefaultChatScreen customStyle={`${externalStyles}backdrop-filter: blur(4px);`} bind:openChatList bind:openModuleList/>
+            <DefaultChatScreen customStyle={`${externalStyles}${lowSpecState.on ? '' : 'backdrop-filter: blur(4px);'}`} bind:openChatList bind:openModuleList/>
         </div>
         {#if $selectedCharID >= 0}
             {#if DBState.db.characters[$selectedCharID].viewScreen !== 'none'}

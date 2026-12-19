@@ -36,6 +36,7 @@ class ServerService : Service() {
         private const val CHANNEL = "server"
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.risupost.local.STOP"
+        const val ACTION_RESTART = "dev.risupost.local.RESTART"
 
         // Keeps the WebView origin (and so its cookies and storage) stable across
         // launches, and stays clear of 6001, which a Termux PocketRisu would use.
@@ -134,6 +135,16 @@ class ServerService : Service() {
             return START_NOT_STICKY
         }
         if (foregroundRefused) return START_NOT_STICKY
+        if (intent?.action == ACTION_RESTART) {
+            if (state != State.STARTING) {
+                publish(State.STARTING)
+                thread(name = "pr-restart") {
+                    stopServer(publishStopped = false)
+                    startServer()
+                }
+            }
+            return START_STICKY
+        }
         if (!running && state != State.STARTING) {
             publish(State.STARTING)
             thread(name = "pr-start") { startServer() }
@@ -151,9 +162,9 @@ class ServerService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // The system is short of memory and may kill this process (and the
-        // server in it, uncatchably) next; get pending saves onto disk first.
-        if (level >= TRIM_MEMORY_RUNNING_LOW && state == State.READY) {
+        // Shed rebuildable server caches early on moderate memory pressure so
+        // low-RAM phones do not LMK-kill the process and force a full reboot.
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE && state == State.READY) {
             ServerFlush.request(port)
             Log.i(TAG, "onTrimMemory($level)")
             // Off the main thread: purging the allocator walks its free lists.
@@ -246,7 +257,11 @@ class ServerService : Service() {
         if (zip != null) {
             try {
                 val bound = NativeServer.start(data, appRoot, zip.path, zip.offset, zip.length, chosenPort, token, name)
-                if (bound > 0 && pageServes(bound)) {
+                val served = bound > 0 && (pageServes(bound) || run {
+                    try { Thread.sleep(1_000L) } catch (_: InterruptedException) {}
+                    pageServes(bound)
+                })
+                if (served) {
                     Log.i(TAG, "Serving the screen from the APK (offset ${zip.offset}, ${zip.length} bytes)")
                     AppFiles.dropUnpacked(this)
                     return bound
@@ -293,7 +308,7 @@ class ServerService : Service() {
     }
 
     /** Saves pending changes and stops the server (at most [STOP_GRACE_MS]). */
-    private fun stopServer() {
+    private fun stopServer(publishStopped: Boolean = true) {
         synchronized(serverLock) {
             if (!running) return
             running = false
@@ -306,7 +321,7 @@ class ServerService : Service() {
             if (!finished) Log.w(TAG, "Server did not finish stopping within $STOP_GRACE_MS ms; it continues in the background")
         }
         releaseMulticast()
-        publish(State.STOPPED)
+        if (publishStopped) publish(State.STOPPED)
     }
 
     /** The name the user gave this device in system settings, else maker and model. */

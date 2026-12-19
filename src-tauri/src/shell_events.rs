@@ -88,10 +88,75 @@ pub fn pick_folder(app: &AppHandle, title: &str, start: &Path) -> Option<PathBuf
     dialog.blocking_pick_folder().and_then(|path| path.into_path().ok())
 }
 
+/// Keeps the desktop display and system awake on demand (per-device toggle).
+pub fn set_keep_awake(on: bool) {
+    #[cfg(windows)]
+    {
+        use std::sync::{mpsc, OnceLock};
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadExecutionState(es_flags: u32) -> u32;
+        }
+        static TX: OnceLock<mpsc::Sender<bool>> = OnceLock::new();
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<bool>();
+            let _ = std::thread::Builder::new()
+                .name("risupost-keep-awake".into())
+                .spawn(move || {
+                    while let Ok(enable) = rx.recv() {
+                        let flags = if enable {
+                            ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+                        } else {
+                            ES_CONTINUOUS
+                        };
+                        unsafe {
+                            let _ = SetThreadExecutionState(flags);
+                        }
+                    }
+                    unsafe {
+                        let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                    }
+                });
+            tx
+        });
+        let _ = tx.send(on);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Child, Command};
+        static CAFFEINATE: Mutex<Option<Child>> = Mutex::new(None);
+        let mut guard = CAFFEINATE.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            if guard.is_none() {
+                let pid = std::process::id().to_string();
+                if let Ok(child) = Command::new("/usr/bin/caffeinate")
+                    .args(["-di", "-w", &pid])
+                    .spawn()
+                {
+                    *guard = Some(child);
+                }
+            }
+        } else if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = on;
+    }
+}
+
 /// The in-process server's side of notify / pick-folder.
 pub struct Hooks(pub AppHandle);
 
 impl risupost_server::app_shell::ShellHooks for Hooks {
+    fn set_keep_awake(&self, on: bool) {
+        set_keep_awake(on);
+    }
     fn supports_phone_windows(&self) -> bool {
         cfg!(any(windows, target_os = "linux")) && !cfg!(feature = "update-test")
     }

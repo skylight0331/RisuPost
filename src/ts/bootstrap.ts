@@ -297,6 +297,10 @@ export async function loadData() {
                 : 'Plugin startup was interrupted. Plugins were skipped this time. Disable problematic plugins in settings or restart to retry.')
             if (!standaloneWeb) void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
             if (!standaloneWeb) void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
+            void import('./native/keepAwake.svelte').then((m) => m.initKeepAwake()).catch(() => {})
+            void import('./gui/lowSpec.svelte').then((m) => m.initLowSpecMode()).catch(() => {})
+            void import('./memoryTrim').then((m) => m.initMemoryTrim()).catch(() => {})
+            void import('./telemetry.svelte').then((m) => m.scheduleTelemetryPing(db.language)).catch(() => {})
 
             selectedCharID.set(-1)
 

@@ -110,7 +110,36 @@ type EncodeBlockOption = {
     remote: 'none'|'prefer'|'force'
 }
 
+import { isLowSpecDevice } from '../gui/lowSpec.svelte';
+import { registerMemoryTrimHook } from '../memoryTrim';
+
 const risuSaveCacheMap = new Map<string, {type: RisuSaveType, data: string, name: string}>();
+let risuSaveCacheChars = 0;
+function maxRisuSaveCacheChars(): number {
+    return isLowSpecDevice() ? 2_000_000 : 8_000_000;
+}
+function setRisuSaveCache(key: string, entry: { type: RisuSaveType, data: string, name: string }) {
+    const prev = risuSaveCacheMap.get(key);
+    if (prev) {
+        risuSaveCacheChars -= prev.data.length;
+        risuSaveCacheMap.delete(key);
+    }
+    const maxChars = maxRisuSaveCacheChars();
+    if (entry.data.length > maxChars / 2) return;
+    risuSaveCacheMap.set(key, entry);
+    risuSaveCacheChars += entry.data.length;
+    while (risuSaveCacheMap.size > 64 || risuSaveCacheChars > maxChars) {
+        const oldestKey = risuSaveCacheMap.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        const oldest = risuSaveCacheMap.get(oldestKey);
+        risuSaveCacheMap.delete(oldestKey);
+        risuSaveCacheChars -= oldest?.data.length ?? 0;
+    }
+}
+registerMemoryTrimHook(() => {
+    risuSaveCacheMap.clear();
+    risuSaveCacheChars = 0;
+});
 export class RisuSaveEncoder {
 
     private blocks: { [key: string]: Uint8Array } = {};
@@ -371,7 +400,7 @@ export class RisuSaveEncoder {
         buf.set(nameBuf, 3);
         buf.set(new Uint8Array(lengthBuf), 3 + nameBuf.length);
         buf.set(databuf, 7 + nameBuf.length);
-        risuSaveCacheMap.set(`risuSaveBlock_${arg.name}`, {
+        setRisuSaveCache(`risuSaveBlock_${arg.name}`, {
             type: arg.type,
             data: arg.data,
             name: arg.name,

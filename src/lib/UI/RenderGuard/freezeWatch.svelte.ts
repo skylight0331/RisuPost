@@ -358,5 +358,19 @@ export function startFreezeWatch(appProbe: () => HTMLElement | null) {
             showNotice(() => { setTimeout(() => judge.rearm(), 60_000) })
         },
     })
-    setInterval(() => judge.tick(), FREEZE_TICK_MS)
+    let timer: ReturnType<typeof setInterval> | null = null
+    const startTimer = () => {
+        if (timer) return
+        timer = setInterval(() => judge.tick(), FREEZE_TICK_MS)
+    }
+    const stopTimer = () => {
+        if (!timer) return
+        clearInterval(timer)
+        timer = null
+    }
+    if (document.visibilityState === 'visible') startTimer()
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') startTimer()
+        else stopTimer()
+    })
 }

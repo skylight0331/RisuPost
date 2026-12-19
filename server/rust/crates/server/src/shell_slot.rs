@@ -45,7 +45,11 @@ impl<X> ServerSlot<X> {
     pub fn start_with(&self, launch: impl FnOnce() -> Result<(ServerHandle, X), String>) -> Result<u16, String> {
         let mut slot = self.slot.lock_or_recover();
         if let Some(h) = slot.running.as_ref() {
-            return Ok(h.port);
+            if h.is_alive() {
+                return Ok(h.port);
+            }
+            log::warn!("[Server] previous server thread exited unexpectedly on port {}; restarting", h.port);
+            slot.running = None;
         }
         if !wait_previous(&mut slot, PREVIOUS_STOP_WAIT) {
             return Err("the previous server is still shutting down".into());
@@ -106,7 +110,8 @@ impl<X> ServerSlot<X> {
 
     /// The running server's port, 0 when none runs.
     pub fn port(&self) -> u16 {
-        self.slot.lock_or_recover().running.as_ref().map(|h| h.port).unwrap_or(0)
+        let slot = self.slot.lock_or_recover();
+        slot.running.as_ref().filter(|h| h.is_alive()).map(|h| h.port).unwrap_or(0)
     }
 
     /// Reads what the shell keeps next to the server.

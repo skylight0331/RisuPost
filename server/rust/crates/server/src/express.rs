@@ -31,6 +31,7 @@ struct ReqInfo {
     if_none_match: Option<String>,
     if_modified_since: Option<String>,
     no_cache: bool,
+    is_loopback: bool,
 }
 
 fn finish(status: StatusCode, content_type: Option<&str>, body: Bytes) -> Resp {
@@ -202,6 +203,12 @@ fn req_info(req: &Request) -> ReqInfo {
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(',').any(|d| d.trim().eq_ignore_ascii_case("no-cache")))
         .unwrap_or(false);
+    let forwarded = h.contains_key("x-forwarded-for") || h.contains_key("forwarded");
+    let is_loopback = !forwarded
+        && req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|ci| ci.0.ip().is_loopback());
     ReqInfo {
         method: req.method().clone(),
         url: req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into()),
@@ -209,6 +216,7 @@ fn req_info(req: &Request) -> ReqInfo {
         if_none_match: get(header::IF_NONE_MATCH),
         if_modified_since: get(header::IF_MODIFIED_SINCE),
         no_cache,
+        is_loopback,
     }
 }
 
@@ -383,6 +391,11 @@ fn add_vary(headers: &mut HeaderMap, field: &str) {
 }
 
 async fn compress(info: &ReqInfo, mut resp: Resp) -> Resp {
+    // Skip dynamic Brotli/gzip compression on direct loopback (127.0.0.1 / ::1):
+    // avoids 4+ MiB Brotli window allocation and encode+decode CPU overhead on local apps.
+    if info.is_loopback {
+        return resp;
+    }
     // a byte range (/api/asset) is of the plain body: never encode it
     if resp.status() == StatusCode::PARTIAL_CONTENT || !should_compress(&info.url, resp.headers()) {
         return resp;

@@ -57,7 +57,7 @@ def build_native(abis):
     cmd = ["cargo", "ndk"]
     for abi in abis:
         cmd += ["-t", abi]
-    cmd += ["--platform", str(MIN_API), "build", "--release", "-p", "risupost-android"]
+    cmd += ["--platform", str(MIN_API), "build", "--profile", "release-small", "-p", "risupost-android"]
     env = {**os.environ, "CARGO_TARGET_DIR": CARGO_TARGET, "ANDROID_NDK_HOME": find_ndk()}
     print("$ " + " ".join(cmd))
     started = time.time()
@@ -84,7 +84,12 @@ def max_load_align(path):
 
 
 def stage_native(abi):
-    src = os.path.join(CARGO_TARGET, TRIPLE[abi], "release", LIB)
+    src = os.path.join(CARGO_TARGET, TRIPLE[abi], "release-small", LIB)
+    if not os.path.isfile(src):
+        # Fallback if built manually with --release
+        alt = os.path.join(CARGO_TARGET, TRIPLE[abi], "release", LIB)
+        if os.path.isfile(alt):
+            src = alt
     if not os.path.isfile(src):
         raise SystemExit(f"{src} missing; run without --no-cargo")
     out = os.path.join(MAIN, "jniLibs", abi)

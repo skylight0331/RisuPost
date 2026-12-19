@@ -214,10 +214,17 @@ function renderMarkdown(md:markdownit, data:string){
 // messages of tens of KB markdown-it + highlight.js is most of the parse
 // time. The output depends only on the input and the settings in the key,
 // so a hit is the same string. Bounded by the characters it holds.
+import { isLowSpecDevice } from '../gui/lowSpec.svelte'
+import { registerMemoryTrimHook } from '../memoryTrim'
+
 const mdRenderCache = new Map<string, string>()
 let mdRenderCacheKey = ''
 let mdRenderCacheChars = 0
-const MD_RENDER_CACHE_MAX_CHARS = 8_000_000
+function mdRenderCacheMaxChars(): number {
+    if (isLowSpecDevice()) return 1_500_000
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) return 3_000_000
+    return 8_000_000
+}
 const MD_RENDER_CACHE_MIN_INPUT = 2_000
 
 function mdRenderSettingsKey(){
@@ -256,7 +263,8 @@ async function renderHighlightableMarkdown(data:string) {
         return rendered
     }
     const size = data.length + rendered.length
-    if(size > MD_RENDER_CACHE_MAX_CHARS / 4){
+    const maxChars = mdRenderCacheMaxChars()
+    if(size > maxChars / 4){
         return rendered
     }
     if(!mdRenderCache.has(data)){
@@ -264,7 +272,7 @@ async function renderHighlightableMarkdown(data:string) {
         mdRenderCacheChars += size
     }
     for(const [k, v] of mdRenderCache){
-        if(mdRenderCacheChars <= MD_RENDER_CACHE_MAX_CHARS) break
+        if(mdRenderCacheChars <= maxChars) break
         mdRenderCache.delete(k)
         mdRenderCacheChars -= k.length + v.length
     }
@@ -502,15 +510,30 @@ function getEmoSrc(emoArr: string[][], emoPaths: AssetPaths) {
 }
 
 const fileSrcCache = new Map<string, string>()
+const FILE_SRC_CACHE_MAX = 500
+
+registerMemoryTrimHook(() => {
+    mdRenderCache.clear()
+    mdRenderCacheChars = 0
+    fileSrcCache.clear()
+})
 
 async function getFileSrcCached(path:string){
     if (standaloneWeb) return getFileSrc(path)
     let cached = fileSrcCache.get(path)
     if(cached){
+        fileSrcCache.delete(path)
+        fileSrcCache.set(path, cached)
         return cached
     }
     const src = await getFileSrc(path)
     fileSrcCache.set(path, src)
+    const cap = isLowSpecDevice() ? 150 : FILE_SRC_CACHE_MAX
+    while (fileSrcCache.size > cap) {
+        const oldest = fileSrcCache.keys().next().value as string | undefined
+        if (!oldest) break
+        fileSrcCache.delete(oldest)
+    }
     return src
 }
 

@@ -18,6 +18,9 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
 pub const FORMAT_VERSION: i64 = 1;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const DEFAULT_CACHE_BYTES: usize = 12 * 1024 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const DEFAULT_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]

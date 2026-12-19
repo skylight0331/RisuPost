@@ -16,12 +16,15 @@ export function postLink(base: string, query: Query, id?: string) {
     if (!target || (id && !validId(id))) return null
     return target + '#risuregion?' + (id ? 'character=' + id : paramsFor(query) || 'explore=1')
 }
-export function parseHandoff(hash: string) {
+export function parseHandoff(hash: string): { id: string | null, query: Query | null, collection?: string } | null {
     const prefix = '#risuregion?'
     if (!hash.startsWith(prefix)) return null
     const params = hash.slice(prefix.length)
-    const id = new URLSearchParams(params).get('character')
+    const search = new URLSearchParams(params)
+    const id = search.get('character')
     if (id !== null) return validId(id) ? { id, query: null } : null
+    const collection = search.get('collection')
+    if (collection !== null) return /^[a-z0-9_-]{3,40}$/i.test(collection) ? { id: null, query: null, collection } : null
     const query = readRoute(params)
     return query ? { query, id: null } : null
 }

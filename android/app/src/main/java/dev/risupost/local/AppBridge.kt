@@ -15,6 +15,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Log
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.Toast
@@ -115,6 +116,19 @@ class AppBridge(private val activity: Activity, private val currentWebView: () -
             if (onBusy == null) return@post
             if (count <= 0) ServerService.clearReplyProgress()
             else if (pageBusy) ServerService.updateReplyProgress(summary, started)
+        }
+    }
+
+    /** src/ts/native/keepAwake.svelte.ts: keeps the screen awake while this activity is visible. */
+    @JavascriptInterface
+    fun setKeepScreenOn(on: Boolean) {
+        main.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            if (on) {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 

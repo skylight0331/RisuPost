@@ -225,6 +225,24 @@ final class ServerHost {
         queue.async { risupost_ios_release_memory() }
     }
 
+    /// Waits for any queued background flush/release work before probing the server,
+    /// so returning quickly from the background does not race flush and trigger a false restart.
+    func checkHealthAfterFlush(_ done: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else {
+                DispatchQueue.main.async { done(false) }
+                return
+            }
+            if risupost_ios_port() <= 0 {
+                DispatchQueue.main.async { done(false) }
+                return
+            }
+            DispatchQueue.main.async {
+                self.checkHealth(done)
+            }
+        }
+    }
+
     /// GET / on the server; `done(true)` when it answers (any HTTP status below 500).
     func checkHealth(_ done: @escaping (Bool) -> Void) {
         guard let port = port, let url = URL(string: "http://127.0.0.1:\(port)/") else {

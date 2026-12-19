@@ -80,6 +80,8 @@ pub trait ShellHooks: Send + Sync + 'static {
     fn open_phone_window(&self, _phone: PhoneWindow) -> PhoneWindowResult {
         PhoneWindowResult::Unsupported
     }
+    /// Keep the screen and system awake while the app is open (`/api/app/keep-awake`).
+    fn set_keep_awake(&self, _on: bool) {}
     /// In-app update (`/api/app/update*`), for shells that update themselves
     /// (Windows). `None` = not supported here (the default). The shell owns
     /// everything: where updates come from, signature checks, the user's
@@ -542,6 +544,7 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/data-location", post(data_location))
             .route("/api/app/pick-folder", post(pick_folder))
             .route("/api/app/notify", post(notify))
+            .route("/api/app/keep-awake", post(keep_awake))
             .route("/api/app/phone-window", post(phone::connect))
             .route("/api/app/page-events", get(page_events))
             .route("/api/app/open-files/{id}", get(open_file_get))
@@ -823,6 +826,21 @@ fn js_or_empty(v: &crate::value::Value) -> String {
     } else {
         String::new()
     }
+}
+
+async fn keep_awake(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
+        return r;
+    }
+    let body = match json_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let on = body.get("on").truthy();
+    if let Some(h) = c.bridge.hooks() {
+        let _ = tokio::task::spawn_blocking(move || h.set_keep_awake(on)).await;
+    }
+    express::ok_json(json!({"ok": true, "on": on}))
 }
 
 async fn notify(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {

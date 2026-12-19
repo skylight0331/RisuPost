@@ -21,6 +21,9 @@
     import { realmMode, setRealmEnabled } from "src/lib/NewUI/realmMode.svelte";
     import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, setUiScale, uiScale } from "src/ts/gui/uiScale.svelte";
     import { plainDisplayState, setPlainDisplay } from "src/ts/gui/plainDisplay.svelte";
+    import { keepAwakeState, setKeepAwake } from "src/ts/native/keepAwake.svelte";
+    import { lowSpecState, setLowSpecMode } from "src/ts/gui/lowSpec.svelte";
+    import { telemetryState, setTelemetryEnabled } from "src/ts/telemetry.svelte";
     import SegmentedControl from "src/lib/UI/GUI/SegmentedControl.svelte";
     import { notificationState, saveNotificationSettings } from "src/ts/notifications/center.svelte";
 
@@ -103,6 +106,39 @@
                 />
             </div>
         {/if}
+    </div>
+    <div class="flex flex-col gap-2 pt-2 border-t border-darkborderc/60">
+        <div class="flex flex-col gap-1">
+            <CheckInput
+                check={keepAwakeState.on}
+                name={language.newUi.keepAwake}
+                onChange={(v) => setKeepAwake(v)}
+            />
+            <span class="text-xs text-textcolor2">{language.newUi.keepAwakeDesc}</span>
+        </div>
+        <div class="flex flex-col gap-1 pt-1">
+            <div class="flex items-center gap-2 flex-wrap">
+                <CheckInput
+                    check={lowSpecState.on}
+                    name={language.newUi.lowSpecMode}
+                    onChange={(v) => setLowSpecMode(v)}
+                />
+                {#if lowSpecState.autoDetected && lowSpecState.on}
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary/15 text-link font-medium">
+                        {language.newUi.lowSpecAutoBadge}
+                    </span>
+                {/if}
+            </div>
+            <span class="text-xs text-textcolor2">{language.newUi.lowSpecModeDesc}</span>
+        </div>
+        <div class="flex flex-col gap-1 pt-1">
+            <CheckInput
+                check={telemetryState.enabled}
+                name={language.newUi.activeTelemetry}
+                onChange={(v) => setTelemetryEnabled(v)}
+            />
+            <span class="text-xs text-textcolor2">{language.newUi.activeTelemetryDesc}</span>
+        </div>
     </div>
 </div>
 <PresetHeader

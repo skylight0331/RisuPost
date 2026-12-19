@@ -324,7 +324,12 @@ impl ModelJobs {
         let db = Connection::open(save_dir.join("model-jobs.db"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
-        db.pragma_update(None, "cache_size", -2000)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let cache_kb: i64 = -1000;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let cache_kb: i64 = -2000;
+        db.pragma_update(None, "cache_size", cache_kb)?;
+        db.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024i64)?;
         db.pragma_update(None, "busy_timeout", 5000)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS model_jobs (

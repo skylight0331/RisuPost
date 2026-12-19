@@ -10,6 +10,7 @@
     import { parseMultilangString } from 'src/ts/util'
     import { changeChar } from 'src/ts/characters'
     import { risuTosAccepted } from 'src/ts/alert'
+    import { ColorSchemeTypeStore } from 'src/ts/gui/colorscheme'
     import RealmPopUp from './RealmPopUp.svelte'
     import RealmBlockedCreators from './RealmBlockedCreators.svelte'
     import RealmTosGate from './RealmTosGate.svelte'
@@ -71,9 +72,9 @@
 </script>
 
 {#if $risuTosAccepted}
-    <Region bind:this={region} {host} korean={DBState.db.language === 'ko'} lang={DBState.db.language} {target}/>
+    <Region bind:this={region} {host} korean={DBState.db.language === 'ko'} lang={DBState.db.language} defaultTheme={$ColorSchemeTypeStore === 'light' ? 'light' : 'dark'} {target}/>
     {#if openedData}
-        <RealmPopUp bind:openedData onTag={tag} onMove={move} localCover={region?.localCoverKey(openedData.id)} favorite={region?.isFavorite(openedData.id)} onFavorite={item => region.bookmark(item)} onBookmark={item => region.editBookmark(item)} installedAt={installed.get(openedData.id)}/>
+        <RealmPopUp bind:openedData onTag={tag} onMove={move} localCover={region?.localCoverKey(openedData.id)} favorite={region?.isFavorite(openedData.id)} onFavorite={item => region.bookmark(item)} onBookmark={item => region.editBookmark(item)} sidecarUrl={region?.currentSidecarUrl() ?? ''} onMetaChange={(id, m) => region?.notifyMetaChange(id, m)} installedAt={installed.get(openedData.id)}/>
     {/if}
     {#if blocked}
         <RealmBlockedCreators onClose={() => blocked = false} onUnblock={() => { reload++ }}/>

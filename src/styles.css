@@ -765,3 +765,17 @@ body {
 annotation {
   display: none;
 }
+
+/* Low-spec device optimization mode (src/ts/gui/lowSpec.svelte.ts):
+   Eliminate expensive GPU backdrop-filter blur readbacks and heavy transitions
+   on older/low-RAM phones without breaking layout or readability. */
+html.rp-low-spec *,
+html.rp-low-spec *::before,
+html.rp-low-spec *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

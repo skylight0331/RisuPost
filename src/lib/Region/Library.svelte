@@ -113,9 +113,11 @@
                 tags: [],
                 items: items.map(b => ({ id: b.id, name: b.name })),
             })
-            const shareHref = location.protocol === 'file:'
-                ? `${location.href.split('#')[0]}#collection=${col.slug}`
-                : `${location.origin}${location.pathname}?collection=${col.slug}`
+            const shareHref = host
+                ? `https://skylight0331.github.io/RisuPost/risuregion/?collection=${col.slug}`
+                : location.protocol === 'file:'
+                    ? `${location.href.split('#')[0]}#collection=${col.slug}`
+                    : `${location.origin}${location.pathname}?collection=${col.slug}`
             copy(shareHref)
             notify?.(ko ? '공유 컬렉션 링크를 복사했어요!' : 'Shared collection link copied!')
         } catch {
@@ -291,7 +293,14 @@
                     {#await import('./CardOverview.svelte') then mod}
                         {@const Overview = mod.default}
                         {#each comparingItems as item (item.id)}
-                            <Overview {item} {ko} {sidecarUrl} tag={word => go({ sort:'trending', q: 'tag:' + word })}/>
+                            <Overview {item} {ko} {host} {sidecarUrl}
+                                preview={cardCache[item.id] ?? null}
+                                bookmarked={marked.has(item.id)}
+                                coverId={item.coverId}
+                                localCover={item.localCover}
+                                onBookmark={() => bookmark(item)}
+                                onOpenCard={ref => visit(ref)}
+                                tag={word => go({ sort:'trending', q: 'tag:' + word })}/>
                         {/each}
                     {:catch}
                         <p class="rr-error">{ko ? '비교 화면을 열 수 없어요. 새로고침해 주세요.' : 'Reload to open the comparison view.'}</p>
@@ -337,9 +346,7 @@
                                     {#if index !== undefined}
                                         <button onclick={() => host.openChat(index)}><MessageCircle size={13}/>{ko ? '채팅' : 'Chat'}</button>
                                     {/if}
-                                    {#if !host}
-                                        <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={14}/></button>
-                                    {/if}
+                                    <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={14}/></button>
                                     {#if mark}
                                         <button class="rr-icon" title={ko ? '북마크 편집' : 'Edit bookmark'} onclick={() => add(mark)}><Edit3 size={14}/></button>
                                     {/if}
@@ -371,8 +378,8 @@
                         {#if index !== undefined}
                             <button class="rr-button" onclick={() => host.openChat(index)}><MessageCircle size={15}/>{ko ? '채팅' : 'Chat'}</button>
                         {/if}
+                        <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={16}/></button>
                         {#if !host}
-                            <button class="rr-icon" title={ko ? '카드 요약' : 'Card summary'} onclick={() => inspect(item)}><BookOpen size={16}/></button>
                             <a class="rr-icon" title={ko ? '원본 열기' : 'Open original'} href={cardUrl(item.id)} target="_blank" rel="noreferrer"><ArrowUpRight size={16}/></a>
                         {/if}
                         <button class="rr-icon" title={ko ? '링크 복사' : 'Copy link'} onclick={() => copy(cardUrl(item.id))}><Link2 size={16}/></button>

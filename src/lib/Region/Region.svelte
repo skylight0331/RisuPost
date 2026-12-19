@@ -17,7 +17,7 @@
     import './region.css'
     import { defaultSidecar, pendingVotes, importVotes } from './sidecar'
 
-    let { host, korean = true, lang = '', target, beta = true }: { host?: RegionHost, korean?: boolean, lang?: string, target?: ReturnType<typeof parseHandoff>, beta?: boolean } = $props()
+    let { host, korean = true, lang = '', target, beta = true, defaultTheme }: { host?: RegionHost, korean?: boolean, lang?: string, target?: ReturnType<typeof parseHandoff>, beta?: boolean, defaultTheme?: 'light' | 'dark' } = $props()
     type Page = 'home' | 'results' | 'bookmarks' | 'recent' | 'saved' | 'settings' | 'collection'
     type UiLang = 'ko' | 'en' | 'ja' | 'zh'
     function detectBrowserLang(): UiLang {
@@ -191,7 +191,7 @@
             const savedLang = localStorage.getItem('risuregion.lang')
             uiLang = (savedLang === 'ko' || savedLang === 'en' || savedLang === 'ja' || savedLang === 'zh') ? savedLang : detectBrowserLang()
             const savedTheme = localStorage.getItem(themeKey)
-            theme = savedTheme === 'dark' ? 'dark' : savedTheme === 'light' ? 'light' : (host ? 'dark' : 'light')
+            theme = savedTheme === 'dark' ? 'dark' : savedTheme === 'light' ? 'light' : (defaultTheme ?? (host ? 'dark' : 'light'))
             post = postBase(localStorage.getItem(postKey) ?? '') || defaultPost
             sidecarUrl = resolveSidecar(localStorage.getItem(sidecarKey))
         } catch { storageError = true }
@@ -254,10 +254,47 @@
         consent = !!host || readRisuTosAccepted()
         if (host && target?.id) {
             host.openRef({ id: target.id, name: target.id })
+        } else if (host && target?.collection) {
+            page = 'collection'
+            sharedCollection = null
+            collectionError = ''
+            if (sidecarBase(sidecarUrl)) {
+                void fetchCollection(sidecarUrl, target.collection).then(c => { sharedCollection = c }).catch(() => {
+                    collectionError = t('컬렉션을 불러오지 못했어요.', 'Could not load collection.')
+                })
+            } else {
+                collectionError = t('설정에서 사이드카 서버 주소를 입력하면 공유 컬렉션을 볼 수 있어요.', 'Set a Sidecar Server URL in Settings to view shared collections.')
+            }
         } else if (!host) {
             route()
             document.documentElement.lang = uiLang
             window.addEventListener('popstate', route)
+            // Anonymous daily active-user ping for standalone RisuRegion web users
+            if (!portable && !import.meta.env?.DEV && import.meta.env?.MODE !== 'test') {
+                setTimeout(() => {
+                    try {
+                        if (localStorage.getItem('risupost.telemetry.optOut.v1') === '1') return
+                        let cid = localStorage.getItem('risupost.telemetry.id.v1')
+                        if (!cid || cid.length < 16) {
+                            const bytes = new Uint8Array(16)
+                            crypto.getRandomValues(bytes)
+                            cid = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+                            localStorage.setItem('risupost.telemetry.id.v1', cid)
+                        }
+                        const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)
+                        const stamp = `${day}:region-web`
+                        if (localStorage.getItem('risupost.telemetry.regionLastPing.v1') === stamp) return
+                        void fetch(`${defaultSidecar}/api/telemetry/ping`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ clientId: cid, platform: 'region-web', version: 'region', lang: uiLang }),
+                            keepalive: true,
+                        }).then(r => {
+                            if (r.ok) localStorage.setItem('risupost.telemetry.regionLastPing.v1', stamp)
+                        }).catch(() => {})
+                    } catch { /* ignore */ }
+                }, 4000)
+            }
         }
         mounted = true
         const sync = (e: StorageEvent) => { if (e.key === storageKey) restore() }
@@ -353,6 +390,11 @@
     }
     export function localCoverKey(id: string) { return library.bookmarks.find(b => b.id === id)?.localCover }
     export function isFavorite(id: string) { return library.bookmarks.some(b => b.id === id) }
+    export function currentSidecarUrl() { return beta ? sidecarUrl : '' }
+    export function notifyMetaChange(id: string, m: SidecarCardMeta) {
+        if (sidecarUrl) { metaRevision++; remaining = pendingVotes().length }
+        else liveMeta = { ...liveMeta, [id]: m }
+    }
     export function bookmark(item: Reference & { img?: string }) {
         const old = library.bookmarks.find(b => b.id === item.id)
         if (old) {
@@ -468,10 +510,12 @@
                     {#if post}
                         <a class="rr-go-post" href={post} target="_blank" rel="noreferrer" title="Go to RisuPost" aria-label="Go to RisuPost"><span>Go to RisuPost</span><ArrowUpRight size={13}/></a>
                     {/if}
-                    <button class="rr-icon" title={theme === 'light' ? t('다크 모드로 전환', 'Switch to dark mode') : t('라이트 모드로 전환', 'Switch to light mode')}
-                        aria-label={theme === 'light' ? t('다크 모드', 'Dark mode') : t('라이트 모드', 'Light mode')} onclick={toggleTheme}>
-                        {#if theme === 'light'}<Moon size={17}/>{:else}<Sun size={17}/>{/if}
-                    </button>
+                {/if}
+                <button class="rr-icon" title={theme === 'light' ? t('다크 모드로 전환', 'Switch to dark mode') : t('라이트 모드로 전환', 'Switch to light mode')}
+                    aria-label={theme === 'light' ? t('다크 모드', 'Dark mode') : t('라이트 모드', 'Light mode')} onclick={toggleTheme}>
+                    {#if theme === 'light'}<Moon size={17}/>{:else}<Sun size={17}/>{/if}
+                </button>
+                {#if !host}
                     <button class="rr-icon" title={t('언어 전환 (한/EN/日/中)', 'Switch language (KO/EN/JA/ZH)')} aria-label={t('언어 전환', 'Switch language')} onclick={changeLanguage}><Languages size={18}/></button>
                 {/if}
                 <button class="rr-icon" aria-pressed={page === 'settings'} title={t('설정', 'Settings')} aria-label={t('설정', 'Settings')} onclick={() => navigate('settings')}><Settings size={18}/></button>
@@ -637,7 +681,13 @@
                 </div>
                 {#await import('./CardOverview.svelte') then mod}
                     {@const Overview = mod.default}
-                    <Overview item={summary} {ko} {sidecarUrl}
+                    <Overview item={summary} {ko} {host} {sidecarUrl}
+                        preview={cardCache[summary.id] ?? null}
+                        bookmarked={library.bookmarks.some(b => b.id === summary.id)}
+                        coverId={library.bookmarks.find(b => b.id === summary.id)?.coverId}
+                        localCover={library.bookmarks.find(b => b.id === summary.id)?.localCover}
+                        onBookmark={() => bookmark(summary)}
+                        onMetaChange={notifyMetaChange}
                         onName={syncResolvedName}
                         onOpenCard={ref => { summaryDialog.close(); visit(ref) }}
                         tag={word => { summaryDialog.close(); go({ sort: 'trending', q: 'tag:' + word }) }}/>

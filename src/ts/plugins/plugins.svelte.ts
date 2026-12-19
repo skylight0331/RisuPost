@@ -9,6 +9,7 @@ import { selectMultipleFile, sleep } from "../util";
 import { runBatchImport } from "../batchImport";
 import type { OpenAIChat } from "../process/index.svelte";
 import { fetchNative, globalFetch, readImage, requestImmediateSave, saveAsset, toGetter } from "../globalApi.svelte";
+import { downloadFile } from "../storage/fileIO";
 import { DBState, hotReloading, pluginAlertModalStore } from "../stores.svelte";
 import type { ScriptMode } from "../process/scripts";
 import { checkCodeSafety } from "./pluginSafety";
@@ -725,6 +726,8 @@ export const getV2PluginAPIs = () => {
                 'TextDecoder',
                 'URL',
                 'URLSearchParams',
+                'Blob',
+                'File',
             ]
             for (const key of keys) {
                 if(allowedKeys.includes(key)){
@@ -736,6 +739,40 @@ export const getV2PluginAPIs = () => {
 
             //from PBV2
             safeGlobal.showDirectoryPicker = window.showDirectoryPicker
+            safeGlobal.showSaveFilePicker = async (options?: { suggestedName?: string; types?: Array<{ accept?: Record<string, string[]> }> }) => {
+                const suggested = (options?.suggestedName && options.suggestedName.trim()) || 'download';
+                const firstMime = options?.types?.[0]?.accept ? Object.keys(options.types[0].accept)[0] : undefined;
+                const mimeType = firstMime || 'application/octet-stream';
+                return {
+                    kind: 'file',
+                    name: suggested,
+                    async createWritable() {
+                        const chunks: BlobPart[] = [];
+                        let closed = false;
+                        return {
+                            async write(chunk: any) {
+                                if (closed) throw new TypeError('Writable stream is closed');
+                                if (chunk && typeof chunk === 'object' && 'type' in chunk) {
+                                    if (chunk.type === 'write' && 'data' in chunk) chunks.push(chunk.data);
+                                    return;
+                                }
+                                chunks.push(chunk);
+                            },
+                            async close() {
+                                if (closed) return;
+                                closed = true;
+                                await downloadFile(suggested, new Blob(chunks, { type: mimeType }));
+                            },
+                            async abort() {
+                                closed = true;
+                                chunks.length = 0;
+                            }
+                        };
+                    }
+                };
+            };
+            safeGlobal.downloadFile = (filename: string, data: Uint8Array | ArrayBuffer | string | Blob) =>
+                globalThis.__pluginApis__.downloadFile(filename, data);
 
             safeGlobal.DBState = {
                 db: toGetter(
@@ -945,6 +982,22 @@ export const getV2PluginAPIs = () => {
         },
         saveAsset: (data:Uint8Array) => {
             return saveAsset(data);
+        },
+        downloadFile: async (filename: string, data: Uint8Array | ArrayBuffer | string | Blob, mimeType?: string) => {
+            const rawName = typeof filename === 'string' ? filename.trim() : '';
+            const safeName = (rawName.replace(/[\r\n\0\\/]+/g, '_').replace(/^\.+$/, '') || 'download').slice(0, 180);
+            if (data instanceof Blob) {
+                await downloadFile(safeName, data);
+            } else if (typeof data === 'string') {
+                await downloadFile(safeName, new Blob([data], { type: mimeType || 'text/plain;charset=utf-8' }));
+            } else if (data instanceof ArrayBuffer) {
+                await downloadFile(safeName, new Blob([data], { type: mimeType || 'application/octet-stream' }));
+            } else if (ArrayBuffer.isView(data)) {
+                await downloadFile(safeName, new Blob([new Uint8Array(data.buffer, data.byteOffset, data.byteLength)], { type: mimeType || 'application/octet-stream' }));
+            } else {
+                throw new Error('Invalid data for downloadFile');
+            }
+            return true;
         },
 
     }

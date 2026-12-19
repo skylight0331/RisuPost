@@ -122,6 +122,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             pageBusy = false
             ServerHost.shared.pageBusyChanged(false)
         }
+        UIApplication.shared.isIdleTimerDisabled = false
         let old = webView!
         old.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandler)
         old.stopLoading()
@@ -192,23 +193,33 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// Back in front: a server that stopped answering while the app was
     /// suspended (iOS may take its socket) is restarted on the same port.
+    /// Waits for any queued background flush first and allows brief wake retries
+    /// so quick app switches never trigger unnecessary restarts.
     func appWillEnterForeground() {
         guard !gaveUp, ServerHost.shared.port != nil else { return }
         let token = ServerHost.shared.shellToken
-        ServerHost.shared.checkHealth { [weak self] ok in
-            guard !ok else { return }
-            // A slow first wake is not evidence that the server died.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self = self, UIApplication.shared.applicationState != .background,
-                      ServerHost.shared.shellToken == token else { return }
-                ServerHost.shared.checkHealth { [weak self] healthy in
-                    guard let self = self, !healthy, !self.gaveUp,
-                          UIApplication.shared.applicationState != .background,
+        verifyServerOnResume(token: token, attempt: 0)
+    }
+
+    private func verifyServerOnResume(token: String, attempt: Int) {
+        let probe: (@escaping (Bool) -> Void) -> Void = attempt == 0
+            ? ServerHost.shared.checkHealthAfterFlush
+            : ServerHost.shared.checkHealth
+        probe { [weak self] ok in
+            guard let self = self, !ok, !self.gaveUp,
+                  UIApplication.shared.applicationState != .background,
+                  ServerHost.shared.shellToken == token else { return }
+            let delays: [TimeInterval] = [1.0, 2.0]
+            if attempt < delays.count {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt]) { [weak self] in
+                    guard let self = self, UIApplication.shared.applicationState != .background,
                           ServerHost.shared.shellToken == token else { return }
-                    ServerHost.log("server failed both resume checks; restarting")
-                    self.loadedPort = 0
-                    ServerHost.shared.restart()
+                    self.verifyServerOnResume(token: token, attempt: attempt + 1)
                 }
+            } else {
+                ServerHost.log("server failed \(delays.count + 1) resume checks; restarting")
+                self.loadedPort = 0
+                ServerHost.shared.restart()
             }
         }
     }
@@ -252,9 +263,19 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             let generating = body["generating"] as? Bool ?? pageBusy
             if !pageBusy { Notifications.shared.updateProgress("", since: 0, count: 0) }
             ServerHost.shared.pageBusyChanged(pageBusy, generating: generating)
+        case "keepAwake":
+            let on = (body["on"] as? Bool) ?? false
+            UIApplication.shared.isIdleTimerDisabled = on
         default:
             break
         }
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        ServerHost.log("iOS memory warning received; trimming UI and server caches")
+        webView?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('risupost-memory-trim',{detail:{level:15}}))", completionHandler: nil)
+        ServerHost.shared.releaseMemory()
     }
 
     // MARK: navigation

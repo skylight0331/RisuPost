@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount, tick } from 'svelte'
     import { GaugeIcon, BotIcon, ArrowUpIcon, BookOpenIcon, CornerUpRightIcon, ImageIcon, Undo2Icon, SearchIcon,
-        CheckIcon, ChevronRightIcon, SlidersHorizontalIcon, SquareIcon, CopyIcon, XIcon } from '@lucide/svelte'
+        CheckIcon, ChevronLeftIcon, ChevronRightIcon, SlidersHorizontalIcon, SquareIcon, CopyIcon, RefreshCwIcon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
     import { flushSaves, trackCharacterForSave, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
@@ -29,7 +29,22 @@
     const t = (a: string, b: string) => ko ? a : b
     type HistoryRow = { role: 'user' | 'assistant', content: string }
     type Batch = { s: AssistantSnapshot, ops: AssistantChange[] }
+    type ReplyVariant = {
+        content: string
+        answer?: AssistantAnswer
+        plan?: Batch
+        chosen: string[]
+        skipped: number
+        results: SettingSearchResult[]
+        guides: Awaited<ReturnType<typeof findGuides>>
+        looked: string[]
+    }
     let history = $state.raw<HistoryRow[]>([])
+    let lastPrompt = $state('')
+    let lastBaseHistory = $state.raw<HistoryRow[]>([])
+    let variants = $state.raw<ReplyVariant[]>([])
+    let variantIndex = $state(0)
+    let rerolling = $state(false)
     let allow = $state({ ...noAccess })
     let slot = $state<'model' | 'submodel'>('submodel')
     const selectedModel = $derived(studioModel(chat, slot))
@@ -142,11 +157,49 @@
         progress = error = ''
         answer = undefined
     }
-    async function send() {
-        const question = input.trim()
-        if (!question || busy || !isShown(char, chat)) return
+    function clearConversation() {
+        history = []
+        lastPrompt = ''
+        lastBaseHistory = []
+        variants = []
+        variantIndex = 0
+        input = ''
         resetPlan()
-        previous = question
+    }
+    function applyVariant(index: number) {
+        const v = variants[index]
+        if (!v) return
+        variantIndex = index
+        answer = v.answer
+        plan = v.plan
+        chosen = [...v.chosen]
+        skipped = v.skipped
+        results = v.results
+        guides = v.guides
+        looked = [...v.looked]
+        if (history.length >= 2 && history[history.length - 1].role === 'assistant') {
+            history = [...history.slice(0, -1), { role: 'assistant', content: v.content }]
+        }
+    }
+    async function runTurn(question: string, isReroll: boolean) {
+        if (!question || busy || !isShown(char, chat)) return
+        const snapshot = isReroll ? {
+            history, answer, plan, chosen: [...chosen], skipped, results, guides, looked: [...looked], accessKey
+        } : null
+        if (!isReroll) {
+            resetPlan()
+            previous = question
+        } else {
+            plan = undefined
+            skipped = 0
+            chosen = []
+            results = []
+            guides = []
+            looked = []
+            progress = error = ''
+            answer = undefined
+        }
+        rerolling = isReroll
         const ctrl = waiting = new AbortController()
         const release = local ? () => {} : beginTool('assistant', ctrl.signal)
         const matches = new Map<string, SettingSearchResult>()
@@ -164,7 +217,13 @@
                 return
             }
             const key = JSON.stringify([allow, slot, selectedModel.id, selectedModel.label])
-            if (accessKey !== key) history = []
+            let baseHistory: HistoryRow[]
+            if (isReroll) {
+                baseHistory = accessKey === key ? lastBaseHistory : []
+            } else {
+                if (accessKey !== key) history = []
+                baseHistory = history
+            }
             accessKey = key
             const s = assistantSnapshot({ db: DBState.db, char, chat, ko }, allow)
             const model = slot
@@ -175,10 +234,10 @@
                 memories: t('기억', 'Memories'), library: t('내 목록', 'Library'),
                 load: t('사용량', 'Usage'), chat: t('채팅 노트', 'Note'), localLore: t('채팅 로어', 'Chat lore'), greetings: t('추가 인사말', 'Greetings'),
             }
-            input = ''
+            if (!isReroll) input = ''
             showScope = false
             void tick().then(showLatest)
-            const reply = await runAssistant(s, question, history, {
+            const reply = await runAssistant(s, question, baseHistory, {
                 settings, status: () => summarizeDeviceSync(deviceSyncState.status, deviceSyncState.unreachable),
                 onGuides: rows => {
                     for (const row of rows) sources.set(row.from + '\n' + row.text, row)
@@ -186,30 +245,87 @@
             }, rows => askStudio(char, chat, rows, ctrl.signal, 2600, model), ctrl.signal,
             (step, n) => {
                 if (names[step] && !looked.includes(names[step])) looked.push(names[step])
-                progress = step === 'model' ? t('답변 작성 중', 'Thinking') + ' · ' + n + (multi ? '/3' : '/1') : t('자료 확인 중…', 'Reading…')
+                progress = step === 'model' ? t(isReroll ? '다시 작성 중' : '답변 작성 중', isReroll ? 'Regenerating' : 'Thinking') + ' · ' + n + (multi ? '/3' : '/1') : t('자료 확인 중…', 'Reading…')
             }, multi)
-            if (ctrl.signal.aborted || !isShown(char, chat) || s.db !== DBState.db) return
+            if (ctrl.signal.aborted || !isShown(char, chat) || s.db !== DBState.db) {
+                if (snapshot) {
+                    history = snapshot.history
+                    answer = snapshot.answer
+                    plan = snapshot.plan
+                    chosen = snapshot.chosen
+                    skipped = snapshot.skipped
+                    results = snapshot.results
+                    guides = snapshot.guides
+                    looked = snapshot.looked
+                    accessKey = snapshot.accessKey
+                }
+                return
+            }
             const batch = prepareChanges(s, reply.changes, createBlankChar)
+            const nextPlan = batch.changes.length ? { s, ops: batch.changes } : undefined
+            const nextChosen = batch.changes.map(op => op.key)
+            const nextResults = [...matches.values()].slice(0, 5)
+            const nextGuides = [...sources.values()]
+            const nextContent = reply.answer || t('수정안을 확인해 주세요.', 'Review the suggested edits.')
+            const variant: ReplyVariant = {
+                content: nextContent,
+                answer: reply,
+                plan: nextPlan,
+                chosen: nextChosen,
+                skipped: batch.skipped,
+                results: nextResults,
+                guides: nextGuides,
+                looked: [...looked],
+            }
             skipped = batch.skipped
-            if (batch.changes.length) plan = { s, ops: batch.changes }
-            chosen = batch.changes.map(op => op.key)
+            plan = nextPlan
+            chosen = nextChosen
             answer = reply
-            history = [...history, { role: 'user' as const, content: question }, {
-                role: 'assistant' as const, content: reply.answer || t('수정안을 확인해 주세요.', 'Review the suggested edits.')
+            results = nextResults
+            guides = nextGuides
+            lastPrompt = question
+            lastBaseHistory = baseHistory
+            if (isReroll) {
+                variants = [...variants, variant]
+                variantIndex = variants.length - 1
+            } else {
+                variants = [variant]
+                variantIndex = 0
+            }
+            history = [...baseHistory, { role: 'user' as const, content: question }, {
+                role: 'assistant' as const, content: nextContent
             }].slice(-12)
-            results = [...matches.values()].slice(0, 5)
-            guides = [...sources.values()]
             progress = ''
         } catch (e) {
             progress = ''
-            if (!input) input = question
+            if (snapshot) {
+                history = snapshot.history
+                answer = snapshot.answer
+                plan = snapshot.plan
+                chosen = snapshot.chosen
+                skipped = snapshot.skipped
+                results = snapshot.results
+                guides = snapshot.guides
+                looked = snapshot.looked
+                accessKey = snapshot.accessKey
+            } else if (!input) {
+                input = question
+            }
             if (!ctrl.signal.aborted) error = e instanceof Error ? e.message : String(e)
         } finally {
             release()
+            rerolling = false
             waiting = undefined
             await tick()
             showLatest()
         }
+    }
+    async function send() {
+        await runTurn(input.trim(), false)
+    }
+    async function reroll() {
+        if (!lastPrompt || local) return
+        await runTurn(lastPrompt, true)
     }
     async function apply(undo = false) {
         if (busy || unavailable) return
@@ -306,8 +422,18 @@
                 {:else}
                     <div class="rp-copy" data-current-reply={i === history.length - 1 ? '' : undefined}>{row.content}</div>
                     {#if i === history.length - 1 && !busy}
-                        <div class="rp-row rp-muted">
+                        <div class="rp-row rp-muted reply-actions">
                             <button class="rp-link" onclick={() => copy(row.content)}><CopyIcon size={14}/>{t('복사', 'Copy')}</button>
+                            {#if lastPrompt}
+                                <button class="rp-link" onclick={reroll} disabled={busy}><RefreshCwIcon size={14}/>{t('다시 생성', 'Regenerate')}</button>
+                            {/if}
+                            {#if variants.length > 1}
+                                <span class="variant-nav" role="group" aria-label={t('답변 버전 전환', 'Switch response version')}>
+                                    <button class="rp-link" disabled={variantIndex <= 0} aria-label={t('이전 답변', 'Previous reply')} onclick={() => applyVariant(variantIndex - 1)}><ChevronLeftIcon size={14}/></button>
+                                    <span>{variantIndex + 1}/{variants.length}</span>
+                                    <button class="rp-link" disabled={variantIndex >= variants.length - 1} aria-label={t('다음 답변', 'Next reply')} onclick={() => applyVariant(variantIndex + 1)}><ChevronRightIcon size={14}/></button>
+                                </span>
+                            {/if}
                             {#if looked.length}<span>{looked.join(' · ')}</span>{/if}
                         </div>
                     {/if}
@@ -315,7 +441,7 @@
             {/each}
         </section>
     {/if}
-    {#if !local && waiting}<div class="question rp-copy">{previous}</div>{/if}
+    {#if !local && waiting && !rerolling}<div class="question rp-copy">{previous}</div>{/if}
     <div class="rp-stack results">
         {#if answer?.draft}
             <div class="rp-hint rp-stack">
@@ -401,7 +527,7 @@
                     <option value="model">{t('주 모델', 'Main model')}</option>
                 </select>
                 {#if history.length}
-                    <button class="rp-link" disabled={busy} onclick={() => { history = []; input = ''; resetPlan() }}><XIcon size={14} />{t('새 대화', 'New chat')}</button>
+                    <button class="rp-link" disabled={busy} onclick={clearConversation}><XIcon size={14} />{t('새 대화', 'New chat')}</button>
                 {/if}
             </div>
             {#if showScope}
@@ -421,7 +547,7 @@
                 placeholder={local ? t('동기화, 글자 크기, 기억…', 'Sync, font, memory…') : t('질문하거나 원하는 작업을 적어 주세요.', 'Ask a question or describe a task.')}
                 onkeydown={e => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send() } }}></textarea>
             {#if waiting}
-                <button aria-label={t('중지', 'Stop')} onclick={() => { waiting.abort(); progress = ''; input = previous }}><SquareIcon size={16} /></button>
+                <button aria-label={t('중지', 'Stop')} onclick={() => { waiting.abort(); progress = ''; if (!rerolling) input = previous }}><SquareIcon size={16} /></button>
             {:else}
                 <button class="rp-primary" disabled={busy || !input.trim()} onclick={send} aria-label={local ? t('검색', 'Search') : t('질문 보내기', 'Ask')}>
                     {#if local}<SearchIcon size={18} />{:else}<ArrowUpIcon size={19} />{/if}
@@ -474,6 +600,10 @@
     .result small { color: var(--soft); font-size: 12px; margin-left: 6px }
     .question { margin-left: auto; padding: 10px 15px; max-width: 92%; background: var(--tint); border-radius: 14px 14px 3px 14px }
     .thread { line-height: 1.75 }
+    .reply-actions { flex-wrap: wrap; gap: 10px }
+    .variant-nav { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; font-size: 12px }
+    .variant-nav button { padding: 2px; min-height: 24px }
+    .variant-nav button:disabled { opacity: 0.35; pointer-events: none }
     .composer { margin-top: auto; gap: 9px }
     .input textarea { max-height: min(24dvh, 160px) }
     .model-name { display: inline-block; max-width: min(100%, 24rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom }

@@ -96,7 +96,9 @@
         vv?.addEventListener('resize', refreshBounds)
         vv?.addEventListener('scroll', refreshBounds)
         // Screens change under the card (a top bar comes or goes) without a resize.
-        const barTimer = setInterval(refreshBounds, 2500)
+        const barTimer = setInterval(() => {
+            if (document.visibilityState !== 'hidden') refreshBounds()
+        }, 2500)
         let ro: ResizeObserver | null = null
         if (el && typeof ResizeObserver === 'function') {
             ro = new ResizeObserver(() => {

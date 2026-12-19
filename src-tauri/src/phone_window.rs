@@ -57,6 +57,7 @@ pub fn open(app: &AppHandle, phone: PhoneWindow) -> PhoneWindowResult {
         .initialization_script("window.__RISUPOST_PHONE_WINDOW__ = true;")
         .on_navigation(move |target| {
             target.as_str() == "about:blank"
+                || matches!(target.scheme(), "blob" | "data")
                 || (target.origin() == origin
                     && target.username().is_empty()
                     && target.password().is_none())

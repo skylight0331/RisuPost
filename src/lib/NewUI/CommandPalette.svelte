@@ -12,6 +12,7 @@
     import { openSettings, SettingsRoute, type SettingsRouteValue } from 'src/ts/routing'
     import { createNewChat, matches, recentCharacters } from './data.svelte'
     import { nuState, setNavCollapsed, writePref } from './nav.svelte'
+    import { realmMode, setRealmEnabled } from './realmMode.svelte'
     import { canCollapseNav, layoutForWidth, navShortcutLabel } from './navRail'
     import { setUiMode } from './uiMode.svelte'
     import { applySetupBundle, createSetupBundleFromCurrent } from 'src/ts/setupBundleStore.svelte'
@@ -56,6 +57,13 @@
         const hasChar = $selectedCharID >= 0
         const actions: Item[] = [
             { id: 'home', group: g.groupActions, label: g.home, run: () => { settingsOpen.set(false); deselectCharacter() } },
+            { id: 'realm', group: g.groupActions, label: `RisuRegion · ${g.realm}`, run: () => {
+                if (!realmMode.enabled) setRealmEnabled(true)
+                settingsOpen.set(false)
+                selectedCharID.set(-1)
+                nuState.realmOpen = true
+                nuState.mobileTab = 'realm'
+            } },
             { id: 'assistant', group: g.groupActions, label: DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant', run: () => openPostPanel('assistant') },
             ...(hasChar ? [
                 { id: 'post-memory', group: g.groupActions, label: 'PostMemory' + (DBState.db.language === 'ko' ? ' · 장기기억' : ' · Long-term memory'), run: () => openPostPanel('memory') },

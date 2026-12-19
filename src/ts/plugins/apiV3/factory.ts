@@ -1,6 +1,7 @@
 import { v4 } from "uuid";
 import { hideFullscreenPluginFrame } from "./pluginOverlays";
 import { guestHandleBack } from "./guestBack";
+import { downloadFile } from "../../storage/fileIO";
 
 type MsgType =
     | 'CALL_ROOT'
@@ -9,7 +10,8 @@ type MsgType =
     | 'CALLBACK_RETURN'
     | 'RESPONSE'
     | 'RELEASE_INSTANCE'
-    | 'ABORT_SIGNAL';
+    | 'ABORT_SIGNAL'
+    | 'DOWNLOAD_FILE';
 
 interface RpcMessage {
     type: MsgType;
@@ -21,6 +23,9 @@ interface RpcMessage {
     result?: any;
     error?: string;
     abortId?: string;
+    filename?: string;
+    mimeType?: string;
+    data?: ArrayBuffer | Uint8Array | string | Blob;
 }
 
 interface RemoteRef {
@@ -473,6 +478,170 @@ await (async function() {
         for(const key of keys){
             window[key] = risuai[key];
         }
+    }
+
+    // Bridge plugin file exports through the host window's downloadFile().
+    // Sandboxed srcdoc iframes have an opaque "null" origin, so native
+    // <a download href="blob:null/..."> fails on Android/iOS WebViews (and
+    // races with immediate URL.revokeObjectURL on desktop), and native
+    // showSaveFilePicker() throws SecurityError in opaque frames.
+    try {
+        const origCreateObjectURL = URL.createObjectURL.bind(URL);
+        const origRevokeObjectURL = URL.revokeObjectURL.bind(URL);
+        const trackedBlobUrls = new Map();
+
+        URL.createObjectURL = function(obj) {
+            const url = origCreateObjectURL(obj);
+            if (obj instanceof Blob) {
+                if (trackedBlobUrls.size >= 128) {
+                    const oldestKey = trackedBlobUrls.keys().next().value;
+                    const oldest = trackedBlobUrls.get(oldestKey);
+                    if (oldest && oldest.timer) clearTimeout(oldest.timer);
+                    trackedBlobUrls.delete(oldestKey);
+                }
+                trackedBlobUrls.set(url, { blob: obj, timer: null });
+            }
+            return url;
+        };
+
+        URL.revokeObjectURL = function(url) {
+            const entry = trackedBlobUrls.get(url);
+            if (entry) {
+                if (entry.timer) clearTimeout(entry.timer);
+                entry.timer = setTimeout(() => {
+                    trackedBlobUrls.delete(url);
+                    try { origRevokeObjectURL(url); } catch (_) {}
+                }, 15000);
+                return;
+            }
+            return origRevokeObjectURL(url);
+        };
+
+        function decodeDataUrl(href) {
+            const comma = href.indexOf(',');
+            if (comma < 0) return null;
+            const header = href.slice(5, comma);
+            const payload = href.slice(comma + 1);
+            const isBase64 = /;base64$/i.test(header);
+            const mimeType = header.replace(/;base64$/i, '').trim() || 'application/octet-stream';
+            if (isBase64) {
+                const binary = atob(payload.replace(/\s+/g, ''));
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                return { bytes, mimeType };
+            }
+            const decoded = decodeURIComponent(payload);
+            return { bytes: new TextEncoder().encode(decoded), mimeType };
+        }
+
+        function triggerHostBlobDownload(filename, blobOrBytes, mimeType) {
+            const name = (typeof filename === 'string' && filename.trim()) ? filename.trim() : 'download';
+            const work = (async () => {
+                let buf;
+                let mime = mimeType || 'application/octet-stream';
+                if (blobOrBytes instanceof Blob) {
+                    mime = blobOrBytes.type || mime;
+                    buf = await blobOrBytes.arrayBuffer();
+                } else if (blobOrBytes instanceof Uint8Array) {
+                    buf = blobOrBytes.buffer.slice(blobOrBytes.byteOffset, blobOrBytes.byteOffset + blobOrBytes.byteLength);
+                } else if (blobOrBytes instanceof ArrayBuffer) {
+                    buf = blobOrBytes.slice(0);
+                } else {
+                    buf = new TextEncoder().encode(String(blobOrBytes ?? '')).buffer;
+                }
+                await sendRequest('DOWNLOAD_FILE', { filename: name, mimeType: mime, data: buf });
+            })();
+            work.catch((err) => {
+                console.error('[Plugin Download Bridge] Failed to download file:', name, err);
+            });
+            return work;
+        }
+
+        function interceptAnchorDownload(anchor) {
+            if (!anchor || typeof anchor.getAttribute !== 'function') return false;
+            const hasDownload = anchor.hasAttribute('download') || (typeof anchor.download === 'string' && anchor.download.length > 0);
+            if (!hasDownload) return false;
+            const href = anchor.getAttribute('href') || anchor.href || '';
+            if (!href) return false;
+            const filename = anchor.getAttribute('download') || anchor.download || 'download';
+            if (href.startsWith('blob:')) {
+                const entry = trackedBlobUrls.get(href);
+                if (!entry) return false;
+                triggerHostBlobDownload(filename, entry.blob, entry.blob.type);
+                return true;
+            }
+            if (href.startsWith('data:')) {
+                const parsed = decodeDataUrl(href);
+                if (!parsed) return false;
+                triggerHostBlobDownload(filename, parsed.bytes, parsed.mimeType);
+                return true;
+            }
+            return false;
+        }
+
+        if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype && HTMLAnchorElement.prototype.click) {
+            const origAnchorClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+                if (interceptAnchorDownload(this)) return;
+                return origAnchorClick.call(this);
+            };
+        }
+
+        document.addEventListener('click', (event) => {
+            const target = event.target;
+            const anchor = target && typeof target.closest === 'function' ? target.closest('a[download]') : null;
+            if (anchor && interceptAnchorDownload(anchor)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }, true);
+
+        window.showSaveFilePicker = async function(options) {
+            const suggested = (options && typeof options.suggestedName === 'string' && options.suggestedName.trim())
+                ? options.suggestedName.trim()
+                : 'download';
+            const types = options && Array.isArray(options.types) ? options.types : [];
+            let mimeType = 'application/octet-stream';
+            if (types[0] && types[0].accept && typeof types[0].accept === 'object') {
+                const firstMime = Object.keys(types[0].accept)[0];
+                if (firstMime) mimeType = firstMime;
+            }
+            return {
+                kind: 'file',
+                name: suggested,
+                async createWritable() {
+                    const chunks = [];
+                    let closed = false;
+                    return {
+                        async write(chunk) {
+                            if (closed) throw new TypeError('Writable stream is closed');
+                            if (chunk && typeof chunk === 'object' && 'type' in chunk) {
+                                if (chunk.type === 'write' && 'data' in chunk) chunks.push(chunk.data);
+                                return;
+                            }
+                            chunks.push(chunk);
+                        },
+                        async close() {
+                            if (closed) return;
+                            closed = true;
+                            const blob = new Blob(chunks, { type: mimeType });
+                            const buf = await blob.arrayBuffer();
+                            await sendRequest('DOWNLOAD_FILE', {
+                                filename: suggested,
+                                mimeType: blob.type || mimeType,
+                                data: buf
+                            });
+                        },
+                        async abort() {
+                            closed = true;
+                            chunks.length = 0;
+                        }
+                    };
+                }
+            };
+        };
+    } catch (e) {
+        console.warn('[Plugin Download Bridge] Setup skipped:', e);
     }
 
     Object.freeze(window.postMessage);
@@ -977,6 +1146,38 @@ export class SandboxHost {
             if (data.type === 'RELEASE_INSTANCE') {
                 if (data.id) this.instanceRegistry.delete(data.id!);
                 if (Array.isArray(data.ids)) for (const id of data.ids) this.instanceRegistry.delete(id);
+                return;
+            }
+
+            if (data.type === 'DOWNLOAD_FILE') {
+                const response: RpcMessage = { type: 'RESPONSE', reqId: data.reqId };
+                try {
+                    const rawName = typeof data.filename === 'string' ? data.filename.trim() : '';
+                    const safeName = (rawName.replace(/[\r\n\0\\/]+/g, '_').replace(/^\.+$/, '') || 'download').slice(0, 180);
+                    const mime = typeof data.mimeType === 'string' && data.mimeType ? data.mimeType : 'application/octet-stream';
+                    const payload = data.data;
+                    let blob: Blob;
+                    if (payload instanceof Blob) {
+                        blob = payload;
+                    } else if (payload instanceof ArrayBuffer) {
+                        blob = new Blob([payload], { type: mime });
+                    } else if (ArrayBuffer.isView(payload)) {
+                        blob = new Blob([new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)], { type: mime });
+                    } else if (typeof payload === 'string') {
+                        blob = new Blob([payload], { type: mime || 'text/plain;charset=utf-8' });
+                    } else {
+                        throw new Error('Invalid download payload');
+                    }
+                    await downloadFile(safeName, blob);
+                    response.result = true;
+                } catch (err: any) {
+                    response.error = err?.message || String(err || 'Host download failed');
+                }
+                if (data.reqId) {
+                    try {
+                        this.iframe.contentWindow?.postMessage(response, '*');
+                    } catch (_) {}
+                }
                 return;
             }
 

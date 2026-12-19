@@ -79,3 +79,28 @@ CREATE TABLE IF NOT EXISTS cloud_sync (
     payload TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+-- Privacy-friendly anonymous active-user telemetry (DAU/WAU/MAU + platform/version).
+-- Stores ONLY SHA-256 of a random per-install UUID, KST day, platform, version, and lang.
+-- Never stores IP addresses, chats, prompts, or user identities.
+CREATE TABLE IF NOT EXISTS app_pings (
+    day TEXT NOT NULL,
+    client_hash TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    version TEXT NOT NULL,
+    lang TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (day, client_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_app_pings_day ON app_pings(day);
+CREATE INDEX IF NOT EXISTS idx_app_pings_client ON app_pings(client_hash);
+
+CREATE TABLE IF NOT EXISTS app_clients (
+    client_hash TEXT PRIMARY KEY,
+    first_day TEXT NOT NULL,
+    last_day TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    version TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_clients_last_day ON app_clients(last_day);

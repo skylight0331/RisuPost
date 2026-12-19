@@ -21,7 +21,8 @@ import { alertClear, alertConfirmMulti, alertError, alertNormalWait, alertWait, 
 import { listenForSyncArrivals, SYNC_DATA_ARRIVED_EVENT } from '../sync/dataEpoch'
 import { isScreenResting, SCREEN_REST_EVENT } from "../sync/screenRest.svelte";
 import { decodeRisuSave, findDangerousChatOps, normalizeJSON, RisuSaveEncoder, RisuSavePatcher, type toSaveType } from "./risuSave";
-import { isHydrating, saveChatToServer, chatToStub, classifyChat, convertStubsToPlaceholders } from "./chatStorage";
+import { isHydrating, saveChatToServer, chatToStub, stubToPlaceholder, hydrationJustApplied, classifyChat, convertStubsToPlaceholders } from "./chatStorage";
+import { registerMemoryTrimHook } from "../memoryTrim";
 import { ConflictError, type PersistWarning } from "./nodeStorage";
 import { supportsPatchSync } from "../platform";
 import { language } from "src/lang";
@@ -29,7 +30,7 @@ import { chatTouch, chunkedTouch, deepTouch } from "../gui/deepTouch.svelte";
 import { deselectCharacter } from "../characterBasics";
 import { mergeServerDbWithTrackedLocalChanges, withTrackedCharacters, hasAmbiguousCharacterIds } from "./rebaseMerge";
 import { bootIdBaseline, bootRootBaseline, idChangesSince, rootChangesSince } from "./bootSaveCheck";
-import { generationStates, chatGenKey, notifyDatabaseRebased, abortGeneration } from "../process/generationState";
+import { generationStates, isAnyGenerating, chatGenKey, notifyDatabaseRebased, abortGeneration } from "../process/generationState";
 import { addLog } from '../log'
 import { forageStorage } from "./forageStorage";
 import { downloadFile } from "./fileIO";
@@ -396,6 +397,7 @@ interface SaveLoopRun {
     // After repeated failures the loop waits until this time before retrying.
     saveRetryAt: number
     consecutiveRetries: number
+    waitForChange: (ms: number) => Promise<void>
 }
 
 // Same values, in the same order, as the locals runSaveDb used to declare.
@@ -429,10 +431,31 @@ function createSaveLoopRun(): SaveLoopRun {
         pluginCustomStorage: false
     }
     const patcher = new RisuSavePatcher()
+    let changedFlag = false
+    let wakeLoop: (() => void) | null = null
     return {
         bootIds,
         bootRoot,
-        changed: false,
+        get changed() { return changedFlag },
+        set changed(v: boolean) {
+            changedFlag = v
+            if (v && wakeLoop) {
+                const fn = wakeLoop
+                wakeLoop = null
+                fn()
+            }
+        },
+        waitForChange(ms: number) {
+            return new Promise<void>((resolve) => {
+                const done = () => {
+                    clearTimeout(timer)
+                    if (wakeLoop === done) wakeLoop = null
+                    resolve()
+                }
+                const timer = setTimeout(done, ms)
+                wakeLoop = done
+            })
+        },
         gotChannel: false,
         sessionID,
         saveInFlight: null,
@@ -492,6 +515,41 @@ async function runSaveDb() {
     startChangeTracking(run)
     installSaveEntryPoints(run)
     startBootChecks(run)
+    if (!standaloneWeb) {
+        registerMemoryTrimHook((level) => {
+            // Only dehydrate confirmed-saved inactive characters' chats when
+            // there are zero unsaved edits and no active generation.
+            if (level < 15) return
+            if (run.changed || run.saveInFlight || run.editSeq !== run.savedEditSeq) return
+            if (run.changeTracker.chats.length > 0 || get(isAnyGenerating)) return
+            const chars = DBState.db?.characters
+            if (!Array.isArray(chars) || chars.length === 0) return
+            const activeIdx = get(selectedCharID)
+            const keys: string[] = []
+            for (let i = 0; i < chars.length; i++) {
+                if (i === activeIdx) continue
+                const cha = chars[i]
+                if (!cha?.chaId || !Array.isArray(cha.chats)) continue
+                const known = run.knownChatIdsByCharacter.get(cha.chaId)
+                if (!known || known.size === 0) continue
+                for (let j = 0; j < cha.chats.length; j++) {
+                    const chat = cha.chats[j]
+                    if (!chat?.id || chat._placeholder || isHydrating(cha.chaId, chat.id)) continue
+                    if (!known.has(chat.id)) continue
+                    if (!Array.isArray(chat.message) || chat.message.length === 0) continue
+                    const key = `${cha.chaId}/${chat.id}`
+                    hydrationJustApplied.add(key)
+                    keys.push(key)
+                    cha.chats[j] = stubToPlaceholder(chatToStub(chat))
+                }
+            }
+            if (keys.length > 0) {
+                void tick().then(() => {
+                    for (const key of keys) hydrationJustApplied.delete(key)
+                })
+            }
+        })
+    }
     await saveLoopForever(run)
 }
 
@@ -918,10 +976,18 @@ function startBootChecks(run: SaveLoopRun) {
 }
 
 // The save loop itself; never returns.
+// Event-driven: wakes immediately when `run.changed = true`, avoiding 5Hz
+// idle polling wakeups on battery-powered mobile and laptop devices.
 async function saveLoopForever(run: SaveLoopRun) {
     while (true) {
-        if (!run.changed || Date.now() < run.saveRetryAt) {
-            await sleep(200)
+        const now = Date.now()
+        if (!run.changed) {
+            const idleMs = (typeof document !== 'undefined' && document.visibilityState === 'hidden') ? 30_000 : 5_000
+            await run.waitForChange(idleMs)
+            continue
+        }
+        if (now < run.saveRetryAt) {
+            await run.waitForChange(Math.min(5_000, Math.max(50, run.saveRetryAt - now)))
             continue
         }
         run.changed = false

@@ -21,6 +21,7 @@ import { sleep } from "src/ts/util";
 import { alertConfirm, alertError, alertNormal, alertNormalWait } from "src/ts/alert";
 import { language } from "src/lang";
 import { checkCharOrder, forageStorage, getFetchLogs } from "src/ts/globalApi.svelte";
+import { downloadFile } from "src/ts/storage/fileIO";
 import { changeColorScheme, updateColorScheme, updateTextThemeAndCSS, type ColorScheme } from "src/ts/gui/colorscheme";
 import { get } from "svelte/store";
 import { registerMCPModule, unregisterMCPModule } from "src/ts/process/mcp/pluginmcp";
@@ -1338,12 +1339,24 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 throw new Error("name must be a non-empty string");
             }
             const menuId = id || v4()
+            const safeCallback = () => {
+                try {
+                    const out = (callback as () => unknown)();
+                    if (out && typeof (out as PromiseLike<unknown>).then === 'function') {
+                        Promise.resolve(out).catch((err) => {
+                            console.error(`[RisuAI Plugin: ${plugin.name}] Setting menu callback failed:`, err);
+                        });
+                    }
+                } catch (err) {
+                    console.error(`[RisuAI Plugin: ${plugin.name}] Setting menu callback threw:`, err);
+                }
+            }
             const menuDef:MenuDef = {
                 id: menuId,
                 name,
                 icon,
                 iconType,
-                callback,
+                callback: safeCallback,
                 pluginName: plugin.name,
             }
             const existingIndex = additionalSettingsMenu.findIndex(item => item.id === menuId)
@@ -1410,11 +1423,23 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 throw new Error("icon must be a string");
             }
             const id = providedId || v4()
+            const safeCallback = () => {
+                try {
+                    const out = (callback as () => unknown)();
+                    if (out && typeof (out as PromiseLike<unknown>).then === 'function') {
+                        Promise.resolve(out).catch((err) => {
+                            console.error(`[RisuAI Plugin: ${plugin.name}] Button callback failed:`, err);
+                        });
+                    }
+                } catch (err) {
+                    console.error(`[RisuAI Plugin: ${plugin.name}] Button callback threw:`, err);
+                }
+            }
             const menuDef:MenuDef = {
                 name,
                 icon,
                 iconType,
-                callback,
+                callback: safeCallback,
                 id,
                 pluginName: plugin.name,
             }
@@ -1802,6 +1827,22 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             //TODO: Implement server-side secret storage with write-only access for plugins, to enhance security when handling sensitive information like API keys.
             //This will have rate-limit, to prevent saving it publicly and writing as secret every time before using it.
             console.warn(`[RisuAI Plugin: ${plugin.name}] saveServerSecret is not implemented yet. This API is intended for securely storing sensitive information like API keys with write-only access for plugins. Please avoid using this API until it is implemented.`);
+        },
+        downloadFile: async (filename: string, data: Uint8Array | ArrayBuffer | string | Blob, mimeType?: string) => {
+            const rawName = typeof filename === 'string' ? filename.trim() : '';
+            const safeName = (rawName.replace(/[\r\n\0\\/]+/g, '_').replace(/^\.+$/, '') || 'download').slice(0, 180);
+            if (data instanceof Blob) {
+                await downloadFile(safeName, data);
+            } else if (typeof data === 'string') {
+                await downloadFile(safeName, new Blob([data], { type: mimeType || 'text/plain;charset=utf-8' }));
+            } else if (data instanceof ArrayBuffer) {
+                await downloadFile(safeName, new Blob([data], { type: mimeType || 'application/octet-stream' }));
+            } else if (ArrayBuffer.isView(data)) {
+                await downloadFile(safeName, new Blob([new Uint8Array(data.buffer, data.byteOffset, data.byteLength)], { type: mimeType || 'application/octet-stream' }));
+            } else {
+                throw new Error('Invalid data for downloadFile');
+            }
+            return true;
         }
     }
 }

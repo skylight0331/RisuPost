@@ -4,7 +4,8 @@
     import { Image, ArrowUpRight, Check, Heart, RefreshCw, ShieldAlert, ThumbsUp, Wrench } from './icons'
     import { loadOverview, type summarizeCard } from './overview'
     import { renderMarkdown } from './markdown'
-    import { cardUrl, externalLinks } from './search'
+        import { cardUrl, externalLinks } from './search'
+    import type { RegionHost } from './host'
     import { stripHtmlEntities, type Card, type Reference } from './library'
     import { realmImage, webHub } from '../../ts/realmClient'
     import {
@@ -26,15 +27,20 @@
         type SidecarCardMeta,
     } from './sidecar'
 
-    let { item, ko, tag, onName, onOpenCard, onMetaChange, onBookmark, onEditCover, localCover, coverId, bookmarked = false, expanded = false, preview = null, sidecarUrl = '', beta = true }: {
-        item: Reference, ko: boolean, tag: (word: string) => void, onName?: (id: string, name: string) => void,
+    let { item, ko, host, tag, onName, onOpenCard, onMetaChange, onBookmark, onEditCover, localCover, coverId, bookmarked = false, expanded = false, preview = null, sidecarUrl = '', beta = true }: {
+        item: Reference, ko: boolean, host?: RegionHost, tag: (word: string) => void, onName?: (id: string, name: string) => void,
         onOpenCard?: (ref: Reference) => void, onMetaChange?: (id: string, meta: SidecarCardMeta) => void,
         onBookmark?: () => void, onEditCover?: () => void, localCover?: string, coverId?: string, bookmarked?: boolean,
         expanded?: boolean, preview?: Card, sidecarUrl?: string, beta?: boolean
     } = $props()
     const local = localThumbnail(() => localCover)
     let broken = $state<string>()
-    const cover = $derived(local.src || realmImage(webHub, coverId || preview?.img || ''))
+    const coverImgId = $derived(coverId || preview?.img || '')
+    const cover = $derived(
+        host?.hideImages
+            ? undefined
+            : (local.src || (coverImgId ? (host ? host.image({ img: coverImgId }) : realmImage(webHub, coverImgId)) : undefined))
+    )
     let info = $state.raw<ReturnType<typeof summarizeCard>>()
     const creator = $derived(preview?.authorname || preview?.creatorName || info?.creator)
     let error = $state('')

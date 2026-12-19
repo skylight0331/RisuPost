@@ -107,6 +107,12 @@ impl LogsDb {
         let conn = Connection::open(save_dir.join("logs.db"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let cache_kb: i64 = -1000;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let cache_kb: i64 = -2000;
+        conn.pragma_update(None, "cache_size", cache_kb)?;
+        conn.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024i64)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS logs (

@@ -453,8 +453,12 @@ export const SafeDocument = {
 
         try {
             const hrefURL = new URL(href, document.baseURI);
-            if(hrefURL.protocol !== 'http:' && hrefURL.protocol !== 'https:'){
-                throw new Error(`Only http and https links are allowed for anchor elements in plugin context.`);
+            const isSameOriginBlob = hrefURL.protocol === 'blob:' &&
+                typeof location !== 'undefined' &&
+                location.origin && location.origin !== 'null' &&
+                href.startsWith(`blob:${location.origin}/`);
+            if (hrefURL.protocol !== 'http:' && hrefURL.protocol !== 'https:' && !isSameOriginBlob) {
+                throw new Error(`Only http, https, and same-origin blob links are allowed for anchor elements in plugin context.`);
             }
             new URL(href);
         } catch {

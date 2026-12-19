@@ -12,7 +12,13 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Mutex;
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_TOTAL_BYTES: i64 = 48 * 1024 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_TOTAL_BYTES: i64 = 256 * 1024 * 1024;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_PLUGIN_BYTES: i64 = 8 * 1024 * 1024;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_PLUGIN_BYTES: i64 = 32 * 1024 * 1024;
 const MIN_ROWS: i64 = 50;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -394,9 +400,13 @@ impl RequestLogs {
         let conn = Connection::open(save_dir.join("request-logs.db"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "cache_size", -4000)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let (cache_kb, journal_limit): (i64, i64) = (-1000, 16 * 1024 * 1024);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let (cache_kb, journal_limit): (i64, i64) = (-4000, 67_108_864);
+        conn.pragma_update(None, "cache_size", cache_kb)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
-        conn.pragma_update(None, "journal_size_limit", 67108864)?;
+        conn.pragma_update(None, "journal_size_limit", journal_limit)?;
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS requests (

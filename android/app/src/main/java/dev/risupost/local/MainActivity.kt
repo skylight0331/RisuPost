@@ -265,6 +265,11 @@ class MainActivity : Activity() {
                 downloads.onDownload(url, contentDisposition, mimeType)
             }
         }
+        if (Build.VERSION.SDK_INT >= 26) {
+            // Keep important priority while foregrounded; release when backgrounded and idle,
+            // and raise to non-waived while a generation is active (onPageBusy).
+            view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        }
         watchResponsiveness(view)
         // Whatever an earlier activity left paused (pauseTimers is process-wide).
         view.resumeTimers()
@@ -361,6 +366,8 @@ class MainActivity : Activity() {
         }
     }
 
+    private var serverUnresponsive = false
+
     /** Stops on a message with a retry button; [render] leaves it alone until the user taps it. */
     private fun showFailure(text: String) {
         gaveUp = true
@@ -369,12 +376,20 @@ class MainActivity : Activity() {
     }
 
     private fun retryAfterFailure() {
+        val restartServer = serverUnresponsive
+        serverUnresponsive = false
         gaveUp = false
         recovery.reset()
         discardWebView()
         webView = createWebView()
-        // FAILED or stopped: start it again (a start in progress is left alone).
-        if (ServerService.state != ServerService.State.READY) startServerService()
+        if (restartServer) {
+            val intent = Intent(this, ServerService::class.java).apply {
+                action = ServerService.ACTION_RESTART
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } else if (ServerService.state != ServerService.State.READY) {
+            startServerService()
+        }
         render()
         checkHealth()
     }
@@ -502,10 +517,21 @@ class MainActivity : Activity() {
         }, PAGE_PROBE_MS)
         val port = loadedPort
         thread(name = "pr-health", isDaemon = true) {
-            val ok = serverAnswers(port)
+            // Retry once after a short delay so a transient wake/flush stall
+            // does not falsely declare the local server unresponsive.
+            var ok = serverAnswers(port)
+            if (!ok) {
+                try { Thread.sleep(1_500L) } catch (_: InterruptedException) {}
+                if (serial == probeSerial && port == loadedPort && resumed) {
+                    ok = serverAnswers(port)
+                } else {
+                    return@thread
+                }
+            }
             ui.post {
                 if (!ok && serial == probeSerial && port == loadedPort) {
                     Log.w(TAG, "The local server on port $port does not answer")
+                    serverUnresponsive = true
                     showFailure("로컬 서버가 응답하지 않습니다.")
                 }
             }
@@ -526,6 +552,11 @@ class MainActivity : Activity() {
         // Before the early return: pageBusy is per process, and a new
         // activity must still take (or drop) its own locks.
         holdGenerationLocks(busy)
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !busy)
+            } catch (_: Exception) {}
+        }
         if (pageBusy == busy) return
         pageBusy = busy
         if (busy) {
@@ -688,12 +719,29 @@ class MainActivity : Activity() {
         if (ServerService.state == ServerService.State.READY) {
             ServerFlush.request(ServerService.port)
             if (visibleActivities == 0 && !pageBusy) {
+                // Ask the frontend to shed rebuildable UI caches before backgrounding.
+                try {
+                    webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('risupost-memory-trim',{detail:{level:20}}))", null)
+                } catch (_: Exception) {}
                 thread(name = "pr-bg-trim", isDaemon = true) {
                     NativeServer.tryCall("trimMemory") { NativeServer.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
                 }
             }
         }
         super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (destroyed) return
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            try {
+                webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('risupost-memory-trim',{detail:{level:$level}}))", null)
+            } catch (_: Exception) {}
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try { webView.clearCache(false) } catch (_: Exception) {}
+        }
     }
 
     override fun onDestroy() {

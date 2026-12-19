@@ -281,16 +281,23 @@ impl ServerHandle {
     pub fn request_shutdown(&self) {
         let _ = self.stop.send(true);
     }
+
+    /// True while the background server thread has not exited.
+    pub fn is_alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
 }
 
 /// How long shutdown waits for card imports still unpacking.
 const IMPORT_STOP_WAIT: Duration = Duration::from_secs(10);
 
-/// Runtime sized for a single-user server: 2 worker threads, small blocking pool.
+/// Runtime sized for a single-user server: 2 worker threads, headroom in the
+/// blocking pool so SQLite checkpoints, exports, and image decoding do not
+/// starve health checks or foreground API requests.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .max_blocking_threads(8)
+        .max_blocking_threads(16)
         .thread_name("risupost")
         .thread_stack_size(1 << 20)
         .enable_all()
@@ -352,7 +359,9 @@ where
     log::debug!("[Server] ready in {:?}", t0.elapsed());
     on_listening(port);
 
-    // Periodic WAL checkpoint (server.cjs 9772).
+    // Periodic non-blocking WAL checkpoint so low-end flash storage does not
+    // stall active readers or resume healthchecks every 5 minutes. TRUNCATE
+    // still runs on idle background flush and graceful shutdown.
     let kv = state.kv.clone();
     let checkpoint_task = tokio::spawn(async move {
         let mut iv = tokio::time::interval(Duration::from_secs(5 * 60));
@@ -360,7 +369,7 @@ where
         loop {
             iv.tick().await;
             let kv = kv.clone();
-            let _ = tokio::task::spawn_blocking(move || kv.checkpoint("TRUNCATE")).await;
+            let _ = tokio::task::spawn_blocking(move || kv.checkpoint("PASSIVE")).await;
         }
     });
 
