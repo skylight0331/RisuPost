@@ -1,0 +1,1 @@
+export{t as initMemoryTrim}from"./memoryTrim-BNvZZGlZ.js";

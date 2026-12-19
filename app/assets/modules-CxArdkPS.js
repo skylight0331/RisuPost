@@ -1,0 +1,1 @@
+export{on as hydrateModuleAssets,cn as importModuleFiles}from"./translator-B41YXZ_s.js";
