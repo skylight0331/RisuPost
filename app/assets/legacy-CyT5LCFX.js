@@ -1,0 +1,1 @@
+export{r as importBin}from"./legacy-frWg-Wf8.js";
