@@ -6,8 +6,13 @@
     import { ArrowUpCircle, AlertTriangle, Download, Loader, CheckCircle, XCircle, SaveIcon } from "@lucide/svelte";
     import ShDialog from "src/lib/UI/GUI/ShDialog.svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
+    import { renderMarkdown } from "src/lib/Region/markdown";
 
     const info: UpdateInfo | null = $derived($updatePopupStore);
+    const popupMessageHtml = $derived.by(() => {
+        const raw = info?.popupMessage?.trim();
+        return raw ? renderMarkdown(raw) : '';
+    });
     const progress: SelfUpdateProgress | null = $derived($selfUpdateProgressStore);
 
     /** True while a self-update is running (or just finished/failed) */
@@ -68,7 +73,8 @@
         closeOnEscape={false}
         closeOnOutsideClick={false}
         tier="base"
-        size="sm"
+        size="default"
+        contentClass="sm:max-w-lg"
         footer={canClose ? footerActions : undefined}
     >
         {#snippet title()}
@@ -131,9 +137,9 @@
                 <p class="mt-2 text-sm text-textcolor">{info.releaseName}</p>
             {/if}
 
-            {#if info.popupMessage}
-                <div class="mt-3 text-sm text-textcolor2 leading-relaxed whitespace-pre-line border-t border-darkborderc pt-3">
-                    {info.popupMessage}
+            {#if popupMessageHtml}
+                <div class="update-notes-md mt-3 max-h-72 overflow-y-auto pr-1 text-sm text-textcolor2 leading-relaxed border-t border-darkborderc pt-3">
+                    {@html popupMessageHtml}
                 </div>
             {/if}
         {/if}
@@ -178,3 +184,93 @@
         {/if}
     {/if}
 {/snippet}
+
+<style>
+    .update-notes-md {
+        word-break: break-word;
+        overflow-wrap: anywhere;
+    }
+    .update-notes-md > :global(:first-child) {
+        margin-top: 0;
+    }
+    .update-notes-md > :global(:last-child) {
+        margin-bottom: 0;
+    }
+    .update-notes-md :global(h4),
+    .update-notes-md :global(h5),
+    .update-notes-md :global(h6) {
+        color: var(--risu-theme-textcolor);
+        font-weight: 700;
+        line-height: 1.35;
+        margin: 0.75rem 0 0.35rem;
+    }
+    .update-notes-md :global(h4) {
+        font-size: 0.95rem;
+    }
+    .update-notes-md :global(h5) {
+        font-size: 0.875rem;
+    }
+    .update-notes-md :global(h6) {
+        font-size: 0.825rem;
+    }
+    .update-notes-md :global(p) {
+        margin: 0.4rem 0;
+    }
+    .update-notes-md :global(ul),
+    .update-notes-md :global(ol) {
+        margin: 0.35rem 0;
+        padding-left: 1.25rem;
+    }
+    .update-notes-md :global(ul) {
+        list-style-type: disc;
+    }
+    .update-notes-md :global(ul ul) {
+        list-style-type: circle;
+        margin: 0.2rem 0;
+    }
+    .update-notes-md :global(ol) {
+        list-style-type: decimal;
+    }
+    .update-notes-md :global(li) {
+        margin: 0.22rem 0;
+    }
+    .update-notes-md :global(strong) {
+        color: var(--risu-theme-textcolor);
+        font-weight: 600;
+    }
+    .update-notes-md :global(code) {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.82em;
+        padding: 0.08rem 0.32rem;
+        border-radius: 0.25rem;
+        background: var(--risu-theme-selected);
+        color: var(--risu-theme-textcolor);
+    }
+    .update-notes-md :global(pre) {
+        margin: 0.5rem 0;
+        padding: 0.6rem 0.75rem;
+        border-radius: 0.375rem;
+        background: var(--risu-theme-bgcolor);
+        border: 1px solid var(--risu-theme-darkborderc);
+        overflow-x: auto;
+    }
+    .update-notes-md :global(pre code) {
+        padding: 0;
+        background: transparent;
+    }
+    .update-notes-md :global(a) {
+        color: var(--risu-theme-primary);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+    .update-notes-md :global(blockquote) {
+        margin: 0.5rem 0;
+        padding-left: 0.75rem;
+        border-left: 2px solid var(--risu-theme-borderc);
+    }
+    .update-notes-md :global(hr) {
+        margin: 0.65rem 0;
+        border: 0;
+        border-top: 1px solid var(--risu-theme-darkborderc);
+    }
+</style>

@@ -162,7 +162,7 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .additional_browser_args(&browser_args());
     #[cfg(all(not(windows), feature = "update-test"))]
     let builder = builder.additional_browser_args(TEST_BROWSER_ARGS);
-    builder
+    if let Err(err) = builder
         .title("RisuPost")
         .inner_size(1200.0, 800.0)
         .min_inner_size(360.0, 500.0)
@@ -186,7 +186,18 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             open_external(&popup_app, &url);
             NewWindowResponse::Deny
         })
-        .build()?;
+        .build()
+    {
+        #[cfg(windows)]
+        app.dialog()
+            .message(format!(
+                "RisuPost 창을 열지 못했습니다. Microsoft Edge WebView2 런타임이 없거나 손상되었을 수 있습니다.\n\n해결 방법:\n1. Microsoft Edge WebView2 런타임(Evergreen Standalone Installer x64)을 설치한 뒤 다시 실행하세요.\n   (Google Chrome 재설치나 기본 브라우저 변경은 영향을 주지 않습니다.)\n2. 문제가 계속되면 RisuPost-Web(개인용 웹 서버) 패키지를 사용하면 Firefox/Chrome에서 바로 실행할 수 있습니다.\n\n상세 오류: {err}"
+            ))
+            .title("RisuPost")
+            .kind(MessageDialogKind::Error)
+            .blocking_show();
+        return Err(err.into());
+    }
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(windows)]
         webview_watch::install(app, &window);

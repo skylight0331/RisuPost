@@ -5,6 +5,10 @@
       "bundle-root/app/": "app/"
     },
     "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "installerHooks": "installer-hooks.nsh"
       }

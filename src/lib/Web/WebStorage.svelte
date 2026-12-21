@@ -5,7 +5,7 @@
     import { offlineState, registerOffline, applyWebUpdate, restoreRequested } from 'src/ts/web/offline'
     import { vault, StaleLibrary } from 'src/ts/web/vault'
     import { exportLibrary, prepareRestore, type RestorePlan, BadBackup } from 'src/ts/web/backup'
-    import { EncryptedBackupError } from 'src/ts/web/legacy'
+    import { BackupDetailError, EncryptedBackupError } from 'src/ts/web/legacy'
     import { isAnyGenerating, preparingGenerations } from 'src/ts/process/generationState'
     import { flushSaves } from 'src/ts/storage/saveLoop.svelte'
     import { checkpointChatDraft } from 'src/ts/storage/chatDraft'
@@ -31,6 +31,7 @@
     let download = $state('')
     let disposed = false
     const legacy = $derived(mode === 'load' && /\.bin$/i.test(file?.name ?? ''))
+    const largeLegacy = $derived(legacy && (file?.size ?? 0) >= 2 * 1024 * 1024 * 1024)
     const generating = $derived($isAnyGenerating || $preparingGenerations.size > 0)
     const locked = $derived(generating || busy)
     const format = (n: number) => n < 1_048_576 ? Math.ceil(n / 1024) + ' KB' : n < 1_073_741_824 ? (n / 1_048_576).toFixed(1) + ' MB' : (n / 1_073_741_824).toFixed(2) + ' GB'
@@ -70,6 +71,92 @@
         }
     })
 
+    function describeError(e: unknown): string {
+        if (e instanceof EncryptedBackupError) {
+            return t(
+                'RisuAI 웹에서 암호화된 백업(encryption.risudat)은 직접 불러올 수 없어요. 데스크톱/서버 버전의 RisuAI 계정 가져오기 기능을 이용해 주세요.',
+                'Encrypted backups exported from RisuAI web (encryption.risudat) cannot be imported directly. Use RisuAI Account Import in the desktop or server edition.',
+            )
+        }
+        if (e instanceof BackupDetailError) {
+            switch (e.code) {
+                case 'memory_limit':
+                    return t(
+                        '파일이 너무 커서 브라우저 메모리 한도를 초과했어요. 수 GB 이상의 대용량 백업은 PC·모바일 설치판 또는 개인용 웹 서버(RisuPost-Web)에서 복원해 주세요.',
+                        'This backup exceeded browser memory limits. For multi-GB backups, restore using the desktop/mobile app or the personal web server (RisuPost-Web).',
+                    )
+                case 'entry_too_large':
+                    return t(
+                        '백업 안의 단일 항목이 브라우저 처리 한도(1 GB)를 넘어요. 대용량 백업은 PC·모바일 설치판 또는 RisuPost-Web을 이용해 주세요.',
+                        'A single entry in this backup exceeds the 1 GB browser limit. Use the desktop/mobile app or RisuPost-Web instead.',
+                    )
+                case 'inlay_too_large':
+                    return t(
+                        '백업 안의 삽화·첨부 파일이 브라우저 처리 한도(128 MB)를 넘어요. PC·모바일 설치판 또는 RisuPost-Web을 이용해 주세요.',
+                        'An inlay attachment exceeds the 128 MB browser limit. Use the desktop/mobile app or RisuPost-Web instead.',
+                    )
+                case 'group_unsupported':
+                    return t(
+                        '그룹 채팅이 포함된 백업은 단독 웹판에서 아직 지원하지 않아요. PC·모바일 설치판 또는 RisuPost-Web을 이용해 주세요.',
+                        'Backups containing group chats are not supported in the standalone web edition yet. Use the desktop/mobile app or RisuPost-Web.',
+                    )
+                case 'archived_unsupported':
+                    return t(
+                        '비활성화(보관) 캐릭터가 분리된 백업이에요. PC·모바일 설치판에서 복원하거나 최신 RisuPost에서 전체 백업을 다시 내보내 주세요.',
+                        'This backup contains non-inlined archived characters. Restore it in the desktop/mobile app or export a fresh full backup from RisuPost.',
+                    )
+                case 'cold_storage_missing':
+                    return t(
+                        '콜드스토리지에 보관된 채팅·캐릭터 데이터가 백업 파일에 빠져 있어요. 원본 앱에서 콜드스토리지 포함 전체 백업으로 다시 내보내거나 PC 설치판에서 확인해 주세요.',
+                        'Cold-storage chat or character data referenced by this backup is missing from the file. Re-export a full backup with cold storage or inspect it in the desktop app.',
+                    )
+                case 'remote_missing':
+                    return t(
+                        '외부 블록(remotes) 데이터가 백업 파일에 빠져 있어요. 전체 백업을 다시 내보내거나 PC 설치판에서 복원해 주세요.',
+                        'External block files (remotes) referenced by this backup are missing. Re-export a full backup or restore in the desktop app.',
+                    )
+                case 'chat_stub':
+                    return t(
+                        '채팅 본문이 포함되지 않은 부분 백업이에요. 전체 백업(.bin) 파일을 선택해 주세요.',
+                        'This backup contains placeholder chats without full message bodies. Choose a full .bin backup.',
+                    )
+                case 'missing_database':
+                    return t(
+                        'database.risudat이 들어 있지 않은 파일이에요. 올바른 .bin 전체 백업인지 확인하세요.',
+                        'This archive does not contain database.risudat. Make sure you selected a valid .bin full backup.',
+                    )
+                case 'unsupported_entry':
+                    return t(
+                        `단독 웹판에서 지원하지 않는 백업 항목(${e.detail ?? '알 수 없음'})이 들어 있어요. PC·모바일 설치판 또는 RisuPost-Web에서 복원해 주세요.`,
+                        `This backup contains an unsupported archive entry (${e.detail ?? 'unknown'}). Restore it in the desktop/mobile app or RisuPost-Web.`,
+                    )
+                case 'duplicate_entry':
+                    return t(
+                        `백업 파일 안에 중복된 항목(${e.detail ?? ''})이 있어요. 원본 앱에서 백업을 다시 내보내 보세요.`,
+                        `This backup contains a duplicate entry (${e.detail ?? ''}). Try exporting a fresh backup from the source app.`,
+                    )
+                default:
+                    return t(
+                        `백업 파일을 읽지 못했어요(${e.detail || e.message}). 파일이 손상되었거나 대용량으로 브라우저 읽기에 실패했을 수 있어요. 수 GB 이상 백업은 PC 설치판 또는 RisuPost-Web을 권장해요.`,
+                        `Could not read this backup (${e.detail || e.message}). The file may be damaged or too large for browser import; use the desktop app or RisuPost-Web for multi-GB backups.`,
+                    )
+            }
+        }
+        if (e instanceof BadBackup) {
+            return t('파일을 확인하지 못했어요. 백업 형식과 비밀번호를 확인하세요.', 'Check the file format and password.')
+        }
+        if ((e as Error)?.name === 'QuotaExceededError') {
+            return t(
+                '브라우저 저장 공간이 부족해요. 기존 데이터는 그대로입니다. 수 GB 이상의 대용량 백업은 PC·모바일 설치판 또는 개인용 웹 서버(RisuPost-Web)를 이용해 주세요.',
+                'Browser storage quota is full. Your current data is unchanged. Use the desktop/mobile app or RisuPost-Web for multi-GB backups.',
+            )
+        }
+        if (e instanceof StaleLibrary) {
+            return t('작업 중 데이터가 변경됐어요. 현재 데이터를 유지했으니 다른 작업이 끝난 뒤 다시 시도하세요.', 'Data changed during this operation. Nothing was replaced. Try again once other work finishes.')
+        }
+        return t('완료하지 못했어요. 저장 공간과 파일을 확인하고 다시 시도하세요.', 'Could not finish. Check available space and the file, then try again.')
+    }
+
     async function run(action: () => Promise<void>) {
         if (locked) return
         clear()
@@ -77,11 +164,7 @@
         try { await action() }
         catch (e) {
             status = ''
-            error = e instanceof EncryptedBackupError ? t('RisuAI 웹에서 암호화된 백업(encryption.risudat)은 직접 불러올 수 없어요. 데스크톱/서버 버전의 RisuAI 계정 가져오기 기능을 이용해 주세요.', 'Encrypted backups exported from RisuAI web (encryption.risudat) cannot be imported directly. Use RisuAI Account Import in the desktop or server edition.')
-                : e instanceof BadBackup ? t('파일을 확인하지 못했어요. 백업 형식과 비밀번호를 확인하세요.', 'Check the file format and password.')
-                : (e as Error)?.name === 'QuotaExceededError' ? t('저장 공간이 부족해요. 기존 데이터는 그대로입니다.', 'Storage is full. Your current data is unchanged.')
-                : e instanceof StaleLibrary ? t('작업 중 데이터가 변경됐어요. 현재 데이터를 유지했으니 다른 작업이 끝난 뒤 다시 시도하세요.', 'Data changed during this operation. Nothing was replaced. Try again once other work finishes.')
-                : t('완료하지 못했어요. 저장 공간과 파일을 확인하고 다시 시도하세요.', 'Could not finish. Check available space and the file, then try again.')
+            error = describeError(e)
         } finally {
             busy = false
             if (disposed && preview) void vault.discard(preview.id).catch(() => {})
@@ -195,6 +278,7 @@
                 <input type="file" data-testid="web-file" aria-label={t('백업 파일', 'Backup file')} bind:this={picker}
                     disabled={busy} onchange={() => { clear(); password = ''; file = picker.files?.[0] ?? null }}/>
                 {#if legacy}<p>{t('일반 .bin에서는 외부 플러그인을 꺼 둡니다. 계정 암호화 백업은 지원하지 않아요.', 'Plugins from a .bin backup start disabled. Account-encrypted backups are unsupported.')}</p>{/if}
+                {#if largeLegacy}<p>{t('2 GB 이상의 대용량 .bin 백업은 브라우저 메모리·저장 공간 한도에 걸릴 수 있어요. 실패하면 PC·모바일 설치판이나 개인용 웹 서버(RisuPost-Web)에서 복원해 주세요.', 'Large .bin backups (2 GB+) can exceed browser memory or storage limits. If import fails, restore using the desktop/mobile app or RisuPost-Web.')}</p>{/if}
             {:else}
                 <p>{t('캐릭터·대화·이미지·플러그인·API 키가 포함돼요. 8자 이상의 긴 비밀번호를 정하세요. 잊으면 복원할 수 없어요.', 'Includes characters, messages, images, plugins and API keys. Use a long password of at least 8 characters. Lost passwords cannot be recovered.')}</p>
             {/if}
@@ -225,6 +309,7 @@
         <h2><WifiIcon size={17}/>{t('모델 연결과 오프라인', 'Models and offline use')}</h2>
         <p>{t('기존 대화는 앱 저장 후 오프라인으로 열 수 있어요. 답변·삽화 생성은 인터넷과 HTTPS 브라우저 요청(CORS)을 허용하는 API가 필요해요. 처음 쓰는 일부 기능도 연결이 필요합니다.', 'Open saved chats offline once the app is cached. Replies and images require internet and an API that allows direct HTTPS browser requests (CORS). Some tools need internet on first use.')}</p>
         <p>{t('화면을 닫으면 생성이 중단될 수 있어요. 두 기기 자동 동기화와 백그라운드 생성은 서버 연결판을 사용하세요.', 'Closing the app can interrupt a reply. Use a server-backed installation for automatic sync or background generation.')}</p>
+        <p>{t('이 웹판은 브라우저에 데이터를 단독 저장하므로 설정에 ‘기기 동기화’ 메뉴가 없어요. PC의 대화를 iPhone Safari에서 실시간으로 이어 쓰려면 PC 앱의 설정 → 기기 동기화 → 휴대폰 서버 아래 ‘PC를 서버로 두고 iPhone·다른 브라우저에서 열기’(또는 개인용 웹 서버 RisuPost-Web)로 접속하세요.', 'This standalone web edition stores data only in this browser, so it has no Device Sync menu. To open your PC library live from iPhone Safari, enable "Host on this PC for iPhone or another browser" under Settings → Device sync → Phone server in the PC app (or run RisuPost-Web).')}</p>
         <p class="links">
             <a href={t("https://github.com/skylight0331/RisuPost/blob/main/docs/ko/web.md", "https://github.com/skylight0331/RisuPost/blob/main/docs/en/web.md")} target="_blank" rel="noopener noreferrer">{t("웹 사용법", "Web guide")}</a>
             <a href="https://github.com/skylight0331/RisuPost" target="_blank" rel="noopener noreferrer">{t('소스 코드와 라이선스', 'Source and license')}</a>

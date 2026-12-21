@@ -7,6 +7,7 @@
     import { ArrowLeft, ChevronRight, TriangleAlert } from "@lucide/svelte";
     import ShButton from "./GUI/ShButton.svelte";
     import ShSwitch from "./GUI/ShSwitch.svelte";
+    import Portal from "./GUI/Portal.svelte";
 
     interface Props {
         value?: string;
@@ -156,31 +157,32 @@
 {/snippet}
 
 {#if openOptions && !embedded}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="fixed top-0 w-full h-full left-0 bg-black/50 z-50 flex justify-center items-center" role="button" tabindex="0" onclick={() => {
-        openOptions = false
-    }}>
-        <div class="w-96 max-w-full max-h-full overflow-x-hidden bg-bgcolor p-4 flex flex-col" role="button" tabindex="0" onclick={(e)=>{
-            e.stopPropagation()
-            onclick?.(e)
+    <Portal>
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="fixed inset-0 bg-black/50 z-50 flex justify-center items-center" role="button" tabindex="0" onclick={() => {
+            openOptions = false
         }}>
-            <div class="shrink-0 flex items-center gap-3 mb-3">
-                <button
-                    class="flex items-center justify-center p-2 rounded-lg hover:bg-selected transition-colors shrink-0"
-                    onclick={() => {
-                        openOptions = false
-                    }}
-                    title="Back"
-                >
-                    <ArrowLeft size={20} />
-                </button>
-                <h1 class="font-bold text-xl flex-1">{language.model}</h1>
+            <div class="w-96 max-w-full max-h-full overflow-x-hidden bg-bgcolor text-textcolor p-4 flex flex-col" role="button" tabindex="0" onclick={(e)=>{
+                e.stopPropagation()
+                onclick?.(e)
+            }}>
+                <div class="shrink-0 flex items-center gap-3 mb-3">
+                    <button
+                        class="flex items-center justify-center p-2 rounded-lg hover:bg-selected transition-colors shrink-0"
+                        onclick={() => {
+                            openOptions = false
+                        }}
+                        title="Back"
+                    >
+                        <ArrowLeft size={20} />
+                    </button>
+                    <h1 class="font-bold text-xl flex-1">{language.model}</h1>
+                </div>
+
+                {@render listBody()}
             </div>
-
-            {@render listBody()}
         </div>
-    </div>
-
+    </Portal>
 {/if}
 
 {#if embedded}

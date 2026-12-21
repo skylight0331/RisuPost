@@ -29,7 +29,7 @@ No PC or IPA signing required. Safari and the Home Screen app can have separate 
 
 - Choose **Export**, enter a long password of at least eight characters twice, then select **Create encrypted backup → Download backup**. The web-only `.risuweb` file contains characters, chats, images, plugins and API keys. Lost passwords cannot be recovered.
 - Under **Restore → Inspect backup**, review the counts. **Replace and reopen** replaces the entire library. **Switch back** restores the single previous copy. Only open backups you trust.
-- You can also import a regular full `.bin` backup from an installed app. Plugins start disabled and custom CSS is reset. Account-encrypted backups, groups, archived data and incomplete chat bodies are unsupported. Leave space for the new copy. Each individual record is limited to 256 MiB.
+- You can also import regular full `.bin` backups from installed RisuPost / PocketRisu / RisuAI. Cold storage and `remotes/` blocks are inlined automatically, plugins start disabled, and custom CSS is reset. Account-encrypted backups, group chats, non-inlined archived characters, and placeholder chats remain unsupported. For multi-GB backups that can exceed browser memory or storage limits, use the desktop/mobile app or `RisuPost-Web`.
 
 </details>
 
