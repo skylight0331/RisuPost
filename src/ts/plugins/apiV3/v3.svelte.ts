@@ -1,5 +1,6 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
+import { recordPluginLoadEnd, recordPluginLoadStart, recordPluginUnload } from "../profiler.svelte";
 import { yieldTask } from "../../gui/yieldTask";
 import { getDatabase } from "src/ts/storage/database.svelte";
 import { resolveClassicModelId } from "src/ts/process/request/modelPresetBinding";
@@ -628,6 +629,7 @@ const unloadV3Plugin = async (pluginName: string) => {
     } catch (error) {
         console.error(`Error terminating plugin ${pluginName}:`, error);
     }
+    recordPluginUnload(pluginName);
 }
 
 const pluginPermissionStateKey = 'cache/plugin-permissions/state.json';
@@ -1923,10 +1925,11 @@ export async function executePluginV3(plugin:RisuPlugin){
         return;
     }
 
+    const startedAt = recordPluginLoadStart(plugin.name, String(plugin.version ?? '3.0'), (plugin.script?.length ?? 0) * 2);
     const iframe = document.createElement('iframe');
     iframe.style.display = "none";
     document.body.appendChild(iframe);
-    const host = new SandboxHost(makeRisuaiAPIV3(iframe, plugin));
+    const host = new SandboxHost(makeRisuaiAPIV3(iframe, plugin), plugin.name);
     v3PluginInstances.push({
         name: plugin.name,
         host
@@ -1947,7 +1950,9 @@ export async function executePluginV3(plugin:RisuPlugin){
             })
             await new Promise(resolve => setTimeout(resolve, 16))
         }
+        recordPluginLoadEnd(plugin.name, startedAt);
     } catch (error) {
+        recordPluginLoadEnd(plugin.name, startedAt, error);
         host.terminate()
         const index = v3PluginInstances.findIndex(instance => instance.host === host)
         if (index >= 0) v3PluginInstances.splice(index, 1)
@@ -1958,6 +1963,21 @@ export async function executePluginV3(plugin:RisuPlugin){
 
 export function getV3PluginInstance(name: string) {
     return v3PluginInstances.find(p => p.name === name);
+}
+
+export function getV3PluginRuntimeCounts(name: string) {
+    let listeners = 0;
+    for (const entry of pluginEventListeners) {
+        if (entry.pluginName === name) listeners++;
+    }
+    const stats = v3PluginInstances.find(p => p.name === name)?.host?.getRuntimeStats();
+    return {
+        listeners,
+        liveInstances: stats?.liveInstances ?? 0,
+        pendingCallbacks: stats?.pendingCallbacks ?? 0,
+        callsInFlight: stats?.callsInFlight ?? 0,
+        activeStreams: stats?.activeStreams ?? 0,
+    };
 }
 
 globalThis.__debugV3Plugin = (code: string|Function, pluginName: string = '') => {

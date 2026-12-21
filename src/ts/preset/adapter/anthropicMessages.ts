@@ -501,6 +501,7 @@ function parseAnthropicUsage(raw: unknown): AdapterUsage | undefined {
     if (cacheRead > 0 || cacheWrite > 0) {
         usage.promptTokens = (usage.promptTokens ?? 0) + cacheRead + cacheWrite
         usage.cachedTokens = cacheRead
+        if (cacheWrite > 0) usage.cacheWriteTokens = cacheWrite
     }
     if (
         usage.promptTokens === undefined

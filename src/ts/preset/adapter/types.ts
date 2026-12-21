@@ -136,6 +136,9 @@ export interface AdapterUsage {
     // prompt_tokens_details.cached_tokens). Basis for the hit/savings display.
     // Always a SUBSET of promptTokens, never an addition to it.
     cachedTokens?: number
+    // Prompt tokens written into a new cache entry (Anthropic
+    // cache_creation_input_tokens). Subset of promptTokens when folded in.
+    cacheWriteTokens?: number
     // Tokens spent on reasoning/thinking, when the provider reports them
     // separately. Already included in completionTokens.
     reasoningTokens?: number

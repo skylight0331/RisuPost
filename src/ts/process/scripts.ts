@@ -16,6 +16,7 @@ import { runLuaEditTrigger } from "./scriptings";
 import { pluginV2 } from "../plugins/pluginRegistry";
 import { runTrigger } from "./triggers";
 import { WeightedCache } from "../weightedCache";
+import { isPromptRegexTraceActive, recordRegexTrace } from "../debug/promptInspector.svelte";
 
 const dreg = /{{data}}/g
 const randomness = /\|\|\|/g
@@ -189,8 +190,9 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         !(db.presetRegex?.length || char.customscript?.length || modules.some(m => m?.regex?.length)))) {
         return { data, emoChanged }
     }
+    const tracingRegex = isPromptRegexTraceActive()
     const hash = (char.chaId ?? '') + '|' + inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
-    const cached = getScriptCache(hash)
+    const cached = tracingRegex ? undefined : getScriptCache(hash)
     if(cached){
         return {data: cached, emoChanged: false}
     }
@@ -388,7 +390,19 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     }
     for (const script of parsedScripts){
         try {
-            executeScript(script)            
+            const before = tracingRegex ? data : ''
+            executeScript(script)
+            if (tracingRegex && before !== data) {
+                recordRegexTrace({
+                    mode,
+                    comment: script.script.comment || '(unnamed regex)',
+                    pattern: script.script.in,
+                    replacement: script.script.out,
+                    chatIndex: chatID,
+                    before,
+                    after: data,
+                })
+            }
         } catch (error) {
             if(error instanceof LaneReleasedError) throw error
             console.error(error)

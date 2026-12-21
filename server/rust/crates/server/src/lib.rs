@@ -9,8 +9,10 @@
 pub mod account_import; // 묶음 F
 pub mod app_shell;
 pub mod archive;
+pub mod asset_compress;
 pub mod asset_manifest;
 pub mod assets; // 묶음 E (2번): kv 에셋
+pub mod auto_backup;
 pub mod inlays; // 묶음 E (2번): 인레이 파일
 pub mod progress; // 묶음 I (2번)
 pub mod search; // 묶음 I (2번)
@@ -58,6 +60,7 @@ pub mod statics_zip; // dist straight out of a zip (APK asset)
 pub mod storage_format; // 0.8.6: refuse a folder 0.9.0+ moved to its row format
 pub mod sync;
 pub mod value;
+pub mod web_push;
 
 pub use config::{AppZip, Config};
 pub use memory::{flush_pending_now, release_memory};

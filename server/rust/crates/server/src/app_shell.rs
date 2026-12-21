@@ -48,7 +48,11 @@ const SIZE_CACHE_MS: i64 = 60_000;
 const MAX_OPEN_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 fn not_moved(n: &str) -> bool {
-    n == CONFIG_FILE || n == "data-location.json.tmp" || n == "dev"
+    n == CONFIG_FILE
+        || n == "data-location.json.tmp"
+        || n == "desktop-prefs.json"
+        || n == "desktop-prefs.json.tmp"
+        || n == "dev"
 }
 
 // ── public hook API ─────────────────────────────────────────────────────────
@@ -102,6 +106,14 @@ pub trait ShellHooks: Send + Sync + 'static {
     /// Asks the user (natively) and, when they agree, starts the update.
     fn update_install(&self) -> Option<J> {
         None
+    }
+    /// Desktop tray residency & OS autostart preferences (`/api/app/desktop-prefs`).
+    /// `None` = not supported on this shell.
+    fn desktop_prefs_get(&self) -> Option<J> {
+        None
+    }
+    fn desktop_prefs_set(&self, _patch: J) -> Result<Option<J>, String> {
+        Ok(None)
     }
 }
 
@@ -370,7 +382,12 @@ pub fn read_moving_marker(dir: &Path) -> Option<Vec<String>> {
         .collect();
     let never = |n: &str| {
         let l = n.to_lowercase();
-        l == CONFIG_FILE || l == "data-location.json.tmp" || l == "dev" || l == MOVING_MARKER
+        l == CONFIG_FILE
+            || l == "data-location.json.tmp"
+            || l == "desktop-prefs.json"
+            || l == "desktop-prefs.json.tmp"
+            || l == "dev"
+            || l == MOVING_MARKER
     };
     Some(
         entries
@@ -582,6 +599,7 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/update", get(update_status))
             .route("/api/app/update/check", post(update_check))
             .route("/api/app/update/install", post(update_install))
+            .route("/api/app/desktop-prefs", get(desktop_prefs_get).put(desktop_prefs_set))
             .layer(axum::Extension(ctx)),
     )
 }
@@ -660,6 +678,42 @@ async fn update_install(State(s): State<AppState>, axum::Extension(c): Ext, Conn
         Ok(Ok(Some(v))) => express::ok_json(v),
         Ok(Ok(None)) => update_unsupported(),
         _ => express::json(504, &json!({"error": "No answer"})),
+    }
+}
+
+async fn desktop_prefs_get(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else {
+        return express::json(404, &json!({"supported": false}));
+    };
+    match tokio::task::spawn_blocking(move || h.desktop_prefs_get()).await.ok().flatten() {
+        Some(v) => express::ok_json(v),
+        None => express::json(404, &json!({"supported": false})),
+    }
+}
+
+async fn desktop_prefs_set(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else {
+        return express::json(404, &json!({"supported": false}));
+    };
+    let bytes = match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return express::json(400, &json!({"error": "Invalid request body"})),
+    };
+    let patch: J = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => return express::json(400, &json!({"error": "Invalid JSON body"})),
+    };
+    match tokio::task::spawn_blocking(move || h.desktop_prefs_set(patch)).await {
+        Ok(Ok(Some(v))) => express::ok_json(v),
+        Ok(Ok(None)) => express::json(404, &json!({"supported": false})),
+        Ok(Err(e)) => express::json(500, &json!({"error": e})),
+        Err(e) => express::json(500, &json!({"error": e.to_string()})),
     }
 }
 

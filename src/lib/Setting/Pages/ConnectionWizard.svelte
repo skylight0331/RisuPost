@@ -1,0 +1,196 @@
+<script lang="ts">
+    import { onMount } from 'svelte'
+    import { SmartphoneIcon, MonitorIcon, ArrowLeftRightIcon, CloudIcon, SparklesIcon, CopyIcon, CheckIcon, QrCodeIcon } from '@lucide/svelte'
+    import { DBState } from 'src/ts/stores.svelte'
+    import { appApi, appShellKind } from 'src/ts/native/shell'
+    import { deviceSyncState } from 'src/ts/sync/deviceSyncStatus.svelte'
+    import { preferredAddress, privateNetwork, type ConnectionMode } from 'src/ts/sync/connectionMode'
+    import { openSettings, SettingsRoute } from 'src/ts/routing'
+    import SyncAddress from './SyncAddress.svelte'
+
+    let { onChooseMode }: { onChooseMode?: (mode: ConnectionMode) => void } = $props()
+
+    const ko = $derived(DBState.db.language === 'ko')
+    const shell = appShellKind()
+    const isDesktop = shell === 'windows' || shell === 'linux' || shell === 'macos'
+
+    let selectedGoal = $state<'pc-to-mobile' | 'phone-to-pc' | 'two-way' | 'cloud' | null>(null)
+    let tailscaleDns = $state<string | null>(null)
+    let tailscaleIp = $state<string | null>(null)
+    let serverAddresses = $state<string[]>([])
+    let activeServer = $state<{ url: string; password: string; fingerprint: string } | null>(null)
+    let starting = $state(false)
+    let startError = $state('')
+    let copiedDns = $state(false)
+
+    function detectFromAddresses(addrs: string[], dns?: string | null) {
+        serverAddresses = addrs
+        tailscaleIp = addrs.find(ip => privateNetwork(ip) === 'overlay') ?? null
+        if (dns) tailscaleDns = dns
+    }
+
+    onMount(async () => {
+        const lan = (deviceSyncState.status as { lan?: { ips?: string[]; tailscaleDns?: string | null } } | undefined)?.lan
+        if (lan?.ips) detectFromAddresses(lan.ips, lan.tailscaleDns ?? null)
+        if (shell) {
+            try {
+                const res = await appApi('/api/browser-server', { action: 'status', address: '' })
+                if (res.ok) {
+                    detectFromAddresses(res.data.addresses ?? [], res.data.tailscaleDns ?? null)
+                    activeServer = res.data.active ?? null
+                }
+            } catch { /* ignore */ }
+        }
+    })
+
+    async function oneClickStartPcServer() {
+        if (starting) return
+        starting = true
+        startError = ''
+        try {
+            const addr = tailscaleIp ?? preferredAddress(serverAddresses, '')
+            const res = await appApi('/api/browser-server', { action: 'start', address: addr })
+            if (!res.ok || !res.data.active) {
+                throw new Error(res.data?.error || '서버를 시작하지 못했습니다.')
+            }
+            activeServer = res.data.active
+            detectFromAddresses(res.data.addresses ?? [], res.data.tailscaleDns ?? null)
+        } catch (e) {
+            startError = e instanceof Error ? e.message : String(e)
+        } finally {
+            starting = false
+        }
+    }
+
+    function copyMagicDnsUrl() {
+        if (!tailscaleDns) return
+        const url = `https://${tailscaleDns}:6137/`
+        void navigator.clipboard?.writeText(url).then(() => {
+            copiedDns = true
+            setTimeout(() => { copiedDns = false }, 1600)
+        })
+    }
+</script>
+
+<div class="wizard-card">
+    <div class="wizard-head">
+        <div class="wizard-title">
+            <SparklesIcon size={16} />
+            <strong>{ko ? '원클릭 기기 연결 마법사' : 'One-Click Connection Wizard'}</strong>
+        </div>
+        {#if tailscaleDns || tailscaleIp}
+            <span class="ts-badge" title={tailscaleDns ?? tailscaleIp ?? ''}>
+                Tailscale {tailscaleDns ? `· ${tailscaleDns}` : `· ${tailscaleIp}`}
+            </span>
+        {/if}
+    </div>
+    <p class="wizard-sub">
+        {ko
+            ? '원하는 사용 방식을 고르면 가장 알맞은 연결 설정과 QR 코드를 바로 안내해 드려요.'
+            : 'Choose how you want to use RisuPost across devices to jump straight to the right setup and QR code.'}
+    </p>
+
+    <div class="goal-grid">
+        <button type="button" class:active={selectedGoal === 'pc-to-mobile'} onclick={() => { selectedGoal = 'pc-to-mobile'; onChooseMode?.('phone') }}>
+            <MonitorIcon size={16} />
+            <b>{ko ? 'PC 데이터 → 폰/아이패드' : 'PC Library → Phone / iPad'}</b>
+            <span>{ko ? 'PC를 서버로 켜고 iPhone Safari·태블릿에서 QR로 바로 열기' : 'Host on PC and open on iPhone Safari or tablet via QR'}</span>
+        </button>
+        <button type="button" class:active={selectedGoal === 'phone-to-pc'} onclick={() => { selectedGoal = 'phone-to-pc'; onChooseMode?.('phone') }}>
+            <SmartphoneIcon size={16} />
+            <b>{ko ? '안드로이드 폰 → PC' : 'Android Phone → PC'}</b>
+            <span>{ko ? '폰에 데이터를 두고 PC에서 같은 대화를 그대로 이어쓰기' : 'Keep library on your phone and open it from your PC'}</span>
+        </button>
+        <button type="button" class:active={selectedGoal === 'two-way'} onclick={() => { selectedGoal = 'two-way'; onChooseMode?.('pair') }}>
+            <ArrowLeftRightIcon size={16} />
+            <b>{ko ? 'PC ↔ 폰 양방향 동기화' : 'PC ↔ Phone Two-Way Sync'}</b>
+            <span>{ko ? '각 기기에 오프라인 보관 후 만날 때마다 자동 병합' : 'Keep offline copies on both devices and sync changes'}</span>
+        </button>
+        <button type="button" class:active={selectedGoal === 'cloud'} onclick={() => { selectedGoal = 'cloud' }}>
+            <CloudIcon size={16} />
+            <b>{ko ? '클라우드 암호화 백업/동기화' : 'Encrypted Cloud Sync'}</b>
+            <span>{ko ? 'WebDAV · Cloudflare R2 · S3에 E2E 암호화 스냅샷 보관' : 'Store AES-256 encrypted snapshots on WebDAV, R2, or S3'}</span>
+        </button>
+    </div>
+
+    {#if selectedGoal === 'pc-to-mobile'}
+        <div class="wizard-step">
+            {#if isDesktop}
+                {#if activeServer}
+                    <div class="step-row">
+                        <QrCodeIcon size={16} />
+                        <strong>{ko ? 'PC 웹 서버가 켜져 있어요! 폰 카메라로 아래 QR을 스캔하세요.' : 'PC server is running! Scan the QR below on your phone.'}</strong>
+                    </div>
+                    <SyncAddress
+                        url={activeServer.url}
+                        kind={tailscaleIp && activeServer.url.includes(tailscaleIp) ? (ko ? 'Tailscale 원격 접속 주소' : 'Tailscale remote URL') : (ko ? '로컬 네트워크 접속 주소' : 'Local network URL')}
+                        hint={ko ? '인증서 지문 확인 후 아래 PC 공유 메뉴의 비밀번호를 입력하세요.' : 'Verify fingerprint, then enter the password shown under Host on this PC.'}
+                    />
+                    {#if tailscaleDns}
+                        <div class="magic-row">
+                            <span class="font-mono text-xs">MagicDNS: https://{tailscaleDns}:6137/</span>
+                            <button type="button" class="mini-btn" onclick={copyMagicDnsUrl}>
+                                {#if copiedDns}<CheckIcon size={13} />{ko ? '복사됨' : 'Copied'}{:else}<CopyIcon size={13} />{ko ? '복사' : 'Copy'}{/if}
+                            </button>
+                        </div>
+                    {/if}
+                {:else}
+                    <p>{ko
+                        ? '버튼 한 번으로 PC 웹 서버를 켜고 QR 코드를 생성합니다. Tailscale이 감지되면 외출 시에도 접속 가능한 주소를 우선 선택합니다.'
+                        : 'Start the PC web server in one click and generate a QR code. Tailscale is preferred automatically when detected.'}</p>
+                    <button type="button" class="primary-btn" disabled={starting} onclick={oneClickStartPcServer}>
+                        <QrCodeIcon size={15} />
+                        {starting ? (ko ? '서버 시작 중…' : 'Starting…') : (ko ? '원클릭으로 PC 서버 켜고 QR 띄우기' : 'Start PC server & show QR')}
+                    </button>
+                    {#if startError}<p class="err">{startError}</p>{/if}
+                {/if}
+            {:else}
+                <p>{ko
+                    ? 'PC의 RisuPost에서 설정 → 기기 연결 → 원클릭 연결 마법사에서 PC 서버를 켜고 표시된 QR 코드를 이 기기로 스캔하세요. iOS Safari에서는 "홈 화면에 추가" 후 Web Push 백그라운드 알림도 받을 수 있습니다.'
+                    : 'Open Settings → Device Connection on your PC, start the PC server in this wizard, and scan the QR code from this device.'}</p>
+            {/if}
+        </div>
+    {:else if selectedGoal === 'phone-to-pc'}
+        <div class="wizard-step">
+            <p>{ko
+                ? '아래 [휴대폰 서버] 모드가 선택되었어요. 안드로이드 폰에서 서버 모드를 켠 뒤 PC에서 표시된 주소나 QR로 바로 연결할 수 있습니다.'
+                : 'Phone Server mode is selected below. Enable server mode on your Android phone, then connect from PC.'}</p>
+        </div>
+    {:else if selectedGoal === 'two-way'}
+        <div class="wizard-step">
+            <p>{ko
+                ? '아래 [두 기기 동기화] 화면으로 전환했어요. 한쪽에서 비밀번호를 설정하고 다른 기기에서 주소를 입력해 페어링하세요.'
+                : 'Switched to Two-Device Sync below. Set a password on one device and pair from the other.'}</p>
+        </div>
+    {:else if selectedGoal === 'cloud'}
+        <div class="wizard-step">
+            <p>{ko
+                ? 'WebDAV(Nextcloud · 시놀로지 NAS 등) 또는 Cloudflare R2 · AWS S3에 AES-256-GCM으로 종단간 암호화된 백업을 저장하고 다른 기기에서 복원할 수 있습니다.'
+                : 'Back up and restore end-to-end AES-256-GCM encrypted snapshots via WebDAV, Cloudflare R2, or AWS S3.'}</p>
+            <button type="button" class="primary-btn" onclick={() => openSettings(SettingsRoute.System)}>
+                <CloudIcon size={15} />
+                {ko ? '시스템 → 백업의 클라우드 동기화로 이동' : 'Open Cloud Sync in System → Backups'}
+            </button>
+        </div>
+    {/if}
+</div>
+
+<style>
+    .wizard-card { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 14px; padding: 14px; background: color-mix(in srgb, currentColor 3%, transparent); display: flex; flex-direction: column; gap: 10px; }
+    .wizard-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .wizard-title { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+    .wizard-sub { font-size: 12.5px; opacity: 0.78; margin: 0; }
+    .ts-badge { font-size: 11px; font-family: monospace; padding: 2px 8px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 8px; }
+    .goal-grid button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 11px; border: 1px solid color-mix(in srgb, currentColor 15%, transparent); background: transparent; cursor: pointer; font-size: 12.5px; }
+    .goal-grid button:hover, .goal-grid button.active { border-color: #da6a93; background: #df729218; }
+    .goal-grid b { font-size: 13px; }
+    .goal-grid span { font-size: 11.5px; opacity: 0.78; line-height: 1.4; }
+    .wizard-step { padding: 12px; border-radius: 11px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); background: color-mix(in srgb, currentColor 3%, transparent); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+    .step-row { display: flex; align-items: center; gap: 6px; }
+    .magic-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.25); }
+    .primary-btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 9px; background: #da6a93; color: white; font-weight: 600; font-size: 13px; cursor: pointer; }
+    .primary-btn:disabled { opacity: 0.55; }
+    .mini-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); font-size: 11.5px; cursor: pointer; }
+    .err { color: #f87171; font-size: 12px; }
+</style>

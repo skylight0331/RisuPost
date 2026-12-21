@@ -13,6 +13,7 @@ import { getModuleLorebooks } from "./modules";
 import { activeCharIndex, activeChatIndexOf, withCharacterScope } from "./generationPin";
 import { CCardLib } from "@risuai/ccardlib";
 import { v4 } from "uuid";
+import { recordLorebookTrace, type LorebookTraceEntry } from "../debug/promptInspector.svelte";
 
 export function addLorebook(type:number) {
     const selectedID = get(selectedCharID)
@@ -121,6 +122,10 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
     const characterLore = char.globalLore ?? []
     const chatLore = loreChat.localLore ?? []
     const moduleLorebook = inChat(() => getModuleLorebooks())
+    const charLoreLen = characterLore.length
+    const chatLoreEnd = charLoreLen + chatLore.length
+    const layerOf = (idx: number): 'character' | 'chat' | 'module' =>
+        idx < charLoreLen ? 'character' : idx < chatLoreEnd ? 'chat' : 'module'
     const fullLore = safeStructuredClone(characterLore.concat(chatLore).concat(moduleLorebook))
     const currentChat = char.chats[page].message
     const loreDepth = char.loreSettings?.scanDepth ?? DBState.db.loreBookDepth
@@ -286,6 +291,10 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
         tokens:number
         priority:number
         source:string
+        layer:'character'|'chat'|'module'
+        alwaysActive:boolean
+        matchedKeys:string[]
+        matchedFrom:string[]
         inject:{
             operation:'append'|'prepend'|'replace',
             location:string,
@@ -562,6 +571,7 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
             })
             
 
+            const matchStartIdx = matchLog.length
             if(!activated || forceState !== 'none' || fullLore[i].alwaysActive){
                 //if the lore is not activated or force activated, skip the search
             }
@@ -610,6 +620,9 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
             }
 
             if(activated){
+                const entryMatches = matchLog.slice(matchStartIdx)
+                const matchedKeys = [...new Set(entryMatches.map(m => m.activated).filter(Boolean))]
+                const matchedFrom = [...new Set(entryMatches.map(m => m.source).filter(Boolean))]
                 actives.push({
                     depth: depth,
                     pos: pos,
@@ -623,6 +636,10 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
                     tokens: await tokenize(inChat(() => risuChatParser(content, {chara: char}))),
                     priority: priority,
                     source: fullLore[i].comment || `lorebook ${i}`,
+                    layer: layerOf(i),
+                    alwaysActive: !!fullLore[i].alwaysActive || forceState === 'activate',
+                    matchedKeys,
+                    matchedFrom,
                     inject: inject ?? null
                 })
                 activatedIndexes.push(i)
@@ -657,13 +674,36 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
     })
 
     let usedTokens = 0
+    const includedSet = new Set<typeof activesSorted[number]>()
 
     const activesFiltered = activesSorted.filter((act) => {
         if(usedTokens + act.tokens <= loreToken){
             usedTokens += act.tokens
+            includedSet.add(act)
             return true
         }
         return false
+    })
+
+    const traceEntries: LorebookTraceEntry[] = activesSorted.map((act) => ({
+        source: act.source,
+        layer: act.layer,
+        tokens: act.tokens,
+        priority: act.priority,
+        order: act.order,
+        pos: act.pos || 'default',
+        alwaysActive: act.alwaysActive,
+        matchedKeys: act.matchedKeys,
+        matchedFrom: act.matchedFrom,
+        status: includedSet.has(act) ? 'included' : 'evicted',
+        contentPreview: act.prompt.length > 500 ? act.prompt.slice(0, 500) + '…' : act.prompt,
+    }))
+    recordLorebookTrace(traceEntries, {
+        used: usedTokens,
+        limit: loreToken,
+        totalMatched: activesSorted.length,
+        includedCount: activesFiltered.length,
+        evictedCount: activesSorted.length - activesFiltered.length,
     })
 
     let activesResorted = activesFiltered.sort((a,b) => {

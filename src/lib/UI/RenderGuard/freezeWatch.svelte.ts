@@ -270,8 +270,18 @@ function showNotice(onDismiss: () => void) {
         onState: (state) => render(state),
     })
     const close = () => { box.remove(); onDismiss() }
+    const openSafeMode = () => {
+        try { sessionStorage.setItem('risupost-safe-mode', '1') } catch { /* ignore */ }
+        const u = new URL(location.href)
+        u.searchParams.set('safemode', '1')
+        location.assign(u.toString())
+    }
     const buttons: Record<ReloadFlowState, HTMLButtonElement[]> = {
-        ask: [button(t.frozenDismiss, false, close), button(t.frozenReload, true, () => flow.reload())],
+        ask: [
+            button(t.frozenDismiss, false, close),
+            button('안전모드로 재시작', false, openSafeMode),
+            button(t.frozenReload, true, () => flow.reload()),
+        ],
         saving: [],
         slow: [button(t.frozenReloadAnyway, false, () => flow.reloadAnyway()), button(t.frozenKeepWaiting, true, () => flow.keepWaiting())],
         failed: [button(t.frozenReloadAnyway, false, () => flow.reloadAnyway()), button(t.frozenRetrySave, true, () => flow.retrySave())],

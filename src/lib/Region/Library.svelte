@@ -1,6 +1,6 @@
 <script lang="ts">
     import { Bookmark, Edit3, X, History, Search, ArrowUpRight, Trash2, MessageCircle, Download, Link2, ChevronRight, BookMarked, BookOpen, EyeOff, Settings, Heart, LayoutGrid, List } from './icons'
-    import { sameQuery, mergeCollection, exportCollection, type Library, type Reference, type Bookmark as Mark, type Card } from './library'
+    import { sameQuery, mergeCollection, exportCollection, folderCounts, type Library, type Reference, type Bookmark as Mark, type Card } from './library'
     import BookmarkImage from './BookmarkImage.svelte'
     import { cardUrl, type Query } from './search'
     import type { RegionHost } from './host'
@@ -127,18 +127,24 @@
         }
     }
     let fileInput = $state<HTMLInputElement>()
-    function downloadCollection() {
-        const file = new Blob([exportCollection(library)], {type: 'application/json'})
+    let quickImportInput = $state<HTMLInputElement>()
+    function downloadCollection(folderFilter?: string) {
+        const json = exportCollection(library, folderFilter)
+        const file = new Blob([json], {type: 'application/json'})
         const link = document.createElement('a')
         link.href = URL.createObjectURL(file)
-        link.download = 'RisuRegion.json'
+        const safeName = folderFilter ? folderFilter.replace(/[^\w가-힣-]+/g, '_').slice(0, 40) : ''
+        link.download = safeName ? `RisuRegion-${safeName}.json` : 'RisuRegion.json'
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+        notify?.(ko
+            ? (folderFilter ? `"${folderFilter}" 컬렉션 JSON을 저장했어요.` : '전체 북마크 JSON을 저장했어요.')
+            : (folderFilter ? `Saved "${folderFilter}" collection JSON.` : 'Saved bookmarks JSON.'))
     }
-    async function importCollection() {
-        const file = fileInput.files?.[0]
+    async function importCollectionFromInput(el?: HTMLInputElement) {
+        const file = el?.files?.[0]
         if (!file) return
-        fileInput.value = ''
+        el.value = ''
         try {
             if (file.size > 5 * 1024 * 1024) throw Error('Too large')
             const raw = await file.text()
@@ -147,11 +153,17 @@
             const count = merged.bookmarks.length + merged.saved.length - before
             library = merged
             status = ko ? `${count}개를 추가했어요.` : `Added ${count} items.`
+            notify?.(status)
         } catch {
             status = ko ? '5MB 이하의 RisuRegion JSON 파일을 선택해 주세요.' : 'Choose a RisuRegion JSON file up to 5 MB.'
+            notify?.(status)
         }
     }
-    const folders = $derived([...new Set(library.bookmarks.map(b => b.folder).filter(Boolean))])
+    async function importCollection() {
+        await importCollectionFromInput(fileInput)
+    }
+    const folderList = $derived(folderCounts(library))
+    const folders = $derived(folderList.map(x => x.folder))
     $effect(() => { if (folder && !folders.includes(folder)) folder = '' })
     const marked = $derived(new Map(library.bookmarks.map(b => [b.id, b])))
     const history = $derived(page === 'recent')
@@ -214,7 +226,7 @@
         <h3>{ko ? 'RisuPost와 북마크 옮기기' : 'Transfer bookmarks'}</h3>
         <small>{ko ? '북마크, 폴더, 메모와 저장한 검색만 옮겨요. 가져올 때 기존 항목은 유지해요.' : 'Includes bookmarks, folders, notes and saved searches. Existing entries are kept.'}</small>
         <div class="rr-row">
-            <button class="rr-button" onclick={downloadCollection}><Download size={15}/>{ko ? '내보내기' : 'Export'}</button>
+            <button class="rr-button" onclick={() => downloadCollection()}><Download size={15}/>{ko ? '내보내기' : 'Export'}</button>
             <input type="file" accept=".json,application/json" bind:this={fileInput} hidden onchange={importCollection} />
             <button class="rr-button" onclick={() => fileInput.click()}>{ko ? '가져오기' : 'Import'}</button>
             {#if status}<small role="status">{status}</small>{/if}
@@ -261,17 +273,24 @@
                 <button class="rr-button" aria-pressed={comparing} onclick={() => { comparing = !comparing; preview = []; selection = [] }}>
                     {comparing ? (ko ? '비교 닫기' : 'Close') : (ko ? '카드 비교' : 'Compare')}
                 </button>
+                <button class="rr-button" onclick={() => downloadCollection(folder || undefined)} title={ko ? '선택한 폴더(또는 전체)를 JSON으로 저장' : 'Export selected folder or all bookmarks as JSON'}>
+                    <Download size={14}/>{ko ? (folder ? `"${folder}" 내보내기` : 'JSON 내보내기') : (folder ? `Export "${folder}"` : 'Export JSON')}
+                </button>
                 {#if sidecarBase(sidecarUrl)}
                     <button class="rr-button" disabled={shareBusy} onclick={shareBookmarksAsCollection}>
-                        {ko ? (folder ? `"${folder}" 공유` : '컬렉션 공유') : 'Share collection'}
+                        {ko ? (folder ? `"${folder}" 링크 공유` : '컬렉션 공유') : 'Share link'}
                     </button>
                 {/if}
+            {/if}
+            {#if !history}
+                <input type="file" accept=".json,application/json" bind:this={quickImportInput} hidden onchange={() => importCollectionFromInput(quickImportInput)} />
+                <button class="rr-button" onclick={() => quickImportInput?.click()}>{ko ? '컬렉션 가져오기' : 'Import JSON'}</button>
             {/if}
             <div class="rr-spacer"></div>
             {#if !history && folders.length}
                 <select aria-label={ko ? '폴더' : 'Folder'} bind:value={folder}>
-                    <option value="">{ko ? '모든 폴더' : 'All folders'}</option>
-                    {#each folders as f}<option>{f}</option>{/each}
+                    <option value="">{ko ? '모든 폴더' : 'All folders'} ({library.bookmarks.length})</option>
+                    {#each folderList as f}<option value={f.folder}>{f.folder} ({f.count})</option>{/each}
                 </select>
             {/if}
             {#if !history}
@@ -282,6 +301,18 @@
                 </button>
             {/if}
         </div>
+        {#if !history && folderList.length > 0}
+            <div class="rr-inline" style="margin-bottom:8px" role="tablist" aria-label={ko ? '큐레이션 컬렉션 폴더' : 'Curated collection folders'}>
+                <button type="button" role="tab" aria-selected={!folder} class:rr-primary={!folder} onclick={() => folder = ''}>
+                    {ko ? '전체' : 'All'} · {library.bookmarks.length}
+                </button>
+                {#each folderList as f (f.folder)}
+                    <button type="button" role="tab" aria-selected={folder === f.folder} class:rr-primary={folder === f.folder} onclick={() => folder = f.folder}>
+                        {f.folder} · {f.count}
+                    </button>
+                {/each}
+            </div>
+        {/if}
         {#if comparing && !history}
             <div class="rr-row">
                 <small>{ko ? '최대 3개까지 선택하세요. 공개 JSON을 내려받아 이 화면에서만 비교해요.' : 'Select up to 3 cards. Public JSON is downloaded for this view only.'}</small>

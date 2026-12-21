@@ -13,6 +13,7 @@ import { language } from "../../../lang";
 import { clearPendingSend } from "../request/pendingSends";
 import { getGenerationModelString } from "../models/modelString";
 import type { SendContext } from "./context";
+import { finishPromptTrace, type PromptSectionBreakdown } from "../../debug/promptInspector.svelte";
 
 export async function sendAssemblePrompt(ctx: SendContext): Promise<void> {
     ctx.biases = DBState.db.bias.concat(ctx.currentChar.bias).map((v) => {
@@ -363,9 +364,12 @@ export async function sendAssemblePrompt(ctx: SendContext): Promise<void> {
 export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undefined> {
     //token rechecking
     ctx.inputTokens = 0
+    const msgTokenCounts: number[] = []
 
     for(const chat of ctx.formated){
-        ctx.inputTokens += await ctx.owned(ctx.tokenizer.tokenizeChat(chat))
+        const t = await ctx.owned(ctx.tokenizer.tokenizeChat(chat))
+        msgTokenCounts.push(t)
+        ctx.inputTokens += t
     }
 
     if(ctx.inputTokens > ctx.maxContextTokens){
@@ -377,14 +381,24 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
                 return false
             }
             if(ctx.formated[pointer].removable){
-                ctx.inputTokens -= await ctx.owned(ctx.tokenizer.tokenizeChat(ctx.formated[pointer]))
+                ctx.inputTokens -= msgTokenCounts[pointer] ?? await ctx.owned(ctx.tokenizer.tokenizeChat(ctx.formated[pointer]))
                 ctx.formated[pointer].content = ''
+                msgTokenCounts[pointer] = 0
             }
             pointer++
         }
-        ctx.formated = ctx.formated.filter((v) => {
-            return v.content !== ''  || (v.multimodals && v.multimodals.length > 0)
-        })
+        const keptFormated: OpenAIChat[] = []
+        const keptTokens: number[] = []
+        for (let i = 0; i < ctx.formated.length; i++) {
+            const v = ctx.formated[i]
+            if (v.content !== '' || (v.multimodals && v.multimodals.length > 0)) {
+                keptFormated.push(v)
+                keptTokens.push(msgTokenCounts[i] ?? 0)
+            }
+        }
+        ctx.formated = keptFormated
+        msgTokenCounts.length = 0
+        msgTokenCounts.push(...keptTokens)
     }
 
     //estimate tokens
@@ -396,6 +410,59 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
     // generation-state map alongside the real chat id).
     // A rotated send names the model it picked (send/setup.ts sendPickRotation).
     ctx.generationModel = ctx.rotation ? getGenerationModelString(ctx.mainModel) : getGenerationModelString()
+
+    // Record section & formatted-message telemetry for the Prompt Inspector.
+    try {
+        const sectionDefs: Array<{ key: keyof typeof ctx.unformated; labelKo: string; labelEn: string; color: string }> = [
+            { key: 'main', labelKo: '시스템 / 메인', labelEn: 'Main / System', color: '#6366f1' },
+            { key: 'description', labelKo: '캐릭터 설명', labelEn: 'Character Desc', color: '#ec4899' },
+            { key: 'personaPrompt', labelKo: '페르소나', labelEn: 'Persona', color: '#14b8a6' },
+            { key: 'lorebook', labelKo: '로어북', labelEn: 'Lorebook', color: '#a855f7' },
+            { key: 'authorNote', labelKo: '작가 노트', labelEn: 'Author Note', color: '#f59e0b' },
+            { key: 'globalNote', labelKo: '글로벌 노트', labelEn: 'Global Note', color: '#f97316' },
+            { key: 'chats', labelKo: '대화 히스토리', labelEn: 'Chat History', color: '#3b82f6' },
+            { key: 'lastChat', labelKo: '최근 대화', labelEn: 'Last Chat', color: '#0ea5e9' },
+            { key: 'postEverything', labelKo: '후처리 / 기타', labelEn: 'Post / Other', color: '#64748b' },
+        ]
+        const sections: PromptSectionBreakdown[] = []
+        for (const def of sectionDefs) {
+            const list = ctx.unformated[def.key] ?? []
+            if (list.length === 0) continue
+            let chars = 0
+            let tokens = 0
+            for (const item of list) {
+                chars += item.content?.length ?? 0
+                tokens += await ctx.owned(ctx.tokenizer.tokenizeChat(item))
+            }
+            if (tokens > 0 || chars > 0) {
+                sections.push({
+                    key: def.key,
+                    labelKo: def.labelKo,
+                    labelEn: def.labelEn,
+                    tokens,
+                    chars,
+                    messageCount: list.length,
+                    color: def.color,
+                })
+            }
+        }
+        finishPromptTrace({
+            model: ctx.generationModel,
+            maxContext: ctx.maxContextTokens,
+            totalInputTokens: ctx.inputTokens,
+            sections,
+            messages: ctx.formated.map((m, index) => ({
+                index,
+                role: m.role,
+                memo: m.memo,
+                name: m.name,
+                cachePoint: m.cachePoint,
+                tokens: msgTokenCounts[index] ?? 0,
+                chars: m.content?.length ?? 0,
+                content: m.content ?? '',
+            })),
+        })
+    } catch { /* telemetry must never fail a send */ }
 
     ctx.generationInfo = {
         model: ctx.generationModel,

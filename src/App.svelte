@@ -50,7 +50,11 @@
     import FirstRunDialog from './lib/Others/FirstRunDialog.svelte';
     import InactiveBanner from './lib/UI/InactiveBanner.svelte'
     import { screenRest } from './ts/sync/screenRest.svelte'
+    import { exitSafeMode, isSafeModeBoot } from './ts/plugins/safeMode'
+    import { openSettings, SettingsRoute } from './ts/routing'
+    const safeModeBoot = isSafeModeBoot()
     let bannerHeight = $state(0)
+    let safeBannerHeight = $state(0)
     import DeviceSyncPrompts from './lib/Others/DeviceSyncPrompts.svelte';
     import PopupList from './lib/UI/PopupList.svelte';
     import LoadingOverlay from './lib/Others/LoadingOverlay.svelte';
@@ -144,13 +148,30 @@
 
 <svelte:window ondragover={onWindowDragOver} ondrop={onWindowDrop} />
 
+{#if $loadedStore && safeModeBoot}
+    <div bind:offsetHeight={safeBannerHeight} class="w-full bg-amber-600/95 text-white text-xs px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 z-[90]">
+        <span class="font-medium">
+            {DBState.db.language === 'ko'
+                ? '안전모드 실행 중 — 모든 플러그인과 커스텀 CSS가 일시 비활성화되었습니다. (저장된 설정은 유지됩니다)'
+                : 'Safe Mode active — all plugins and custom CSS are temporarily disabled (settings preserved).'}
+        </span>
+        <div class="flex items-center gap-2">
+            <button type="button" class="px-2 py-0.5 rounded bg-black/25 hover:bg-black/35" onclick={() => openSettings(SettingsRoute.Plugin)}>
+                {DBState.db.language === 'ko' ? '플러그인 설정' : 'Plugin settings'}
+            </button>
+            <button type="button" class="px-2 py-0.5 rounded bg-white text-amber-900 font-semibold hover:bg-amber-50" onclick={() => void exitSafeMode()}>
+                {DBState.db.language === 'ko' ? '일반 모드로 재시작' : 'Exit Safe Mode'}
+            </button>
+        </div>
+    </div>
+{/if}
 {#if $loadedStore && screenRest.browsing}
     <div bind:offsetHeight={bannerHeight}><InactiveBanner /></div>
 {/if}
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main style:height={screenRest.browsing ? 'calc(100% - ' + bannerHeight + 'px)' : undefined} class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={onAppDragOver} ondragstart={markAppInternalDrag} ondrop={onAppDrop} onclick={() => {
+<main style:height={(screenRest.browsing || safeModeBoot) ? 'calc(100% - ' + ((screenRest.browsing ? bannerHeight : 0) + (safeModeBoot ? safeBannerHeight : 0)) + 'px)' : undefined} class="flex bg-bg w-full h-full max-w-100vw text-textcolor" ondragover={onAppDragOver} ondragstart={markAppInternalDrag} ondrop={onAppDrop} onclick={() => {
     if(keepingSessionAlive){
         return
     }

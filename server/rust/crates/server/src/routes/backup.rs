@@ -152,7 +152,7 @@ fn disk_ok(s: &AppState, required: u64) -> (bool, i64) {
 
 // ── export ───────────────────────────────────────────────────────────────
 
-async fn build_plan(s: &AppState, upstream: bool, settings: bool, module_assets: bool) -> Result<Option<ExportPlan>, String> {
+pub(crate) async fn build_plan(s: &AppState, upstream: bool, settings: bool, module_assets: bool) -> Result<Option<ExportPlan>, String> {
     let save = s.cfg.save_dir();
     s.with_db(move |ctx, st| -> Result<Option<ExportPlan>, String> {
         ctx.flush_pending(st).map_err(|e| e.message)?;

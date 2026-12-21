@@ -6,7 +6,8 @@ import { get } from "svelte/store";
 import { setDatabase, defaultSdDataFunc, getDatabase, changeToThemePreset } from "./storage/database.svelte";
 import { chatDraftKey, sweepOrphanDrafts } from "./storage/chatDraft";
 import { checkRisuUpdate } from "./update";
-import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking, newStorageFormatBlocking } from "./stores.svelte";
+import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking, newStorageFormatBlocking, SafeModeStore } from "./stores.svelte";
+import { isSafeModeBoot } from "./plugins/safeMode";
 import { isNewStorageFormatError } from "./storage/newStorageFormat";
 import { recordDbTransferSize } from "./transferSize";
 import { mobileShell, mobilePluginBoot } from './native/mobileWork'
@@ -201,16 +202,22 @@ export async function loadData() {
             bootMark('fresh-done')
             bootMeasure('fresh-database-setup', 'db-ready', 'fresh-done')
             LoadingStatusState.text = "Loading Plugins..."
+            const safeModeBoot = isSafeModeBoot()
+            if (safeModeBoot) {
+                SafeModeStore.set(true)
+            }
             let skippedPlugins = false
-            try {
-                if (mobileShell() && getDatabase().plugins.some(p => p.enabled)) {
-                    const { reportMobileWork } = await import('./native/shell')
-                    skippedPlugins = !await mobilePluginBoot(loadPlugins, reportMobileWork)
-                } else {
-                    await loadPlugins()
+            if (!safeModeBoot) {
+                try {
+                    if (mobileShell() && getDatabase().plugins.some(p => p.enabled)) {
+                        const { reportMobileWork } = await import('./native/shell')
+                        skippedPlugins = !await mobilePluginBoot(loadPlugins, reportMobileWork)
+                    } else {
+                        await loadPlugins()
+                    }
+                } catch (error) {
+                    console.error('[bootstrap] plugin startup failed', error)
                 }
-            } catch (error) {
-                console.error('[bootstrap] plugin startup failed', error)
             }
             bootMark('plugins-loaded')
             bootMeasure('load-plugins', 'fresh-done', 'plugins-loaded')

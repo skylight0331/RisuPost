@@ -445,6 +445,7 @@ async function finalize(l: Live): Promise<void> {
                 const { peekUsagePriceTable } = await import('../model/usagePricingCatalog')
                 rec.costUsd = estimateGenerationCost(await peekUsagePriceTable(), rec)
             } catch { /* no cost */ }
+            stampMessageUsage(rec)
         }
         if (l.notificationId) {
             const notice = buildNotice(rec)
@@ -468,6 +469,29 @@ function lastReplyText(rec: GenerationRecord): string {
         }
     } catch { /* none */ }
     return ''
+}
+
+function stampMessageUsage(rec: GenerationRecord): void {
+    try {
+        const db = stores?.DBState?.db
+        const char = (db?.characters ?? []).find((c: { chaId?: string }) => c?.chaId === rec.chaId)
+        const chat = (char?.chats ?? []).find((c: { id?: string }) => c?.id === rec.chatId) ?? char?.chats?.[char.chatPage]
+        const messages = chat?.message ?? []
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const m = messages[i]
+            if (m?.chatId === rec.id || m?.generationInfo?.generationId === rec.id) {
+                const info = m.generationInfo ?? {}
+                if (!rec.inputEstimated && typeof rec.inputTokens === 'number') info.inputTokens = rec.inputTokens
+                if (!rec.outputEstimated && typeof rec.outputTokens === 'number') info.outputTokens = rec.outputTokens
+                if (typeof rec.cachedTokens === 'number') info.cachedTokens = rec.cachedTokens
+                if (typeof rec.cacheWriteTokens === 'number') info.cacheWriteTokens = rec.cacheWriteTokens
+                if (typeof rec.reasoningTokens === 'number') info.reasoningTokens = rec.reasoningTokens
+                if (typeof rec.costUsd === 'number' && Number.isFinite(rec.costUsd)) info.costUsd = rec.costUsd
+                m.generationInfo = info
+                break
+            }
+        }
+    } catch { /* best effort */ }
 }
 
 // ─── Wiring ─────────────────────────────────────────────────────────────────

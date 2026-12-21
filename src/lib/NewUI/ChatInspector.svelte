@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon, SettingsIcon } from '@lucide/svelte'
+    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon, SettingsIcon, GitBranchIcon, ListIcon, BugIcon } from '@lucide/svelte'
+    import { openPromptInspector } from 'src/ts/debug/promptInspector.svelte'
     import { SlidersHorizontalIcon, MessagesSquareIcon, PencilIcon, PackageIcon, CodeIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
@@ -22,6 +23,7 @@
     import ChatRowMeta from 'src/lib/ChatManage/ChatRowMeta.svelte'
     import { cachedChatStats, chatListPrefs, refreshChatStats } from 'src/ts/chatManage/chatStats.svelte'
     import { orderWithPins } from 'src/ts/chatManage/chatManage'
+    import { buildBranchTree, hasAnyBranches } from 'src/ts/chatManage/branchTree'
     import { contextMenu } from 'src/lib/UI/ContextMenu/contextMenuAction'
     import { buildChatMenu } from 'src/ts/contextMenus/actions.svelte'
 
@@ -36,6 +38,7 @@
 
     let manage = $state(false)
     let query = $state('')
+    let chatViewMode = $state<'list' | 'tree'>('list')
 
     const chara = $derived(DBState.db.characters[$selectedCharID])
     // Pinned chats first; counts for unopened chats come from the server (src/ts/chatManage).
@@ -44,6 +47,9 @@
     $effect(() => { if (chara?.chaId && chara.chats.length >= 0) void refreshChatStats(chara.chaId) })
     const chats = $derived(orderWithPins((chara?.chats ?? []).map((c, i) => ({ c, i })), (x) => !!x.c?.id && pins.has(x.c.id)))
     const shown = $derived(query ? chats.filter(x => matches(x.c.name ?? '', query)) : chats)
+    const hasBranches = $derived(hasAnyBranches(chara?.chats ?? [], chara?.chatBranches))
+    const branchRows = $derived(chatViewMode === 'tree' && !query ? buildBranchTree(chara?.chats ?? [], chara?.chatBranches, pins) : [])
+    const isKo = $derived(DBState.db.language === 'ko')
 
     // Icon-only tabs (0.8.2). Each icon is the one the rest of the app uses for
     // the same thing: Settings > Modules / Plugins, the top bar's edit button.
@@ -107,6 +113,26 @@
                 <button class="nu-btn nu-btn-secondary" style="justify-content:flex-start;flex:1" onclick={() => { createNewChat(); onPicked() }}>
                     <PlusIcon size={16} aria-hidden="true" />{language.newUi.newChat}
                 </button>
+                {#if chats.length > 1}
+                    <button
+                        class="nu-btn nu-btn-icon"
+                        style={chatViewMode === 'tree' ? 'color:var(--nu-accent-text);background:var(--nu-bg-2)' : ''}
+                        title={chatViewMode === 'tree' ? (isKo ? '목록 보기' : 'List view') : (isKo ? '분기 트리 보기' : 'Branch tree view')}
+                        aria-label={chatViewMode === 'tree' ? (isKo ? '목록 보기' : 'List view') : (isKo ? '분기 트리 보기' : 'Branch tree view')}
+                        onclick={() => chatViewMode = chatViewMode === 'tree' ? 'list' : 'tree'}
+                    >
+                        {#if chatViewMode === 'tree'}
+                            <ListIcon size={17} />
+                        {:else}
+                            <span style="position:relative;display:inline-flex">
+                                <GitBranchIcon size={17} />
+                                {#if hasBranches}
+                                    <span style="position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:9999px;background:var(--nu-accent-text)"></span>
+                                {/if}
+                            </span>
+                        {/if}
+                    </button>
+                {/if}
                 <ChatManageMenu chara={DBState.db.characters[$selectedCharID]} pinCurrent iconSize={18} className="nu-btn nu-btn-icon" />
                 </div>
                 {#if chats.length > 8}
@@ -119,6 +145,39 @@
             </div>
             <div class="nu-inspector-body" style="padding-top:0">
                 <div class="nu-list" use:contextMenu={{ items: chatRowMenu, itemSelector: '[data-chat-index]', label: language.contextMenu.chatMenu }}>
+                    {#if chatViewMode === 'tree' && !query}
+                        {#each branchRows as row (row.index + ':' + (row.chat.id ?? ''))}
+                            {@const c = row.chat}
+                            {@const i = row.index}
+                            <button
+                                class="nu-row nu-row-rich"
+                                style={`padding-left:${Math.min(row.depth, 5) * 16 + 10}px`}
+                                data-chat-id={c.id}
+                                data-chat-index={i}
+                                aria-current={chara.chatPage === i ? 'true' : undefined}
+                                onclick={() => pickChat(i)}
+                            >
+                                {#if row.depth > 0}
+                                    <span style="color:var(--nu-fg-3);font-family:monospace;font-size:12px;margin-right:4px;flex-shrink:0" aria-hidden="true">└</span>
+                                {/if}
+                                <span class="nu-row-main">
+                                    <span class="nu-row-title">
+                                        {#if pins.has(c.id ?? '')}<PinIcon size={12} style="display:inline;vertical-align:-1px;margin-right:4px;color:var(--nu-accent-text)" aria-label={language.chatManage.pinned} data-chat-pinned />{/if}
+                                        {c.name || language.newUi.untitledChat}
+                                        {#if row.fromIndex !== undefined}
+                                            <span style="margin-left:6px;font-size:10px;padding:1px 5px;border-radius:999px;background:var(--nu-bg-2);color:var(--nu-fg-2)">#{row.fromIndex + 1}</span>
+                                        {/if}
+                                    </span>
+                                    {#if chatListPrefs.showStats}<span class="nu-row-meta"><ChatRowMeta chat={c} index={i} stats={chatStats} bare /></span>{:else}
+                                    <span class="nu-row-meta">
+                                        {#if !c._placeholder}{language.newUi.messageCount(c.message?.length ?? 0)}{/if}{#if !c._placeholder && c.lastDate}{' · '}{/if}{#if c.lastDate}{makeAgoText(c.lastDate)}{/if}
+                                    </span>{/if}
+                                </span>
+                            </button>
+                        {:else}
+                            <div class="nu-empty">{language.newUi.noMatchChats}</div>
+                        {/each}
+                    {:else}
                     <!-- Keyed by position too: copied or imported chats can share an id. -->
                     {#each shown as { c, i } (i + ':' + (c.id ?? ''))}
                         <button class="nu-row nu-row-rich" data-chat-id={c.id} data-chat-index={i} aria-current={chara.chatPage === i ? 'true' : undefined} onclick={() => pickChat(i)}>
@@ -133,6 +192,7 @@
                     {:else}
                         <div class="nu-empty">{language.newUi.noMatchChats}</div>
                     {/each}
+                    {/if}
                 </div>
             </div>
             <div class="nu-inspector-foot">
@@ -174,6 +234,11 @@
                 <MemoryBind />
                 <Toggles bind:chara={DBState.db.characters[$selectedCharID]} noContainer />
             </div>
+        </div>
+        <div class="nu-inspector-foot">
+            <button class="nu-btn nu-btn-sm nu-btn-block" onclick={() => { openPromptInspector(); onPicked() }}>
+                <BugIcon size={15} aria-hidden="true" />{isKo ? '프롬프트 · 로어북 디버거' : 'Prompt & Lorebook Inspector'}
+            </button>
         </div>
     {/if}
 </aside>

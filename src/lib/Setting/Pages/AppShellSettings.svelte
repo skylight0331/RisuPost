@@ -11,8 +11,8 @@
     import { LoaderCircleIcon, FolderOpenIcon } from "@lucide/svelte";
     import { DBState } from "src/ts/stores.svelte";
     import {
-        appApi, fetchAppInfo, appShellKind, androidNotificationPermission,
-        requestAndroidNotificationPermission, type AppInfo,
+        appApi, fetchAppInfo, fetchDesktopPrefs, saveDesktopPrefs, appShellKind, androidNotificationPermission,
+        requestAndroidNotificationPermission, type AppInfo, type DesktopPrefs,
     } from "src/ts/native/shell";
     import ShSwitch from "src/lib/UI/GUI/ShSwitch.svelte";
     import {
@@ -29,6 +29,27 @@
     let error = $state('');
     let existingAt = $state<string | null>(null);
     let permission = $state<string | null>(androidNotificationPermission());
+    let desktopPrefs = $state<DesktopPrefs | null>(null);
+    let prefsSaving = $state(false);
+    let prefsError = $state('');
+    const isDesktopShell = kind === 'windows' || kind === 'linux' || kind === 'macos';
+    const isKo = $derived(DBState.db.language === 'ko');
+
+    async function updateDesktopPref(patch: Partial<DesktopPrefs>) {
+        if (!desktopPrefs || prefsSaving) return;
+        prefsSaving = true;
+        prefsError = '';
+        try {
+            const res = await saveDesktopPrefs(patch);
+            if (res.ok && res.data) {
+                desktopPrefs = res.data;
+            } else {
+                prefsError = res.error ?? 'Failed to save desktop preferences';
+            }
+        } finally {
+            prefsSaving = false;
+        }
+    }
 
     function formatBytes(bytes: number | null | undefined) {
         if (bytes === null || bytes === undefined) return '?';
@@ -41,6 +62,9 @@
 
     async function refresh() {
         info = await fetchAppInfo();
+        if (isDesktopShell) {
+            desktopPrefs = await fetchDesktopPrefs();
+        }
         loading = false;
     }
 
@@ -153,6 +177,47 @@
                     {/if}
                 {/if}
             </section>
+
+            {#if isDesktopShell && desktopPrefs}
+                <section class="flex flex-col gap-3">
+                    <h3 class="font-semibold">{isKo ? '트레이 상주 & 시작 프로그램' : 'System Tray & Autostart'}</h3>
+                    <p class="text-sm text-textcolor2">
+                        {isKo
+                            ? '창을 닫아도 RisuPost 서버를 백그라운드에 유지해 폰·태블릿 연결, 자동 백업, Web Push 알림이 끊기지 않게 합니다.'
+                            : 'Keep the RisuPost server running quietly in the system tray so mobile sync, auto-backup, and Web Push stay available.'}
+                    </p>
+                    <label class="flex items-center justify-between gap-3">
+                        <span class="flex flex-col">
+                            <span>{isKo ? '창 닫을 때 시스템 트레이로 최소화' : 'Minimize to system tray on close'}</span>
+                            <span class="text-sm text-textcolor2">
+                                {isKo ? '닫기(X) 버튼을 눌러도 종료하지 않고 트레이에 상주합니다. 완전 종료는 트레이 메뉴에서 가능합니다.' : 'Closing the window hides it to the tray instead of stopping the server. Quit from the tray menu.'}
+                            </span>
+                        </span>
+                        <ShSwitch checked={desktopPrefs.closeToTray} disabled={prefsSaving} onCheckedChange={(v) => void updateDesktopPref({ closeToTray: v })} />
+                    </label>
+                    <label class="flex items-center justify-between gap-3">
+                        <span class="flex flex-col">
+                            <span>{isKo ? '트레이에 숨긴 상태로 시작' : 'Start minimized to tray'}</span>
+                            <span class="text-sm text-textcolor2">
+                                {isKo ? '실행 시 창을 띄우지 않고 백그라운드 서버만 조용히 시작합니다.' : 'Launch silently into the tray without opening the main window.'}
+                            </span>
+                        </span>
+                        <ShSwitch checked={desktopPrefs.startMinimized} disabled={prefsSaving} onCheckedChange={(v) => void updateDesktopPref({ startMinimized: v })} />
+                    </label>
+                    <label class="flex items-center justify-between gap-3">
+                        <span class="flex flex-col">
+                            <span>{isKo ? 'PC 시작 시 자동 실행' : 'Launch automatically at login'}</span>
+                            <span class="text-sm text-textcolor2">
+                                {isKo ? '로그인하면 RisuPost가 트레이 모드로 자동 실행됩니다.' : 'Start RisuPost automatically in the tray when you sign in.'}
+                            </span>
+                        </span>
+                        <ShSwitch checked={desktopPrefs.autostart} disabled={prefsSaving} onCheckedChange={(v) => void updateDesktopPref({ autostart: v })} />
+                    </label>
+                    {#if prefsError}
+                        <ShAlert variant="destructive">{prefsError}</ShAlert>
+                    {/if}
+                </section>
+            {/if}
 
             {#if canUpdate}
                 <section class="flex flex-col gap-3" data-app-update-settings>

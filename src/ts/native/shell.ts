@@ -73,7 +73,7 @@ export function appShellKind(): 'android' | 'windows' | 'linux' | 'macos' | 'ios
 export async function appApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
     const run = async (forceRefresh: boolean) => {
         const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth(forceRefresh) }
-        if (path === '/api/browser-server' || path === '/api/app/phone-window' || path === '/api/app/keep-awake' || path === '/api/app/pick-backup') {
+        if (path === '/api/browser-server' || path === '/api/app/phone-window' || path === '/api/app/keep-awake' || path === '/api/app/pick-backup' || path === '/api/app/desktop-prefs') {
             const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
             headers['x-risupost-shell'] = shell?.token ?? ''
         }
@@ -97,6 +97,31 @@ export async function fetchAppInfo(): Promise<AppInfo | null> {
         return result.ok ? result.data as AppInfo : null
     } catch {
         return null
+    }
+}
+
+export type DesktopPrefs = {
+    closeToTray: boolean
+    startMinimized: boolean
+    autostart: boolean
+}
+
+export async function fetchDesktopPrefs(): Promise<DesktopPrefs | null> {
+    try {
+        const result = await appApi('/api/app/desktop-prefs')
+        return result.ok ? result.data as DesktopPrefs : null
+    } catch {
+        return null
+    }
+}
+
+export async function saveDesktopPrefs(patch: Partial<DesktopPrefs>): Promise<{ ok: boolean, data?: DesktopPrefs, error?: string }> {
+    try {
+        const result = await appApi('/api/app/desktop-prefs', patch, 'PUT')
+        if (result.ok) return { ok: true, data: result.data as DesktopPrefs }
+        return { ok: false, error: result.data?.error || String(result.status) }
+    } catch (e) {
+        return { ok: false, error: String(e) }
     }
 }
 

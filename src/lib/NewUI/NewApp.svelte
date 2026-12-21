@@ -27,6 +27,9 @@
     import { isNavToggleShortcut } from './navRail'
     import { yumi } from './yumi'
     import { installYumiFloatingDrag } from './yumiFloatingDrag'
+    import { canUndoChat, undoLastChatAction } from 'src/ts/chatManage/undoStack.svelte'
+    import { promptInspectorState } from 'src/ts/debug/promptInspector.svelte'
+    import PromptInspectorModal from 'src/lib/Others/PromptInspectorModal.svelte'
 
     // The all-chats search screen is built separately; use it when present.
     const globalSearchModules = import.meta.glob('../Search/GlobalSearch.svelte')
@@ -119,6 +122,26 @@
             e.stopPropagation()
             setNavCollapsed(!nuState.navCollapsed)
             return
+        }
+        // Ctrl+Z / ⌘Z: undo destructive chat edits/deletes when not typing in an input.
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z' && $selectedCharID >= 0 && !$settingsOpen) {
+            const active = document.activeElement as HTMLElement | null
+            const isEditable = !!active && (
+                active.tagName === 'INPUT' ||
+                active.tagName === 'TEXTAREA' ||
+                active.tagName === 'SELECT' ||
+                active.isContentEditable
+            )
+            if (!isEditable) {
+                const cha = DBState.db.characters[$selectedCharID]
+                const chatId = cha?.chats?.[cha.chatPage]?.id
+                if (canUndoChat(cha?.chaId, chatId)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    undoLastChatAction(cha?.chaId, chatId)
+                    return
+                }
+            }
         }
         if (e.key === 'Escape' && nuState.navOpen && !isMenuOpen()) {
             nuState.navOpen = false
@@ -219,5 +242,9 @@
             {@const GlobalSearch = mod.default}
             <GlobalSearch close={() => nuState.globalSearchOpen = false} onClose={() => nuState.globalSearchOpen = false} />
         {/await}
+    {/if}
+
+    {#if promptInspectorState.open}
+        <PromptInspectorModal />
     {/if}
 </div>

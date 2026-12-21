@@ -11,6 +11,7 @@
     import { checkpointChatDraft } from 'src/ts/storage/chatDraft'
     import { suppressUnloadPrompt } from 'src/preload'
     import WebStatus from './WebStatus.svelte'
+    import CloudSyncSection from 'src/lib/Setting/Pages/CloudSyncSection.svelte'
 
     const t = (a: string, b: string) => DBState.db.language === 'ko' ? a : b
     let mode = $state<'save' | 'load'>('save')
@@ -302,6 +303,9 @@
             <div class="line"><button data-testid="web-revert" disabled={locked} onclick={() => run(() => revert())}><RotateCcwIcon size={15}/>{t('이전 데이터로 전환', 'Switch back')}</button>
                 <button disabled={locked} onclick={() => run(() => revert(true))}>{t('이전 데이터 삭제', 'Remove previous data')}</button></div>
         {/if}
+    </section>
+    <section>
+        <CloudSyncSection />
     </section>
     <section>
         <h2><ShareIcon size={17}/>{t('아이폰에서 앱처럼 열기', 'Install on iPhone')}</h2>

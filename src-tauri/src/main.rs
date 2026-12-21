@@ -7,9 +7,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod data_location;
+mod desktop_prefs;
 mod phone_window;
 mod server_host;
 mod shell_events;
+mod tray;
 #[cfg(windows)]
 mod updater;
 #[cfg(windows)]
@@ -122,6 +124,17 @@ fn main() {
         if let RunEvent::Opened { urls } = &event {
             shell_events::queue_files(app, shell_events::finder_files(urls));
         }
+        if let RunEvent::ExitRequested { api, .. } = &event {
+            if !desktop_prefs::QUITTING.load(Ordering::SeqCst) {
+                let close_to_tray = app
+                    .try_state::<desktop_prefs::PrefsState>()
+                    .map(|s| s.current().close_to_tray)
+                    .unwrap_or(false);
+                if close_to_tray {
+                    api.prevent_exit();
+                }
+            }
+        }
         if let RunEvent::Exit = event {
             app.state::<shell_events::Channel>().stopping.store(true, Ordering::SeqCst);
             server_host::stop(app);
@@ -132,6 +145,8 @@ fn main() {
 fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let default_dir = data_dir(app)?;
     fs::create_dir_all(&default_dir)?;
+    let prefs_state = desktop_prefs::PrefsState::load(default_dir.clone());
+    let start_hidden = std::env::args().any(|a| a == "--minimized") || prefs_state.current().start_minimized;
     let config = data_location::read_config(&default_dir);
     // The port record travels with the data; read it where the data will be.
     let port_dir = match &config.pending {
@@ -140,6 +155,11 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
     let port = choose_port(&port_dir);
     let origin = format!("http://127.0.0.1:{port}");
+    prefs_state.set_origin(origin.clone());
+    app.manage(prefs_state);
+    if let Err(err) = tray::install(app) {
+        log::warn!("[Tray] Failed to install tray icon: {err}");
+    }
     // Per-launch secret that signs this window in without the server
     // password (/api/shell-login). It reaches only the server's environment
     // and this window's pages on the server origin; never a URL.
@@ -164,6 +184,7 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let builder = builder.additional_browser_args(TEST_BROWSER_ARGS);
     if let Err(err) = builder
         .title("RisuPost")
+        .visible(!start_hidden)
         .inner_size(1200.0, 800.0)
         .min_inner_size(360.0, 500.0)
         .initialization_script(&shell_script)
@@ -202,8 +223,9 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(windows)]
         webview_watch::install(app, &window);
         let win_for_events = window.clone();
-        window.on_window_event(move |event| {
-            if let tauri::WindowEvent::Focused(focused) = event {
+        let app_for_events = app.clone();
+        window.on_window_event(move |event| match event {
+            tauri::WindowEvent::Focused(focused) => {
                 shell_events::WINDOW_FOCUSED.store(*focused, Ordering::SeqCst);
                 if !*focused && win_for_events.is_minimized().unwrap_or(false) {
                     thread::spawn(|| {
@@ -211,6 +233,23 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
             }
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if !desktop_prefs::QUITTING.load(Ordering::SeqCst) {
+                    let close_to_tray = app_for_events
+                        .try_state::<desktop_prefs::PrefsState>()
+                        .map(|s| s.current().close_to_tray)
+                        .unwrap_or(false);
+                    if close_to_tray {
+                        api.prevent_close();
+                        let _ = win_for_events.hide();
+                        shell_events::WINDOW_FOCUSED.store(false, Ordering::SeqCst);
+                        thread::spawn(|| {
+                            let _ = risupost_server::release_memory();
+                        });
+                    }
+                }
+            }
+            _ => {}
         });
     }
 
@@ -304,7 +343,12 @@ fn resolve_data_dir(
                 target.display()
             ))
         } else {
-            let mut exclude = vec![data_location::CONFIG_FILE, "data-location.json.tmp"];
+            let mut exclude = vec![
+                data_location::CONFIG_FILE,
+                "data-location.json.tmp",
+                desktop_prefs::PREFS_FILE,
+                desktop_prefs::PREFS_TMP,
+            ];
             // The release data folder also holds the debug build's dev/ folder.
             if data_location::same_path(&current, default_dir) && !cfg!(debug_assertions) {
                 exclude.push("dev");

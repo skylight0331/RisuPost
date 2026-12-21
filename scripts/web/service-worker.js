@@ -135,3 +135,37 @@ self.addEventListener('fetch', event => {
         catch { return fetch(request) }
     })())
 })
+
+self.addEventListener('push', event => {
+    let payload = { title: 'RisuPost', body: '새 답변이 도착했습니다.', url: base.href, tag: 'risupost-reply' }
+    if (event.data) {
+        try {
+            const parsed = event.data.json()
+            if (parsed && typeof parsed === 'object') payload = { ...payload, ...parsed }
+        } catch {
+            const text = event.data.text()
+            if (text) payload.body = text
+        }
+    }
+    event.waitUntil(self.registration.showNotification(payload.title || 'RisuPost', {
+        body: payload.body || '',
+        tag: payload.tag || 'risupost-reply',
+        renotify: true,
+        data: { url: payload.url || base.href },
+    }))
+})
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close()
+    const targetUrl = event.notification.data?.url || base.href
+    event.waitUntil((async () => {
+        const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        for (const client of list) {
+            if (client.url.startsWith(base.href) && 'focus' in client) {
+                await client.focus()
+                return
+            }
+        }
+        if (self.clients.openWindow) await self.clients.openWindow(targetUrl)
+    })())
+})

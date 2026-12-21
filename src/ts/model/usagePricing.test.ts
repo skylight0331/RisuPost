@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
     compactModelsDevCatalog,
+    computeCacheMetrics,
     estimateCost,
     estimateGroupCosts,
     estimateUsageCost,
     findModelPrice,
+    formatCurrency,
     formatUsd,
     type PriceTable,
 } from './usagePricing'
@@ -138,6 +140,36 @@ describe('estimateCost', () => {
     it('clamps nonsense token counts', () => {
         const price = table.openai['gpt-5']
         expect(estimateCost(price, { inputTokens: -5, cachedTokens: 99, outputTokens: NaN, reasoningTokens: 0 })).toBe(0)
+    })
+
+    it('bills Anthropic cache_write tokens at the cache_write rate', () => {
+        const price = table.anthropic['claude-sonnet-4-5']
+        // 1M total input: 200k uncached ($3), 300k cache_write ($3.75), 500k cache_read ($0.3)
+        const usd = estimateCost(price, {
+            inputTokens: M,
+            cachedTokens: 500_000,
+            cacheWriteTokens: 300_000,
+            outputTokens: 0,
+            reasoningTokens: 0,
+        })
+        expect(usd).toBeCloseTo(0.2 * 3 + 0.3 * 3.75 + 0.5 * 0.3, 10)
+    })
+})
+
+describe('computeCacheMetrics & formatCurrency', () => {
+    it('computes hit rate and USD saved from prompt caching', () => {
+        const metrics = computeCacheMetrics(table, [
+            { provider: 'anthropic', model: 'claude-sonnet-4-5', inputTokens: M, cachedTokens: 800_000, outputTokens: 10_000, reasoningTokens: 0, requests: 2 },
+        ])
+        expect(metrics.hitRate).toBeCloseTo(0.8, 10)
+        // 800k cached * ($3.00 - $0.30) / 1M = $2.16 saved
+        expect(metrics.savedUsd).toBeCloseTo(2.16, 10)
+    })
+
+    it('formats USD and KRW cleanly', () => {
+        expect(formatCurrency(1.5, 'USD', 1400)).toBe('$1.50')
+        expect(formatCurrency(1.5, 'KRW', 1400)).toBe('₩2,100')
+        expect(formatCurrency(0.002, 'KRW', 1400)).toBe('₩2.8')
     })
 })
 

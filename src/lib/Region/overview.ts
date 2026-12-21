@@ -1,6 +1,17 @@
 import { downloadUrl, externalLinks, validId } from './search'
 
 export type AssetBreakdown = { image: number, audio: number, video: number, other: number }
+export type TechProfile = {
+    heaviness: 'light' | 'medium' | 'heavy'
+    estimatedTokens: number
+    regexCount: number
+    triggerCount: number
+    hasLua: boolean
+    hasCbs: boolean
+    hasBackgroundHtml: boolean
+    lowLevelAccess: boolean
+    warnings: ('lowLevelAccess' | 'heavyAssets' | 'heavyTokens' | 'luaScript')[]
+}
 export type CharacterAnalysis = {
     botType: 'single' | 'simulation' | 'multi'
     characterCount: number
@@ -133,6 +144,107 @@ function analyzeBot(
     }
 }
 
+const CBS_SYNTAX_RE = /\{\{(?:getvar|setvar|calc|random|roll|if|equal|greater|less|asset|img|raw|button|comment|char|user|when|each|spread)\b/i
+
+function estimateTextTokens(str: string): number {
+    if (!str) return 0
+    let cjk = 0
+    let other = 0
+    for (let i = 0; i < str.length; i++) {
+        const code = str.charCodeAt(i)
+        if ((code >= 0xAC00 && code <= 0xD7AF) || (code >= 0x3040 && code <= 0x9FFF)) {
+            cjk++
+        } else {
+            other++
+        }
+    }
+    return Math.round(cjk * 0.72 + other * 0.28)
+}
+
+function analyzeTechProfile(
+    data: Record<string, unknown>,
+    risuaiExt: Record<string, unknown> | undefined,
+    loreEntries: unknown[],
+    assetCount: number,
+): TechProfile {
+    const text = (s: unknown) => typeof s === 'string' ? s : ''
+    const array = (v: unknown) => Array.isArray(v) ? v : []
+
+    const baseParts = [
+        text(data.description),
+        text(data.personality),
+        text(data.scenario),
+        text(data.system_prompt),
+        text(data.post_history_instructions),
+        text(data.first_mes),
+    ]
+    let estimatedTokens = baseParts.reduce((sum, part) => sum + estimateTextTokens(part), 0)
+    let hasCbs = baseParts.some(part => CBS_SYNTAX_RE.test(part.slice(0, 6000)))
+
+    for (const entry of loreEntries.slice(0, 300)) {
+        if (!entry || typeof entry !== 'object') continue
+        const rec = entry as Record<string, unknown>
+        if (rec.enabled === false) continue
+        const content = text(rec.content)
+        if (rec.constant === true) {
+            estimatedTokens += estimateTextTokens(content)
+        } else {
+            // Non-constant entries count partially toward expected active context
+            estimatedTokens += Math.round(estimateTextTokens(content) * 0.25)
+        }
+        if (!hasCbs && CBS_SYNTAX_RE.test(content.slice(0, 2000))) hasCbs = true
+    }
+
+    const customScripts = array(risuaiExt?.customScripts)
+    const triggers = array(risuaiExt?.triggerscript)
+    const regexCount = customScripts.length
+    const triggerCount = triggers.length
+    const hasLua = triggers.some(tr => {
+        if (!tr || typeof tr !== 'object') return false
+        const eff = (tr as Record<string, unknown>).effect
+        if (!Array.isArray(eff)) return false
+        return eff.some(e => e && typeof e === 'object' && (e as Record<string, unknown>).type === 'triggerlua')
+    })
+    const bgHtml = text(risuaiExt?.backgroundHTML).trim()
+    const hasBackgroundHtml = bgHtml.length > 0
+    if (!hasCbs && hasBackgroundHtml && CBS_SYNTAX_RE.test(bgHtml.slice(0, 4000))) {
+        hasCbs = true
+    }
+    if (!hasCbs) {
+        hasCbs = customScripts.some(sc => {
+            if (!sc || typeof sc !== 'object') return false
+            const out = text((sc as Record<string, unknown>).out)
+            return CBS_SYNTAX_RE.test(out.slice(0, 1500))
+        })
+    }
+    const lowLevelAccess = risuaiExt?.lowLevelAccess === true
+
+    const warnings: TechProfile['warnings'] = []
+    if (lowLevelAccess) warnings.push('lowLevelAccess')
+    if (assetCount >= 200) warnings.push('heavyAssets')
+    if (estimatedTokens >= 6000) warnings.push('heavyTokens')
+    if (hasLua) warnings.push('luaScript')
+
+    const heaviness: TechProfile['heaviness'] =
+        (assetCount >= 200 || estimatedTokens >= 6000 || loreEntries.length >= 80 || regexCount >= 25)
+            ? 'heavy'
+            : (assetCount >= 40 || estimatedTokens >= 2000 || loreEntries.length >= 20 || regexCount >= 8 || hasLua)
+                ? 'medium'
+                : 'light'
+
+    return {
+        heaviness,
+        estimatedTokens,
+        regexCount,
+        triggerCount,
+        hasLua,
+        hasCbs,
+        hasBackgroundHtml,
+        lowLevelAccess,
+        warnings,
+    }
+}
+
 // Only requested by the user. Never put a response body, prompts or assets into the library.
 export function summarizeCard(json: unknown) {
     const card = json as { spec?: string, data?: Record<string, unknown>, name?: unknown }
@@ -177,6 +289,7 @@ export function summarizeCard(json: unknown) {
         .map(e => ({ type: 'x-risu-asset', name: String((e as unknown[])[0]), ext: String((e as unknown[])[2] || '') }))
     const allAssetsForAnalysis = [...rawAssets, ...extraRisuAssets]
     const analysis = analyzeBot(data.name.slice(0, 140), tags, text(data.description).slice(0, 8000), notes, allAssetsForAnalysis, risuEmotions, loreEntries)
+    const techProfile = analyzeTechProfile(data, risuaiExt, loreEntries, rawAssets.length + extraRisuAssets.length)
     return {
         name: data.name.slice(0, 140),
         creator: text(data.creator).slice(0, 140),
@@ -187,6 +300,7 @@ export function summarizeCard(json: unknown) {
         assetBreakdown,
         assetNames,
         analysis,
+        techProfile,
         lore: loreEntries.length,
         greetings: array(data.alternate_greetings).length + (data.first_mes ? 1 : 0)
     }

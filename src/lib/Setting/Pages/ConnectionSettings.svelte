@@ -12,6 +12,7 @@
     import DeviceSyncSettings from './DeviceSyncSettings.svelte'
     import BrowserServer from './BrowserServer.svelte'
     import PhoneConnection from './PhoneConnection.svelte'
+    import ConnectionWizard from './ConnectionWizard.svelte'
 
     let { legacyPhone = false }: { legacyPhone?: boolean } = $props()
     const shell = appShellKind()
@@ -81,6 +82,7 @@
             </div>
         {/if}
         <ActiveDevice detail/>
+        <ConnectionWizard onChooseMode={(m) => choose(m)} />
         <div class="choices" role="group" aria-label={ko ? '연결 방법' : 'Connection method'}>
             <button type="button" data-connection="phone" aria-pressed={mode === 'phone'} onclick={() => choose('phone')}>
                 <SmartphoneIcon size={18}/><b>{ko ? '휴대폰 서버' : 'Phone server'}</b><small>{ko ? '기본' : 'Default'}</small>

@@ -11,6 +11,7 @@
     const ko = $derived(DBState.db.language === 'ko')
     let active = $state<{ url: string, password: string, fingerprint: string } | null>(null)
     let addresses = $state<string[]>([])
+    let tailscaleDns = $state<string | null>(null)
     let address = $state('')
     let busy = $state(false)
     let failed = $state(false)
@@ -34,6 +35,7 @@
             const res = await appApi('/api/browser-server', {action, address})
             if (!res.ok || !Array.isArray(res.data.addresses)) throw Error()
             addresses = res.data.addresses
+            tailscaleDns = typeof res.data.tailscaleDns === 'string' && res.data.tailscaleDns ? res.data.tailscaleDns : null
             address = preferredAddress(addresses, address)
             if (res.data.active?.url !== active?.url || res.data.active?.password !== active?.password) reveal = false
             active = res.data.active
@@ -61,6 +63,14 @@
                     <SyncAddress url={active.url} kind={ko ? '켜짐 · 다른 기기에서 열 주소' : 'On · Open on the other device'}
                         hint={ko ? 'QR에는 주소만 들어 있어요. 인증서 지문을 먼저 확인한 다음 비밀번호를 직접 입력하세요.' : 'Address only. Verify the certificate fingerprint before entering your password.'} />
                 {/key}
+                {#if tailscaleDns}
+                    <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <span class="font-mono break-all">Tailscale MagicDNS: https://{tailscaleDns}:6137/</span>
+                        <ShButton variant="outline" size="xs" onclick={() => tailscaleDns && copy('fingerprint', `https://${tailscaleDns}:6137/`)}>
+                            {ko ? '복사' : 'Copy'}
+                        </ShButton>
+                    </div>
+                {/if}
                 {#if !desktop}
                     <p>{ko ? 'PC의 RisuPost 앱에서 휴대폰 서버 주소를 입력하고 앱에서 열기를 누르세요.' : 'Enter this address in RisuPost on your PC and choose Open in app.'}</p>
                 {/if}
@@ -86,6 +96,9 @@
             {:else}
                 <label for="phone-server-ip">{ko ? '접속에 사용할 주소' : 'Network address'}</label>
                 {#if addresses.length}
+                    {#if tailscaleDns}
+                        <div class="text-xs text-emerald-400 font-mono">Tailscale MagicDNS {ko ? '감지됨' : 'detected'}: {tailscaleDns}</div>
+                    {/if}
                     <select id="phone-server-ip" class="bg-darkbg rounded border border-darkborderc p-2" bind:value={address}>
                         {#each addresses as ip}<option value={ip}>{ip} · {privateNetwork(ip) === 'overlay' ? (ko ? '가상망 후보' : 'Possible VPN') : (ko ? '로컬' : 'Local')}</option>{/each}
                     </select>

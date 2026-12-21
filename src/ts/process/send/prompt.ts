@@ -26,10 +26,17 @@ import { runImageEmbedding } from "../transformers";
 import { getModuleAssets, getModules } from "../modules";
 import { readImage, resolvePrioritizedAssetManifestNames } from "../../globalApi.svelte";
 import type { SendContext } from "./context";
+import { beginPromptTrace } from "../../debug/promptInspector.svelte";
 
 export async function sendBasePrompts(ctx: SendContext): Promise<void> {
     setGenerationStage(ctx.genKey, 1)
     ctx.stageTimings.stage1Start = Date.now()
+    beginPromptTrace({
+        chaId: ctx.currentChar?.chaId,
+        chatId: ctx.realChatId,
+        charName: ctx.currentChar?.name,
+        isDryRun: !!ctx.arg.preview || !!ctx.arg.previewPrompt,
+    })
     ctx.unformated = {
         'main':([] as OpenAIChat[]),
         'jailbreak':([] as OpenAIChat[]),

@@ -3,10 +3,10 @@
     import BookIcon from '@lucide/svelte/icons/book'
     import FlagIcon from '@lucide/svelte/icons/flag'
     import PaperclipIcon from '@lucide/svelte/icons/paperclip'
-    import { ArrowLeft, ArrowRight, Heart, Bookmark, Check, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, ShieldAlert, Smile as SmileIcon, ThumbsUp, Trash2 as TrashIcon, Wrench, X as XIcon } from '../../Region/icons'
+    import { ArrowLeft, ArrowRight, Heart, Bookmark, Check, Download as DownloadIcon, ExternalLink, Image as ImageIcon, MessageCircle, RefreshCw, ShieldAlert, Smile as SmileIcon, ThumbsUp, Trash2 as TrashIcon, Wrench, X as XIcon } from '../../Region/icons'
     import { language } from "src/lang";
     import { alertConfirm, alertInput, alertNormal, notifyInfo } from "src/ts/alert";
-    import { hubURL, type hubType, downloadRisuHub, getRealmInfo } from "src/ts/characterCards";
+    import { hubURL, type hubType, downloadRisuHub, getRealmInfo, updateInstalledFromRisuHub } from "src/ts/characterCards";
     import { DBState, alertStore } from 'src/ts/stores.svelte';
     import RealmLicense from "./RealmLicense.svelte";
     import MultiLangDisplay from "../GUI/MultiLangDisplay.svelte";
@@ -91,6 +91,55 @@
         if (bt === 'multi') return t('다인봇', 'Multi-char')
         return t('단일봇', 'Single')
     })
+    const heavinessLabel = $derived.by(() => {
+        const h = info?.techProfile?.heaviness
+        if (h === 'heavy') return t('무거움', 'Heavy')
+        if (h === 'medium') return t('보통', 'Medium')
+        return t('가벼움', 'Light')
+    })
+    function warningLabel(code: string) {
+        if (code === 'lowLevelAccess') return t('고급 접근(Low-Level) 요구', 'Requires Low-Level Access')
+        if (code === 'heavyAssets') return t('대량 에셋 (모바일 메모리 주의)', 'Many assets (mobile memory)')
+        if (code === 'heavyTokens') return t('초기 프롬프트 토큰 큼', 'High base token load')
+        if (code === 'luaScript') return t('Lua 스크립트 포함', 'Includes Lua scripts')
+        return code
+    }
+    const installedChar = $derived(installedAt !== undefined ? DBState.db.characters[installedAt] : undefined)
+    const installedVersion = $derived(
+        installedChar && installedChar.type === 'character'
+            ? String(installedChar.characterVersion || (installedChar.extentions as Record<string, unknown> | undefined)?.risuRealmVersion || '').trim()
+            : ''
+    )
+    const remoteVersion = $derived(String(info?.version || '').trim())
+    const hasNewVersion = $derived(
+        installedAt !== undefined && !!remoteVersion && !!installedVersion && remoteVersion !== installedVersion
+    )
+    let updatingBot = $state(false)
+
+    async function handleUpdateInstalledBot() {
+        if (installedAt === undefined || updatingBot) return
+        const card = openedData
+        const idx = installedAt
+        const versionNote = hasNewVersion
+            ? t(`\n버전 변경: ${installedVersion} → ${remoteVersion}`, `\nVersion: ${installedVersion} → ${remoteVersion}`)
+            : ''
+        const msg = t(
+            `설치된 봇을 RisuRealm 최신 버전으로 업데이트할까요?${versionNote}\n대화 기록·기억·채팅 폴더·모듈 연결은 모두 그대로 유지됩니다.`,
+            `Update this installed bot from RisuRealm?${versionNote}\nYour chats, memories, folders, and module links stay untouched.`
+        )
+        if (!await alertConfirm(msg)) return
+        if (openedData !== card) return
+        updatingBot = true
+        try {
+            const ok = await updateInstalledFromRisuHub(card.id, idx, {
+                creator: card.creator,
+                remoteVersion: remoteVersion || undefined,
+            })
+            if (ok && openedData === card) openedData = null
+        } finally {
+            updatingBot = false
+        }
+    }
 
     function commitMeta(id: string, next: SidecarCardMeta) {
         if (openedData?.id === id) meta = next
@@ -273,6 +322,9 @@
                     {#if info?.version}
                         <span>· {info.version}</span>
                     {/if}
+                    {#if hasNewVersion}
+                        <span class="rp-update-badge">{t(`새 버전 감지 (${installedVersion} → ${remoteVersion})`, `Update available (${installedVersion} → ${remoteVersion})`)}</span>
+                    {/if}
                     {#if openedData.original}
                         <button type="button" class="rp-fork" onclick={() => {
                             const original = openedData.original
@@ -334,7 +386,33 @@
                     {#if info.analysis.outfitsPerChar > 0}
                         <span class="rp-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
                     {/if}
+                    {#if info.techProfile}
+                        <span class="rp-pill rp-weight" data-weight={info.techProfile.heaviness}>
+                            {heavinessLabel} · ~{info.techProfile.estimatedTokens.toLocaleString()} tok
+                        </span>
+                        {#if info.techProfile.regexCount > 0}
+                            <span class="rp-pill rp-tech">Regex {info.techProfile.regexCount}</span>
+                        {/if}
+                        {#if info.techProfile.hasLua}
+                            <span class="rp-pill rp-tech">Lua</span>
+                        {:else if info.techProfile.triggerCount > 0}
+                            <span class="rp-pill rp-tech">Trigger {info.techProfile.triggerCount}</span>
+                        {/if}
+                        {#if info.techProfile.hasBackgroundHtml}
+                            <span class="rp-pill rp-tech">{t('배경 HTML', 'BG HTML')}</span>
+                        {/if}
+                        {#if info.techProfile.hasCbs}
+                            <span class="rp-pill rp-tech">CBS</span>
+                        {/if}
+                    {/if}
                 </div>
+                {#if info.techProfile?.warnings.length}
+                    <div class="rp-tech-warnings">
+                        {#each info.techProfile.warnings as w}
+                            <span class="rp-warn">{warningLabel(w)}</span>
+                        {/each}
+                    </div>
+                {/if}
                 {#if info.analysis.detectedNames.length || info.analysis.detectedEmotions.length || info.analysis.detectedOutfits.length}
                     <details class="rp-details">
                         <summary>{t('인물·감정·복장 상세', 'Characters, emotions and outfits')}</summary>
@@ -480,6 +558,10 @@
             {#if installedAt !== undefined}
                 <button class="rp-primary" onclick={() => { changeChar(installedAt); openedData = null }}>
                     <MessageCircle size={16}/>{ko ? '채팅 열기' : 'Open chat'}
+                </button>
+                <button type="button" class="rp-secondary" disabled={updatingBot} onclick={handleUpdateInstalledBot}>
+                    <RefreshCw size={15}/>
+                    <span>{updatingBot ? (ko ? '업데이트 중…' : 'Updating…') : (ko ? '대화 유지하고 업데이트' : 'Update (keep chats)')}</span>
                 </button>
             {/if}
             <button type="button" class="rp-primary" onclick={async () => {
@@ -666,6 +748,29 @@
     .rp-stats strong { display: block; font-size: 17px; font-weight: 800; color: var(--nu-accent-text); margin-top: 2px; }
     .rp-analysis { display: flex; flex-wrap: wrap; gap: 6px; }
     .rp-pill { padding: 3px 10px; border-radius: 999px; background: var(--nu-accent-soft); color: var(--nu-accent-text); font-size: 12px; font-weight: 600; border: 1px solid rgba(201, 44, 82, 0.25); }
+    .rp-pill.rp-tech { background: var(--nu-bg-2, var(--risu-theme-darkbutton)); border-color: var(--nu-line-strong, var(--risu-theme-darkborderc)); color: var(--nu-text-2, var(--risu-theme-textcolor2)); }
+    .rp-pill.rp-weight[data-weight="light"] { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
+    .rp-pill.rp-weight[data-weight="medium"] { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24; }
+    .rp-pill.rp-weight[data-weight="heavy"] { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.42); color: #f87171; }
+    .rp-tech-warnings { display: flex; flex-wrap: wrap; gap: 5px; }
+    .rp-update-badge { padding: 2px 8px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; font-size: 11px; font-weight: 700; }
+    .rp-secondary {
+        height: 40px;
+        padding: 0 14px;
+        border-radius: 10px;
+        border: 1px solid var(--nu-line-strong, var(--risu-theme-darkborderc));
+        background: var(--nu-bg-2, var(--risu-theme-darkbutton));
+        color: var(--nu-text-1, var(--risu-theme-textcolor));
+        font-size: 13.5px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+    }
+    .rp-secondary:hover:not(:disabled) { border-color: var(--nu-accent); color: var(--nu-accent-text); }
+    .rp-secondary:disabled { opacity: 0.55; cursor: not-allowed; }
     .rp-details { font-size: 12.5px; color: var(--nu-text-2, var(--risu-theme-textcolor2)); }
     .rp-details summary { cursor: pointer; font-weight: 600; color: var(--nu-text-1, var(--risu-theme-textcolor)); }
     .rp-details small { display: block; margin-top: 4px; line-height: 1.5; }

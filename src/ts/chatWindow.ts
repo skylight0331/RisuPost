@@ -8,8 +8,27 @@ const MAX_WINDOW = 240
 const PAGE_LIMIT = 32
 const FOCUS_SIDE = 15
 
+/**
+ * Returns an adaptive initial window size for long chats. Keeps small chats full,
+ * while tightening the active DOM window on mobile/low-spec devices so 1,000+ turn
+ * chats stay smooth without breaking scroll anchoring.
+ */
+export function adaptiveWindowSize(configured: number, opts: { mobile?: boolean; total?: number } = {}): number {
+    const base = Math.max(1, Math.min(MAX_WINDOW, Math.floor(configured || 30)))
+    if (opts.mobile && (opts.total ?? 0) > 80) {
+        return Math.min(base, 40)
+    }
+    return base
+}
+
 export function latestWindow(initial: number): ChatWindow {
     return { end: null, size: Math.max(1, Math.min(MAX_WINDOW, initial)) }
+}
+
+/** Jump cleanly to the very beginning of a long chat without mounting intermediate rows. */
+export function startWindow(total: number, pageSize = 30): ChatWindow {
+    const size = Math.max(1, Math.min(MIN_WINDOW, pageSize, total || 1))
+    return { end: size >= total ? null : size, size }
 }
 
 export function messageRange(total: number, window: ChatWindow): MessageRange {

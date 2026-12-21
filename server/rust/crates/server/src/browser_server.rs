@@ -123,9 +123,11 @@ async fn configure(
     let info = active
         .as_ref()
         .map(|r| json!({"url":r.url,"fingerprint":r.fingerprint,"password":r.password}));
+    let has_tailscale = choices.iter().any(|a| crate::sync::lan::is_tailscale_address(a));
+    let tailscale_dns = if has_tailscale { crate::sync::lan::tailscale_dns_name() } else { None };
     (
         [("cache-control", "no-store")],
-        Json(json!({"addresses":choices,"active":info})),
+        Json(json!({"addresses":choices,"active":info,"tailscaleDns":tailscale_dns})),
     )
         .into_response()
 }

@@ -61,6 +61,9 @@ pub fn router(state: &AppState) -> Router<AppState> {
     if let Some(a) = crate::app_shell::router(state) { r = r.merge(a); } // 묶음 J (토큰 있을 때만)
     r = r.merge(crate::maintenance::router(state)).merge(stats::router()); // 묶음 I (유지 관리·통계)
     r = r.merge(backup::router()); // 묶음 F (backup·snapshots·migration)
+    r = r.merge(crate::asset_compress::router()); // 1.4.0 에셋 WebP 압축·정리
+    r = r.merge(crate::auto_backup::router(state)); // 1.4.0 자동 백업 스케줄러
+    r = r.merge(crate::web_push::router()); // 1.4.0 웹 푸시 & 클라우드 동기화 프록시
     r = r.merge(containers::router(state)); // 0.8.0 W4 (/api/containers/*; RISUPOST_CONTAINERS=0 끔)
     r = r.merge(crate::sync::router(state)); // 묶음 K (동기화, /api/session/release)
     if state.auth.shell_enabled() {

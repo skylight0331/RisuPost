@@ -2,6 +2,7 @@ import { v4 } from "uuid";
 import { hideFullscreenPluginFrame } from "./pluginOverlays";
 import { guestHandleBack } from "./guestBack";
 import { downloadFile } from "../../storage/fileIO";
+import { recordPluginCall } from "../profiler.svelte";
 
 type MsgType =
     | 'CALL_ROOT'
@@ -737,6 +738,7 @@ function quietSandboxTerminated(): Promise<never> {
 export class SandboxHost {
     private iframe: HTMLIFrameElement;
     private apiFactory: any;
+    private pluginName?: string;
     // uuid v4 draws from crypto.getRandomValues, which works on plain-HTTP
     // origins; crypto.randomUUID is secure-context only and threw here.
     private nonce = v4();
@@ -748,7 +750,7 @@ export class SandboxHost {
     private messageHandlerRef: ((event: MessageEvent) => void) | null = null;
     private callbackWrapperCache = new Map<string, Function>();
 
-    private pendingCallbacks = new Map<string, { resolve: Function, reject: Function, call?: Promise<unknown> }>();
+    private pendingCallbacks = new Map<string, { resolve: Function, reject: Function, call?: Promise<unknown>, startedAt: number }>();
     private terminated = false;
 
     // Teardown hooks for streams bridged over MessagePort. MessagePort has no
@@ -759,8 +761,18 @@ export class SandboxHost {
     /** Guest calls into the app that have not returned yet. */
     private callsInFlight = 0;
 
-    constructor(apiFactory: any) {
+    constructor(apiFactory: any, pluginName?: string) {
         this.apiFactory = apiFactory;
+        this.pluginName = pluginName;
+    }
+
+    public getRuntimeStats() {
+        return {
+            liveInstances: this.instanceRegistry.size,
+            pendingCallbacks: this.pendingCallbacks.size,
+            callsInFlight: this.callsInFlight,
+            activeStreams: this.activeStreamCleanups.size,
+        };
     }
 
     /**
@@ -879,7 +891,11 @@ export class SandboxHost {
                     if (this.terminated) return quietSandboxTerminated();
                     const reqId = 'cb_req_' + Math.random().toString(36).substring(2);
                     const call = new Promise((resolve, reject) => {
-                        this.pendingCallbacks.set(reqId, { resolve, reject });
+                        this.pendingCallbacks.set(reqId, {
+                            resolve,
+                            reject,
+                            startedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+                        });
 
                         // AbortSignal cannot be structured-cloned for postMessage.
                         // Convert to a serializable ref and forward abort events
@@ -1125,14 +1141,18 @@ export class SandboxHost {
             if (data.type === 'CALLBACK_RETURN') {
                 const req = this.pendingCallbacks.get(data.reqId!);
                 if (req) {
+                    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - req.startedAt;
+                    let cbError: unknown = data.error;
                     if (data.error) req.reject(new Error(data.error));
                     else {
                         try {
                             req.resolve(this.reconstructStreamsFromPorts(data.result, event.ports));
                         } catch (e) {
+                            cbError = e;
                             req.reject(e);
                         }
                     }
+                    recordPluginCall(this.pluginName, 'callback', elapsed, cbError);
                     this.pendingCallbacks.delete(data.reqId!);
                 }
                 return;
@@ -1190,6 +1210,8 @@ export class SandboxHost {
 
             if (data.type === 'CALL_ROOT' || data.type === 'CALL_INSTANCE') {
                 const response: RpcMessage = { type: 'RESPONSE', reqId: data.reqId };
+                const callStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                let callError: unknown = undefined;
                 this.callsInFlight++;
                 const usedAbortIds: string[] = [];
                 let transferables: Transferable[] = [];
@@ -1227,12 +1249,15 @@ export class SandboxHost {
                     transferables = this.collectTransferables(response, streamPorts);
 
                 } catch (err: any) {
+                    callError = err;
                     rollbackStreams();
                     delete response.result;
                     response.error = err?.message || String(err || "Host execution error");
                 } finally {
                     for (const id of usedAbortIds) this.abortControllers.delete(id);
                     this.callsInFlight--;
+                    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - callStartedAt;
+                    recordPluginCall(this.pluginName, 'api', elapsed, callError);
                 }
 
                 console.log("Original request:", data);

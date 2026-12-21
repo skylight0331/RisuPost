@@ -1,6 +1,6 @@
 <script lang="ts">
     import { publicResource } from 'src/ts/web/standalone'
-    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon } from "@lucide/svelte";
+    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon, ActivityIcon, RefreshCwIcon, ShieldAlertIcon, RotateCcwIcon } from "@lucide/svelte";
     import { protonImportDialogOpen } from "src/ts/proton/protonImport";
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
@@ -11,11 +11,20 @@
     import { TriangleAlert } from '@lucide/svelte';
     import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
 
-    import { DBState, hotReloading } from "src/ts/stores.svelte";
+    import { DBState, SafeModeStore, hotReloading } from "src/ts/stores.svelte";
     import { checkPluginUpdate, importPlugin, importPluginFiles, loadPlugins, updatePlugin } from "src/ts/plugins/plugins.svelte";
     import { downloadFile, requestImmediateSave } from "src/ts/globalApi.svelte";
     import { pluginExportFileName } from "src/ts/plugins/pluginExport";
-    import { resetPluginPermission } from "src/ts/plugins/apiV3/v3.svelte";
+    import { getV3PluginRuntimeCounts, resetPluginPermission } from "src/ts/plugins/apiV3/v3.svelte";
+    import { enterSafeMode, exitSafeMode } from "src/ts/plugins/safeMode";
+    import {
+        computePluginHealth,
+        pluginProfilerState,
+        publishPluginProfiler,
+        resetPluginProfiler,
+        type PluginHealthLevel,
+    } from "src/ts/plugins/profiler.svelte";
+    import { onMount } from "svelte";
     import TextInput from "src/lib/UI/GUI/TextInput.svelte";
     import NumberInput from "src/lib/UI/GUI/NumberInput.svelte";
     import SelectInput from "src/lib/UI/GUI/SelectInput.svelte";
@@ -154,6 +163,101 @@
     import { notifyError as notifyDeviceDataError } from "src/ts/alert";
     let deviceDataResult = $state<DeviceStorageImportSummary | null>(null)
     let deviceDataBusy = $state(false)
+    let profilerOpen = $state(false)
+    let profilerRefreshTick = $state(0)
+    const ko = $derived(DBState.db.language === 'ko')
+
+    onMount(() => {
+        publishPluginProfiler()
+    })
+
+    const profilerRows = $derived.by(() => {
+        void profilerRefreshTick
+        void pluginProfilerState.updatedAt
+        const byName = new Map(pluginProfilerState.snapshot.map(m => [m.name, m]))
+        const installed = DBState.db.plugins ?? []
+        const seen = new Set<string>()
+        const rows = []
+        for (const p of installed) {
+            seen.add(p.name)
+            const m = byName.get(p.name)
+            const runtime = p.version === '3.0' ? getV3PluginRuntimeCounts(p.name) : { listeners: 0, liveInstances: 0, pendingCallbacks: 0, callsInFlight: 0, activeStreams: 0 }
+            const metric = m ?? {
+                name: p.name,
+                apiVersion: String(p.version ?? '3.0'),
+                status: p.enabled ? 'stopped' as const : 'stopped' as const,
+                scriptBytes: (p.script?.length ?? 0) * 2,
+                loadMs: 0,
+                apiCalls: 0,
+                callbackCalls: 0,
+                totalExecMs: 0,
+                maxExecMs: 0,
+                errors: 0,
+                lastError: null,
+                lastErrorAt: null,
+                loadedAt: null,
+            }
+            const health: PluginHealthLevel = metric.status === 'stopped' && !metric.errors
+                ? 'healthy'
+                : computePluginHealth(metric, runtime)
+            rows.push({
+                displayName: p.displayName ?? p.name,
+                enabled: !!p.enabled,
+                metric,
+                runtime,
+                health,
+            })
+        }
+        for (const m of pluginProfilerState.snapshot) {
+            if (seen.has(m.name)) continue
+            const runtime = getV3PluginRuntimeCounts(m.name)
+            rows.push({
+                displayName: m.name,
+                enabled: false,
+                metric: m,
+                runtime,
+                health: computePluginHealth(m, runtime),
+            })
+        }
+        return rows
+    })
+
+    const profilerIssues = $derived(profilerRows.filter(r => r.health !== 'healthy').length)
+
+    function refreshProfiler() {
+        publishPluginProfiler()
+        profilerRefreshTick += 1
+    }
+
+    async function handleSafeModeToggle() {
+        if ($SafeModeStore) {
+            await exitSafeMode()
+            return
+        }
+        const ok = await alertConfirm(
+            ko
+                ? '안전모드로 재시작할까요? 모든 플러그인과 커스텀 CSS를 일시적으로 건너뛰며, 기존 설정은 삭제되지 않습니다.'
+                : 'Restart in Safe Mode? All plugins and custom CSS will be skipped temporarily without erasing your settings.'
+        )
+        if (!ok) return
+        await enterSafeMode()
+    }
+
+    function healthBadgeLabel(health: PluginHealthLevel, status: string) {
+        if (health === 'error') return ko ? '오류' : 'Error'
+        if (health === 'slow') return ko ? '느림' : 'Slow'
+        if (health === 'warning') return ko ? '주의' : 'Warning'
+        if (status === 'running') return ko ? '실행 중' : 'Running'
+        return ko ? '대기' : 'Idle'
+    }
+
+    function healthBadgeClass(health: PluginHealthLevel, status: string) {
+        if (health === 'error') return 'bg-red-500/20 text-red-400 border-red-500/40'
+        if (health === 'slow') return 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+        if (health === 'warning') return 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40'
+        if (status === 'running') return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+        return 'bg-darkbutton text-textcolor2 border-darkborderc'
+    }
     async function deviceDataRun(kind: 'export' | 'import') {
         if (deviceDataBusy) return
         deviceDataBusy = true
@@ -176,6 +280,111 @@
     {#snippet icon()}<TriangleAlert />{/snippet}
     {language.pluginWarn}
 </ShAlert>
+
+<div class="mb-4 rounded-lg border border-darkborderc bg-darkbg/60 p-3 flex flex-col gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+            <ShieldAlertIcon size={17} class={$SafeModeStore ? 'text-amber-400 shrink-0' : 'text-textcolor2 shrink-0'} />
+            <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-textcolor">
+                    {ko ? '안전모드 및 플러그인 상태 점검' : 'Safe Mode & Plugin Health Profiler'}
+                </span>
+                <span class="text-xs text-textcolor2">
+                    {$SafeModeStore
+                        ? (ko ? '현재 안전모드로 실행 중입니다. 문제가 된 플러그인을 끈 뒤 일반 모드로 재시작하세요.' : 'Running in Safe Mode. Disable problematic plugins and restart normally.')
+                        : (ko ? '플러그인 충돌이나 프리징 시 설정을 유지한 채 안전모드로 복구하거나, 로드·실행 지표를 확인할 수 있어요.' : 'Recover from plugin freezes in Safe Mode or inspect load times, API calls, and errors.')}
+                </span>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <ShButton size="sm" variant={$SafeModeStore ? 'default' : 'outline'} onclick={handleSafeModeToggle}>
+                <ShieldAlertIcon size={14} />
+                {$SafeModeStore ? (ko ? '일반 모드로 재시작' : 'Exit Safe Mode') : (ko ? '안전모드로 재시작' : 'Restart in Safe Mode')}
+            </ShButton>
+            <ShButton size="sm" variant="outline" onclick={() => { profilerOpen = !profilerOpen; if (profilerOpen) refreshProfiler() }}>
+                <ActivityIcon size={14} />
+                {ko ? '프로파일러' : 'Profiler'}
+                {#if profilerIssues > 0}
+                    <span class="ml-1 rounded-full bg-red-500/20 px-1.5 py-0.2 text-[11px] font-bold text-red-400">{profilerIssues}</span>
+                {/if}
+            </ShButton>
+        </div>
+    </div>
+
+    {#if profilerOpen}
+        <div class="border-t border-darkborderc pt-3 flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs text-textcolor2">
+                    {ko
+                        ? `총 ${profilerRows.length}개 플러그인 · 로드 시간 ≥1000ms 또는 최대 실행 ≥500ms 시 '느림'으로 표시됩니다.`
+                        : `${profilerRows.length} plugin(s) · Marked slow when load ≥1000ms or max call ≥500ms.`}
+                </span>
+                <div class="flex items-center gap-1.5">
+                    <ShButton size="sm" variant="outline" onclick={refreshProfiler}>
+                        <RefreshCwIcon size={13} />{ko ? '새로고침' : 'Refresh'}
+                    </ShButton>
+                    <ShButton size="sm" variant="outline" onclick={() => { resetPluginProfiler(); profilerRefreshTick += 1 }}>
+                        <RotateCcwIcon size={13} />{ko ? '초기화' : 'Reset'}
+                    </ShButton>
+                </div>
+            </div>
+            {#if profilerRows.length === 0}
+                <span class="text-xs text-textcolor2 py-2">{ko ? '측정된 플러그인 지표가 없습니다.' : 'No plugin metrics recorded yet.'}</span>
+            {:else}
+                <div class="overflow-x-auto rounded-md border border-darkborderc">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead class="bg-darkbutton/60 text-textcolor2">
+                            <tr>
+                                <th class="px-2.5 py-1.5 font-medium">{ko ? '플러그인' : 'Plugin'}</th>
+                                <th class="px-2.5 py-1.5 font-medium">{ko ? '상태' : 'Status'}</th>
+                                <th class="px-2.5 py-1.5 font-medium text-right">{ko ? '로드' : 'Load'}</th>
+                                <th class="px-2.5 py-1.5 font-medium text-right">{ko ? '호출 (API/CB)' : 'Calls (API/CB)'}</th>
+                                <th class="px-2.5 py-1.5 font-medium text-right">{ko ? '최대 실행' : 'Max ms'}</th>
+                                <th class="px-2.5 py-1.5 font-medium text-right">{ko ? '리스너/객체' : 'Listeners/Refs'}</th>
+                                <th class="px-2.5 py-1.5 font-medium text-right">{ko ? '오류' : 'Errors'}</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-darkborderc">
+                            {#each profilerRows as row (row.metric.name)}
+                                <tr class="hover:bg-darkbutton/30">
+                                    <td class="px-2.5 py-1.5 max-w-[200px]">
+                                        <div class="flex items-center gap-1.5 min-w-0">
+                                            <span class="truncate font-medium text-textcolor" title={row.displayName}>{row.displayName}</span>
+                                            <span class="text-[10px] px-1 rounded border border-darkborderc text-textcolor2 shrink-0">V{row.metric.apiVersion}</span>
+                                        </div>
+                                        {#if row.metric.lastError}
+                                            <div class="text-[11px] text-red-400 truncate mt-0.5" title={row.metric.lastError}>{row.metric.lastError}</div>
+                                        {/if}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 whitespace-nowrap">
+                                        <span class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium {healthBadgeClass(row.health, row.metric.status)}">
+                                            {healthBadgeLabel(row.health, row.metric.status)}
+                                        </span>
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right tabular-nums text-textcolor2">
+                                        {row.metric.loadMs > 0 ? `${row.metric.loadMs.toFixed(1)}ms` : '—'}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right tabular-nums text-textcolor2">
+                                        {row.metric.apiCalls} / {row.metric.callbackCalls}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right tabular-nums {row.metric.maxExecMs >= 500 ? 'text-amber-300 font-semibold' : 'text-textcolor2'}">
+                                        {row.metric.maxExecMs > 0 ? `${row.metric.maxExecMs.toFixed(1)}ms` : '—'}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right tabular-nums text-textcolor2">
+                                        {row.runtime.listeners} / {row.runtime.liveInstances}
+                                    </td>
+                                    <td class="px-2.5 py-1.5 text-right tabular-nums {row.metric.errors > 0 ? 'text-red-400 font-semibold' : 'text-textcolor2'}">
+                                        {row.metric.errors}
+                                    </td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
+            {/if}
+        </div>
+    {/if}
+</div>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="rounded-md {pluginDropActive ? 'ring-2 ring-primary' : ''}"

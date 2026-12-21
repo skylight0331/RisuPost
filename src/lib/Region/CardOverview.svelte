@@ -87,6 +87,19 @@
         if (bt === 'multi') return t('다인봇', 'Multi-char')
         return t('단일봇', 'Single')
     })
+    const heavinessLabel = $derived.by(() => {
+        const h = info?.techProfile?.heaviness
+        if (h === 'heavy') return t('무거움', 'Heavy')
+        if (h === 'medium') return t('보통', 'Medium')
+        return t('가벼움', 'Light')
+    })
+    function warningLabel(code: string) {
+        if (code === 'lowLevelAccess') return t('고급 접근(Low-Level) 요구', 'Requires Low-Level Access')
+        if (code === 'heavyAssets') return t('대량 에셋 (모바일 메모리 주의)', 'Many assets (mobile memory)')
+        if (code === 'heavyTokens') return t('초기 프롬프트 토큰 큼', 'High base token load')
+        if (code === 'luaScript') return t('Lua 스크립트 포함', 'Includes Lua scripts')
+        return code
+    }
 
     function commitMeta(id: string, next: SidecarCardMeta) {
         if (item.id === id) meta = next
@@ -352,7 +365,33 @@
                 {#if info.analysis.outfitsPerChar > 0}
                     <span class="analysis-pill">{t(`인당 복장 약 ${info.analysis.outfitsPerChar}종`, `~${info.analysis.outfitsPerChar} outfits/char`)}</span>
                 {/if}
+                {#if info.techProfile}
+                    <span class="analysis-pill tech-weight" data-weight={info.techProfile.heaviness}>
+                        {heavinessLabel} · ~{info.techProfile.estimatedTokens.toLocaleString()} tok
+                    </span>
+                    {#if info.techProfile.regexCount > 0}
+                        <span class="analysis-pill tech-chip">Regex {info.techProfile.regexCount}</span>
+                    {/if}
+                    {#if info.techProfile.hasLua}
+                        <span class="analysis-pill tech-chip">Lua</span>
+                    {:else if info.techProfile.triggerCount > 0}
+                        <span class="analysis-pill tech-chip">Trigger {info.techProfile.triggerCount}</span>
+                    {/if}
+                    {#if info.techProfile.hasBackgroundHtml}
+                        <span class="analysis-pill tech-chip">{t('배경 HTML', 'BG HTML')}</span>
+                    {/if}
+                    {#if info.techProfile.hasCbs}
+                        <span class="analysis-pill tech-chip">CBS</span>
+                    {/if}
+                {/if}
             </div>
+            {#if info.techProfile?.warnings.length}
+                <div class="tech-warnings">
+                    {#each info.techProfile.warnings as w}
+                        <span class="rr-warn">{warningLabel(w)}</span>
+                    {/each}
+                </div>
+            {/if}
             {#if info.analysis.detectedOutfits.length || info.analysis.detectedEmotions.length || info.analysis.detectedNames.length}
                 <details class="analysis-sub"><summary>{t('인물·감정·복장 상세', 'Characters, emotions and outfits')}</summary>
                     {#if info.analysis.detectedNames.length}
@@ -505,6 +544,11 @@
     dd { margin:0; font-size:17px; color:var(--accent); font-weight:750 }
     .analysis-bar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
     .analysis-pill { font-size:12px; padding:3px 10px; border-radius:999px; background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--on); font-weight:580 }
+    .analysis-pill.tech-chip { background:var(--panel-2); border-color:var(--line); color:var(--text-2) }
+    .analysis-pill.tech-weight[data-weight="light"] { background:rgba(16,185,129,0.12); border-color:rgba(16,185,129,0.35); color:#10b981 }
+    .analysis-pill.tech-weight[data-weight="medium"] { background:rgba(245,158,11,0.14); border-color:rgba(245,158,11,0.35); color:#d97706 }
+    .analysis-pill.tech-weight[data-weight="heavy"] { background:rgba(239,68,68,0.14); border-color:rgba(239,68,68,0.38); color:#ef4444 }
+    .tech-warnings { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px }
     .analysis-sub small { display:block; margin-top:8px }
     summary { cursor:pointer; color:var(--accent); font-weight:600 }
     .assets-box { margin-top:4px }

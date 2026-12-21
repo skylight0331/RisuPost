@@ -48,9 +48,34 @@ export const sameQuery = (a: Query, b: Query) => a.q === b.q && a.sort === b.sor
 
 // Move hand-picked links and saved searches between devices without sharing
 // browsing history, downloaded characters, muted words or app credentials.
-export function exportCollection(library: Library) {
-    const { bookmarks, saved } = library
-    return JSON.stringify({ format: storageKey, bookmarks: bookmarks.map(({id,name,folder,note}) => ({id,name,folder,note})), saved }, null, 2)
+export function exportCollection(library: Library, folderFilter?: string) {
+    const bookmarks = folderFilter
+        ? library.bookmarks.filter(b => b.folder === folderFilter)
+        : library.bookmarks
+    const saved = folderFilter ? [] : library.saved
+    return JSON.stringify({
+        format: storageKey,
+        ...(folderFilter ? { collection: folderFilter } : {}),
+        bookmarks: bookmarks.map(({ id, name, folder, note, coverId }) => ({
+            id,
+            name,
+            folder,
+            note,
+            ...(coverId ? { coverId } : {}),
+        })),
+        saved,
+    }, null, 2)
+}
+
+export function folderCounts(library: Library): { folder: string, count: number }[] {
+    const counts = new Map<string, number>()
+    for (const b of library.bookmarks) {
+        if (!b.folder) continue
+        counts.set(b.folder, (counts.get(b.folder) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+        .map(([folder, count]) => ({ folder, count }))
+        .sort((a, b) => b.count - a.count || a.folder.localeCompare(b.folder))
 }
 export function mergeCollection(library: Library, raw: string, native = false) {
     const data = JSON.parse(raw)

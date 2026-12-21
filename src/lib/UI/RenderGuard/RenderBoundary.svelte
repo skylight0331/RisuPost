@@ -15,6 +15,7 @@
     import { onDestroy, untrack, type Snippet } from 'svelte'
     import { language } from 'src/lang'
     import { reportRenderError } from './renderGuard'
+    import { enterSafeMode, isSafeModeBoot } from 'src/ts/plugins/safeMode'
 
     interface Props {
         children: Snippet
@@ -108,6 +109,9 @@
                 <div class="flex flex-wrap items-center gap-2">
                     <span>{language.renderGuard.failed}</span>
                     <button type="button" class="underline hover:text-textcolor" onclick={() => retryByHand(reset)}>{language.renderGuard.retry}</button>
+                    {#if !isSafeModeBoot()}
+                        <button type="button" class="underline text-amber-400 hover:text-amber-300" onclick={() => void enterSafeMode()}>안전모드로 다시 열기</button>
+                    {/if}
                     {#if variant === 'floating'}
                         <button type="button" class="underline hover:text-textcolor" onclick={() => { dismissed = true; try { ondismiss?.() } catch (e) { reportRenderError(where, e) } }}>{language.renderGuard.dismiss}</button>
                     {/if}

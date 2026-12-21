@@ -31,6 +31,8 @@ export interface UsageTokens {
     inputTokens: number
     outputTokens: number
     cachedTokens: number
+    /** Optional cache-creation prompt tokens (subset of inputTokens, billed at cache_write rate). */
+    cacheWriteTokens?: number
     reasoningTokens: number
     /** Requests in the bucket; tiered prices are chosen by the average prompt size. */
     requests?: number
@@ -204,10 +206,13 @@ export function estimateCost(price: ModelPrice, usage: UsageTokens, reasoningInO
     const input = tokens(usage.inputTokens)
     const output = tokens(usage.outputTokens)
     const cached = Math.min(input, tokens(usage.cachedTokens))
+    const cacheWrite = Math.min(input - cached, tokens(usage.cacheWriteTokens ?? 0))
+    const plainInput = input - cached - cacheWrite
     const reasoningRaw = tokens(usage.reasoningTokens)
     const requests = Math.max(1, tokens(usage.requests ?? 1))
     const rates = selectRates(price, input / requests)
     const cacheReadRate = finiteRate(rates.cache_read) ?? rates.input
+    const cacheWriteRate = finiteRate(rates.cache_write) ?? rates.input
     const reasoningRate = finiteRate(rates.reasoning) ?? rates.output
 
     // Reasoning inside the output count is billed once: at its own rate when
@@ -215,11 +220,56 @@ export function estimateCost(price: ModelPrice, usage: UsageTokens, reasoningInO
     const reasoning = reasoningInOutput ? Math.min(output, reasoningRaw) : reasoningRaw
     const plainOutput = reasoningInOutput ? output - reasoning : output
     const perMillion =
-        (input - cached) * rates.input
+        plainInput * rates.input
         + cached * cacheReadRate
+        + cacheWrite * cacheWriteRate
         + plainOutput * rates.output
         + reasoning * reasoningRate
     return perMillion / 1_000_000
+}
+
+export interface CacheMetrics {
+    /** Cached prompt tokens / total prompt tokens in [0, 1]. */
+    hitRate: number
+    totalInputTokens: number
+    cachedInputTokens: number
+    /** Estimated USD saved by prompt caching relative to uncached input billing. */
+    savedUsd: number
+}
+
+/**
+ * Computes aggregate prompt-cache hit rate and estimated USD savings across per-model usage rows.
+ */
+export function computeCacheMetrics(
+    table: PriceTable | null | undefined,
+    rows: Array<UsageTokens & { provider?: string | null; model?: string | null }>,
+): CacheMetrics {
+    let totalInputTokens = 0
+    let cachedInputTokens = 0
+    let savedUsd = 0
+    for (const row of rows) {
+        const input = tokens(row.inputTokens)
+        const cached = Math.min(input, tokens(row.cachedTokens))
+        totalInputTokens += input
+        cachedInputTokens += cached
+        if (cached > 0 && table) {
+            const price = findModelPrice(table, row.provider, row.model)
+            if (price) {
+                const requests = Math.max(1, tokens(row.requests ?? 1))
+                const rates = selectRates(price, input / requests)
+                const cacheReadRate = finiteRate(rates.cache_read) ?? rates.input
+                if (rates.input > cacheReadRate) {
+                    savedUsd += (cached * (rates.input - cacheReadRate)) / 1_000_000
+                }
+            }
+        }
+    }
+    return {
+        hitRate: totalInputTokens > 0 ? cachedInputTokens / totalInputTokens : 0,
+        totalInputTokens,
+        cachedInputTokens,
+        savedUsd,
+    }
 }
 
 /** Convenience: look the price up and estimate, undefined when unpriced. */
@@ -289,4 +339,15 @@ export function formatUsd(usd: number): string {
     if (usd < 0.01) return `$${usd.toFixed(4)}`
     if (usd < 1000) return `$${usd.toFixed(2)}`
     return `$${Math.round(usd).toLocaleString('en-US')}`
+}
+
+/** Formats USD either as USD or converted KRW (`₩1,234`). */
+export function formatCurrency(usd: number, currency: 'USD' | 'KRW', krwRate = 1400): string {
+    if (!Number.isFinite(usd)) return '—'
+    if (currency === 'USD') return formatUsd(usd)
+    const rate = Number.isFinite(krwRate) && krwRate > 0 ? krwRate : 1400
+    const krw = usd * rate
+    if (krw === 0) return '₩0'
+    if (krw < 10) return `₩${krw.toFixed(1)}`
+    return `₩${Math.round(krw).toLocaleString('ko-KR')}`
 }

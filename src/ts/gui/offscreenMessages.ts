@@ -31,8 +31,16 @@
 
 export const SKIP_STORAGE_KEY = 'risupost-chat-skip-offscreen'
 export const ESTIMATED_HEIGHT_PX = 600
-/** How far beyond the visible part a message must be to be skipped. */
-const NEAR_MARGIN = '100% 0px 100% 0px'
+/** How far beyond the visible part a message must be to be skipped.
+ * Tighter on mobile viewports so far-offscreen turns release layout/paint faster. */
+const NEAR_MARGIN_DESKTOP = '100% 0px 100% 0px'
+const NEAR_MARGIN_MOBILE = '65% 0px 65% 0px'
+function nearMargin(): string {
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 720) {
+        return NEAR_MARGIN_MOBILE
+    }
+    return NEAR_MARGIN_DESKTOP
+}
 /** A container is measured for skipping once its size held still this long... */
 const SETTLE_MS = 300
 /** ...or this long after it mounted / was let out of skipping. */
@@ -314,7 +322,7 @@ export function createOffscreenSkipper(opts: { scroller: Element, mode?: Offscre
             }
             wantSkip(el)
         }
-    }, { root: opts.scroller, rootMargin: NEAR_MARGIN })
+    }, { root: opts.scroller, rootMargin: nearMargin() })
 
     // A container skipped from the start gets its content asynchronously:
     // look for content containment would move once it is in.

@@ -201,6 +201,17 @@ impl risupost_server::app_shell::ShellHooks for Hooks {
     fn update_install(&self) -> Option<serde_json::Value> {
         Some(crate::updater::install(&self.0))
     }
+    fn desktop_prefs_get(&self) -> Option<serde_json::Value> {
+        let prefs = self.0.try_state::<crate::desktop_prefs::PrefsState>()?.current();
+        serde_json::to_value(prefs).ok()
+    }
+    fn desktop_prefs_set(&self, patch: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+        let Some(state) = self.0.try_state::<crate::desktop_prefs::PrefsState>() else {
+            return Ok(None);
+        };
+        let next = state.update(&patch)?;
+        serde_json::to_value(next).map(Some).map_err(|e| e.to_string())
+    }
 }
 
 /// Files the app was started with, or that a second launch passed on.

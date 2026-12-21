@@ -228,6 +228,7 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         // run on this path).
         .on_before_exit(move || {
             log::info!("[Update] Stopping the server before the installer runs");
+            crate::desktop_prefs::QUITTING.store(true, Ordering::SeqCst);
             stop_app.state::<crate::shell_events::Channel>().stopping.store(true, Ordering::SeqCst);
             crate::server_host::stop(&stop_app);
             stop_app.state::<State>().server_stopped.store(true, Ordering::SeqCst);
@@ -382,6 +383,7 @@ pub fn install(app: &AppHandle) -> Value {
             };
             if app.state::<State>().server_stopped.load(Ordering::SeqCst) {
                 log::error!("[Update] The installer did not run ({message}); restarting the app");
+                crate::desktop_prefs::QUITTING.store(true, Ordering::SeqCst);
                 app.request_restart();
             } else {
                 fail(&app, "INSTALL_FAILED", message);

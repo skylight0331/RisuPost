@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount, tick } from 'svelte'
     import { GaugeIcon, BotIcon, ArrowUpIcon, BookOpenIcon, CornerUpRightIcon, ImageIcon, Undo2Icon, SearchIcon,
-        CheckIcon, ChevronLeftIcon, ChevronRightIcon, SlidersHorizontalIcon, SquareIcon, CopyIcon, RefreshCwIcon, XIcon } from '@lucide/svelte'
+        CheckIcon, ChevronLeftIcon, ChevronRightIcon, SlidersHorizontalIcon, SquareIcon, CopyIcon, RefreshCwIcon, XIcon, SparklesIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
     import { flushSaves, trackCharacterForSave, trackChatForSave } from 'src/ts/storage/saveLoop.svelte'
@@ -23,6 +23,7 @@
     import { summarizeLoad, performancePlan } from 'src/ts/postTools/performance'
     import LocalLoad from './LocalLoad.svelte'
     import { findGuides, queryTerms } from 'src/ts/postTools/guide'
+    import { RP_PRESETS, type RpPreset } from 'src/ts/postTools/rpPresets'
 
     let { char, chat, ko, pick, prompt }: { char?: character, chat?: Chat, ko: boolean,
         pick: (next: PostTab, illustration?: string) => void, prompt?: string } = $props()
@@ -128,6 +129,24 @@
         input = q
         if (chat && i >= 2) showScope = true
         typing?.focus()
+    }
+    async function triggerRpPreset(preset: RpPreset) {
+        if (busy) return
+        local = false
+        report = undefined
+        for (const [k, v] of Object.entries(preset.recommendedAccess)) {
+            if (typeof v === 'boolean') allow[k as keyof Access] = v
+        }
+        const currentDraft = input.trim()
+        if (preset.needsDraftInput && !currentDraft) {
+            input = preset.draftTemplate(ko)
+            await tick()
+            typing?.focus()
+            if (typing) typing.selectionStart = typing.selectionEnd = typing.value.length
+            return
+        }
+        const promptText = preset.buildPrompt(ko, currentDraft)
+        await runTurn(promptText, false)
     }
     function inspect() {
         local = true
@@ -527,6 +546,16 @@
     {:else if progress}<p class="rp-muted feedback" role="status">{progress}</p>{/if}
     {#if !report}
     <div class="composer rp-stack">
+        {#if !local && chat}
+            <div class="rp-presets" role="group" aria-label={t('RP 도우미 빠른 프리셋', 'Quick RP presets')}>
+                <span class="rp-presets-label"><SparklesIcon size={13} />{t('RP 프리셋', 'RP Presets')}</span>
+                {#each RP_PRESETS as preset (preset.id)}
+                    <button type="button" class="rp-preset-chip" disabled={busy} title={preset.description(ko)} onclick={() => triggerRpPreset(preset)}>
+                        {preset.label(ko)}
+                    </button>
+                {/each}
+            </div>
+        {/if}
         {#if !local}
             <div class="rp-row">
                 <button aria-expanded={showScope} class:rp-picked={showScope} disabled={busy} onclick={() => showScope = !showScope}>
@@ -615,6 +644,10 @@
     .variant-nav button { padding: 2px; min-height: 24px }
     .variant-nav button:disabled { opacity: 0.35; pointer-events: none }
     .composer { margin-top: auto; gap: 9px }
+    .rp-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+    .rp-presets-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--soft); margin-right: 2px }
+    .rp-preset-chip { font-size: 12px; padding: 4px 10px; min-height: 28px; border-radius: 999px; border: 1px solid var(--edge); background: var(--base); color: var(--ink); transition: background 0.15s ease, border-color 0.15s ease }
+    .rp-preset-chip:hover:not(:disabled) { border-color: var(--accent-ink); background: var(--tint) }
     .input textarea { max-height: min(24dvh, 160px) }
     .model-name { display: inline-block; max-width: min(100%, 24rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom }
     .input { position: relative }

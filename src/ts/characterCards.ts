@@ -4,7 +4,10 @@ import { defaultSdDataFunc, type character, setDatabase, type customscript, type
 import { checkNullish, decryptBuffer, isKnownUri, selectFileByDom, sleep } from "./util"
 import { language } from "src/lang"
 import { v4 as uuidv4, v4 } from 'uuid';
-import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, loadAssetManifestItems, LocalWriter, readImage, saveAsset, VirtualWriter } from "./globalApi.svelte"
+import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, loadAssetManifestItems, LocalWriter, readImage, requestImmediateSave, saveAsset, VirtualWriter } from "./globalApi.svelte"
+import { get } from "svelte/store"
+import { isAnyGenerating } from "./process/generationState"
+import { revisedBot } from "./revision"
 import { compressImage, getImageType } from "./media"
 import { DBState, selectedCharID } from "./stores.svelte"
 import { writable, type Writable } from "svelte/store"
@@ -1938,6 +1941,131 @@ export async function downloadRisuHub(id: string, arg: {
         console.error(error)
         const detail = error instanceof Error ? error.message : String(error)
         alertError(detail ? `Error while importing from RisuRealm: ${detail}` : 'Error while importing from RisuRealm')
+    }
+}
+
+export async function updateInstalledFromRisuHub(id: string, targetIndex: number, arg: {
+    creator?: string
+    remoteVersion?: string
+} = {}): Promise<boolean> {
+    const db = getDatabase()
+    const ko = db.language === 'ko'
+    const target = db.characters[targetIndex]
+    if (!target || target.type !== 'character' || target.trashTime || target.coldstorage) {
+        alertError(ko ? '업데이트할 캐릭터를 찾을 수 없습니다.' : 'Could not find the installed character to update.')
+        return false
+    }
+    if (get(isAnyGenerating)) {
+        alertError(ko ? '응답 생성이 끝난 뒤 다시 시도해 주세요.' : 'Wait for generation to finish before updating.')
+        return false
+    }
+    let waitShown = false
+    const clearWait = () => {
+        if (waitShown) {
+            waitShown = false
+            alertStore.set({ type: 'none', msg: '' })
+        }
+    }
+    try {
+        if (!(await alertTOS())) return false
+        let creator = arg.creator
+        if (!creator) {
+            try {
+                const realmInfo = await fetchRealmInfo(id)
+                creator = realmInfo.creator
+            } catch (error) {
+                alertError(error)
+                return false
+            }
+        }
+        if (!canAccessRealmCreator(creator)) return false
+
+        alertStore.set({
+            type: 'wait',
+            msg: ko ? '최신 봇 데이터 다운로드 중...' : 'Downloading latest character...'
+        })
+        waitShown = true
+
+        const res = await fetch('https://realm.risuai.net/api/v1/download/dynamic/' + encodeURIComponent(id) + '?cors=true', {
+            headers: { 'x-risu-api-version': '4' }
+        })
+        if (res.status !== 200) {
+            clearWait()
+            const body = (await res.text()).trim()
+            alertError(body ? `RisuRealm download failed (HTTP ${res.status}): ${body}` : `RisuRealm download failed (HTTP ${res.status})`)
+            return false
+        }
+
+        const ct = res.headers.get('content-type')
+        let incoming: character | null = null
+        if (ct === 'application/zip' || ct === 'application/charx') {
+            const parsed = await importCharacterProcess({
+                name: 'realm.charx',
+                data: new Uint8Array(await res.arrayBuffer()),
+                realmId: id,
+                returnCharacter: true,
+            })
+            if (parsed && typeof parsed === 'object') {
+                incoming = parsed
+            }
+        } else if (ct === 'image/png') {
+            const prevLen = db.characters.length
+            await importCharacterProcess({
+                name: 'realm.png',
+                data: res.body,
+                realmId: id,
+            })
+            if (db.characters.length > prevLen) {
+                const added = db.characters.splice(db.characters.length - 1, 1)[0]
+                if (added && added.type === 'character') incoming = added
+            }
+        } else {
+            const result = await res.json()
+            const data: CharacterCardV3 = result.card
+            const img: string = result.img
+            data.data.extensions ??= {}
+            data.data.extensions.risuRealmImportId = id
+            const parsed = await importCharacterCardSpec(data, await getHubResources(img), 'hub', {}, null, true, id)
+            if (parsed && typeof parsed === 'object') {
+                incoming = parsed
+            }
+        }
+
+        if (!incoming) {
+            clearWait()
+            return false
+        }
+
+        const [hydratedTarget, hydratedIncoming] = await Promise.all([
+            hydrateCharacterAssets(target),
+            hydrateCharacterAssets(incoming),
+        ])
+        if (get(isAnyGenerating) || db !== DBState.db || db.characters[targetIndex] !== target) {
+            clearWait()
+            alertError(ko ? '생성 중이거나 캐릭터 목록이 변경되었습니다. 다시 시도해 주세요.' : 'Busy or character list changed. Please retry.')
+            return false
+        }
+
+        const next = revisedBot(hydratedTarget, hydratedIncoming)
+        next.realmId = id
+        next.extentions = {
+            ...(next.extentions ?? {}),
+            risuRealmImportId: id,
+            risuRealmUpdatedAt: Date.now(),
+            ...(arg.remoteVersion ? { risuRealmVersion: arg.remoteVersion } : {}),
+        }
+        db.characters[targetIndex] = next
+        characterFormatUpdate(targetIndex)
+        void requestImmediateSave()
+        clearWait()
+        notifySuccess(ko ? '대화 기록을 유지하고 최신 버전으로 업데이트했습니다.' : 'Updated to the latest version while keeping your chats.')
+        return true
+    } catch (error) {
+        clearWait()
+        console.error(error)
+        const detail = error instanceof Error ? error.message : String(error)
+        alertError(detail ? `Error while updating from RisuRealm: ${detail}` : 'Error while updating from RisuRealm')
+        return false
     }
 }
 

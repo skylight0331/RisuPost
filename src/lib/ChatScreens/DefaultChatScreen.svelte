@@ -9,8 +9,10 @@
     import IncomingDraft from './IncomingDraft.svelte'
     import { appendDraftText, checkDraftText, draftPeers, type DraftNotice, type DraftText } from 'src/ts/sync/handoffDraft'
     import { editingTurns, restThisScreen, pendingAttachments, screenRest } from 'src/ts/sync/screenRest.svelte'
-    import { focusWindow, latestWindow, messageRange, pageWindow, type ChatWindow, type MessageRange } from 'src/ts/chatWindow'
-    import { BotIcon, PaletteIcon, MonitorSmartphoneIcon, FileLock2Icon } from "@lucide/svelte"
+    import { adaptiveWindowSize, focusWindow, latestWindow, messageRange, pageWindow, type ChatWindow, type MessageRange } from 'src/ts/chatWindow'
+    import { pushChatUndo } from 'src/ts/chatManage/undoStack.svelte'
+    import { BotIcon, PaletteIcon, MonitorSmartphoneIcon, FileLock2Icon, BugIcon } from "@lucide/svelte"
+    import { openPromptInspector } from 'src/ts/debug/promptInspector.svelte'
     import { getActiveHypaV3Preset } from "src/ts/process/memory/memoryPresets";
 
     import Suggestion from './Suggestion.svelte';
@@ -110,6 +112,8 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     let showNewMessageButton = $state(false)
     let showScrollNav = $state(false)
     let scrollNavTimer: ReturnType<typeof setTimeout> | null = null
+    let jumpOpen = $state(false)
+    let jumpTurnInput = $state('')
     let chatsInstance: any = $state()
     // Chats is still mounting the older messages of a freshly opened chat.
     let chatsStaging = $state(false)
@@ -129,12 +133,22 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         void currentCharacter?.chaId
         void currentChatSlot?.id
         void folded
-        requested = latestWindow(getInitialChatLoadPages(DBState.db))
+        requested = latestWindow(adaptiveWindowSize(getInitialChatLoadPages(DBState.db), { mobile: isMobile, total: historyTotal }))
         jumpId++
+        jumpOpen = false
         isScrollingToMessage = false
         showNewMessageButton = false
         return () => { jumpId++; releasePage?.(); captureController?.abort() }
     })
+
+    function submitTurnJump() {
+        const parsed = parseInt(jumpTurnInput.trim(), 10)
+        if (!Number.isFinite(parsed) || historyTotal <= 0) return
+        const idx = Math.max(0, Math.min(historyTotal - 1, parsed - 1))
+        jumpOpen = false
+        jumpTurnInput = ''
+        void scrollToMessage(idx)
+    }
 
     // ─── Per-chat composer draft ────────────────────────────────────────────
     // The message input is kept per chat, stored outside the chat body, so it
@@ -875,6 +889,12 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         const lastMsg = getLastCharMsg()
         if (!lastMsg || !lastMsg.swipes || lastMsg.swipes.length <= 1) return
 
+        const chara = DBState.db.characters[$selectedCharID]
+        const chat = chara?.chats?.[chara.chatPage]
+        if (chara && chat) {
+            pushChatUndo(chara.chaId, chat.id, chat.message, DBState.db.language === 'ko' ? '스와이프 삭제' : 'Swipe deleted')
+        }
+
         const idx = lastMsg.swipeId ?? 0
         lastMsg.swipes.splice(idx, 1)
 
@@ -1379,6 +1399,47 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     <ChevronsDownIcon size={18} />
                 </button>
             {/if}
+            {#if historyTotal > 30}
+                <div class="border-t border-darkborderc border-opacity-30"></div>
+                <button
+                    class="w-9 h-9 text-xs font-mono text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                    title={DBState.db.language === 'ko' ? '턴 번호로 이동' : 'Jump to turn'}
+                    onclick={() => { bumpScrollNav(); jumpOpen = !jumpOpen }}
+                >
+                    #
+                </button>
+            {/if}
+        </div>
+    {/if}
+
+    {#if jumpOpen && historyTotal > 0}
+        <div class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm">
+            <div class="flex items-center justify-between text-xs text-textcolor2">
+                <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
+                <button class="hover:text-textcolor" onclick={() => jumpOpen = false}><XIcon size={14} /></button>
+            </div>
+            <div class="flex gap-1.5">
+                <input
+                    type="number"
+                    min="1"
+                    max={historyTotal}
+                    bind:value={jumpTurnInput}
+                    placeholder={`1–${historyTotal}`}
+                    class="w-full px-2 py-1 rounded-md border border-darkborderc bg-darkbg text-textcolor text-xs"
+                    onkeydown={(e) => { if (e.key === 'Enter') submitTurnJump() }}
+                />
+                <button class="px-2.5 py-1 rounded-md bg-primary text-white text-xs shrink-0" onclick={submitTurnJump}>
+                    {DBState.db.language === 'ko' ? '이동' : 'Go'}
+                </button>
+            </div>
+            <div class="flex gap-1.5 text-xs">
+                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToMessage(0) }}>
+                    {DBState.db.language === 'ko' ? '처음 (#1)' : 'First (#1)'}
+                </button>
+                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToBottom(true) }}>
+                    {DBState.db.language === 'ko' ? '최신' : 'Latest'}
+                </button>
+            </div>
         </div>
     {/if}
 
@@ -1491,6 +1552,9 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             </ShDropdownMenuItem>
                             <ShDropdownMenuItem onSelect={() => openPostPanel('offline')}>
                                 <FileLock2Icon /><span>{DBState.db.language === 'ko' ? '파일로 이어가기' : 'Transfer by file'}</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => openPromptInspector()}>
+                                <BugIcon /><span>{DBState.db.language === 'ko' ? '프롬프트 디버거' : 'Prompt Inspector'}</span>
                             </ShDropdownMenuItem>
                             {#if connectedDeviceCount(deviceSyncState.status) || deviceSyncState.status?.otherScreens}
                                 <ShDropdownMenuItem onSelect={() => { void restThisScreen() }}>
@@ -1896,6 +1960,47 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         </div>
         {#if pinned}{@render composerCluster()}{/if}
+            {#if historyTotal > 30}
+                <div class="border-t border-darkborderc border-opacity-30"></div>
+                <button
+                    class="w-9 h-9 text-xs font-mono text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                    title={DBState.db.language === 'ko' ? '턴 번호로 이동' : 'Jump to turn'}
+                    onclick={() => { bumpScrollNav(); jumpOpen = !jumpOpen }}
+                >
+                    #
+                </button>
+            {/if}
+        </div>
+    {/if}
+
+    {#if jumpOpen && historyTotal > 0}
+        <div class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm">
+            <div class="flex items-center justify-between text-xs text-textcolor2">
+                <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
+                <button class="hover:text-textcolor" onclick={() => jumpOpen = false}><XIcon size={14} /></button>
+            </div>
+            <div class="flex gap-1.5">
+                <input
+                    type="number"
+                    min="1"
+                    max={historyTotal}
+                    bind:value={jumpTurnInput}
+                    placeholder={`1–${historyTotal}`}
+                    class="w-full px-2 py-1 rounded-md border border-darkborderc bg-darkbg text-textcolor text-xs"
+                    onkeydown={(e) => { if (e.key === 'Enter') submitTurnJump() }}
+                />
+                <button class="px-2.5 py-1 rounded-md bg-primary text-white text-xs shrink-0" onclick={submitTurnJump}>
+                    {DBState.db.language === 'ko' ? '이동' : 'Go'}
+                </button>
+            </div>
+            <div class="flex gap-1.5 text-xs">
+                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToMessage(0) }}>
+                    {DBState.db.language === 'ko' ? '처음 (#1)' : 'First (#1)'}
+                </button>
+                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToBottom(true) }}>
+                    {DBState.db.language === 'ko' ? '최신' : 'Latest'}
+                </button>
+            </div>
         </div>
     {/if}
 </div>

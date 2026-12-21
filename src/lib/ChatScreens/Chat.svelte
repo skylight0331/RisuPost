@@ -1,6 +1,8 @@
 <script lang="ts">
     import { openPostPanel } from 'src/ts/postTools/panel'
     import { reissueMessageIds } from "src/ts/chatClone";
+    import { recordBranchLink } from "src/ts/chatManage/branchTree";
+    import { pushChatUndo } from "src/ts/chatManage/undoStack.svelte";
     import { inlineIllustration } from "src/ts/postTools/illustrations"
     import { ArrowLeft, ArrowLeftRightIcon, ArrowRight, BookmarkIcon, BotIcon, CopyIcon, PowerOff, GitBranch, HamburgerIcon, LanguagesIcon, MenuIcon, PencilIcon, RefreshCcwIcon, SplitIcon, TrashIcon, UserIcon, Volume2Icon, Scissors, EyeOff } from "@lucide/svelte"
     import { aiLawApplies, changeChatTo, foldChatToMessage, getFileSrc, createChatCopyName } from "src/ts/globalApi.svelte"
@@ -212,16 +214,20 @@
         }
         const sel = await alertConfirmMulti(language.removeChat, actions)
         if(sel < 0) return
-        let msg = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message
+        const chara = DBState.db.characters[selIdState.selId]
+        const chat = chara.chats[chara.chatPage]
+        let msg = chat.message
+        const label = sel === 1
+            ? language.messagesRemoved.replace('{}', cascadeCount.toString())
+            : language.messageRemoved
+        pushChatUndo(chara.chaId, chat.id, msg, label)
         if(sel === 1){
             msg = msg.slice(0, idx)
-            notifySuccess(language.messagesRemoved.replace('{}', cascadeCount.toString()))
         }
         else{
             msg.splice(idx, 1)
-            notifySuccess(language.messageRemoved)
         }
-        DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message = msg
+        chat.message = msg
     }
 
     async function copyMessage(){
@@ -489,7 +495,14 @@
             chatId: v4(),
         })
 
-        DBState.db.characters[selIdState.selId].chats.unshift(newChat)
+        const targetChar = DBState.db.characters[selIdState.selId]
+        recordBranchLink(targetChar, newChat.id, {
+            parentId: currentChat.id,
+            fromMsgId: currentMessage?.chatId,
+            fromIndex: idx,
+            createdAt: Date.now(),
+        })
+        targetChar.chats.unshift(newChat)
         changeChatTo(0)
     
     }
@@ -555,7 +568,12 @@
     }
 
     async function edit(){
-        const msg = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
+        const chara = DBState.db.characters[selIdState.selId]
+        const chat = chara.chats[chara.chatPage]
+        const msg = chat.message[idx]
+        if (msg && msg.data !== message) {
+            pushChatUndo(chara.chaId, chat.id, chat.message, DBState.db.language === 'ko' ? '메시지 수정' : 'Message edited')
+        }
         msg.data = message
         if (msg.swipes && msg.swipeId !== undefined) {
             msg.swipes[msg.swipeId] = message
@@ -598,8 +616,13 @@
             return
         }
 
+        const chara = DBState.db.characters[selIdState.selId]
+        const chat = chara.chats[chara.chatPage]
+        const msg = chat.message[idx]
+        if (msg && msg.data !== e.detail.newData) {
+            pushChatUndo(chara.chaId, chat.id, chat.message, DBState.db.language === 'ko' ? '메시지 부분 수정' : 'Message edited')
+        }
         message = e.detail.newData
-        const msg = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
         msg.data = e.detail.newData
         if (msg.swipes && msg.swipeId !== undefined) {
             msg.swipes[msg.swipeId] = e.detail.newData
@@ -935,6 +958,16 @@
                 <span class="ml-1 max-w-[288px] truncate">
                     {capitalize(getModelInfo(messageGenerationInfo.model).shortName.replace(/^pluginmodel:::/, ''))}
                 </span>
+                {#if typeof messageGenerationInfo.costUsd === 'number' && Number.isFinite(messageGenerationInfo.costUsd)}
+                    <span class="ml-1.5 text-xs opacity-75 tabular-nums">
+                        · {messageGenerationInfo.costUsd < 0.01 ? `$${messageGenerationInfo.costUsd.toFixed(4)}` : `$${messageGenerationInfo.costUsd.toFixed(2)}`}
+                    </span>
+                {/if}
+                {#if (messageGenerationInfo.cachedTokens ?? 0) > 0 && (messageGenerationInfo.inputTokens ?? 0) > 0}
+                    <span class="ml-1 text-xs text-emerald-400/90 tabular-nums">
+                        · {Math.round(((messageGenerationInfo.cachedTokens ?? 0) / (messageGenerationInfo.inputTokens ?? 1)) * 100)}% {DBState.db.language === 'ko' ? '캐시' : 'cache'}
+                    </span>
+                {/if}
             </button>
         {/if}
         {#if DBState.db.translatorType === 'llm' && translated}

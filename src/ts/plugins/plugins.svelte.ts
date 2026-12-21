@@ -22,6 +22,7 @@ import { PLUGIN_CUSTOM_STORAGE_KEY, applyPluginDbKey, installApprovedPlugins, pl
 import { hydratePluginCharacterSnapshotSync, restorePluginCharacterManifest, restorePluginDbKey } from './pluginCharacterSnapshot';
 import { mergePluginCharacterChats, mergePluginCharactersArray, trackPluginCharacterWrite } from './pluginChatAccess.svelte';
 import { customProviderStore, pluginV2, type ChatOutputListener, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type ReplacerFunction } from './pluginRegistry';
+import { recordPluginLoadEnd, recordPluginLoadStart } from './profiler.svelte';
 
 export { customProviderStore } from './pluginRegistry';
 
@@ -1081,13 +1082,16 @@ export async function loadV2Plugin(plugins: RisuPlugin[]) {
         }
 
         if(version === '2.1'){
+            const loadStart = recordPluginLoadStart(plugin.name, '2.1', (plugin.script?.length ?? 0) * 2)
             const safety = (await checkCodeSafety(plugin.script))
             data = safety.modifiedCode
             console.log('Loading V2.1 Plugin', plugin.name)
 
             try {
                 new Function(createRealScript(data))()
+                recordPluginLoadEnd(plugin.name, loadStart)
             } catch (error) {
+                recordPluginLoadEnd(plugin.name, loadStart, error)
                 console.error(error)
             }
 
@@ -1098,9 +1102,12 @@ export async function loadV2Plugin(plugins: RisuPlugin[]) {
             console.log('Loading V2.0 Plugin', plugin.name)
 
             if(DBState.db.allowV2Plugin){
+                const loadStart = recordPluginLoadStart(plugin.name, '2.0', (plugin.script?.length ?? 0) * 2)
                 try {
                     new Function(createRealScript(data))()
+                    recordPluginLoadEnd(plugin.name, loadStart)
                 } catch (error) {
+                    recordPluginLoadEnd(plugin.name, loadStart, error)
                     console.error(error)
                 }
 

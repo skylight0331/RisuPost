@@ -745,6 +745,13 @@ export interface ArchivedCharacterStub{
     chatIds: string[]
 }
 
+export interface ChatBranchMeta{
+    parentId: string
+    fromMsgId?: string
+    fromIndex?: number
+    createdAt?: number
+}
+
 export interface character{
     type?:"character"
     name:string
@@ -756,6 +763,8 @@ export interface character{
     chatFolders: ChatFolder[]
     /** Pinned chat ids, shown first in the chat lists (src/ts/chatManage). */
     pinnedChats?: string[]
+    /** Branch parent lineage keyed by child chat id so branch trees work on unhydrated stubs. */
+    chatBranches?: Record<string, ChatBranchMeta>
     chatPage: number
     viewScreen: 'emotion'|'none'|'imggen',
     bias: [string, number][]
@@ -1360,6 +1369,10 @@ export interface MessageGenerationInfo{
     generationId?: string
     inputTokens?: number
     outputTokens?: number
+    cachedTokens?: number
+    cacheWriteTokens?: number
+    reasoningTokens?: number
+    costUsd?: number
     maxContext?: number
     stageTiming?: {
         stage1?: number

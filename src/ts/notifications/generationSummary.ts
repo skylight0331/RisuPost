@@ -47,6 +47,7 @@ export interface GenerationRecord {
     outputEstimated?: boolean
     thinkingTokens?: number
     cachedTokens?: number
+    cacheWriteTokens?: number
     reasoningTokens?: number
     /** Live rate from the request status channel, when it reports one. */
     liveTokPerSec?: number
@@ -99,6 +100,7 @@ export function estimateGenerationCost(table: PriceTable | null | undefined, rec
                 inputTokens: rec.inputTokens ?? 0,
                 outputTokens: rec.outputTokens ?? 0,
                 cachedTokens: rec.cachedTokens ?? 0,
+                cacheWriteTokens: rec.cacheWriteTokens ?? 0,
                 reasoningTokens: rec.reasoningTokens ?? 0,
                 requests: 1,
             })

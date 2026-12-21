@@ -9,8 +9,8 @@ use axum::response::IntoResponse;
 use axum::Router;
 use serde_json::json;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 
@@ -97,13 +97,56 @@ pub struct LanState {
     pub tailscale: bool,
 }
 
+/// Best-effort cached Tailscale MagicDNS hostname (`<host>.<tailnet>.ts.net`),
+/// queried via `tailscale status --json` at most once every 60 seconds.
+pub fn tailscale_dns_name() -> Option<String> {
+    static CACHE: LazyLock<Mutex<Option<(Instant, Option<String>)>>> = LazyLock::new(|| Mutex::new(None));
+    if let Ok(guard) = CACHE.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < Duration::from_secs(60) {
+                return cached.clone();
+            }
+        }
+    }
+    let found = (|| -> Option<String> {
+        let mut cmd = std::process::Command::new("tailscale");
+        cmd.args(["status", "--json"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        let dns = val
+            .get("Self")
+            .and_then(|s| s.get("DNSName"))
+            .and_then(|d| d.as_str())?
+            .trim()
+            .trim_end_matches('.')
+            .to_string();
+        if dns.is_empty() { None } else { Some(dns) }
+    })();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((Instant::now(), found.clone()));
+    }
+    found
+}
+
 impl LanState {
     pub fn to_json(&self) -> serde_json::Value {
+        let ts_dns = if self.tailscale { tailscale_dns_name() } else { None };
         json!({
             "enabled": self.enabled,
             "port": self.port,
             "addresses": self.addresses.iter().map(|(u, k)| json!({"url": u, "kind": k})).collect::<Vec<_>>(),
             "tailscale": self.tailscale,
+            "tailscaleDns": ts_dns,
         })
     }
 }

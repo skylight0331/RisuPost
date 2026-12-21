@@ -10,7 +10,9 @@
     import Help from 'src/lib/Others/Help.svelte'
     import ServerBackupList from 'src/lib/Setting/ServerBackupList.svelte'
     import StorageFormatSection from 'src/lib/Setting/StorageFormatSection.svelte'
+    import CloudSyncSection from 'src/lib/Setting/Pages/CloudSyncSection.svelte'
     import ProgressBar, { newProgressId } from 'src/lib/UI/ProgressBar.svelte'
+    import { DBState } from 'src/ts/stores.svelte'
     import {
         ShieldCheckIcon,
         CameraIcon,
@@ -23,6 +25,8 @@
         RefreshCwIcon,
         TrashIcon,
         SettingsIcon,
+        ClockIcon,
+        ImageIcon,
     } from '@lucide/svelte'
     import { alertConfirm, alertError, alertWait, notifyError, notifySuccess } from 'src/ts/alert'
     import { forageStorage } from 'src/ts/globalApi.svelte'
@@ -82,6 +86,152 @@
     let selfTest = $state<SelfTestStatus | null>(null)
     let selfTestJob = $state<string | null>(null)
     let selfTestHours = $state('24')
+
+    const isKo = $derived(DBState.db.language === 'ko')
+
+    // ── Scheduled auto-backup ───────────────────────────────────────────────
+    interface AutoBackupStatus {
+        settings: { enabled: boolean; intervalHours: number; keepCount: number }
+        running: boolean
+        nextDueAt: number | null
+        last: { ok: boolean; startedAt: number; finishedAt: number; filename: string | null; bytes: number; pruned: number; error: string | null } | null
+    }
+    let autoBackup = $state<AutoBackupStatus | null>(null)
+    let autoBackupHours = $state('24')
+    let autoBackupKeep = $state('5')
+    let autoBackupBusy = $state(false)
+
+    async function loadAutoBackup() {
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/backup/auto/settings', { headers: { 'risu-auth': auth } })
+            if (!res.ok) return
+            autoBackup = await res.json()
+            autoBackupHours = String(autoBackup?.settings.intervalHours ?? 24)
+            autoBackupKeep = String(autoBackup?.settings.keepCount ?? 5)
+        } catch { /* non-fatal */ }
+    }
+
+    async function saveAutoBackup(patch: { enabled?: boolean; intervalHours?: number; keepCount?: number }) {
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/backup/auto/settings', {
+                method: 'PUT',
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: JSON.stringify(patch),
+            })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            autoBackup = await res.json()
+            autoBackupHours = String(autoBackup?.settings.intervalHours ?? 24)
+            autoBackupKeep = String(autoBackup?.settings.keepCount ?? 5)
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err))
+            await loadAutoBackup()
+        }
+    }
+
+    async function runAutoBackupNow() {
+        if (autoBackupBusy) return
+        autoBackupBusy = true
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/backup/auto/run', {
+                method: 'POST',
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: '{}',
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
+            autoBackup = json
+            backupListEl?.loadBackups()
+            notifySuccess(isKo ? '자동 백업을 완료했습니다.' : 'Auto-backup completed.')
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err))
+        } finally {
+            autoBackupBusy = false
+        }
+    }
+
+    // ── Asset WebP batch compressor & orphan cleaner ────────────────────────
+    interface AssetPreview {
+        totalFiles: number
+        totalBytes: number
+        candidateCount: number
+        candidateBytes: number
+        estimatedSavedBytes: number
+        orphanCount: number
+        orphanBytes: number
+    }
+    interface AssetRunResult {
+        converted: number
+        skipped: number
+        failed: number
+        bytesBefore: number
+        bytesAfter: number
+        savedBytes: number
+        orphansDeleted: number
+        orphanBytesFreed: number
+        snapshotKey: string | null
+    }
+    let assetPreview = $state<AssetPreview | null>(null)
+    let assetResult = $state<AssetRunResult | null>(null)
+    let assetBusy = $state(false)
+    let assetQuality = $state('82')
+    let assetMaxDim = $state('0')
+    let assetDeleteOrphans = $state(false)
+
+    async function scanAssets() {
+        if (assetBusy) return
+        assetBusy = true
+        assetResult = null
+        try {
+            const auth = await forageStorage.createAuth()
+            const res = await fetch('/api/assets/compress/preview', { headers: { 'risu-auth': auth } })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
+            assetPreview = json
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err))
+        } finally {
+            assetBusy = false
+        }
+    }
+
+    async function runAssetCompress() {
+        if (assetBusy) return
+        const msg = isKo
+            ? 'PNG/JPEG/BMP 에셋을 WebP로 일괄 변환합니다. 실행 전 자동으로 DB 스냅샷을 저장합니다. 계속할까요?'
+            : 'Convert PNG/JPEG/BMP assets to WebP? A database snapshot is saved automatically before modifying references. Continue?'
+        if (!(await alertConfirm(msg))) return
+        assetBusy = true
+        try {
+            const auth = await forageStorage.createAuth()
+            const maxDimNum = Number(assetMaxDim)
+            const res = await fetch('/api/assets/compress/run', {
+                method: 'POST',
+                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    quality: Number(assetQuality) || 82,
+                    maxDimension: maxDimNum > 0 ? maxDimNum : null,
+                    deleteOrphans: assetDeleteOrphans,
+                }),
+            })
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
+            assetResult = json
+            notifySuccess(
+                isKo
+                    ? `압축 완료! ${json.converted}개 변환 · ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))} 절약`
+                    : `Done! Converted ${json.converted}, saved ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))}`,
+            )
+            await Promise.all([loadSnapshots(), loadStats()])
+            assetPreview = null
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err))
+        } finally {
+            assetBusy = false
+        }
+    }
 
     // Stats subset for warnings — fetched alongside snapshots/limits.
     // Uses backupDisk (the backup destination) rather than save/ — the user
@@ -418,6 +568,7 @@
         loadBootReminder()
         loadStats()
         loadSelfTest()
+        loadAutoBackup()
     })
 </script>
 
@@ -548,6 +699,138 @@
 
     <ServerBackupList bind:this={backupListEl} />
 </div>
+
+<!-- Scheduled Auto-Backup ────────────────────────────────────────────────── -->
+{#if autoBackup}
+<div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">
+    <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <div class="flex items-center gap-2 text-textcolor">
+            <ClockIcon size={16} />
+            <span class="font-medium">{isKo ? '예약 자동 백업 & 보존 로테이션' : 'Scheduled Auto-Backup & Rotation'}</span>
+        </div>
+        <ShButton variant="outline" size="sm" onclick={runAutoBackupNow} disabled={autoBackupBusy || autoBackup.running}>
+            <SaveIcon size={14} />
+            {autoBackupBusy || autoBackup.running ? (isKo ? '백업 중…' : 'Running…') : (isKo ? '지금 자동 백업 실행' : 'Run now')}
+        </ShButton>
+    </div>
+    <p class="text-textcolor2 text-xs leading-relaxed mb-3">
+        {isKo
+            ? '설정한 주기마다 백업 폴더에 전체 백업(.bin)을 자동 생성하고, 최신 N개만 남긴 채 오래된 자동 백업은 자동 정리합니다. (수동 백업은 지우지 않습니다.)'
+            : 'Automatically writes full .bin backups on schedule and rotates old auto-backups beyond the retention limit (manual backups are untouched).'}
+    </p>
+    <div class="flex items-center justify-between gap-3 flex-wrap p-2.5 border border-darkborderc/50 rounded-md bg-bgcolor/50 text-xs">
+        <label class="flex items-center gap-2 cursor-pointer select-none">
+            <ShSwitch checked={autoBackup.settings.enabled} onCheckedChange={(v) => saveAutoBackup({ enabled: v })} />
+            <span class="text-textcolor text-sm">{isKo ? '예약 자동 백업 켜기' : 'Enable scheduled backups'}</span>
+        </label>
+        <div class="flex items-center gap-3 flex-wrap">
+            <label class="flex items-center gap-1.5 text-textcolor2">
+                <span>{isKo ? '주기(시간)' : 'Every (h)'}</span>
+                <div class="w-20">
+                    <ShInput type="number" bind:value={autoBackupHours} min={1} max={720} step={1}
+                        onchange={() => saveAutoBackup({ intervalHours: Number(autoBackupHours) })} />
+                </div>
+            </label>
+            <label class="flex items-center gap-1.5 text-textcolor2">
+                <span>{isKo ? '최대 보관 수' : 'Keep'}</span>
+                <div class="w-16">
+                    <ShInput type="number" bind:value={autoBackupKeep} min={1} max={30} step={1}
+                        onchange={() => saveAutoBackup({ keepCount: Number(autoBackupKeep) })} />
+                </div>
+            </label>
+        </div>
+        {#if autoBackup.last}
+            <div class="w-full text-textcolor2 pt-1 border-t border-darkborderc/30">
+                {#if autoBackup.last.ok}
+                    {isKo
+                        ? `최근 실행: ${new Date(autoBackup.last.finishedAt).toLocaleString()} · ${autoBackup.last.filename ?? ''} (${fmtBytes(autoBackup.last.bytes)})${autoBackup.last.pruned > 0 ? ` · 오래된 ${autoBackup.last.pruned}개 정리됨` : ''}`
+                        : `Last run: ${new Date(autoBackup.last.finishedAt).toLocaleString()} · ${autoBackup.last.filename ?? ''} (${fmtBytes(autoBackup.last.bytes)})`}
+                {:else}
+                    <span class="text-red-400">{isKo ? '최근 실행 실패' : 'Last run failed'}: {autoBackup.last.error}</span>
+                {/if}
+            </div>
+        {/if}
+        {#if autoBackup.settings.enabled && autoBackup.nextDueAt}
+            <div class="w-full text-textcolor2">
+                {isKo ? '다음 예정' : 'Next scheduled'}: {new Date(Math.max(autoBackup.nextDueAt, Date.now())).toLocaleString()}
+            </div>
+        {/if}
+    </div>
+</div>
+{/if}
+
+<!-- Asset WebP Batch Compressor & Orphan Cleaner ─────────────────────────── -->
+<div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">
+    <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <div class="flex items-center gap-2 text-textcolor">
+            <ImageIcon size={16} />
+            <span class="font-medium">{isKo ? '에셋 WebP 일괄 압축 & 미사용 에셋 정리' : 'Asset WebP Batch Compressor & Orphan Cleaner'}</span>
+        </div>
+        <ShButton variant="outline" size="sm" onclick={scanAssets} disabled={assetBusy}>
+            <RefreshCwIcon size={14} class={assetBusy ? 'animate-spin' : ''} />
+            {isKo ? '용량 스캔하기' : 'Scan assets'}
+        </ShButton>
+    </div>
+    <p class="text-textcolor2 text-xs leading-relaxed mb-3">
+        {isKo
+            ? '캐릭터·모듈·삽화 에셋 중 대용량 PNG/JPEG 이미지를 WebP로 안전하게 변환해 디스크·백업 용량을 크게 줄이고, 어디에서도 참조되지 않는 고아 에셋을 정리합니다.'
+            : 'Batch-convert large PNG/JPEG assets to WebP (rewriting DB & manifest references after taking a safety snapshot) and optionally clean unreferenced orphan files.'}
+    </p>
+    {#if assetPreview}
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs">
+            <div class="p-2 rounded border border-darkborderc/50 bg-bgcolor/50">
+                <div class="text-textcolor2">{isKo ? '전체 에셋' : 'Total assets'}</div>
+                <div class="font-semibold text-textcolor tabular-nums">{assetPreview.totalFiles.toLocaleString()} ({fmtBytes(assetPreview.totalBytes)})</div>
+            </div>
+            <div class="p-2 rounded border border-darkborderc/50 bg-bgcolor/50">
+                <div class="text-textcolor2">{isKo ? 'WebP 변환 대상' : 'Convertible'}</div>
+                <div class="font-semibold text-textcolor tabular-nums">{assetPreview.candidateCount.toLocaleString()} ({fmtBytes(assetPreview.candidateBytes)})</div>
+            </div>
+            <div class="p-2 rounded border border-darkborderc/50 bg-bgcolor/50">
+                <div class="text-textcolor2">{isKo ? '예상 절감량' : 'Est. savings'}</div>
+                <div class="font-semibold text-emerald-400 tabular-nums">~{fmtBytes(assetPreview.estimatedSavedBytes)}</div>
+            </div>
+            <div class="p-2 rounded border border-darkborderc/50 bg-bgcolor/50">
+                <div class="text-textcolor2">{isKo ? '미사용 고아 에셋' : 'Orphan files'}</div>
+                <div class="font-semibold text-amber-400 tabular-nums">{assetPreview.orphanCount.toLocaleString()} ({fmtBytes(assetPreview.orphanBytes)})</div>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 p-2.5 border border-darkborderc/50 rounded-md bg-bgcolor/50 text-xs mb-2">
+            <label class="flex items-center gap-1.5 text-textcolor2">
+                <span>{isKo ? 'WebP 품질' : 'Quality'}</span>
+                <div class="w-16"><ShInput type="number" bind:value={assetQuality} min={50} max={98} step={1} /></div>
+            </label>
+            <label class="flex items-center gap-1.5 text-textcolor2">
+                <span>{isKo ? '최대 해상도' : 'Max dimension'}</span>
+                <select bind:value={assetMaxDim} class="px-2 py-1 rounded border border-darkborderc bg-darkbg text-textcolor">
+                    <option value="0">{isKo ? '원본 유지' : 'Keep original'}</option>
+                    <option value="2048">2048px</option>
+                    <option value="1600">1600px</option>
+                    <option value="1024">1024px</option>
+                </select>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer select-none text-textcolor">
+                <input type="checkbox" bind:checked={assetDeleteOrphans} />
+                <span>{isKo ? `미사용 고아 에셋 함께 삭제 (${assetPreview.orphanCount}개)` : `Delete orphan assets (${assetPreview.orphanCount})`}</span>
+            </label>
+            <div class="ml-auto">
+                <ShButton variant="primary" size="sm" onclick={runAssetCompress} disabled={assetBusy || (assetPreview.candidateCount === 0 && (!assetDeleteOrphans || assetPreview.orphanCount === 0))}>
+                    {assetBusy ? (isKo ? '변환 중…' : 'Compressing…') : (isKo ? '일괄 압축 실행' : 'Run compression')}
+                </ShButton>
+            </div>
+        </div>
+    {/if}
+    {#if assetResult}
+        <div class="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-md p-2.5">
+            {isKo
+                ? `완료: ${assetResult.converted}개 WebP 변환 (${fmtBytes(assetResult.savedBytes)} 절감)${assetResult.orphansDeleted > 0 ? ` · 고아 ${assetResult.orphansDeleted}개 삭제 (${fmtBytes(assetResult.orphanBytesFreed)})` : ''}${assetResult.failed > 0 ? ` · 실패 ${assetResult.failed}개` : ''}`
+                : `Done: converted ${assetResult.converted} (${fmtBytes(assetResult.savedBytes)} saved), deleted ${assetResult.orphansDeleted} orphans (${fmtBytes(assetResult.orphanBytesFreed)})`}
+        </div>
+    {/if}
+</div>
+
+<!-- Cloud Encrypted Sync ─────────────────────────────────────────────────── -->
+<CloudSyncSection />
 
 <!-- Snapshot section ─────────────────────────────────────────────────────── -->
 <div class="border border-darkborderc bg-darkbg/40 rounded-md p-4 mb-4">

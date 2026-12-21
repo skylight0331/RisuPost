@@ -3,7 +3,7 @@
     import ShBadge from 'src/lib/UI/GUI/ShBadge.svelte'
     import ShToggle from 'src/lib/UI/GUI/ShToggle.svelte'
     import ShSwitch from 'src/lib/UI/GUI/ShSwitch.svelte'
-    import { estimateGroupCosts, estimateUsageCost, formatUsd, type CostEstimate, type PriceTable } from 'src/ts/model/usagePricing'
+    import { computeCacheMetrics, estimateGroupCosts, estimateUsageCost, formatCurrency, formatUsd, type CostEstimate, type PriceTable } from 'src/ts/model/usagePricing'
     import { loadUsagePriceTable } from 'src/ts/model/usagePricingCatalog'
     import { Collapsible } from 'bits-ui'
     import { ChevronDownIcon, FilterIcon, RefreshCwIcon, Trash2Icon, ChartColumnIcon } from '@lucide/svelte'
@@ -37,6 +37,34 @@
     ] as const
 
     const costText = language.costSummary
+    const isKo = $derived(DBState.db.language === 'ko')
+
+    // Currency & budget preferences persisted locally on this device.
+    let currency = $state<'USD' | 'KRW'>((typeof localStorage !== 'undefined' && localStorage.getItem('risupost-usage-currency') === 'KRW') ? 'KRW' : 'USD')
+    let krwRate = $state<number>(Number(typeof localStorage !== 'undefined' ? localStorage.getItem('risupost-usage-krw-rate') : '') || 1400)
+    let budgetUsd = $state<number>(Number(typeof localStorage !== 'undefined' ? localStorage.getItem('risupost-usage-budget-usd') : '') || 0)
+
+    function setCurrency(next: 'USD' | 'KRW') {
+        currency = next
+        try { localStorage.setItem('risupost-usage-currency', next) } catch { /* ignore */ }
+    }
+    function saveKrwRate(raw: string) {
+        const n = Number(raw)
+        if (Number.isFinite(n) && n >= 100 && n <= 100_000) {
+            krwRate = Math.round(n)
+            try { localStorage.setItem('risupost-usage-krw-rate', String(krwRate)) } catch { /* ignore */ }
+        }
+    }
+    function saveBudgetUsd(raw: string) {
+        const n = Number(raw)
+        if (Number.isFinite(n) && n >= 0) {
+            budgetUsd = n
+            try { localStorage.setItem('risupost-usage-budget-usd', String(n)) } catch { /* ignore */ }
+        }
+    }
+    function fmtMoney(usd: number): string {
+        return formatCurrency(usd, currency, krwRate)
+    }
 
     let report = $state<UsageReport | null>(null)
     let view = $state<'overview' | 'character'>('overview')
@@ -164,6 +192,13 @@
         }
         return sum
     })
+
+    const cacheMetrics = $derived.by(() => {
+        if (!report) return null
+        return computeCacheMetrics(pricingActive ? priceTable : null, report.byModel)
+    })
+
+    const budgetRatio = $derived(budgetUsd > 0 && modelTotal ? modelTotal.usd / budgetUsd : 0)
 
     let loading = $state(false)
     let loadError = $state<string | null>(null)
@@ -302,14 +337,14 @@
     {#if !c || c.pricedRequests === 0}
         <span class="text-textcolor2">{costText.noPrice}</span>
     {:else}
-        <span title={c.pricedRequests < c.totalRequests ? costText.partialTotal : costText.costNote}>~{formatUsd(c.usd)}</span>
+        <span title={c.pricedRequests < c.totalRequests ? costText.partialTotal : costText.costNote}>~{fmtMoney(c.usd)}</span>
         {#if c.pricedRequests < c.totalRequests}<span class="text-textcolor2"> ({costText.partialMark})</span>{/if}
     {/if}
 {/snippet}
 
 <p class="text-textcolor2 text-sm mb-4">{language.usageDesc}</p>
 
-<div class="flex items-center justify-between gap-3 mb-4">
+<div class="flex items-center justify-between gap-3 mb-3">
     <div class="flex flex-col gap-0.5 min-w-0">
         <span class="text-sm text-textcolor">{costText.costToggle}</span>
         <span class="text-xs text-textcolor2">{costText.costToggleDesc}</span>
@@ -318,6 +353,65 @@
         <ShSwitch checked={costOn} onCheckedChange={(v) => { DBState.db.usageCostEstimate = v }} />
     </div>
 </div>
+
+{#if costOn}
+    <div class="flex flex-wrap items-center gap-3 mb-4 p-3 rounded-md border border-darkborderc bg-darkbg/20 text-xs">
+        <div class="flex items-center gap-1">
+            <span class="text-textcolor2 mr-1">{isKo ? '표시 통화' : 'Currency'}</span>
+            <ShButton size="xs" variant={currency === 'USD' ? 'default' : 'outline'} onclick={() => setCurrency('USD')}>USD ($)</ShButton>
+            <ShButton size="xs" variant={currency === 'KRW' ? 'default' : 'outline'} onclick={() => setCurrency('KRW')}>KRW (₩)</ShButton>
+        </div>
+        {#if currency === 'KRW'}
+            <label class="flex items-center gap-1.5 text-textcolor2">
+                <span>{isKo ? '환율 (₩/$)' : 'KRW/USD'}</span>
+                <input
+                    type="number"
+                    min="500"
+                    max="5000"
+                    step="10"
+                    value={krwRate}
+                    onchange={(e) => saveKrwRate((e.currentTarget as HTMLInputElement).value)}
+                    class="w-20 px-2 py-0.5 rounded border border-darkborderc bg-darkbg text-textcolor tabular-nums"
+                />
+            </label>
+        {/if}
+        <label class="flex items-center gap-1.5 text-textcolor2 ml-auto">
+            <span>{isKo ? '기간 예산 알림 ($)' : 'Period budget ($)'}</span>
+            <input
+                type="number"
+                min="0"
+                step="1"
+                value={budgetUsd || ''}
+                placeholder="0"
+                onchange={(e) => saveBudgetUsd((e.currentTarget as HTMLInputElement).value)}
+                class="w-20 px-2 py-0.5 rounded border border-darkborderc bg-darkbg text-textcolor tabular-nums"
+            />
+        </label>
+    </div>
+{/if}
+
+{#if pricingActive && modelTotal && budgetUsd > 0}
+    <div class="mb-4 p-3 rounded-md border {budgetRatio >= 1 ? 'border-red-500/70 bg-red-500/10' : budgetRatio >= 0.8 ? 'border-amber-500/70 bg-amber-500/10' : 'border-darkborderc bg-darkbg/30'}">
+        <div class="flex items-center justify-between text-xs mb-1.5">
+            <span class="font-medium text-textcolor">
+                {budgetRatio >= 1
+                    ? (isKo ? '설정 예산을 초과했어요!' : 'Budget limit exceeded!')
+                    : budgetRatio >= 0.8
+                        ? (isKo ? '설정 예산의 80%를 넘었어요' : 'Over 80% of budget used')
+                        : (isKo ? '기간 예산 사용량' : 'Period budget usage')}
+            </span>
+            <span class="tabular-nums text-textcolor">
+                {fmtMoney(modelTotal.usd)} / {fmtMoney(budgetUsd)} ({Math.round(budgetRatio * 100)}%)
+            </span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-darkbg overflow-hidden">
+            <div
+                class="h-full transition-all {budgetRatio >= 1 ? 'bg-red-500' : budgetRatio >= 0.8 ? 'bg-amber-500' : 'bg-primary'}"
+                style:width="{Math.min(100, Math.round(budgetRatio * 100))}%"
+            ></div>
+        </div>
+    </div>
+{/if}
 
 <div class="flex flex-col gap-3 mb-4">
     <div class="flex flex-wrap gap-1">
@@ -478,8 +572,43 @@
         <div class="border border-darkborderc rounded-md bg-darkbg/30 p-3">
             <div class="text-textcolor2 text-xs mb-1">{language.usageCachedTokens}</div>
             <div class="text-textcolor text-2xl font-semibold tabular-nums">{formatTokens(report.total.cachedTokens)}</div>
+            {#if cacheMetrics && cacheMetrics.totalInputTokens > 0}
+                <div class="text-emerald-400 text-xs mt-1 tabular-nums">
+                    {isKo ? '적중률' : 'Hit rate'} {(cacheMetrics.hitRate * 100).toFixed(1)}%
+                    {#if pricingActive && cacheMetrics.savedUsd > 0}
+                        · {isKo ? '절약' : 'Saved'} ~{fmtMoney(cacheMetrics.savedUsd)}
+                    {/if}
+                </div>
+            {/if}
         </div>
     </div>
+
+    {#if pricingActive && modelTotal}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+            <div class="border border-darkborderc rounded-md bg-darkbg/30 p-3 flex items-center justify-between">
+                <div>
+                    <div class="text-textcolor2 text-xs">{isKo ? '선택 기간 예상 총 비용' : 'Estimated Total Cost'}</div>
+                    <div class="text-textcolor text-xl font-semibold tabular-nums mt-0.5">~{fmtMoney(modelTotal.usd)}</div>
+                </div>
+                {#if currency === 'KRW'}
+                    <span class="text-xs text-textcolor2 tabular-nums">({formatUsd(modelTotal.usd)})</span>
+                {/if}
+            </div>
+            {#if cacheMetrics}
+                <div class="border border-darkborderc rounded-md bg-darkbg/30 p-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-textcolor2 text-xs">{isKo ? '프롬프트 캐시 절약액' : 'Prompt Cache Savings'}</div>
+                        <div class="text-emerald-400 text-xl font-semibold tabular-nums mt-0.5">
+                            {cacheMetrics.savedUsd > 0 ? `~${fmtMoney(cacheMetrics.savedUsd)}` : '—'}
+                        </div>
+                    </div>
+                    <span class="text-xs text-textcolor2 tabular-nums">
+                        {isKo ? '캐시 적중' : 'Cache hit'} {(cacheMetrics.hitRate * 100).toFixed(1)}%
+                    </span>
+                </div>
+            {/if}
+        </div>
+    {/if}
 
     <!-- Daily stacked bars -->
     {#if chartDays.length > 0}
@@ -541,6 +670,7 @@
                             <th class="text-right font-normal px-3 py-2">{language.usageInputTokens}</th>
                             <th class="text-right font-normal px-3 py-2">{language.usageOutputTokens}</th>
                             <th class="text-right font-normal px-3 py-2 hidden sm:table-cell">{language.usageCachedTokens}</th>
+                            <th class="text-right font-normal px-3 py-2 hidden sm:table-cell">{isKo ? '캐시율' : 'Cache %'}</th>
                             <th class="text-right font-normal px-3 py-2 hidden md:table-cell">{language.usageAvgDuration}</th>
                             {#if pricingActive}<th class="text-right font-normal px-3 py-2">{costText.costColumn}</th>{/if}
                         </tr>
@@ -558,6 +688,9 @@
                                 <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.inputTokens)}</td>
                                 <td class="px-3 py-2 text-right tabular-nums">{formatTokens(row.outputTokens)}</td>
                                 <td class="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{formatTokens(row.cachedTokens)}</td>
+                                <td class="px-3 py-2 text-right tabular-nums hidden sm:table-cell text-emerald-400">
+                                    {row.inputTokens > 0 ? `${((row.cachedTokens / row.inputTokens) * 100).toFixed(0)}%` : '—'}
+                                </td>
                                 <td class="px-3 py-2 text-right tabular-nums hidden md:table-cell">{formatDuration(row.avgDurationMs)}</td>
                                 {#if pricingActive}
                                     {@const usd = modelCost(row)}

@@ -142,6 +142,10 @@ export async function sendResendOrNotify(ctx: SendContext): Promise<boolean | un
     if(DBState.db.notification && !mobileShell()){
         // "model · done · N words", then the reply (0.6.3).
         const noticeText = systemNoticeBody(ctx.generationId, String(ctx.result ?? ''))
+        // Fire-and-forget Web Push to any subscribed browser/iOS Safari PWA devices.
+        void import('../../notifications/webPush')
+            .then(m => m.notifyWebPush(ctx.currentChar?.name || 'RisuPost', noticeText, ctx.realChatId))
+            .catch(() => {})
         // Not owned(): detached, and it only shows a notice (its text and the
         // character name were taken above).
         void (async () => {
