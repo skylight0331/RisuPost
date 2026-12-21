@@ -347,6 +347,11 @@ interface SaveLoopRun {
     gotChannel: boolean
     sessionID: string
     saveInFlight: Promise<void> | null
+    // Serializes concurrent flushSaves() callers so they cannot ping-pong
+    // saveInFlight during each other's post-save tick and burn the retry cap.
+    flushInFlight: Promise<boolean> | null
+    // Cancels the debounced edit timer once triggerSave already took the batch.
+    clearSaveTimeout: (() => void) | null
     // Save attempts are numbered as they start; lastSavedSeq is the latest one
     // that ended 'saved'. flushSaves compares the two.
     saveSeq: number
@@ -459,6 +464,8 @@ function createSaveLoopRun(): SaveLoopRun {
         gotChannel: false,
         sessionID,
         saveInFlight: null,
+        flushInFlight: null,
+        clearSaveTimeout: null,
         saveSeq: 0,
         lastSavedSeq: 0,
         editSeq: 0,
@@ -670,15 +677,19 @@ function startChangeTracking(run: SaveLoopRun) {
             }, debounceTime);
         }
 
+        run.clearSaveTimeout = () => {
+            if (saveTimeout) {
+                clearTimeout(saveTimeout);
+                saveTimeout = null;
+            }
+        }
+
         // Start a best-effort save immediately when the page is hidden/unloaded.
         function flushImmediate() {
             // Leaving before the boot check ran: do it now, so what changed
             // during the start is part of this save.
             run.runBootRootCheck?.()
-            if (saveTimeout) {
-                clearTimeout(saveTimeout);
-                saveTimeout = null;
-            }
+            run.clearSaveTimeout?.()
             run.changed = true;
             void triggerSave(run, {
                 skipBroadcast: true,
@@ -832,8 +843,14 @@ function startChangeTracking(run: SaveLoopRun) {
 // Points the exported save calls (requestImmediateSave, flushSaves, ...) at this run.
 function installSaveEntryPoints(run: SaveLoopRun) {
     requestImmediateSaveImpl = async (options) => {
-        run.changed = true
         await tick()
+        if (run.saveInFlight) {
+            // A save is already in flight: wake the loop right after it
+            // finishes so changes made just before this call are not delayed.
+            run.changed = true
+            await run.saveInFlight
+            if (!options?.forceFullWrite) return
+        }
         await triggerSave(run, {
             forceFullWrite: options?.forceFullWrite,
         })
@@ -842,7 +859,7 @@ function installSaveEntryPoints(run: SaveLoopRun) {
     // A save attempt started after the caller's changes, and it succeeded.
     // triggerSave alone cannot promise that: it hands back a save already in
     // flight (which may predate the changes) and swallows failures.
-    flushSavesImpl = async () => {
+    const runFlushOnce = async (): Promise<boolean> => {
         // A caller that trusts the answer (an update install, an account
         // import) must not get "nothing to save" while the boot root check is
         // still waiting for its idle moment.
@@ -866,6 +883,23 @@ function installSaveEntryPoints(run: SaveLoopRun) {
             if (run.lastSavedSeq === run.saveSeq) return true
         }
         return false
+    }
+
+    flushSavesImpl = async () => {
+        // Serialize concurrent callers (e.g. character archiving and
+        // screenPresence.checkpointScreen): overlapping loops otherwise take
+        // turns starting saves during each other's post-save tick and exhaust
+        // their retry budget even though every save succeeded.
+        while (run.flushInFlight) {
+            await run.flushInFlight.catch(() => {})
+        }
+        const current = runFlushOnce()
+        run.flushInFlight = current
+        try {
+            return await current
+        } finally {
+            if (run.flushInFlight === current) run.flushInFlight = null
+        }
     }
 
     flushSavesFullImpl = async () => {
@@ -984,6 +1018,10 @@ async function saveLoopForever(run: SaveLoopRun) {
         if (!run.changed) {
             const idleMs = (typeof document !== 'undefined' && document.visibilityState === 'hidden') ? 30_000 : 5_000
             await run.waitForChange(idleMs)
+            continue
+        }
+        if (run.flushInFlight) {
+            await run.flushInFlight.catch(() => {})
             continue
         }
         if (now < run.saveRetryAt) {
@@ -1218,11 +1256,22 @@ function hasTrackedChanges(toSave: toSaveType) {
 
 function takeTrackedChanges(run: SaveLoopRun) {
     const toSave = safeStructuredClone(run.changeTracker)
+    const activeChar = getDatabase()?.characters?.[get(selectedCharID)]
+    const activeChaId = activeChar?.chaId ?? ''
+    const activeChatId = activeChar?.chats?.[activeChar.chatPage]?.id ?? ''
     // The local backend commits a whole change set atomically. Keeping a
     // selected pair queued would bump its revision even on a no-op flush
     // and invalidate the preview of a backup the user has just verified.
-    run.changeTracker.character = standaloneWeb || run.changeTracker.character.length === 0 ? [] : [run.changeTracker.character[0]]
-    run.changeTracker.chat = standaloneWeb || run.changeTracker.chat.length === 0 ? [] : [run.changeTracker.chat[0]]
+    // On the server backend, only keep [0] when it still points at the
+    // currently selected character/chat — never a deleted or deselected one.
+    run.changeTracker.character = !standaloneWeb && activeChaId && run.changeTracker.character[0] === activeChaId
+        ? [activeChaId]
+        : []
+    run.changeTracker.chat = !standaloneWeb && activeChaId && activeChatId
+        && run.changeTracker.chat[0]?.[0] === activeChaId
+        && run.changeTracker.chat[0]?.[1] === activeChatId
+        ? [[activeChaId, activeChatId]]
+        : []
     run.changeTracker.root = false
     run.changeTracker.botPreset = false
     run.changeTracker.modules = false
@@ -1923,6 +1972,8 @@ async function triggerSave(run: SaveLoopRun, options?: {
         return
     }
 
+    run.clearSaveTimeout?.()
+    run.changed = false
     const toSave = takeTrackedChanges(run)
     if (!hasTrackedChanges(toSave) && !options?.forceFullWrite) {
         return

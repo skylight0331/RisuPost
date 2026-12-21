@@ -7,7 +7,7 @@ import { screenRest, SCREEN_REST_EVENT, editingTurns, pendingAttachments } from 
 import { get } from "svelte/store"
 import { safeSubscriber } from 'src/ts/safeSubscriber'
 import {
-    alertStore, chatEditorOverlay, hypaV3ModalOpen, loadedStore, popUpEditorStore,
+    alertStore, chatEditorOverlay, hypaV3ModalOpen, loadedStore, loadingOverlayStore, popUpEditorStore,
     bookmarkListOpen, openCharacterManager, openMemoryPresetList, openModelPresetList, openModelProfileBrowser,
     openPersonaList, openPresetList, openThemePresetList, selectedCharID, settingsOpen, SettingsMenuIndex,
 } from "../stores.svelte"
@@ -26,7 +26,7 @@ const overlays = [openCharacterManager, openPresetList, openModelPresetList, ope
     openPersonaList, openMemoryPresetList, openThemePresetList, bookmarkListOpen, hypaV3ModalOpen, postPanel, toolsBusy]
 
 export function canYieldScreen() {
-    return get(loadedStore) && !get(isAnyGenerating) && !get(preparingGenerations).size
+    return get(loadedStore) && !get(loadingOverlayStore).active && !get(isAnyGenerating) && !get(preparingGenerations).size
         && !get(editingTurns) && !get(pendingAttachments) && !popUpEditorStore.open && !chatEditorOverlay.count
         && get(alertStore).type === 'none' && !overlays.some(store => !!get<unknown>(store))
         && (!get(settingsOpen) || get(SettingsMenuIndex) === SettingsRoute.DeviceSync)
@@ -214,7 +214,7 @@ export function startScreenPresence() {
             queueMicrotask(onMove)
         })
     }))
-    for (const store of [settingsOpen, SettingsMenuIndex, selectedCharID, loadedStore, alertStore, editingTurns, pendingAttachments, isAnyGenerating, preparingGenerations, ...overlays]) {
+    for (const store of [settingsOpen, SettingsMenuIndex, selectedCharID, loadedStore, loadingOverlayStore, alertStore, editingTurns, pendingAttachments, isAnyGenerating, preparingGenerations, ...overlays]) {
         unsubscribers.push((store as { subscribe: (fn: () => void) => () => void }).subscribe(safeSubscriber('screen-presence', () => queueMicrotask(onMove))))
     }
     document.addEventListener('visibilitychange', onVisibility)
