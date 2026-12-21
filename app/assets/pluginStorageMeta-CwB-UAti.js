@@ -1,1 +1,0 @@
-export{n as getOwners,r as recordOwner}from"./pluginStorageMeta-Dqd4W3ZL.js";
