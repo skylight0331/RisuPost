@@ -296,7 +296,9 @@ impl Sync {
             let screens = jsobj! {"here" => here, "there" => there};
             if files_due {
                 files = sync_files().await?;
-                self.vol.lock_or_recover().files_settled.insert(id.to_string(), versions.clone());
+                if !files.incomplete {
+                    self.vol.lock_or_recover().files_settled.insert(id.to_string(), versions.clone());
+                }
                 if files.pulled > 0 || files.pushed > 0 {
                     let entry = jsobj! {
                         "at" => started, "durationMs" => now_ms() - started, "peerId" => id, "peerName" => reached.get("name").clone(), "direction" => "outgoing",
@@ -396,7 +398,7 @@ impl Sync {
                 // edit as already synchronized. For old peers which cannot
                 // attach a snapshot, a version read after a push is safe
                 // only if a subsequent index still has the agreed revision.
-                if report.diverged == 0 {
+                if report.diverged == 0 && !files.incomplete {
                     let here = report.snapshots.0.as_deref().unwrap_or(&dv);
                     let mut there = report.snapshots.1.clone().unwrap_or_else(|| crate::jsjson::to_js_string(&answer.version));
                     if report.snapshots.1.is_none() && report.pushed + report.removed_there > 0 {
@@ -451,7 +453,9 @@ impl Sync {
             if had_decision {
                 vol.decisions.remove(id);
             }
-            vol.settled.insert(id.to_string(), versions.to_string());
+            if !files.incomplete {
+                vol.settled.insert(id.to_string(), versions.to_string());
+            }
         }
         let held = if had_decision || is_question { None } else { Some(answer.question.clone()) };
         self.publish_question(remote, id, held).await;

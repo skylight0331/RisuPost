@@ -294,19 +294,23 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     let mut to_local: IndexMap<String, Upsert> = IndexMap::new();
     let mut to_remote: IndexMap<String, Upsert> = IndexMap::new();
     for id in &plan.to_local.upsert {
-        if let Some(v) = remote_values.get(id) {
-            to_local.insert(id.clone(), Upsert { v: v.clone(), t: time_of(&ri, id), m: in_local_clock(changed_of(&ri, id)) });
-        }
+        let Some(v) = remote_values.get(id) else {
+            return Ok(None);
+        };
+        to_local.insert(id.clone(), Upsert { v: v.clone(), t: time_of(&ri, id), m: in_local_clock(changed_of(&ri, id)) });
     }
     for id in &plan.to_remote.upsert {
-        if let Some(v) = local_values.get(id) {
-            to_remote.insert(id.clone(), Upsert { v: v.clone(), t: time_of(&li, id), m: in_remote_clock(changed_of(&li, id)) });
-        }
+        let Some(v) = local_values.get(id) else {
+            return Ok(None);
+        };
+        to_remote.insert(id.clone(), Upsert { v: v.clone(), t: time_of(&li, id), m: in_remote_clock(changed_of(&li, id)) });
     }
     for (id, first) in &plan.merges {
         let (a, b) = if *first == Side::Local { (&local_values, &remote_values) } else { (&remote_values, &local_values) };
-        let u = Value::Undefined;
-        let merged = merge_orders(a.get(id).unwrap_or(&u), b.get(id).unwrap_or(&u));
+        let (Some(av), Some(bv)) = (a.get(id), b.get(id)) else {
+            return Ok(None);
+        };
+        let merged = merge_orders(av, bv);
         let t = time_of(&li, id).unwrap_or(0.0).max(time_of(&ri, id).unwrap_or(0.0));
         let m = match (changed_of(&li, id).filter(|m| m.is_finite()), in_local_clock(changed_of(&ri, id))) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -317,7 +321,9 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     }
     for (id, loser) in &plan.copies {
         let values = if *loser == Side::Local { &local_values } else { &remote_values };
-        let Some(chat) = values.get(id).filter(|c| c.truthy()) else { continue };
+        let Some(chat) = values.get(id).filter(|c| c.truthy()) else {
+            return Ok(None);
+        };
         let copy_id = uuid::Uuid::new_v4().to_string();
         let label = (opts.copy_label)();
         let loser_index = if *loser == Side::Local { &li } else { &ri };
@@ -443,7 +449,7 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
         }
     }
     for (id, e) in remote_after.entries.iter() {
-        if e.h.is_some() && !after.entries.contains_key(id.as_str()) {
+        if e.h.is_some() && after.entries.get(id.as_str()).and_then(|x| x.h.as_ref()).is_none() {
             diverged += 1;
         }
     }

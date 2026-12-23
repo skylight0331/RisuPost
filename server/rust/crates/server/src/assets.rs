@@ -22,6 +22,8 @@ use rusqlite::{params, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 
 pub const PREFIX: &str = "assets/";
+/// KV prefixes synchronized via the blob union channel (`Kind::Assets`).
+pub const SYNC_PREFIXES: [&str; 3] = [PREFIX, "inlay_meta/", "coldstorage/"];
 /// Values at least this big are streamed instead of read into memory.
 pub const STREAM_MIN_BYTES: i64 = 2 * 1024 * 1024;
 const STREAM_PIECE: usize = 256 * 1024;
@@ -88,9 +90,45 @@ pub fn mime_for_key(key: &str, head: &[u8], total_len: usize, is_text: bool) -> 
     }
 }
 
+/// True if `key` belongs to one of the KV prefixes synced via the blob union channel.
+pub fn is_sync_key(key: &str) -> bool {
+    SYNC_PREFIXES.iter().any(|p| key.starts_with(p) && key.len() > p.len())
+}
+
 /// Every `assets/` row as `(key, bytes)`, values not read.
 pub fn list(kv: &Kv) -> KvResult<Vec<(String, i64)>> {
     kv.list_with_sizes(PREFIX)
+}
+
+/// Every synced KV blob row (`assets/`, `inlay_meta/`, `coldstorage/`) as `(key, bytes)`.
+pub fn list_sync_blobs(kv: &Kv) -> KvResult<Vec<(String, i64)>> {
+    let mut out = Vec::new();
+    for prefix in SYNC_PREFIXES {
+        out.extend(kv.list_with_sizes(prefix)?);
+    }
+    Ok(out)
+}
+
+/// Cheap aggregate summary `(count, raw_bytes, max_updated_at)` across all synced KV
+/// blob prefixes (`assets/`, `inlay_meta/`, `coldstorage/`) so `sync_version()` detects
+/// blob-only mutations without scanning values.
+pub fn blob_sync_summary(kv: &Kv) -> KvResult<(i64, i64, i64)> {
+    let c = kv.lock();
+    let mut count = 0i64;
+    let mut bytes = 0i64;
+    let mut max_upd = 0i64;
+    let mut stmt = c.prepare_cached(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(value)), 0), COALESCE(MAX(updated_at), 0) FROM kv WHERE key >= ? AND key < ?",
+    )?;
+    for (lo, hi) in [("assets/", "assets0"), ("inlay_meta/", "inlay_meta0"), ("coldstorage/", "coldstorage0")] {
+        let (n, b, u): (i64, i64, i64) = stmt.query_row(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        count += n;
+        bytes += b;
+        if u > max_upd {
+            max_upd = u;
+        }
+    }
+    Ok((count, bytes, max_upd))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -378,6 +416,28 @@ mod tests {
         assert_eq!(read(&kv, "assets/a.png").unwrap().unwrap(), vec![1, 2, 3]);
         let p = probe(&kv, "assets/b").unwrap().unwrap();
         assert_eq!((p.len, p.is_blob, p.head.len()), (10, true, 10));
+    }
+    #[test]
+    fn sync_blob_listing_and_summary_cover_extra_prefixes() {
+        let kv = Kv::open_in_memory(1 << 24).unwrap();
+        kv.set("assets/a.webp", &[1, 2, 3]).unwrap();
+        kv.set("inlay_meta/id1", br#"{"createdAt":1}"#).unwrap();
+        kv.set("coldstorage/k1", &[9; 8]).unwrap();
+        kv.set("archive/c1/1", &[7; 50]).unwrap();
+        kv.set("inlay/legacy", &[8; 20]).unwrap();
+
+        assert!(is_sync_key("assets/a.webp"));
+        assert!(is_sync_key("inlay_meta/id1"));
+        assert!(is_sync_key("coldstorage/k1"));
+        assert!(!is_sync_key("assets/"));
+        assert!(!is_sync_key("archive/c1/1"));
+
+        let listed: Vec<String> = list_sync_blobs(&kv).unwrap().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(listed, vec!["assets/a.webp", "inlay_meta/id1", "coldstorage/k1"]);
+        let (count, bytes, max_upd) = blob_sync_summary(&kv).unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(bytes, 3 + 15 + 8);
+        assert!(max_upd > 0);
     }
 
     #[tokio::test]

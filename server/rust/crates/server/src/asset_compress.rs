@@ -70,24 +70,60 @@ fn webp_replacement_name(old_base: &str, occupied: &HashSet<String>) -> String {
     format!("{stem}_{}.webp", crate::auth::now_ms())
 }
 
-/// Collect asset basenames referenced by `asset_manifests/` or archived characters
-/// so orphan cleanup never drops an asset referenced by an archived or paginated card.
-fn extra_protected_assets(kv: &crate::kv::Kv) -> HashSet<String> {
+/// Collect asset basenames referenced by `asset_manifests/` so orphan cleanup
+/// never drops paginated assets (these manifests ARE rewritten in Step 3).
+fn manifest_protected_assets(kv: &crate::kv::Kv) -> HashSet<String> {
     let mut keep = HashSet::new();
-    for prefix in ["asset_manifests/", crate::archive::PREFIX] {
-        for k in kv.list(Some(prefix)).unwrap_or_default() {
-            if let Ok(Some(bytes)) = kv.get(&k) {
-                let text = String::from_utf8_lossy(&bytes);
-                for r in backup::asset_refs_in_text(&text) {
-                    if let Some(b) = r.rsplit(['/', '\\']).next() {
-                        if !b.is_empty() {
-                            keep.insert(b.to_string());
-                        }
+    for k in kv.list(Some("asset_manifests/")).unwrap_or_default() {
+        if let Ok(Some(bytes)) = kv.get(&k) {
+            let text = String::from_utf8_lossy(&bytes);
+            for r in backup::asset_refs_in_text(&text) {
+                if let Some(b) = r.rsplit(['/', '\\']).next() {
+                    if !b.is_empty() {
+                        keep.insert(b.to_string());
                     }
                 }
-                if let Ok(v) = crate::jsjson::parse(&bytes) {
-                    collect_manifest_asset_names(&v, &mut keep);
+            }
+            if let Ok(v) = crate::jsjson::parse(&bytes) {
+                collect_manifest_asset_names(&v, &mut keep);
+            }
+        }
+    }
+    keep
+}
+
+/// Collect asset basenames referenced by deactivated/archived characters (`archive/*`
+/// and `archive-meta/*`). Archived payloads are NOT rewritten during WebP compression,
+/// so these assets must be excluded from both orphan deletion and WebP rename/deletion.
+fn archived_protected_assets(kv: &crate::kv::Kv) -> HashSet<String> {
+    let mut keep = HashSet::new();
+    for k in kv.list(Some(crate::archive::PREFIX)).unwrap_or_default() {
+        if let Some((cha, at)) = crate::archive::parse_row_key(&k, crate::archive::PREFIX) {
+            if let Ok(Some((payload, _))) = crate::archive::decode_payload(kv, &cha, at) {
+                collect_manifest_asset_names(&payload, &mut keep);
+                if payload.get("character").is_obj() {
+                    let mut synth = crate::value::Obj::new();
+                    synth.insert("characters", Value::from(vec![payload.get("character").clone()]));
+                    keep.extend(backup::uncleanable_set(&Value::from(synth), true));
                 }
+                continue;
+            }
+        }
+        if let Ok(Some(bytes)) = kv.get(&k) {
+            let text = String::from_utf8_lossy(&bytes);
+            for r in backup::asset_refs_in_text(&text) {
+                if let Some(b) = r.rsplit(['/', '\\']).next() {
+                    if !b.is_empty() {
+                        keep.insert(b.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for k in kv.list(Some(crate::archive::META_PREFIX)).unwrap_or_default() {
+        if let Ok(Some(bytes)) = kv.get(&k) {
+            if let Ok(v) = crate::jsjson::parse(&bytes) {
+                collect_manifest_asset_names(&v, &mut keep);
             }
         }
     }
@@ -362,7 +398,9 @@ async fn preview(State(s): State<AppState>, req: Request) -> Resp {
             let _ = ctx.flush_pending(st);
             let db = ctx.decode_stored(st, false).map_err(|e| e.message)?.unwrap_or_else(Value::new_obj);
             let mut keep = backup::uncleanable_set(&db, true);
-            keep.extend(extra_protected_assets(&ctx.kv));
+            let archived_protected = archived_protected_assets(&ctx.kv);
+            keep.extend(manifest_protected_assets(&ctx.kv));
+            keep.extend(archived_protected.iter().cloned());
             let rows = ctx.kv.list_with_sizes("assets/").map_err(|e| e.to_string())?;
             let mut total_count = 0u64;
             let mut total_bytes = 0u64;
@@ -384,7 +422,7 @@ async fn preview(State(s): State<AppState>, req: Request) -> Resp {
                 if asset_ext(base).map(|e| e.eq_ignore_ascii_case("webp")).unwrap_or(false) {
                     webp_count += 1;
                     webp_bytes += sz_u;
-                } else if is_compressible_asset_name(base) && sz_u >= MIN_COMPRESS_BYTES as u64 {
+                } else if !archived_protected.contains(base) && is_compressible_asset_name(base) && sz_u >= MIN_COMPRESS_BYTES as u64 {
                     compressible_count += 1;
                     compressible_bytes += sz_u;
                 }
@@ -440,7 +478,9 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
             ctx.create_backup(st, true);
             let db = ctx.decode_stored(st, false).map_err(|e| e.message)?.unwrap_or_else(Value::new_obj);
             let mut keep = backup::uncleanable_set(&db, true);
-            keep.extend(extra_protected_assets(&ctx.kv));
+            let archived_protected = archived_protected_assets(&ctx.kv);
+            keep.extend(manifest_protected_assets(&ctx.kv));
+            keep.extend(archived_protected.iter().cloned());
             let rows = ctx.kv.list_with_sizes("assets/").map_err(|e| e.to_string())?;
             let mut occupied: HashSet<String> = rows
                 .iter()
@@ -454,7 +494,7 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
                     orphans.push(k);
                     continue;
                 }
-                if is_compressible_asset_name(&base) && (sz as usize) >= MIN_COMPRESS_BYTES {
+                if !archived_protected.contains(&base) && is_compressible_asset_name(&base) && (sz as usize) >= MIN_COMPRESS_BYTES {
                     let next_base = webp_replacement_name(&base, &occupied);
                     occupied.insert(next_base.clone());
                     targets.push((base, next_base));
@@ -521,6 +561,7 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
             let mut orphans_removed = 0u64;
             let mut orphan_freed = 0u64;
             if !renames.is_empty() {
+                let _ = ctx.flush_pending(st);
                 let Some(mut db) = ctx.decode_stored(st, false).map_err(|e| e.message)? else {
                     return Ok((0, 0));
                 };
@@ -650,5 +691,21 @@ mod tests {
         occupied.insert("a_1.webp".to_string());
         assert_eq!(webp_replacement_name("a.png", &occupied), "a_2.webp");
         assert_eq!(webp_replacement_name("b.jpg", &occupied), "b.webp");
+    }
+
+    #[test]
+    fn archived_protected_assets_decodes_risusave_archive_payload() {
+        let kv = crate::kv::Kv::open_in_memory(1 << 24).unwrap();
+        let archived_char = crate::jsobj! {
+            "chaId" => "arch-1",
+            "name" => "Archived Hero",
+            "image" => "assets/archived_pic.png",
+            "additionalAssets" => vec![Value::from(vec![Value::from("alt"), Value::from("assets/archived_extra.jpg"), Value::from("jpg")])],
+            "chats" => Value::new_arr()
+        };
+        crate::archive::store_row(&kv, "arch-1", &archived_char).unwrap();
+        let protected = archived_protected_assets(&kv);
+        assert!(protected.contains("archived_pic.png"), "protected={protected:?}");
+        assert!(protected.contains("archived_extra.jpg"), "protected={protected:?}");
     }
 }

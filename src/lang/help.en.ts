@@ -367,6 +367,8 @@ export const helpEn = {
             "Use Claude's 1-hour prompt cache TTL instead of the default 5-minute cache. This can save more cost for repeated contexts, but 1-hour cache pricing differs.",
         claudeBatching:
             "Use Claude Batch API to process requests in batches. Cheaper, but responses are not immediate and may take minutes to hours. Best for background work.",
+        useRapidCbs:
+            "Opt-in Rust/WASM CBS template engine (@panpka/rapidcbs). Greatly speeds up compute-heavy CBS (simulation bots, battle logs, complex status windows) and reduces JavaScript heap memory churn. Loaded lazily only when enabled, and automatically falls back to the built-in parser on any error.",
         rememberToolUsage:
             "Keep tool-use results in chat so later responses can refer to them. When off, tool results are treated as one-off data.",
         bookmark:

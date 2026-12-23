@@ -3,7 +3,7 @@
     import { CloudIcon, UploadCloudIcon, DownloadCloudIcon, RefreshCwIcon, Trash2Icon, LockIcon, CheckCircle2Icon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { standaloneWeb } from 'src/ts/web/standalone'
-    import { forageStorage, downloadFile } from 'src/ts/globalApi.svelte'
+    import { forageStorage, downloadFile, flushSaves } from 'src/ts/globalApi.svelte'
     import { alertConfirm, notifyError, notifySuccess } from 'src/ts/alert'
     import {
         deleteRemoteBackup,
@@ -78,8 +78,9 @@
                 ext = 'risuweb'
             } else {
                 statusMsg = ko ? '서버 데이터베이스 백업을 준비하는 중…' : 'Exporting server backup…'
+                await flushSaves()
                 const auth = await forageStorage.createAuth()
-                const res = await fetch('/api/backup/export?settingsOnly=0', {
+                const res = await fetch('/api/backup/export', {
                     headers: { 'risu-auth': auth },
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)

@@ -95,6 +95,7 @@ let requestImmediateSaveImpl: ((options?: {
 }) => Promise<void> | void) = () => {}
 let flushSavesImpl: () => Promise<boolean> = async () => false
 let flushSavesFullImpl: () => Promise<boolean> = async () => false
+let hasUnsavedChangesImpl: () => boolean = () => false
 let trackCharacterForSaveImpl: (chaId: string) => void = () => {}
 let trackChatForSaveImpl: (chaId: string, chatId: string) => void = () => {}
 let patchSyncBaseline: Database | null = null
@@ -274,6 +275,18 @@ export function flushSavesFull(): Promise<boolean> {
     return flushSavesFullImpl()
 }
 
+/** True when local edits, a debounce timer, or an in-flight save have not yet landed on the server. */
+export function hasUnsavedChanges(): boolean {
+    if (!saveLoopRunning) {
+        return saveLoopState !== 'failed' && (
+            callsBeforeSaveLoop.characters.length > 0
+            || callsBeforeSaveLoop.chats.length > 0
+            || callsBeforeSaveLoop.immediate !== null
+        )
+    }
+    return hasUnsavedChangesImpl()
+}
+
 /** Include this character in the next save even if nothing tracked it. */
 export function trackCharacterForSave(chaId: string) {
     if (!saveLoopRunning) {
@@ -352,6 +365,7 @@ interface SaveLoopRun {
     flushInFlight: Promise<boolean> | null
     // Cancels the debounced edit timer once triggerSave already took the batch.
     clearSaveTimeout: (() => void) | null
+    hasPendingSaveTimeout: boolean
     // Save attempts are numbered as they start; lastSavedSeq is the latest one
     // that ended 'saved'. flushSaves compares the two.
     saveSeq: number
@@ -466,6 +480,7 @@ function createSaveLoopRun(): SaveLoopRun {
         saveInFlight: null,
         flushInFlight: null,
         clearSaveTimeout: null,
+        hasPendingSaveTimeout: false,
         saveSeq: 0,
         lastSavedSeq: 0,
         editSeq: 0,
@@ -672,7 +687,10 @@ function startChangeTracking(run: SaveLoopRun) {
             if (saveTimeout) {
                 clearTimeout(saveTimeout);
             }
+            run.hasPendingSaveTimeout = true
             saveTimeout = setTimeout(() => {
+                saveTimeout = null
+                run.hasPendingSaveTimeout = false
                 run.changed = true;
             }, debounceTime);
         }
@@ -682,24 +700,34 @@ function startChangeTracking(run: SaveLoopRun) {
                 clearTimeout(saveTimeout);
                 saveTimeout = null;
             }
+            run.hasPendingSaveTimeout = false
         }
 
         // Start a best-effort save immediately when the page is hidden/unloaded.
-        function flushImmediate() {
+        function flushImmediate(isUnload: boolean) {
             // Leaving before the boot check ran: do it now, so what changed
             // during the start is part of this save.
             run.runBootRootCheck?.()
             run.clearSaveTimeout?.()
             run.changed = true;
-            void triggerSave(run, {
+            const savePromise = triggerSave(run, {
                 skipBroadcast: true,
             })
-            void flushServerDbKeepalive()
+            if (isUnload) {
+                // pagehide may terminate the document immediately; fire keepalive flush right away.
+                void flushServerDbKeepalive()
+            } else {
+                // On visibilitychange(hidden), flush the server's debounced DB write AFTER
+                // the client patch/chat upload finishes so those edits actually reach disk.
+                void savePromise.finally(() => {
+                    void flushServerDbKeepalive()
+                })
+            }
         }
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'hidden') flushImmediate();
+            if (document.visibilityState === 'hidden') flushImmediate(false);
         });
-        window.addEventListener('pagehide', flushImmediate);
+        window.addEventListener('pagehide', () => flushImmediate(true));
 
         $effect(() => {
             for (const key in DBState.db) {
@@ -791,7 +819,7 @@ function startChangeTracking(run: SaveLoopRun) {
                     name: c.name,
                     lastDate: c.lastDate,
                     folderId: c.folderId,
-                    ...(standaloneWeb ? { modules: c.modules } : {}),
+                    modules: c.modules,
                 })))
                 if (run.changeTracker.character[0] !== DBState.db.characters[selIdState]?.chaId) {
                     run.changeTracker.character.unshift(DBState.db.characters[selIdState]?.chaId)
@@ -926,6 +954,13 @@ function installSaveEntryPoints(run: SaveLoopRun) {
         }
         return flushSavesImpl()
     }
+
+    hasUnsavedChangesImpl = () =>
+        run.changed
+        || !!run.saveInFlight
+        || !!run.flushInFlight
+        || run.hasPendingSaveTimeout
+        || run.editSeq > run.savedEditSeq
 
     trackCharacterForSaveImpl = (chaId) => {
         if (chaId && !run.changeTracker.character.includes(chaId)) run.changeTracker.character.push(chaId)

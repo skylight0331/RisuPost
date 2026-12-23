@@ -414,6 +414,8 @@ export interface Database{
     presetChain: string
     legacyMediaFindings?:boolean
     geminiStream?:boolean
+    /** Opt-in Rust/WASM CBS template engine (@panpka/rapidcbs). */
+    useRapidCbs?:boolean
     assetMaxDifference:number
     auxModelUnderModelSettings:boolean
     showModelInSidebar:boolean

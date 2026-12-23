@@ -1,6 +1,7 @@
 import { standaloneWeb } from '../web/standalone'
 import type { SettingItem } from './types';
 import { loadPlugins } from '../plugins/plugins.svelte';
+import { syncRapidCbsState } from '../parser/rapidCbs';
 
 // Advanced settings, split into four tabs (AdvancedSettings.svelte). Items
 // that belong to another page moved there with their ids unchanged:
@@ -164,6 +165,13 @@ export const advancedDevToolItems: SettingItem[] = [
 
 /** Developer & experimental tab — Experimental section (flask-marked items; most show only with "show experimental") */
 export const advancedExperimentalItems: SettingItem[] = [
+    {
+        id: 'adv.useRapidCbs', type: 'check', labelKey: 'useRapidCbs', bindKey: 'useRapidCbs',
+        helpKey: 'useRapidCbs', showExperimental: true, classes: 'mt-4',
+        onChange: (val) => {
+            void syncRapidCbsState(!!val);
+        }
+    },
     { id: 'adv.claudeBatch', type: 'check', labelKey: 'claudeBatching', bindKey: 'claudeBatching', helpKey: 'claudeBatching', showExperimental: true, classes: 'mt-4' },
     {
         id: 'adv.exp.googleToken', type: 'check', labelKey: 'googleCloudTokenization', bindKey: 'googleClaudeTokenizing',

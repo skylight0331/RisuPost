@@ -381,6 +381,12 @@
                         {#if peer.lastReport?.conflictCount}
                             <div class="text-sm text-yellow-400">{text.conflicts(peer.lastReport.conflictCount)}</div>
                         {/if}
+                        {#if peer.lastReport?.diverged}
+                            <div class="text-sm text-draculared">{text.diverged(peer.lastReport.diverged)}</div>
+                        {/if}
+                        {#if peer.lastReport?.skipped?.length}
+                            <div class="text-sm text-yellow-400">{text.skippedCategories(peer.lastReport.skipped.join(', '))}</div>
+                        {/if}
                         <SyncRoutes {peer} supported={typeof deviceSyncState.status?.relay === 'boolean'} />
                         {#if addingFor === peer.id}
                             <div class="mt-2 flex items-center gap-2">

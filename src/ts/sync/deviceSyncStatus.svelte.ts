@@ -16,7 +16,7 @@ export type SyncPeer = {
     state: 'idle' | 'offline' | 'error' | 'paused' | 'waiting' | 'standby',
     screens?: { here: ScreenState, there: ScreenState },
     lastSyncAt?: number, lastError?: string | null,
-    lastReport?: { conflictCount: number, diverged: number, pulled?: number, rowsPulled?: number },
+    lastReport?: { conflictCount: number, diverged: number, pulled?: number, rowsPulled?: number, skipped?: string[] },
 }
 
 export type SyncStatus = {
@@ -249,7 +249,7 @@ export function summarizeDeviceSync(status: SyncStatus | null, unreachable: bool
         return status.inbound?.some(device => device.standby) ? 'standby' : 'synced'
     }
     if (unreachable) return 'offline'
-    if (status.peers.some(peer => peer.state === 'error' || peer.lastReport?.conflictCount)) return 'problem'
+    if (status.peers.some(peer => peer.state === 'error' || peer.lastReport?.conflictCount || peer.lastReport?.diverged || peer.lastReport?.skipped?.length)) return 'problem'
     // Retries against unreachable devices also count as syncing; they stay offline.
     if (status.peers.every(peer => peer.state === 'offline' || peer.state === 'paused')) return 'offline'
     if (status.syncing) return 'syncing'

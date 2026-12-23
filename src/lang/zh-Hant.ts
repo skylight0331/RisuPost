@@ -1587,6 +1587,7 @@ export const languageChineseTraditional = {
     "promptInfoEmptyText": "尚未儲存提示詞文字",
     "escapeOutput": "跳脫輸出",
     "claudeBatching": "Claude 批次處理",
+    "useRapidCbs": "RapidCBS 高速 CBS 引擎 (Rust/WASM)",
     "claude1HourCaching": "Claude 1 小時快取",
     "folderNameInput": "請輸入新的資料夾名稱",
     "folderRemoveLengthError": "要移除資料夾，資料夾內不能包含任何項目",

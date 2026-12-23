@@ -489,8 +489,10 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_string();
-            let bytes = resp.bytes().await.unwrap_or_default();
-            express::bytes(status, &ct, bytes)
+            match resp.bytes().await {
+                Ok(bytes) => express::bytes(status, &ct, bytes),
+                Err(e) => express::error(502, format!("Cloud sync response body failed: {e}")),
+            }
         }
         Err(e) => express::error(502, format!("Cloud sync request failed: {e}")),
     }

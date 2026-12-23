@@ -2,7 +2,9 @@
     import { standaloneWeb } from "src/ts/web/standalone"
     import { HardDriveIcon } from "@lucide/svelte"
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
-    import { AccessibilityIcon, ActivityIcon, BookOpenIcon, PackageIcon, PaletteIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon } from "@lucide/svelte";
+    import { AccessibilityIcon, ActivityIcon, BookOpenIcon, PackageIcon, PaletteIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon, ZapIcon, CheckIcon, LoaderCircleIcon } from "@lucide/svelte";
+    import { syncRapidCbsState } from "src/ts/parser/rapidCbs";
+    import { notifyError, notifyInfo, notifySuccess } from "src/ts/alert";
     import { uiMode } from '../NewUI/uiMode.svelte'
     import { language } from "src/lang";
     import { supportDialogOpen, supportEnabled } from "src/ts/support";
@@ -53,6 +55,77 @@
 
     let openLoreList = $state(false)
     let searchOpen = $state(false)
+    let rapidCbsLoading = $state(false)
+    const rapidCbsEnabled = $derived(!!DBState.db.useRapidCbs)
+    const rapidCbsCopy = $derived.by(() => {
+        const lang = DBState.db.language
+        if (lang === 'ko') {
+            return {
+                tryBtn: '실험적 기능: RapidCBS 써보기',
+                loadingBtn: 'RapidCBS 적용 중...',
+                activeBtn: 'RapidCBS 적용됨 · 끄기',
+                desc: '복잡한 CBS·정규식 봇 렌더링을 Rust/WASM으로 가속합니다.',
+                onToast: 'RapidCBS 엔진이 바로 적용되었습니다.',
+                offToast: '기본 JS CBS 파서로 전환되었습니다.',
+                failToast: 'RapidCBS WASM을 불러오지 못해 기본 파서를 유지합니다.',
+            }
+        }
+        if (lang === 'ja') {
+            return {
+                tryBtn: '実験的機能: RapidCBS を試す',
+                loadingBtn: 'RapidCBS を適用中...',
+                activeBtn: 'RapidCBS 適用中 · オフにする',
+                desc: '負荷の高い CBS 処理・表示を Rust/WASM で高速化します。',
+                onToast: 'RapidCBS エンジンを適用しました。',
+                offToast: '標準 JS CBS パーサーに戻しました。',
+                failToast: 'RapidCBS WASM の読み込みに失敗したため標準パーサーを維持します。',
+            }
+        }
+        if (lang === 'cn' || lang === 'zh-Hant') {
+            return {
+                tryBtn: '实验性功能：试用 RapidCBS',
+                loadingBtn: '正在启用 RapidCBS...',
+                activeBtn: 'RapidCBS 已启用 · 关闭',
+                desc: '使用 Rust/WASM 引擎加速复杂 CBS 模板渲染。',
+                onToast: '已立即启用 RapidCBS 引擎。',
+                offToast: '已切回内置 JS CBS 解析器。',
+                failToast: 'RapidCBS WASM 加载失败，已继续使用内置解析器。',
+            }
+        }
+        return {
+            tryBtn: 'Experimental: Try RapidCBS',
+            loadingBtn: 'Enabling RapidCBS...',
+            activeBtn: 'RapidCBS Active · Turn off',
+            desc: 'Accelerate compute-heavy CBS rendering with Rust/WASM.',
+            onToast: 'RapidCBS engine is now active.',
+            offToast: 'Switched back to the built-in JS CBS parser.',
+            failToast: 'Failed to load RapidCBS WASM; keeping the built-in parser.',
+        }
+    })
+
+    async function toggleRapidCbsQuick() {
+        if (rapidCbsLoading) return
+        const next = !DBState.db.useRapidCbs
+        rapidCbsLoading = true
+        try {
+            if (next) {
+                DBState.db.useRapidCbs = true
+                const ok = await syncRapidCbsState(true)
+                if (ok) {
+                    notifySuccess(rapidCbsCopy.onToast)
+                } else {
+                    DBState.db.useRapidCbs = false
+                    notifyError(rapidCbsCopy.failToast)
+                }
+            } else {
+                DBState.db.useRapidCbs = false
+                await syncRapidCbsState(false)
+                notifyInfo(rapidCbsCopy.offToast)
+            }
+        } finally {
+            rapidCbsLoading = false
+        }
+    }
     // "App" page: only inside a native app shell whose server has the routes.
     const phone = appShellKind() === 'android' || appShellKind() === 'ios'
     let appShellAvailable = $state(false)
@@ -93,8 +166,36 @@
 {#snippet groupTitle(label: string, first = false)}
     <div class="text-xs text-textcolor2 px-1 font-semibold" class:mt-3={!first} class:mt-1={first}>{label}</div>
 {/snippet}
-<div class="h-full w-full flex justify-center rs-setting-cont" class:bg-bgcolor={$MobileGUI} class:setting-bg={!$MobileGUI}>
-    <div class="h-full max-w-4xl w-full flex relative rs-setting-cont-2">
+<div class="h-full w-full flex flex-col items-center rs-setting-cont" class:bg-bgcolor={$MobileGUI} class:setting-bg={!$MobileGUI}>
+    {#if !$isLite}
+        <div class="w-full max-w-4xl shrink-0 px-3 sm:px-4 py-2 border-b border-darkborderc bg-darkbg/95 z-20">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors {rapidCbsEnabled ? 'border-primary bg-primary/15' : 'border-darkborderc bg-bgcolor'}">
+                <div class="flex items-center gap-2 min-w-0">
+                    <ZapIcon size={16} class="shrink-0 {rapidCbsEnabled ? 'text-primary' : 'text-textcolor2'}" />
+                    <span class="text-xs text-textcolor2 truncate">{rapidCbsCopy.desc}</span>
+                </div>
+                <button
+                    type="button"
+                    disabled={rapidCbsLoading}
+                    onclick={toggleRapidCbsQuick}
+                    aria-pressed={rapidCbsEnabled}
+                    class="shrink-0 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 {rapidCbsEnabled ? 'bg-darkbg text-primary border border-primary' : 'bg-primary text-white hover:opacity-90'}"
+                >
+                    {#if rapidCbsLoading}
+                        <LoaderCircleIcon size={14} class="animate-spin" />
+                        <span>{rapidCbsCopy.loadingBtn}</span>
+                    {:else if rapidCbsEnabled}
+                        <CheckIcon size={14} />
+                        <span>{rapidCbsCopy.activeBtn}</span>
+                    {:else}
+                        <ZapIcon size={14} />
+                        <span>{rapidCbsCopy.tryBtn}</span>
+                    {/if}
+                </button>
+            </div>
+        </div>
+    {/if}
+    <div class="flex-1 min-h-0 max-w-4xl w-full flex relative rs-setting-cont-2">
         {#if (wide700.current && !$MobileGUI) || $SettingsMenuIndex === -1}
             <div class="flex h-full flex-col p-4 pt-8 gap-2 overflow-y-auto relative rs-setting-cont-3 shrink-0"
                 class:w-full={!wide700.current || $MobileGUI}

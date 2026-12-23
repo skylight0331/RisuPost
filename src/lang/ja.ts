@@ -26,6 +26,7 @@ export const languageJapanese = {
     plugin: "プラグイン",
     hotkey: "ショートカット",
     advancedSettings: "詳細設定",
+    useRapidCbs: "RapidCBS 高速CBSエンジン (Rust/WASM)",
     soundAndNotification: "サウンドと通知",
     longTermMemory: "長期記憶",
     modelPresetMenu: "モデルプリセット",

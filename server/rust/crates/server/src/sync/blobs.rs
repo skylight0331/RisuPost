@@ -19,14 +19,13 @@ pub const ASSET_PREFIX: &str = "assets/";
 pub const MAX_BATCH_BYTES: u64 = 24 * 1024 * 1024;
 pub const MAX_BATCH_ITEMS: usize = 64;
 
-/// `/^[A-Za-z0-9][A-Za-z0-9._-]*$/`
+/// Safe raw inlay file name in `save/inlays/` (matching `InlayStore::is_raw_name`).
 pub fn is_inlay_name(name: &str) -> bool {
-    let b = name.as_bytes();
-    !b.is_empty() && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+    crate::inlays::InlayStore::is_raw_name(name)
 }
 
 pub fn is_asset_key(key: &str) -> bool {
-    key.starts_with(ASSET_PREFIX) && key.len() > ASSET_PREFIX.len()
+    crate::assets::is_sync_key(key)
 }
 
 #[derive(Default, Clone, Debug)]
@@ -119,7 +118,7 @@ impl LocalBlobs {
     }
 
     pub fn list_sync(&self) -> Result<Listing, String> {
-        let assets = crate::assets::list(&self.kv).map_err(|e| e.to_string())?.into_iter().map(|(k, s)| (k, s.max(0) as u64)).collect();
+        let assets = crate::assets::list_sync_blobs(&self.kv).map_err(|e| e.to_string())?.into_iter().map(|(k, s)| (k, s.max(0) as u64)).collect();
         let inlays = self.inlays().list_raw().map_err(|e| e.to_string())?;
         Ok(Listing { assets, inlays })
     }
@@ -208,6 +207,10 @@ pub fn batches(items: &[(String, u64)]) -> Vec<Vec<String>> {
 pub struct Counts {
     pub pulled: u64,
     pub pushed: u64,
+    /// True when any requested batch returned fewer items than listed (e.g. a file
+    /// vanished, was filtered out, or failed to read mid-transfer), so callers
+    /// should not mark file sync as settled for the current version pair.
+    pub incomplete: bool,
 }
 
 impl Counts {
@@ -272,6 +275,9 @@ pub async fn sync_blobs<L: BlobSide, R: BlobSide>(local: &L, remote: &R, on_prog
         };
         for (i, names) in groups.iter().enumerate() {
             let payload = pending.take().unwrap_or_default();
+            if payload.len() < names.len() {
+                counts.incomplete = true;
+            }
             let write = async {
                 if *pull {
                     local.write(*kind, payload).await

@@ -168,12 +168,25 @@ function bytesToBase64(bytes: Uint8Array): string {
     return btoa(bin)
 }
 
-function base64ToBytes(b64: string): Uint8Array {
-    if (!b64) return new Uint8Array(0)
-    const bin = atob(b64)
-    const out = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-    return out
+/** Build the `/api/cloud-sync/proxy` RequestInit expected by `server/rust/.../web_push.rs`. */
+export function buildCloudProxyInit(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    bodyBytes: Uint8Array | undefined,
+    auth: string,
+): RequestInit {
+    return {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/octet-stream',
+            'risu-auth': auth,
+            'x-cloud-url': url,
+            'x-cloud-method': method,
+            'x-cloud-headers': JSON.stringify(headers),
+        },
+        body: bodyBytes ? (bodyBytes as BodyInit) : undefined,
+    }
 }
 
 async function cloudFetch(
@@ -187,30 +200,13 @@ async function cloudFetch(
     if (!standaloneWeb && fetchImpl === globalThis.fetch) {
         const { forageStorage } = await import('src/ts/globalApi.svelte')
         const auth = await forageStorage.createAuth()
-        const res = await fetch('/api/cloud-sync/proxy', {
-            method: 'POST',
-            headers: {
-                'content-type': 'application/json',
-                'risu-auth': auth,
-            },
-            body: JSON.stringify({
-                method,
-                url,
-                headers,
-                bodyBase64: bodyBytes ? bytesToBase64(bodyBytes) : undefined,
-            }),
-        })
-        const json = await res.json().catch(() => ({}))
-        if (!res.ok) {
-            throw new Error(json?.error || `Proxy error HTTP ${res.status}`)
-        }
-        const status = Number(json.status) || 500
-        const data = base64ToBytes(String(json.bodyBase64 || ''))
+        const res = await fetch('/api/cloud-sync/proxy', buildCloudProxyInit(method, url, headers, bodyBytes, auth))
+        const buf = new Uint8Array(await res.arrayBuffer())
         return {
-            ok: status >= 200 && status < 300,
-            status,
-            body: data,
-            text: () => new TextDecoder().decode(data),
+            ok: res.ok,
+            status: res.status,
+            body: buf,
+            text: () => new TextDecoder().decode(buf),
         }
     }
 

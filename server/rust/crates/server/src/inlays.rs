@@ -365,10 +365,11 @@ impl InlayStore {
     // ── raw file names (sync union / backup) ──
 
     /// sync `isInlayName`: data files and sidecars, never thumbnails,
-    /// markers, partial files or paths.
+    /// markers, partial files or paths. Allows the same safe filename set
+    /// as `is_safe_id` (including Unicode, spaces, and leading `_`), while
+    /// excluding dot-prefixed internal entries (`.thumbs`, `.migrated_to_fs`, `.partial-*`).
     pub fn is_raw_name(name: &str) -> bool {
-        let b = name.as_bytes();
-        !b.is_empty() && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        !name.starts_with('.') && is_safe_id(name)
     }
 
     /// `(file name, bytes)` of every raw-name file (sync `listInlays`).
@@ -376,6 +377,32 @@ impl InlayStore {
         match self.dir_files() {
             Ok(v) => Ok(v.into_iter().filter(|(n, _)| Self::is_raw_name(n)).map(|(n, m)| (n, m.len())).collect()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Cheap summary `(count, total_bytes, max_mtime_ms)` of raw-name inlay files
+    /// so `sync_version()` detects added/changed inlay files without reading bodies.
+    pub fn summary_raw(&self) -> io::Result<(u64, u64, u64)> {
+        match self.dir_files() {
+            Ok(v) => {
+                let mut count = 0u64;
+                let mut bytes = 0u64;
+                let mut max_mt = 0u64;
+                for (n, m) in v {
+                    if !Self::is_raw_name(&n) {
+                        continue;
+                    }
+                    count += 1;
+                    bytes = bytes.saturating_add(m.len());
+                    let mt = mtime_ms(&m).max(0.0) as u64;
+                    if mt > max_mt {
+                        max_mt = mt;
+                    }
+                }
+                Ok((count, bytes, max_mt))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((0, 0, 0)),
             Err(e) => Err(e),
         }
     }
@@ -592,6 +619,25 @@ mod tests {
         assert_eq!(st.read_sidecar("m1").unwrap().name, "legacy");
         assert!(kv.get("inlay/m1").unwrap().is_none() && kv.get("inlay_info/m1").unwrap().is_none());
         assert_eq!(st.migrate_to_fs(&kv).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&save);
+    }
+    #[test]
+    fn raw_names_and_summary() {
+        assert!(InlayStore::is_raw_name("abc-123.png"));
+        assert!(InlayStore::is_raw_name("_lead_underscore.webp"));
+        assert!(InlayStore::is_raw_name("인레이 이미지.png"));
+        assert!(InlayStore::is_raw_name("my file (1).meta.json"));
+        for bad in ["", ".", "..", ".thumbs", ".migrated_to_fs", ".partial-1-a.png", "a/b.png", "..\\evil.png", "CON.png"] {
+            assert!(!InlayStore::is_raw_name(bad), "{bad:?}");
+        }
+        let save = tmp("summary");
+        let st = InlayStore::new(&save);
+        assert_eq!(st.summary_raw().unwrap(), (0, 0, 0));
+        assert!(st.write_raw_if_missing("인레이 이미지.png", b"12345").unwrap());
+        assert!(st.write_raw_if_missing("_under.meta.json", b"{}").unwrap());
+        let (c1, b1, m1) = st.summary_raw().unwrap();
+        assert_eq!((c1, b1), (2, 7));
+        assert!(m1 > 0);
         let _ = std::fs::remove_dir_all(&save);
     }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+    buildCloudProxyInit,
     decryptCloudPayload,
     encryptCloudPayload,
     parseS3ListXml,
@@ -51,5 +52,28 @@ describe('cloudSync', () => {
         expect(items).toEqual([
             { name: 'snap-1.rpcs', size: 1234, lastModified: '2026-12-21T09:00:00Z' },
         ])
+    })
+
+    it('builds raw binary /api/cloud-sync/proxy headers matching server web_push.rs contract', () => {
+        const payload = new Uint8Array([1, 2, 3, 4])
+        const init = buildCloudProxyInit(
+            'PUT',
+            'https://dav.example.com/RisuPost/snap.rpcs',
+            { Authorization: 'Basic dXNlcjpwYXNz', 'Content-Type': 'application/octet-stream' },
+            payload,
+            'auth-token-123',
+        )
+        expect(init.method).toBe('POST')
+        expect(init.body).toBe(payload)
+        expect(init.headers).toEqual({
+            'content-type': 'application/octet-stream',
+            'risu-auth': 'auth-token-123',
+            'x-cloud-url': 'https://dav.example.com/RisuPost/snap.rpcs',
+            'x-cloud-method': 'PUT',
+            'x-cloud-headers': JSON.stringify({
+                Authorization: 'Basic dXNlcjpwYXNz',
+                'Content-Type': 'application/octet-stream',
+            }),
+        })
     })
 })

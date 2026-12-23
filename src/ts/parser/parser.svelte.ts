@@ -8,6 +8,7 @@ import { aiWatermarkingLawApplies, getFileSrc, prefetchAssetManifests, resolvePr
 import { hydrateAssetListsForCbs } from './assetListHydration';
 import { isNodeServer } from "src/ts/platform"
 import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
+import { isRapidCbsEnabled, isRapidCbsReady, tryRenderRapidCbs } from './rapidCbs';
 import { processScriptFull } from '../process/scripts';
 import { get } from 'svelte/store';
 import css, { type CssAtRuleAST } from '@adobe/css-tools'
@@ -2079,6 +2080,30 @@ function risuChatParserInner(da:string, arg:{
         }
     }
 
+    // Opt-in RapidCBS (Rust/WASM): bypass when caller relies on `arg.var`
+    // (`{{declare::...}}` mutation), shared `#func` maps, or re-entrant calls.
+    if (
+        isRapidCbsEnabled(db)
+        && isRapidCbsReady()
+        && arg.callStack === 1
+        && !arg.var
+        && !arg.functions
+    ) {
+        const rapidOut = tryRenderRapidCbs(da, {
+            db,
+            chara,
+            chatID,
+            runVar: arg.runVar ?? false,
+            rmVar: arg.rmVar ?? false,
+            tokenizeAccurate: arg.tokenizeAccurate ?? false,
+            visualize: arg.visualize ?? false,
+            role: arg.role,
+            consistantChar: arg.consistantChar ?? false,
+            cbsConditions: arg.cbsConditions ?? {},
+        })
+        if (rapidOut !== null) return rapidOut
+    }
+
     let pointer = 0;
     let nested:string[] = [""]
     let stackType = new Uint8Array(512)
@@ -2217,7 +2242,8 @@ function risuChatParserInner(da:string, arg:{
                             for(let i = 0; i < array.length; i++) {
                                 added += matchResult.replaceAll(`{{slot::${sub}}}`, typeof(array[i]) === 'string' ? array[i] as string : JSON.stringify(array[i]))
                             }
-                            da = da.substring(0, pointer + 1) + (blockType.mode === 'keep' ? added : added.trim()) + da.substring(pointer + 1)
+                            da = (blockType.mode === 'keep' ? added : added.trim()) + da.substring(pointer + 1)
+                            pointer = -1
                             break
                         }
                         if(blockType.type === 'function'){

@@ -2,7 +2,7 @@ import * as fflate from 'fflate'
 import { v4 } from 'uuid'
 import { alertConfirm, alertError, alertStore, alertWait, notifySuccess } from './alert'
 import { exportCharacterCard, importCharacterProcess } from './characterCards'
-import { LocalWriter, readImage, VirtualWriter } from './globalApi.svelte'
+import { LocalWriter, readImage, VirtualWriter, checkCharOrder, flushSaves, trackCharacterForSave, trackChatForSave } from './globalApi.svelte'
 import { language } from 'src/lang'
 import { type character, getDatabase, setDatabase, saveImage, normalizeChat } from './storage/database.svelte'
 import type { Chat } from './storage/database.svelte'
@@ -10,7 +10,6 @@ import { fetchChatFromServer } from './storage/chatStorage'
 import { selectSingleFile } from './util'
 import { createBlankChar } from './characters'
 import { CharXWriter } from './process/processzip'
-import { checkCharOrder } from './globalApi.svelte'
 import { getInlayAsset, setInlayAsset, getInlayInfosBatch, type InlayAsset } from './process/files/inlays'
 import { getInlayMeta, setInlayMeta, type InlayAssetMeta } from './process/files/inlayMeta'
 import { PngChunk } from './pngChunk'
@@ -65,14 +64,37 @@ const INLAY_REF_REGEX = /\{\{(?:inlay|inlayed|inlayeddata)::(.+?)\}\}/g
 export function scanCharacterInlayIds(char: character): Set<string> {
     const ids = new Set<string>()
     if (!Array.isArray(char?.chats)) return ids
+
+    const scanText = (text: unknown) => {
+        if (typeof text !== 'string' || !text.includes('{{inlay')) return
+        const regex = new RegExp(INLAY_REF_REGEX.source, 'g')
+        let m: RegExpExecArray | null
+        while ((m = regex.exec(text)) !== null) {
+            ids.add(m[1])
+        }
+    }
+
+    const scanUnknown = (value: unknown, depth = 0) => {
+        if (depth > 8 || value === null || value === undefined) return
+        if (typeof value === 'string') {
+            scanText(value)
+        } else if (Array.isArray(value)) {
+            for (const item of value) scanUnknown(item, depth + 1)
+        } else if (typeof value === 'object') {
+            for (const val of Object.values(value as Record<string, unknown>)) scanUnknown(val, depth + 1)
+        }
+    }
+
     for (const chat of char.chats) {
+        if (chat?.scriptstate) scanUnknown(chat.scriptstate)
+        if (Array.isArray(chat?.postArt?.items)) {
+            for (const item of chat.postArt.items) scanText(item?.ref)
+        }
         if (!Array.isArray(chat?.message)) continue
         for (const msg of chat.message) {
-            if (typeof msg?.data !== 'string') continue
-            const regex = new RegExp(INLAY_REF_REGEX.source, 'g')
-            let m: RegExpExecArray | null
-            while ((m = regex.exec(msg.data)) !== null) {
-                ids.add(m[1])
+            scanText(msg?.data)
+            if (Array.isArray(msg?.swipes)) {
+                for (const swipe of msg.swipes) scanText(swipe)
             }
         }
     }
@@ -264,15 +286,15 @@ function importChatsToCharacter(
     personaIdMap: Record<string, string>,
     progress: ProgressFn,
     mode: 'replace' | 'append' = 'replace'
-): void {
-    if (!manifest.chats) return
+): Chat[] {
+    if (!manifest.chats) return []
 
     progress(language.characterPackageProgressImportChats)
     const chatsBytes = unzipped[manifest.chats.file]
-    if (!chatsBytes) return
+    if (!chatsBytes) return []
 
     const chatsJson = JSON.parse(new TextDecoder().decode(chatsBytes))
-    if (chatsJson.type !== 'risuAllChats' || chatsJson.ver !== 2 || !Array.isArray(chatsJson.data)) return
+    if (chatsJson.type !== 'risuAllChats' || chatsJson.ver !== 2 || !Array.isArray(chatsJson.data)) return []
 
     const importedChats: Chat[] = chatsJson.data
 
@@ -283,6 +305,7 @@ function importChatsToCharacter(
         chat.id = v4()
     }
 
+    let normalizedChats: Chat[]
     if (mode === 'append') {
         // Remap folder IDs that collide with existing ones
         if (chatsJson.folders && Array.isArray(chatsJson.folders)) {
@@ -305,14 +328,17 @@ function importChatsToCharacter(
             }
             targetChar.chatFolders = [...importedFolders, ...existingFolders]
         }
-        targetChar.chats.unshift(...importedChats.map(chat => normalizeChat(chat)))
+        normalizedChats = importedChats.map(chat => normalizeChat(chat))
+        targetChar.chats.unshift(...normalizedChats)
     } else {
-        targetChar.chats = importedChats.map(chat => normalizeChat(chat))
+        normalizedChats = importedChats.map(chat => normalizeChat(chat))
+        targetChar.chats = normalizedChats
         if (chatsJson.folders && Array.isArray(chatsJson.folders)) {
             targetChar.chatFolders = chatsJson.folders
         }
         targetChar.chatPage = 0
     }
+    return normalizedChats
 }
 
 async function importInlays(
@@ -365,13 +391,25 @@ async function importInlays(
         })
 
         const meta = metaMap[id]
-        const blob = new Blob([fileBytes.buffer as ArrayBuffer], { type: `image/${ext}` })
+        const inlayType = (meta?.type as InlayAsset['type']) || 'image'
+        const resolvedExt = (meta?.ext || ext).toLowerCase()
+        let inlayData: Blob | string
+        if (inlayType === 'signature') {
+            inlayData = new TextDecoder().decode(fileBytes)
+        } else {
+            const mimeType = inlayType === 'audio'
+                ? `audio/${resolvedExt === 'mp3' ? 'mpeg' : resolvedExt}`
+                : inlayType === 'video'
+                    ? `video/${resolvedExt}`
+                    : `image/${resolvedExt === 'jpg' ? 'jpeg' : resolvedExt}`
+            inlayData = new Blob([fileBytes.slice()], { type: mimeType })
+        }
 
         await setInlayAsset(id, {
-            data: blob,
+            data: inlayData,
             ext: meta?.ext || ext,
             name: meta?.name || id,
-            type: (meta?.type as InlayAsset['type']) || 'image',
+            type: inlayType,
             width: meta?.width,
             height: meta?.height,
         })
@@ -399,6 +437,7 @@ export async function exportCharacterPackage(
     }
 ): Promise<void> {
     try {
+        await flushSaves()
         const db = getDatabase({ snapshot: true })
         const char = safeStructuredClone(db.characters[charIndex]) as character
         if (!char) {
@@ -571,10 +610,20 @@ export async function exportCharacterPackage(
                     continue
                 }
 
-                const ext = asset.ext || 'png'
+                const ext = asset.ext || (asset.type === 'signature' ? 'txt' : 'png')
                 const filePath = `inlays/${id}.${ext}`
-                const imageData = base64ToUint8Array(asset.data as string)
-                await zipWriter.write(filePath, imageData)
+                let inlayBytes: Uint8Array
+                if (asset.type === 'signature') {
+                    const text = typeof asset.data === 'string'
+                        ? asset.data
+                        : await (asset.data as Blob).text()
+                    inlayBytes = new TextEncoder().encode(text)
+                } else if (typeof asset.data !== 'string' && asset.data && typeof (asset.data as Blob).arrayBuffer === 'function') {
+                    inlayBytes = new Uint8Array(await (asset.data as Blob).arrayBuffer())
+                } else {
+                    inlayBytes = base64ToUint8Array(asset.data as string)
+                }
+                await zipWriter.write(filePath, inlayBytes)
                 inlayFiles.push(filePath)
 
                 const info = infos[id]
@@ -681,11 +730,16 @@ export async function importCharacterPackage(): Promise<void> {
             const newChar = db.characters[newCharIndex] as character
 
             const personaIdMap = await importPersonas(manifest, unzipped, importProgress)
-            importChatsToCharacter(manifest, unzipped, newChar, personaIdMap, importProgress)
+            const importedChats = importChatsToCharacter(manifest, unzipped, newChar, personaIdMap, importProgress)
             await importInlays(manifest, unzipped, newChar.chaId, importCurrentStep, importTotalSteps, progressLabel)
 
             setDatabase(db)
             checkCharOrder()
+            trackCharacterForSave(newChar.chaId)
+            for (const chat of importedChats) {
+                if (chat.id) trackChatForSave(newChar.chaId, chat.id)
+            }
+            await flushSaves()
             notifySuccess(language.characterPackageImportSuccess)
         } catch (error) {
             db.characters.splice(newCharIndex, 1)
@@ -746,10 +800,15 @@ export async function importPackageToCharacter(charIndex: number): Promise<void>
         }
 
         const personaIdMap = await importPersonas(manifest, unzipped, importProgress)
-        importChatsToCharacter(manifest, unzipped, targetChar, personaIdMap, importProgress, 'append')
+        const importedChats = importChatsToCharacter(manifest, unzipped, targetChar, personaIdMap, importProgress, 'append')
         await importInlays(manifest, unzipped, targetChar.chaId, importCurrentStep, importTotalSteps, progressLabel)
 
         setDatabase(db)
+        trackCharacterForSave(targetChar.chaId)
+        for (const chat of importedChats) {
+            if (chat.id) trackChatForSave(targetChar.chaId, chat.id)
+        }
+        await flushSaves()
         notifySuccess(language.characterPackageImportSuccess)
     } catch (error) {
         alertError(error)

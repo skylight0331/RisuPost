@@ -256,8 +256,14 @@ pub(super) async fn run_route(Extension(r): Extension<SyncRef>, req: Request) ->
     if s.blocking(|s| s.paused_since()).await.is_some() {
         return json_resp(409, jsobj! {"error" => "This device is resting.", "code" => "SYNC_PAUSED"});
     }
-    // Asked for by hand: questions put off with "later" come back.
-    s.vol.lock_or_recover().snoozed.clear();
+    // Asked for by hand: bring back snoozed questions and clear settled caches
+    // so both entities and blobs are re-checked instead of skipped from cache.
+    {
+        let mut vol = s.vol.lock_or_recover();
+        vol.snoozed.clear();
+        vol.settled.clear();
+        vol.files_settled.clear();
+    }
     s.notify_peers();
     // A manual request can race the last auto-pass, which may have read
     // both sides *before* the user's save or mode change. Join that pass,

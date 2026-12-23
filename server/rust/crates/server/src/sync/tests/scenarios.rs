@@ -780,3 +780,115 @@ async fn refuses_to_write_when_the_screens_say_no() {
     assert_eq!((r.ok, r.refused.as_deref()), (false, Some("screen")));
     assert_eq!(s(&b.db()), before);
 }
+
+#[tokio::test]
+async fn blobs_sync_includes_inlay_meta_coldstorage_and_unicode_inlays() {
+    let mk = |n: &str| LocalBlobs { kv: Arc::new(crate::kv::Kv::open_in_memory(16 << 20).unwrap()), save_dir: temp_dir(n) };
+    let a = mk("extra-a");
+    let b = mk("extra-b");
+    a.kv.set("assets/a.webp", b"img").unwrap();
+    a.kv.set("inlay_meta/인레이1", br#"{"createdAt":100,"charId":"c1"}"#).unwrap();
+    a.kv.set("coldstorage/old-item", b"cold-bytes").unwrap();
+    std::fs::create_dir_all(a.save_dir.join("inlays")).unwrap();
+    std::fs::write(a.save_dir.join("inlays").join("인레이 1.png"), b"pngdata").unwrap();
+    std::fs::write(a.save_dir.join("inlays").join("_leading.meta.json"), b"{}").unwrap();
+
+    let counts = sync_blobs(&b, &a, &|_| {}).await.unwrap();
+    assert!(!counts.incomplete);
+    assert_eq!((counts.pulled, counts.pushed), (5, 0));
+    assert_eq!(b.kv.get("inlay_meta/인레이1").unwrap().as_deref(), Some(&br#"{"createdAt":100,"charId":"c1"}"#[..]));
+    assert_eq!(b.kv.get("coldstorage/old-item").unwrap().as_deref(), Some(&b"cold-bytes"[..]));
+    assert_eq!(std::fs::read(b.save_dir.join("inlays").join("인레이 1.png")).unwrap(), b"pngdata");
+    assert_eq!(std::fs::read(b.save_dir.join("inlays").join("_leading.meta.json")).unwrap(), b"{}");
+
+    for d in [&a, &b] {
+        let _ = std::fs::remove_dir_all(&d.save_dir);
+    }
+}
+
+#[tokio::test]
+async fn blobs_sync_marks_incomplete_when_source_drops_listed_file() {
+    struct FlakySource;
+    impl BlobSide for FlakySource {
+        async fn list(&self) -> Result<blobs::Listing, SyncError> {
+            Ok(blobs::Listing {
+                assets: vec![("assets/a.png".into(), 3), ("assets/missing.png".into(), 4)],
+                inlays: vec![],
+            })
+        }
+        async fn read(&self, _kind: Kind, _names: Vec<String>) -> Result<blobs::Payload, SyncError> {
+            Ok(vec![("assets/a.png".into(), bytes::Bytes::from_static(b"abc"))])
+        }
+        async fn write(&self, _kind: Kind, _items: blobs::Payload) -> Result<u64, SyncError> {
+            Ok(0)
+        }
+    }
+
+    let local = LocalBlobs { kv: Arc::new(crate::kv::Kv::open_in_memory(16 << 20).unwrap()), save_dir: temp_dir("incomplete") };
+    let counts = sync_blobs(&local, &FlakySource, &|_| {}).await.unwrap();
+    assert!(counts.incomplete, "missing item from source read must mark counts.incomplete");
+    assert_eq!(counts.pulled, 1);
+    let _ = std::fs::remove_dir_all(&local.save_dir);
+}
+
+#[tokio::test]
+async fn session_retries_when_planned_entity_is_missing_on_fetch() {
+    struct DropOnceRemote {
+        inner: Dev<MemoryHost>,
+        dropped: std::sync::atomic::AtomicBool,
+    }
+    impl super::super::session::SyncSide for DropOnceRemote {
+        async fn index(&self) -> Result<store::IndexResult, SyncError> { self.inner.index().await }
+        async fn entities(&self, ids: Vec<String>) -> Result<indexmap::IndexMap<String, Value>, SyncError> {
+            let mut map = self.inner.entities(ids).await?;
+            if !self.dropped.swap(true, Ordering::SeqCst) {
+                map.shift_remove("root:temperature");
+            }
+            Ok(map)
+        }
+        async fn apply(&self, change: Change) -> Result<store::ApplyResult, SyncError> { self.inner.apply(change).await }
+        async fn set_base(&self, peer_id: &str, base: super::super::reconcile::Base) -> Result<(), SyncError> { self.inner.set_base(peer_id, base).await }
+    }
+
+    let clock: Clock = Arc::new(AtomicI64::new(1000));
+    let (a, b) = paired(&clock).await;
+    clock.store(2000, Ordering::SeqCst);
+    b.edit(&["temperature"], |t| *t = Value::Num(42.0));
+    let flaky = DropOnceRemote { inner: b, dropped: std::sync::atomic::AtomicBool::new(false) };
+    let Outcome::Done(r) = sync_once(&a, &flaky, &SyncOpts::default()).await.unwrap() else { panic!("expected Done") };
+    assert_eq!(r.attempts, 2, "must retry instead of silently dropping missing planned entity");
+    assert_eq!(r.diverged, 0);
+    assert_eq!(a.db().get("temperature").as_f64(), Some(42.0));
+}
+
+#[tokio::test]
+async fn session_counts_remote_live_vs_local_tombstone_as_diverged() {
+    struct TombstoneAfterLocal {
+        inner: Dev<MemoryHost>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    impl super::super::session::SyncSide for TombstoneAfterLocal {
+        async fn index(&self) -> Result<store::IndexResult, SyncError> {
+            let mut ix = self.inner.index().await?;
+            if self.calls.fetch_add(1, Ordering::SeqCst) >= 1 {
+                // Simulate local holding a tombstone (h: None) for an entity still live on remote.
+                ix.entries.insert("root:temperature".into(), crate::sync::index::Entry { h: None, t: Some(3000.0), m: None, l: None, k: None, f: None });
+            }
+            Ok(ix)
+        }
+        async fn entities(&self, ids: Vec<String>) -> Result<indexmap::IndexMap<String, Value>, SyncError> { self.inner.entities(ids).await }
+        async fn apply(&self, change: Change) -> Result<store::ApplyResult, SyncError> { self.inner.apply(change).await }
+        async fn set_base(&self, peer_id: &str, base: super::super::reconcile::Base) -> Result<(), SyncError> { self.inner.set_base(peer_id, base).await }
+    }
+    impl super::super::session::LocalSide for TombstoneAfterLocal {
+        async fn get_base(&self, peer_id: &str) -> Option<super::super::reconcile::Base> { self.inner.get_base(peer_id).await }
+    }
+
+    let clock: Clock = Arc::new(AtomicI64::new(1000));
+    let (a, b) = paired(&clock).await;
+    clock.store(2000, Ordering::SeqCst);
+    b.edit(&["temperature"], |t| *t = Value::Num(99.0));
+    let local = TombstoneAfterLocal { inner: a, calls: std::sync::atomic::AtomicUsize::new(0) };
+    let Outcome::Done(r) = sync_once(&local, &b, &SyncOpts::default()).await.unwrap() else { panic!("expected Done") };
+    assert_eq!(r.diverged, 1, "local tombstone vs remote live entry must be counted as diverged");
+}

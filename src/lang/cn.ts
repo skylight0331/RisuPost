@@ -1206,6 +1206,7 @@ export const languageChinese = {
     "promptInfoEmptyText": "没有保存提示文本。",
     "escapeOutput": "转义输出",
     "claudeBatching": "Claude 批处理",
+    "useRapidCbs": "RapidCBS 高速 CBS 引擎 (Rust/WASM)",
     "claude1HourCaching": "Claude 1 小时缓存",
     "folderNameInput": "请输入新文件夹名称",
     "folderRemoveLengthError": "要删除文件夹，它必须不包含任何条目。",

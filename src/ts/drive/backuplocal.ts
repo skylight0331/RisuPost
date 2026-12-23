@@ -1,6 +1,6 @@
 import { alertError, alertStore, alertWait, alertMd, alertConfirm, alertConfirmMulti, alertClear, waitAlert, notifySuccess, notifyInfo, notifyError } from "../alert";
 import { fetchArchivedCharactersInline } from "../characterArchive"
-import { LocalWriter, forageStorage, loadAssetManifestItems } from "../globalApi.svelte";
+import { LocalWriter, flushSaves, forageStorage, loadAssetManifestItems } from "../globalApi.svelte";
 import { encodeRisuSaveLegacy } from "../storage/risuSave";
 import { getDatabase, type Chat } from "../storage/database.svelte";
 import { fetchChatFromServer } from "../storage/chatStorage";
@@ -17,6 +17,7 @@ function formatBytes(bytes: number): string {
 
 export async function SaveLocalBackup(){
     try {
+        await flushSaves()
         await forageStorage.downloadBackupExport()
         notifyInfo(language.backupBrowserDownloadStarted)
     } catch (error) {
@@ -43,6 +44,7 @@ export async function SaveSettingsOnlyBackup(){
     let includeModuleAssets = true
     try {
         alertWait(language.backupSettingsOnlyEstimating)
+        await flushSaves()
         const estimate = await forageStorage.settingsBackupEstimate()
         alertClear()
 
@@ -93,6 +95,7 @@ export async function SaveSettingsOnlyBackup(){
 
 export async function SaveLocalBackupForUpstream(){
     try {
+        await flushSaves()
         await forageStorage.downloadBackupExport({ target: 'upstream' })
         notifyInfo(language.backupBrowserDownloadStarted)
     } catch (error) {
@@ -127,6 +130,7 @@ export async function SavePartialLocalBackup(){
     }
     
     alertWait("Saving partial local backup...")
+    await flushSaves()
     const writer = new LocalWriter()
     const r = await writer.init()
     if(!r){
@@ -213,7 +217,7 @@ export async function SavePartialLocalBackup(){
         }
         alertWait(message)
 
-        if(!key || !key.endsWith('.png')){
+        if(!key){
             continue
         }
 
@@ -463,6 +467,7 @@ export async function CleanupMigratedFiles() {
 export async function SaveServerBackup() {
     try {
         alertWait(language.serverBackupSaving)
+        await flushSaves()
         const result = await forageStorage.saveServerBackup((current, total, bytes) => {
             const pct = total > 0 ? ((current / total) * 100).toFixed(1) : '0'
             const bytesStr = formatBytes(bytes)

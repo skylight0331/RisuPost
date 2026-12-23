@@ -511,23 +511,34 @@ impl Sync {
         }
     }
 
-    /// Device pointers live outside undo snapshots but do affect a peer's
-    /// index. A hub must forward a pointer even when no chat body changed.
-    fn sync_version(&self) -> String {
-        let epoch = self.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        format!("{}|{epoch}", self.data_version())
+    /// Cheap summary of KV blobs (`assets/`, `inlay_meta/`, `coldstorage/`) and
+    /// `save/inlays/` files so `sync_version()` notices blob-only changes.
+    fn blob_version(&self) -> String {
+        let (ac, ab, au) = crate::assets::blob_sync_summary(self.kv()).unwrap_or((0, 0, 0));
+        let (ic, ib, iu) = crate::inlays::InlayStore::new(&self.state.cfg.save_dir()).summary_raw().unwrap_or((0, 0, 0));
+        format!("{ac}.{ab}.{au}.{ic}.{ib}.{iu}")
     }
 
-    /// dataVersion(): database.bin's version plus the plugin rows (written apart from it).
+    /// Device pointers and blob summaries live outside undo snapshots but do affect
+    /// a peer's synced state. Keep them after the final `|` so `rsplit_once('|')`
+    /// recovers `data_version()`.
+    fn sync_version(&self) -> String {
+        let epoch = self.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        format!("{}|{epoch}:{}", self.data_version(), self.blob_version())
+    }
+
+    /// dataVersion(): database.bin's version (including in-process generation to
+    /// prevent same-millisecond write collisions) plus the plugin rows.
     fn data_version(&self) -> String {
         let db_part = self.db_version();
+        let gen = self.state.db.doc.generation();
         let rows = self
             .plugin_rows()
             .into_iter()
             .map(|(k, size, upd)| Value::from(vec![Value::from(k.as_str()), Value::Num(size as f64), upd.map(|u| Value::Num(u as f64)).unwrap_or(Value::Null)]))
             .collect::<Vec<_>>();
         let json = crate::jsjson::stringify(&Value::from(rows)).unwrap_or_default();
-        format!("{db_part}|{}", sha256_hex(&json))
+        format!("{db_part}:{gen}|{}", sha256_hex(&json))
     }
 
     /// database.bin's own version (Node `deps.dataVersion()`): its write time, or `pending:` while a save is not written yet.

@@ -129,7 +129,11 @@ async function publish(screen: ScreenKind | 'hidden', resume = false) {
         return
     }
     const hidden = screen === 'hidden'
-    if (!hidden && visibleReady && !resume) return report(screen, true)
+    if (!hidden && visibleReady && !resume) {
+        const { hasUnsavedChanges } = await import('../globalApi.svelte')
+        if (!started || run !== sequence) return
+        if (!hasUnsavedChanges()) return report(screen, true)
+    }
     visibleReady = false
     if (hidden && !screenRest.resting) void report('hidden', false)
     const safe = await checkpointScreen()

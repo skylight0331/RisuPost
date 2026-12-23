@@ -206,6 +206,9 @@ export async function loadData() {
             if (safeModeBoot) {
                 SafeModeStore.set(true)
             }
+            if (!safeModeBoot && getDatabase().useRapidCbs) {
+                void import('./parser/rapidCbs').then(({ ensureRapidCbsReady }) => ensureRapidCbsReady()).catch(() => {})
+            }
             let skippedPlugins = false
             if (!safeModeBoot) {
                 try {
