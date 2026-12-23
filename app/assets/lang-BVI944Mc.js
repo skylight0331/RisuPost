@@ -1,1 +1,0 @@
-export{t as applyEarlyLanguage,n as changeLanguage,r as getCurrentLocale,i as language}from"./lang-C_jJjEti.js";
