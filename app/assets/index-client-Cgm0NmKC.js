@@ -1,1 +1,0 @@
-export{ot as get}from"./effects-7uLguyh9.js";import"./index-client-U6aD4mc1.js";
