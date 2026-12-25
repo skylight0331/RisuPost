@@ -1,0 +1,1 @@
+export{n as getOwners,r as recordOwner}from"./pluginStorageMeta-BIfz51y4.js";

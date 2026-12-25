@@ -1,1 +1,0 @@
-var e=`/RisuPost/app/assets/rcbs-D-s99ZBb.wasm`;export{e as default};
