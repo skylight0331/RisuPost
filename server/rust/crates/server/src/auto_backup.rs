@@ -235,10 +235,12 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
         match res {
             Ok(bytes) => {
                 let pruned = prune_old_auto_backups(&dir, keep_count);
+                let _ = crate::memory::purge_os_allocator();
                 Ok((filename, bytes, pruned))
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
+                let _ = crate::memory::purge_os_allocator();
                 Err(e.to_string())
             }
         }
@@ -309,6 +311,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
                     let last_at = read_last(&app).map(|l| l.last_run_at).unwrap_or(0);
                     let now = crate::auth::now_ms();
                     if now.saturating_sub(last_at) >= interval_ms {
+                        // On mobile shells, defer scheduled full-DB backups while the screen is
+                        // active (e.g. mid-generation) to avoid peak RAM spikes and LMK kills.
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        if crate::app_shell::screen_visible() {
+                            continue;
+                        }
                         let _ = run_scheduled_backup(&app, cfg.keep_count).await;
                     }
                 }

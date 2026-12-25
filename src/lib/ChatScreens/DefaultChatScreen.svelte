@@ -18,7 +18,17 @@
     import Suggestion from './Suggestion.svelte';
     // The greeting is drawn in the App root: a render error in it must not freeze the app (RenderGuard/renderGuard.ts).
     import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte';
-    import { CameraIcon, ChevronUpIcon, ChevronDownIcon, ChevronsUpIcon, ChevronsDownIcon, DatabaseIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, ZapIcon, Maximize2, Minimize2 } from "@lucide/svelte";
+    import { CameraIcon, ChevronUpIcon, ChevronDownIcon, ChevronsUpIcon, ChevronsDownIcon, DatabaseIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, ZapIcon, Maximize2, Minimize2, SearchIcon, BookOpenIcon, SlidersHorizontalIcon } from "@lucide/svelte";
+    import QuickRepliesBar from './QuickRepliesBar.svelte';
+    import ChatSearchBar from './ChatSearchBar.svelte';
+    import ReadingModeBar from './ReadingModeBar.svelte';
+    import RpgStateHud from './RpgStateHud.svelte';
+    import { parseSlashCommand, rollDiceExpression, type SlashCommandDef } from 'src/ts/chatTools/slashCommands';
+    import { reissueMessageIds } from 'src/ts/chatClone';
+    import { recordBranchLink } from 'src/ts/chatManage/branchTree';
+    import { openSettings, SettingsRoute } from 'src/ts/routing';
+    import { getModelList } from 'src/ts/model/modellist';
+    import { settingsOpen } from 'src/ts/stores.svelte';
     import ShDropdownMenu from 'src/lib/UI/GUI/ShDropdownMenu.svelte';
     import ShDropdownMenuTrigger from 'src/lib/UI/GUI/ShDropdownMenuTrigger.svelte';
     import ShDropdownMenuContent from 'src/lib/UI/GUI/ShDropdownMenuContent.svelte';
@@ -53,10 +63,11 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     import MainMenu from '../UI/MainMenu.svelte';
     import AssetInput from './AssetInput.svelte';
     import { scrollWithinContainer } from './scrollWithin';
-    import { aiLawApplies, chatFoldedState, chatFoldedStateMessageIndex, downloadFile } from 'src/ts/globalApi.svelte';
+    import { aiLawApplies, changeChatTo, chatFoldedState, chatFoldedStateMessageIndex, createChatCopyName, downloadFile, requestImmediateSave } from 'src/ts/globalApi.svelte';
     import { runSendInputStep } from 'src/ts/process/sendInput';
     import { v4 } from 'uuid';
     import { postChatFile } from 'src/ts/process/files/multisend';
+    import { devDebugMode, isDevDebugMode } from 'src/ts/devDebugMode.svelte';
     import { getInlayAsset } from 'src/ts/process/files/inlays';
     import { CONTINUE_RESPONSE_EVENT, quickMenu } from 'src/ts/hotkey';
     import { afterSend, appendDraftFiles, loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft, registerDraftCheckpoint } from 'src/ts/storage/chatDraft';
@@ -114,7 +125,168 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     let scrollNavTimer: ReturnType<typeof setTimeout> | null = null
     let jumpOpen = $state(false)
     let jumpTurnInput = $state('')
+    let chatSearchOpen = $state(false)
+    let chatSearchInitialQuery = $state('')
+    let readingModeOpen = $state(false)
+    let rpgHudOpen = $state(false)
     let chatsInstance: any = $state()
+
+    $effect(() => {
+        if (!devDebugMode.enabled) {
+            chatSearchOpen = false
+            readingModeOpen = false
+            rpgHudOpen = false
+            return
+        }
+        const onFindEvent = () => { chatSearchOpen = !chatSearchOpen }
+        const onReadingEvent = () => { readingModeOpen = !readingModeOpen }
+        const onRpgHudEvent = () => { rpgHudOpen = !rpgHudOpen }
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+                if ($selectedCharID < 0 || $settingsOpen || composerFullscreen) return
+                e.preventDefault()
+                chatSearchOpen = true
+            }
+        }
+        window.addEventListener('risupost:open-chat-find', onFindEvent)
+        window.addEventListener('risupost:toggle-reading-mode', onReadingEvent)
+        window.addEventListener('risupost:toggle-rpg-hud', onRpgHudEvent)
+        window.addEventListener('keydown', onKeyDown)
+        return () => {
+            window.removeEventListener('risupost:open-chat-find', onFindEvent)
+            window.removeEventListener('risupost:toggle-reading-mode', onReadingEvent)
+            window.removeEventListener('risupost:toggle-rpg-hud', onRpgHudEvent)
+            window.removeEventListener('keydown', onKeyDown)
+        }
+    })
+
+    function handleInsertQuickReply(text: string, autoSend = false) {
+        if (!text) return
+        if (autoSend) {
+            messageInput = messageInput ? `${messageInput}\n${text}` : text
+            void tick().then(() => { updateInputSizeAll(); void send() })
+            return
+        }
+        messageInput = messageInput ? `${messageInput}${messageInput.endsWith(' ') || messageInput.endsWith('\n') ? '' : ' '}${text}` : text
+        void tick().then(() => { updateInputSizeAll(); inputEle?.focus() })
+    }
+
+    function handleSelectSlashCommand(cmd: SlashCommandDef) {
+        messageInput = `${cmd.name} `
+        void tick().then(() => { updateInputSizeAll(); inputEle?.focus() })
+    }
+
+    async function tryHandleSlashCommand(): Promise<'handled' | 'continue'> {
+        if (!devDebugMode.enabled) return 'continue'
+        const parsed = parseSlashCommand(messageInput)
+        if (!parsed) return 'continue'
+        const isKo = DBState.db.language === 'ko'
+        const chara = DBState.db.characters[$selectedCharID]
+        const chat = chara?.chats?.[chara.chatPage]
+        switch (parsed.cmd) {
+            case '/ooc': {
+                if (!parsed.args) {
+                    notifyInfo(isKo ? '사용법: /ooc <지시문>' : 'Usage: /ooc <instruction>')
+                    return 'handled'
+                }
+                messageInput = `[OOC: ${parsed.args}]`
+                return 'continue'
+            }
+            case '/note': {
+                if (!chat) return 'handled'
+                if (!parsed.args) {
+                    notifyInfo(chat.note ? `${language.authorNote}: ${chat.note.slice(0, 120)}` : (isKo ? '현재 작가의 노트가 비어 있습니다.' : "Author's note is empty."))
+                } else {
+                    chat.note = parsed.args
+                    notifySuccess(isKo ? '이 채팅의 작가의 노트를 업데이트했습니다.' : "Updated this chat's author's note.")
+                }
+                messageInput = ''
+                updateInputSizeAll()
+                return 'handled'
+            }
+            case '/roll': {
+                const res = rollDiceExpression(parsed.args || '1d20')
+                if (!res) {
+                    notifyWarning(isKo ? '주사위 형식이 올바르지 않습니다. 예: /roll 2d6+3' : 'Invalid dice format. Example: /roll 2d6+3')
+                    return 'handled'
+                }
+                messageInput = `${res.formatted} `
+                notifySuccess(res.formatted)
+                void tick().then(() => { updateInputSizeAll(); inputEle?.focus() })
+                return 'handled'
+            }
+            case '/persona': {
+                const q = parsed.args.toLocaleLowerCase()
+                if (!q) {
+                    notifyInfo(isKo ? '사용법: /persona <페르소나 이름>' : 'Usage: /persona <name>')
+                    return 'handled'
+                }
+                const list = DBState.db.personas ?? []
+                const idx = list.findIndex(p => (p.name ?? '').toLocaleLowerCase().includes(q))
+                if (idx === -1) {
+                    notifyWarning(isKo ? `일치하는 페르소나가 없습니다: ${parsed.args}` : `No matching persona: ${parsed.args}`)
+                    return 'handled'
+                }
+                const target = list[idx]
+                if (chat && target.id) {
+                    chat.bindedPersona = target.id
+                } else {
+                    DBState.db.selectedPersona = idx
+                }
+                notifySuccess(isKo ? `페르소나 전환: ${target.name}` : `Switched persona: ${target.name}`)
+                messageInput = ''
+                updateInputSizeAll()
+                return 'handled'
+            }
+            case '/model': {
+                const q = parsed.args.toLocaleLowerCase()
+                if (!q) {
+                    openSettings(SettingsRoute.ChatBot)
+                    messageInput = ''
+                    updateInputSizeAll()
+                    return 'handled'
+                }
+                const list = getModelList({ recommendedOnly: false, groupedByProvider: false })
+                const found = list.find(m => m.id.toLocaleLowerCase() === q || m.name.toLocaleLowerCase().includes(q) || (m.shortName ?? '').toLocaleLowerCase().includes(q))
+                if (found) {
+                    DBState.db.aiModel = found.id
+                    notifySuccess(isKo ? `모델 변경: ${found.shortName || found.name}` : `Switched model: ${found.shortName || found.name}`)
+                } else {
+                    notifyWarning(isKo ? `모델을 찾지 못해 모델 설정을 엽니다: ${parsed.args}` : `Model not found, opening model settings: ${parsed.args}`)
+                    openSettings(SettingsRoute.ChatBot)
+                }
+                messageInput = ''
+                updateInputSizeAll()
+                return 'handled'
+            }
+            case '/branch': {
+                if (!chara || !chat) return 'handled'
+                const parentId = chat.id
+                const fromIndex = Math.max(0, chat.message.length - 1)
+                const fromMsgId = chat.message[fromIndex]?.chatId
+                const copy = reissueMessageIds($state.snapshot(chat), chat.message.map(m => m.chatId))
+                copy.name = createChatCopyName(chat.name || 'Chat', 'Branch')
+                copy.id = v4()
+                chara.chats.unshift(copy)
+                recordBranchLink(chara, copy.id, { parentId, fromIndex, fromMsgId })
+                changeChatTo(0)
+                void requestImmediateSave()
+                notifySuccess(isKo ? `현재 턴에서 새 분기를 만들었습니다: ${copy.name}` : `Created branch: ${copy.name}`)
+                messageInput = ''
+                updateInputSizeAll()
+                return 'handled'
+            }
+            case '/find': {
+                chatSearchInitialQuery = parsed.args
+                chatSearchOpen = true
+                messageInput = ''
+                updateInputSizeAll()
+                return 'handled'
+            }
+            default:
+                return 'continue'
+        }
+    }
     // Chats is still mounting the older messages of a freshly opened chat.
     let chatsStaging = $state(false)
     let isScrollingToMessage = $state(false)
@@ -197,6 +369,82 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         } catch (error) {
             notifyError(error, { source: 'chat-attachment' })
         } finally { pendingAttachments.update(n => n - 1) }
+    }
+
+    let chatFileDragDepth = $state(0)
+    const chatFileDropOutlineClass = 'outline-2 outline-dashed -outline-offset-2 outline-textcolor'
+
+    const chatDropFileExtensions = new Set([
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'gif',
+        'avif',
+        'wav',
+        'mp3',
+        'ogg',
+        'flac',
+        'mp4',
+        'webm',
+        'mkv',
+    ])
+
+    function isChatDropFile(file: File) {
+        const extension = file.name.split('.').at(-1)?.toLowerCase()
+        return extension ? chatDropFileExtensions.has(extension) : false
+    }
+
+    function hasChatDropFileDrag(e: DragEvent) {
+        return Array.from(e.dataTransfer?.items ?? []).some((item) => {
+            return item.kind === 'file' && (
+                item.type.startsWith('image/') ||
+                item.type.startsWith('audio/') ||
+                item.type.startsWith('video/')
+            )
+        })
+    }
+
+    function handleChatFileDragEnter(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        e.preventDefault()
+        chatFileDragDepth += 1
+    }
+
+    function handleChatFileDragOver(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.dataTransfer) {
+            e.dataTransfer.dropEffect = 'copy'
+        }
+    }
+
+    function handleChatFileDragLeave(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        chatFileDragDepth = Math.max(0, chatFileDragDepth - 1)
+    }
+
+    async function handleChatFileDrop(e: DragEvent) {
+        chatFileDragDepth = 0
+        const files = Array.from(e.dataTransfer?.files ?? []).filter(isChatDropFile)
+        if(files.length === 0){
+            return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        for(const file of files){
+            await attach(async () => postChatFile({
+                name: file.name,
+                data: new Uint8Array(await file.arrayBuffer())
+            }))
+        }
     }
 
     $effect(() => registerDraftCheckpoint(persistDraftNow))
@@ -471,6 +719,20 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     })
 
     async function scrollToMessage(index: number) {
+        if (devDebugMode.enabled && index === -1 && viewport && !captureRange) {
+            const scroller = viewport
+            if (range.start > 0) {
+                requested = focusWindow(historyTotal, 0)
+                await tick()
+            }
+            const greetingEl = scroller.querySelector<HTMLElement>('[data-chat-index="-1"]')
+            if (greetingEl) {
+                scrollWithinContainer(greetingEl, scroller, { block: 'start', behavior: 'smooth' })
+                greetingEl.classList.add('ring-2', 'ring-primary')
+                setTimeout(() => greetingEl.classList.remove('ring-2', 'ring-primary'), 2000)
+            }
+            return
+        }
         if (!Number.isSafeInteger(index) || index < 0 || index >= currentChat.length || !viewport || captureRange) return
         if ($editingTurns && (index < range.start || index >= range.end)) return notifyWarning(language.finishChatEdit)
         const target = currentChat[index]?.chatId
@@ -547,6 +809,10 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     }
 
     async function send(){
+        if (devDebugMode.enabled && messageInput.trim().startsWith('/')) {
+            const outcome = await tryHandleSlashCommand()
+            if (outcome === 'handled') return
+        }
         return sendMain(false)
     }
     async function sendContinue(){
@@ -873,7 +1139,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         lastMsg.swipeId = lastMsg.swipeId <= 0 ? lastMsg.swipes.length - 1 : lastMsg.swipeId - 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
-        DBState.db.characters[$selectedCharID].reloadKeys += 1
+        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     function nextSwipe() {
@@ -882,7 +1148,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         lastMsg.swipeId = lastMsg.swipeId >= lastMsg.swipes.length - 1 ? 0 : lastMsg.swipeId + 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
-        DBState.db.characters[$selectedCharID].reloadKeys += 1
+        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     function deleteSwipe() {
@@ -907,7 +1173,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             delete lastMsg.swipes
             delete lastMsg.swipeId
         }
-        DBState.db.characters[$selectedCharID].reloadKeys += 1
+        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     // The abort controller lives in the per-chat generation-state registry so
@@ -1125,6 +1391,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         'max-w-3xl'
     )
     // Effective persona name for the input placeholder (chat-bound persona overrides the selected one).
+    let greetingSimpleChar = $derived(DBState.db.characters[$selectedCharID] ? createSimpleCharacter(DBState.db.characters[$selectedCharID]) : null)
     let activePersonaName = $derived.by(() => {
         const chat = DBState.db.characters[$selectedCharID]?.chats?.[DBState.db.characters[$selectedCharID]?.chatPage]
         const bound = chat?.bindedPersona ? DBState.db.personas.find(p => p.id === chat.bindedPersona) : null
@@ -1214,9 +1481,12 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                 // Cap the composer at ~60% of the viewport; beyond that it scrolls.
                 const maxH = Math.max(44, Math.round((frameHeight || window.innerHeight) * 0.55))
                 const height = Math.min(sh, maxH) + "px"
+                const heightChanged = height !== inputHeight
                 inputHeight = height
                 inputEle.style.height = height
-                void inputEle.offsetHeight
+                if (!isDevDebugMode() || heightChanged) {
+                    void inputEle.offsetHeight
+                }
                 inputOverflow = sh > maxH
             } finally {
                 if(prevTransition) inputEle.style.setProperty('transition', prevTransition, prevPriority)
@@ -1361,6 +1631,16 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
 <div class="w-full h-full relative rp-thread" style={customStyle} bind:clientHeight={frameHeight}
     style:--composer-height={pinned && composerHeight ? composerHeight + 'px' : '56px'}>
+    {#if devDebugMode.enabled}
+        <ChatSearchBar
+            bind:open={chatSearchOpen}
+            initialQuery={chatSearchInitialQuery}
+            onClose={() => { chatSearchOpen = false; chatSearchInitialQuery = '' }}
+            onJump={(idx) => { void scrollToMessage(idx) }}
+        />
+        <ReadingModeBar bind:open={readingModeOpen} />
+        <RpgStateHud bind:open={rpgHudOpen} hidePinned={chatSearchOpen || readingModeOpen} />
+    {/if}
     
     {#if DBState.db.nodeOnlyScrollButtonType !== 'off' && currentChat.length > 0}
         <div
@@ -1409,11 +1689,49 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     #
                 </button>
             {/if}
+            {#if devDebugMode.enabled}
+                <div class="border-t border-darkborderc border-opacity-30"></div>
+                <button
+                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                    title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}
+                    onclick={() => { bumpScrollNav(); chatSearchOpen = !chatSearchOpen }}
+                >
+                    <SearchIcon size={16} />
+                </button>
+                <div class="border-t border-darkborderc border-opacity-30"></div>
+                <button
+                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                    title={DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Reading mode'}
+                    onclick={() => { bumpScrollNav(); readingModeOpen = !readingModeOpen }}
+                >
+                    <BookOpenIcon size={16} />
+                </button>
+                <div class="border-t border-darkborderc border-opacity-30"></div>
+                <button
+                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                    title={DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD'}
+                    onclick={() => { bumpScrollNav(); rpgHudOpen = !rpgHudOpen }}
+                >
+                    <SlidersHorizontalIcon size={16} />
+                </button>
+            {/if}
         </div>
     {/if}
 
     {#if jumpOpen && historyTotal > 0}
-        <div class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm">
+        {#if devDebugMode.enabled}
+            <button
+                type="button"
+                aria-label={language.close}
+                class="fixed inset-0 z-40 bg-transparent cursor-default"
+                onclick={() => jumpOpen = false}
+            ></button>
+        {/if}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+            class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm"
+            onkeydown={(e) => { if (devDebugMode.enabled && e.key === 'Escape') { jumpOpen = false; e.stopPropagation() } }}
+        >
             <div class="flex items-center justify-between text-xs text-textcolor2">
                 <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
                 <button class="hover:text-textcolor" onclick={() => jumpOpen = false}><XIcon size={14} /></button>
@@ -1426,7 +1744,10 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     bind:value={jumpTurnInput}
                     placeholder={`1–${historyTotal}`}
                     class="w-full px-2 py-1 rounded-md border border-darkborderc bg-darkbg text-textcolor text-xs"
-                    onkeydown={(e) => { if (e.key === 'Enter') submitTurnJump() }}
+                    onkeydown={(e) => {
+                        if (e.key === 'Enter') submitTurnJump()
+                        else if (devDebugMode.enabled && e.key === 'Escape') { jumpOpen = false; e.stopPropagation() }
+                    }}
                 />
                 <button class="px-2.5 py-1 rounded-md bg-primary text-white text-xs shrink-0" onclick={submitTurnJump}>
                     {DBState.db.language === 'ko' ? '이동' : 'Go'}
@@ -1524,11 +1845,24 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                         <IncomingDraft notice={incomingDraft} disabled={draftBlocked} insert={insertDraft} />
                     {/key}
                 {/if}
+                {#if devDebugMode.enabled && DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
+                    <QuickRepliesBar
+                        {messageInput}
+                        onInsert={handleInsertQuickReply}
+                        onSelectSlash={handleSelectSlashCommand}
+                    />
+                {/if}
                 <!-- "plugin-compat-items-stretch" is a compat hook (not a Tailwind class):
                      plugins that locate the composer via div[class*="items-stretch"] (e.g. gemini-cache-keeper)
                      relied on the pre-redesign container class. Keep it so they can still find/anchor their UI,
                      and it scopes the timer re-flow rules in <style> below. -->
-                <div class="flex flex-wrap items-center gap-1 rounded-3xl border border-darkborderc bg-bgcolor px-2 py-1.5 transition-colors focus-within:border-textcolor plugin-compat-items-stretch">
+                <div
+                    class="flex flex-wrap items-center gap-1 rounded-3xl border border-darkborderc bg-bgcolor px-2 py-1.5 transition-colors focus-within:border-textcolor plugin-compat-items-stretch {chatFileDragDepth > 0 ? chatFileDropOutlineClass : ''}"
+                    ondragenter={handleChatFileDragEnter}
+                    ondragover={handleChatFileDragOver}
+                    ondragleave={handleChatFileDragLeave}
+                    ondrop={handleChatFileDrop}
+                >
                 {#if DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
                     <ShDropdownMenu bind:open={openMenu}>
                         <ShDropdownMenuTrigger>
@@ -1541,6 +1875,11 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             {/snippet}
                         </ShDropdownMenuTrigger>
                         <ShDropdownMenuContent side="top" align="start" class="min-w-48 max-h-[70vh] overflow-y-auto">
+                            {#if devDebugMode.enabled}
+                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                    {DBState.db.language === 'ko' ? 'AI 도구' : 'AI Tools'}
+                                </div>
+                            {/if}
                             <ShDropdownMenuItem onSelect={() => openPostPanel('assistant')}>
                                 <BotIcon /><span>{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}</span>
                             </ShDropdownMenuItem>
@@ -1550,11 +1889,43 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             <ShDropdownMenuItem onSelect={() => openPostPanel('illustration')}>
                                 <PaletteIcon /><span>{DBState.db.language === 'ko' ? '삽화 만들기' : 'Illustrate scene'}</span>
                             </ShDropdownMenuItem>
-                            <ShDropdownMenuItem onSelect={() => openPostPanel('offline')}>
-                                <FileLock2Icon /><span>{DBState.db.language === 'ko' ? '파일로 이어가기' : 'Transfer by file'}</span>
-                            </ShDropdownMenuItem>
                             <ShDropdownMenuItem onSelect={() => openPromptInspector()}>
                                 <BugIcon /><span>{DBState.db.language === 'ko' ? '프롬프트 디버거' : 'Prompt Inspector'}</span>
+                            </ShDropdownMenuItem>
+                            {#if DBState.db.showMenuHypaMemoryModal && getActiveHypaV3Preset(DBState.db, DBState.db.characters[$selectedCharID], DBState.db.characters[$selectedCharID]?.chats?.[DBState.db.characters[$selectedCharID]?.chatPage])}
+                                <ShDropdownMenuItem onSelect={() => { $hypaV3ModalOpen = true }}>
+                                    <BrainIcon /><span>{language.hypaMemoryV3Modal}</span>
+                                </ShDropdownMenuItem>
+                            {/if}
+                            {#if devDebugMode.enabled}
+                                <div class="my-1 border-t border-darkborderc/60"></div>
+                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                    {DBState.db.language === 'ko' ? '채팅 관리' : 'Chat Controls'}
+                                </div>
+                            {/if}
+                            <ShDropdownMenuItem
+                                disabled={continueDisabled()}
+                                onSelect={() => sendContinue()}>
+                                <StepForwardIcon /><span>{language.continueResponse}</span>
+                            </ShDropdownMenuItem>
+                            {#if DBState.db.sideMenuRerollButton}
+                                <ShDropdownMenuItem onSelect={() => { reroll() }}>
+                                    <RefreshCcwIcon /><span>{language.reroll}</span>
+                                </ShDropdownMenuItem>
+                            {/if}
+                            <ShDropdownMenuItem onSelect={() => {
+                                DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules ??= []
+                                openModuleList = true
+                            }}>
+                                <PackageIcon /><span>{language.modules}</span>
+                            </ShDropdownMenuItem>
+                            {#if DBState.db.showMenuChatList}
+                                <ShDropdownMenuItem onSelect={() => { openChatList = true }}>
+                                    <DatabaseIcon /><span>{language.chatList}</span>
+                                </ShDropdownMenuItem>
+                            {/if}
+                            <ShDropdownMenuItem onSelect={() => openPostPanel('offline')}>
+                                <FileLock2Icon /><span>{DBState.db.language === 'ko' ? '파일로 이어가기' : 'Transfer by file'}</span>
                             </ShDropdownMenuItem>
                             {#if connectedDeviceCount(deviceSyncState.status) || deviceSyncState.status?.otherScreens}
                                 <ShDropdownMenuItem onSelect={() => { void restThisScreen() }}>
@@ -1566,29 +1937,15 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                                     </ShDropdownMenuItem>
                                 {/if}
                             {/if}
+                            {#if devDebugMode.enabled}
+                                <div class="my-1 border-t border-darkborderc/60"></div>
+                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                    {DBState.db.language === 'ko' ? '표시 · 첨부' : 'Display & Attach'}
+                                </div>
+                            {/if}
                             {#if DBState.db.characters[$selectedCharID]?.ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID]?.ttsMode === 'elevenlab'}
                                 <ShDropdownMenuItem onSelect={() => stopTTS()}>
                                     <MicOffIcon /><span>{language.ttsStop}</span>
-                                </ShDropdownMenuItem>
-                            {/if}
-                            <ShDropdownMenuItem
-                                disabled={continueDisabled()}
-                                onSelect={() => sendContinue()}>
-                                <StepForwardIcon /><span>{language.continueResponse}</span>
-                            </ShDropdownMenuItem>
-                            {#if DBState.db.showMenuChatList}
-                                <ShDropdownMenuItem onSelect={() => { openChatList = true }}>
-                                    <DatabaseIcon /><span>{language.chatList}</span>
-                                </ShDropdownMenuItem>
-                            {/if}
-                            {#each additionalChatMenu as menu}
-                                <ShDropdownMenuItem onSelect={() => { menu.callback() }}>
-                                    <PluginDefinedIcon ico={menu} /><span>{menu.name}</span>
-                                </ShDropdownMenuItem>
-                            {/each}
-                            {#if DBState.db.showMenuHypaMemoryModal && getActiveHypaV3Preset(DBState.db, DBState.db.characters[$selectedCharID], DBState.db.characters[$selectedCharID]?.chats?.[DBState.db.characters[$selectedCharID]?.chatPage])}
-                                <ShDropdownMenuItem onSelect={() => { $hypaV3ModalOpen = true }}>
-                                    <BrainIcon /><span>{language.hypaMemoryV3Modal}</span>
                                 </ShDropdownMenuItem>
                             {/if}
                             {#if DBState.db.translator !== ''}
@@ -1596,6 +1953,9 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                                     <GlobeIcon /><span>{language.autoTranslateInput}</span>
                                 </ShDropdownMenuItem>
                             {/if}
+                            <ShDropdownMenuItem class={DBState.db.useAutoSuggestions ? 'text-green-500' : ''} onSelect={() => { DBState.db.useAutoSuggestions = !DBState.db.useAutoSuggestions }}>
+                                <ReplyIcon /><span>{language.autoSuggest}</span>
+                            </ShDropdownMenuItem>
                             <ShDropdownMenuItem onSelect={() => { screenShot() }}>
                                 <CameraIcon /><span>{language.screenshot}</span>
                             </ShDropdownMenuItem>
@@ -1604,25 +1964,38 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             }}>
                                 <ImagePlusIcon /><span>{language.postFile}</span>
                             </ShDropdownMenuItem>
-                            <ShDropdownMenuItem class={DBState.db.useAutoSuggestions ? 'text-green-500' : ''} onSelect={() => { DBState.db.useAutoSuggestions = !DBState.db.useAutoSuggestions }}>
-                                <ReplyIcon /><span>{language.autoSuggest}</span>
-                            </ShDropdownMenuItem>
-                            <ShDropdownMenuItem onSelect={() => {
-                                DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules ??= []
-                                openModuleList = true
-                            }}>
-                                <PackageIcon /><span>{language.modules}</span>
-                            </ShDropdownMenuItem>
-                            {#if DBState.db.sideMenuRerollButton}
-                                <ShDropdownMenuItem onSelect={() => { reroll() }}>
-                                    <RefreshCcwIcon /><span>{language.reroll}</span>
-                                </ShDropdownMenuItem>
-                            {/if}
                             <ShDropdownMenuItem onSelect={() => { quickMenu() }}>
                                 <ZapIcon /><span>{language.hotkeyDesc.quickMenu}</span>
                             </ShDropdownMenuItem>
+                            {#if devDebugMode.enabled}
+                                <ShDropdownMenuItem onSelect={() => { chatSearchOpen = true }}>
+                                    <SearchIcon /><span>{DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}</span>
+                                </ShDropdownMenuItem>
+                                <ShDropdownMenuItem onSelect={() => { readingModeOpen = !readingModeOpen }}>
+                                    <BookOpenIcon /><span>{DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Novel reader & immersion'}</span>
+                                </ShDropdownMenuItem>
+                                <ShDropdownMenuItem onSelect={() => { rpgHudOpen = !rpgHudOpen }}>
+                                    <SlidersHorizontalIcon /><span>{DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD & Snapshots'}</span>
+                                </ShDropdownMenuItem>
+                            {/if}
+                            {#each additionalChatMenu as menu}
+                                <ShDropdownMenuItem onSelect={() => { menu.callback() }}>
+                                    <PluginDefinedIcon ico={menu} /><span>{menu.name}</span>
+                                </ShDropdownMenuItem>
+                            {/each}
                         </ShDropdownMenuContent>
                     </ShDropdownMenu>
+                    {#if devDebugMode.enabled}
+                        <button
+                            type="button"
+                            title={language.postFile}
+                            aria-label={language.postFile}
+                            onclick={async () => { await attach(() => postChatFile(messageInput)) }}
+                            class="shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor2 hover:text-textcolor hover:bg-primary/20 transition-colors cursor-pointer"
+                        >
+                            <ImagePlusIcon size={18} />
+                        </button>
+                    {/if}
                 {:else}
                     <button type="button" onclick={(e) => {
                         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.push({
@@ -1760,7 +2133,13 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             {/if}
 
             {#if fileInput.length > 0}
-                <div class="flex items-center ml-4 flex-wrap p-2 m-2 border-darkborderc border rounded-md">
+                <div
+                    class="flex items-center ml-4 flex-wrap p-2 m-2 border-darkborderc border rounded-md {chatFileDragDepth > 0 ? chatFileDropOutlineClass : ''}"
+                    ondragenter={handleChatFileDragEnter}
+                    ondragover={handleChatFileDragOver}
+                    ondragleave={handleChatFileDragLeave}
+                    ondrop={handleChatFileDrop}
+                >
                     {#each fileInput as file, i}
                         <div class="relative" data-testid="draft-attachment">
                             {#await getInlayAsset(file) then inlayAsset}
@@ -1909,7 +2288,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             {#if range.start === 0 && !chatsStaging}
                 <RenderBoundary where="chat-greeting">
                 <Chat
-                    character={createSimpleCharacter(DBState.db.characters[$selectedCharID])}
+                    character={devDebugMode.enabled ? greetingSimpleChar : createSimpleCharacter(DBState.db.characters[$selectedCharID])}
                     name={DBState.db.characters[$selectedCharID].name}
                     message={currentChatFmIndex === -1 ? DBState.db.characters[$selectedCharID].firstMessage :
                         DBState.db.characters[$selectedCharID].alternateGreetings[currentChatFmIndex]}
@@ -1960,7 +2339,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         </div>
         {#if pinned}{@render composerCluster()}{/if}
-            {#if historyTotal > 30}
+            {#if !devDebugMode.enabled && historyTotal > 30}
                 <div class="border-t border-darkborderc border-opacity-30"></div>
                 <button
                     class="w-9 h-9 text-xs font-mono text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
@@ -1973,7 +2352,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         </div>
     {/if}
 
-    {#if jumpOpen && historyTotal > 0}
+    {#if !devDebugMode.enabled && jumpOpen && historyTotal > 0}
         <div class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm">
             <div class="flex items-center justify-between text-xs text-textcolor2">
                 <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
@@ -2018,11 +2397,34 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 {/if}
 
 {#if composerFullscreen}
-    <div class="fixed inset-0 z-50 bg-bgcolor flex flex-col p-4">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={language.chatInputExpandTitle}
+        class="fixed inset-0 z-50 bg-bgcolor flex flex-col p-4"
+        onkeydown={(e) => {
+            if (!devDebugMode.enabled) return
+            if (e.key === 'Escape') {
+                e.preventDefault()
+                void exitFullscreen()
+            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault()
+                sendFullscreen()
+            }
+        }}
+    >
         <div class="mx-auto w-full max-w-3xl flex flex-col flex-1 min-h-0">
             <div class="flex items-center justify-between mb-2">
-                <span class="text-textcolor text-sm">{language.chatInputExpandTitle}</span>
-                <button onclick={exitFullscreen} aria-label="minimize"
+                <div class="flex items-center gap-2">
+                    <span class="text-textcolor text-sm">{language.chatInputExpandTitle}</span>
+                    {#if devDebugMode.enabled}
+                        <span class="text-xs text-textcolor2 tabular-nums px-2 py-0.5 rounded-full border border-darkborderc">
+                            {messageInput.length.toLocaleString()} {DBState.db.language === 'ko' ? '자' : 'chars'} · ~{Math.max(0, Math.ceil(messageInput.length / 3.2)).toLocaleString()} tok
+                        </span>
+                    {/if}
+                </div>
+                <button onclick={exitFullscreen} aria-label="minimize" title={devDebugMode.enabled ? 'Esc' : undefined}
                         class="shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor hover:bg-primary/20 transition-colors">
                     <Minimize2 size={18} />
                 </button>
@@ -2034,7 +2436,22 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     placeholder={language.enterMessageToPersona(activePersonaName)}
                     class="flex-1 min-h-0 w-full resize-none rounded-md border border-darkborderc bg-transparent p-3 text-textcolor text-base outline-hidden overflow-y-auto focus:border-textcolor transition-colors"
             ></textarea>
-            <div class="flex justify-end mt-3">
+            <div class="flex items-center justify-between mt-3 gap-2">
+                {#if devDebugMode.enabled}
+                    <div class="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onclick={async () => { await attach(() => postChatFile(messageInput)) }}
+                            class="flex items-center gap-1.5 px-3 h-9 rounded-full border border-darkborderc text-textcolor2 hover:text-textcolor hover:bg-darkbg text-xs transition-colors"
+                        >
+                            <ImagePlusIcon size={15} />
+                            <span>{language.postFile}</span>
+                        </button>
+                        <span class="hidden sm:inline text-xs text-textcolor2">Ctrl+Enter {language.send} · Esc {language.close}</span>
+                    </div>
+                {:else}
+                    <span></span>
+                {/if}
                 <button onclick={sendFullscreen} aria-label="send"
                         class="flex items-center gap-1 px-4 h-10 rounded-full bg-primary text-white hover:bg-primary/80 transition-colors">
                     <Send size={18} />

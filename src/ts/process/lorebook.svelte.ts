@@ -14,6 +14,7 @@ import { activeCharIndex, activeChatIndexOf, withCharacterScope } from "./genera
 import { CCardLib } from "@risuai/ccardlib";
 import { v4 } from "uuid";
 import { recordLorebookTrace, type LorebookTraceEntry } from "../debug/promptInspector.svelte";
+import { isDevDebugMode } from "../devDebugMode.svelte";
 
 export function addLorebook(type:number) {
     const selectedID = get(selectedCharID)
@@ -309,6 +310,9 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
         matching = false
         for(let i=0;i<fullLore.length;i++){
             if(activatedIndexes.includes(i)){
+                continue
+            }
+            if(isDevDebugMode() && fullLore[i].disabled){
                 continue
             }
             if(!fullLore[i].alwaysActive && !fullLore[i].key){

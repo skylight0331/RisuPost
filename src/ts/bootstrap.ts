@@ -22,6 +22,7 @@ import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { applyEarlyLanguage, changeLanguage, language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
+import { isIosSafariBrowser, startIosScrollRest } from "./gui/iosScrollRest";
 import { changeChar, updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
@@ -33,6 +34,7 @@ import {
     getDbBackups,
     checkCharOrder
 } from "./globalApi.svelte";
+import { registerDevDebugSync } from "./devDebugMode.svelte";
 import { registerModelDynamic } from "./model/modellist";
 import { initModelJobRecovery } from "./process/request/jobRecovery";
 import { convertStubsToPlaceholders } from "./storage/chatStorage";
@@ -276,6 +278,9 @@ export async function loadData() {
                 initMobileGesture()
                 MobileGUI.set(true)
             }
+            if (!mobileShell() && isIosSafariBrowser(navigator.userAgent, navigator.maxTouchPoints, (navigator as Navigator & { standalone?: boolean }).standalone === true)) {
+                startIosScrollRest(window, document.documentElement)
+            }
             bootMark('states-updated')
             bootMeasure('update-states', 'stubs-converted', 'states-updated')
             // Boot-time backup reminder. If the user has enabled it, we block
@@ -305,6 +310,20 @@ export async function loadData() {
             if (skippedPlugins) notifyInfo(getDatabase().language === 'ko'
                 ? '이전 플러그인 로딩이 중단되어 이번에는 건너뛰었습니다. 설정에서 문제가 있는 플러그인을 끄거나 앱을 다시 시작하세요.'
                 : 'Plugin startup was interrupted. Plugins were skipped this time. Disable problematic plugins in settings or restart to retry.')
+            if (!standaloneWeb) {
+                registerDevDebugSync(async (enabled) => {
+                    try {
+                        const headers: Record<string, string> = { 'content-type': 'application/json' }
+                        const auth = await forageStorage.createAuth?.(false)
+                        if (auth) headers['risu-auth'] = auth
+                        await fetch('/api/dev-debug', {
+                            method: 'POST',
+                            headers,
+                            body: JSON.stringify({ enabled }),
+                        })
+                    } catch { /* best effort */ }
+                })
+            }
             if (!standaloneWeb) void import('./native/shell').then((m) => m.startAppShell()).catch(() => {})
             if (!standaloneWeb) void import('./native/appUpdate.svelte').then((m) => m.startAppUpdateWatch()).catch(() => {})
             void import('./native/keepAwake.svelte').then((m) => m.initKeepAwake()).catch(() => {})

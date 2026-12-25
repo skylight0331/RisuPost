@@ -1,7 +1,12 @@
 <script lang="ts" module>
     import { publicResource, standaloneWeb } from 'src/ts/web/standalone'
+    import { registerMemoryTrimHook } from 'src/ts/memoryTrim'
+    import { isDevDebugMode } from 'src/ts/devDebugMode.svelte'
     // One lookup per image key for the whole page; lists re-render often.
     const cache = new Map<string, Promise<string | null>>()
+    registerMemoryTrimHook(() => {
+        if (isDevDebugMode()) cache.clear()
+    })
 </script>
 
 <script lang="ts">

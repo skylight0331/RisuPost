@@ -16,6 +16,8 @@ import { runLuaEditTrigger } from "./scriptings";
 import { pluginV2 } from "../plugins/pluginRegistry";
 import { runTrigger } from "./triggers";
 import { WeightedCache } from "../weightedCache";
+import { registerMemoryTrimHook } from "../memoryTrim";
+import { isDevDebugMode } from "../devDebugMode.svelte";
 import { isPromptRegexTraceActive, recordRegexTrace } from "../debug/promptInspector.svelte";
 
 const dreg = /{{data}}/g
@@ -75,6 +77,29 @@ let bestMatchCache = new Map<string, string>()
 // Keys contain the original message and regex templates. An entry limit
 // alone can retain hundreds of megabytes for cards with large HTML output.
 const processScriptCache = new WeightedCache<string>(8 * 1024 * 1024, 300, text => text.length * 2)
+const compiledRegexCache = new Map<string, RegExp>()
+const COMPILED_REGEX_CACHE_MAX = 512
+
+function getCachedRegExp(input: string, flag: string): RegExp {
+    if (!isDevDebugMode()) {
+        return new RegExp(input, flag)
+    }
+    const key = flag + '\0' + input
+    let reg = compiledRegexCache.get(key)
+    if (reg) {
+        reg.lastIndex = 0
+        compiledRegexCache.delete(key)
+        compiledRegexCache.set(key, reg)
+        return reg
+    }
+    reg = new RegExp(input, flag)
+    if (compiledRegexCache.size >= COMPILED_REGEX_CACHE_MAX) {
+        const oldest = compiledRegexCache.keys().next().value
+        if (oldest !== undefined) compiledRegexCache.delete(oldest)
+    }
+    compiledRegexCache.set(key, reg)
+    return reg
+}
 
 function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID = -1, cbsConditions: CbsConditions = {}) {
     let hash = data + '|||' + mode + '|||';
@@ -98,9 +123,19 @@ function getScriptCache(hash:string){
 export function resetScriptCache(){
     processScriptCache.clear()
     bestMatchCache = new Map()
+    compiledRegexCache.clear()
 }
 // stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
 setScriptCacheResetHandler(resetScriptCache)
+registerMemoryTrimHook(() => {
+    if (isDevDebugMode()) {
+        processScriptCache.clear()
+        bestMatchCache.clear()
+        compiledRegexCache.clear()
+    }
+})
+
+const MAX_SCRIPT_CBS_PASSES = 5
 
 export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}, owner?:LaneHold){
     let db = getDatabase()
@@ -124,6 +159,17 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // Parse as this character, so its own chat variables are read even when
     // another chat is generating (see risuChatParser).
     const ownerChara = (char as character)?.chaId && (char as any).type !== 'group' ? { chara: char as character } : {}
+    const parseScriptCBS = (text: string): string => {
+        let current = text
+        for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES; pass++) {
+            const next = parse(current, { chatID, cbsConditions, ...ownerChara })
+            if (next === current || (!next.includes('{') && !next.includes('<'))) {
+                return next
+            }
+            current = next
+        }
+        return current
+    }
     let emoChanged = false
     data = await runLuaEditTrigger(char, mode, data, { index:chatID }, owner)
     stillOwner()
@@ -145,7 +191,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 })
     
                 data = d?.displayData ?? data
-                console.log('Trigger time', performance.now() - perf)
+                if (!isDevDebugMode()) console.log('Trigger time', performance.now() - perf)
             }
             catch(e){
                 console.error(e)
@@ -184,7 +230,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // token introduced by a script template needs its manifests loaded now.
     await hydrateAssetListsForCbs(char, sources, modules)
     stillOwner()
-    data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
+    data = parseScriptCBS(data)
     // Preserve the legacy dynamic-asset pass if another mode has scripts.
     if (!scripts.length && (mode === 'editprocess' || mode === 'editinput' || !db.dynamicAssets ||
         !(db.presetRegex?.length || char.customscript?.length || modules.some(m => m?.regex?.length)))) {
@@ -233,7 +279,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 input = parse(input, { chatID: chatID, cbsConditions, ...ownerChara })
             }
 
-            const reg = new RegExp(input, flag)
+            const reg = getCachedRegExp(input, flag)
             if(outScript.startsWith('@@') || pscript.actions.length > 0){
                 if(reg.test(data)){
                     if(outScript.startsWith('@@emo ')){
@@ -262,12 +308,16 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                     else if((outScript.startsWith('@@inject') || pscript.actions.includes('inject')) && chatID !== -1){
                         const injectChat = processedChat().chat
                         if(injectChat?.message?.[chatID]) injectChat.message[chatID].data = data
-                        data = data.replace(reg, "")
+                        const replaced = data.replace(reg, "")
+                        if(replaced !== data){
+                            data = parseScriptCBS(replaced)
+                        }
                     }
                     else if(
                         outScript.startsWith('@@move_top') || outScript.startsWith('@@move_bottom') ||
                         pscript.actions.includes('move_top') || pscript.actions.includes('move_bottom')
                     ){
+                        const beforeMove = data
                         const isGlobal = flag.includes('g')
                         const matchAll = isGlobal ? data.matchAll(reg) : [data.match(reg)]
                         data = data.replace(reg, "")
@@ -298,14 +348,21 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                                 }
                             }
                         }
-                        data = parse(data, { chatID: chatID, cbsConditions, ...ownerChara })
+                        if(data !== beforeMove){
+                            data = parseScriptCBS(data)
+                        }
                     }
                     else{
-                        data = parse(data.replace(reg, outScript), { chatID: chatID, cbsConditions, ...ownerChara })
+                        const replaced = data.replace(reg, outScript)
+                        //only re-run the CBS parser when the script actually changed the text
+                        if(replaced !== data){
+                            data = parseScriptCBS(replaced)
+                        }
                     }
                 }
                 else{
                     if((outScript.startsWith('@@repeat_back') || pscript.actions.includes('repeat_back'))  && chatID !== -1){
+                        const beforeRepeat = data
                         const v = outScript.split(' ', 2)[1]
                         const { char: selchar, chat } = processedChat()
                         if(!selchar || !chat) return
@@ -339,12 +396,19 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                                     break
                             }
 
-                        }                        
+                        }
+                        if(data !== beforeRepeat){
+                            data = parseScriptCBS(data)
+                        }
                     }
                 }
             }
             else{
-                data = parse(data.replace(reg, outScript), { chatID: chatID, cbsConditions, ...ownerChara })
+                const replaced = data.replace(reg, outScript)
+                //only re-run the CBS parser when the script actually changed the text
+                if(replaced !== data){
+                    data = parseScriptCBS(replaced)
+                }
             }
         }
     }

@@ -1,7 +1,75 @@
+<script lang="ts" module>
+    type HoverController = {
+        bodyRoot: HTMLElement
+        onMove: (x: number, y: number, el: Element | null) => void
+        onScroll: () => void
+        onHide: () => void
+    }
+    const hoverControllers = new Set<HoverController>()
+    let sharedMoveAttached = false
+    let sharedMoveRaf: number | null = null
+    let sharedMouseX = 0
+    let sharedMouseY = 0
+    let lastActiveController: HoverController | null = null
+
+    function sharedOnMouseMove(e: MouseEvent) {
+        sharedMouseX = e.clientX
+        sharedMouseY = e.clientY
+        if (sharedMoveRaf !== null) return
+        sharedMoveRaf = requestAnimationFrame(() => {
+            sharedMoveRaf = null
+            const el = document.elementFromPoint(sharedMouseX, sharedMouseY)
+            let matched: HoverController | null = null
+            for (const ctrl of hoverControllers) {
+                if (el && ctrl.bodyRoot.contains(el)) {
+                    matched = ctrl
+                    break
+                }
+            }
+            if (lastActiveController && lastActiveController !== matched) {
+                lastActiveController.onMove(sharedMouseX, sharedMouseY, el)
+            }
+            if (matched) {
+                matched.onMove(sharedMouseX, sharedMouseY, el)
+            } else if (!lastActiveController) {
+                for (const ctrl of hoverControllers) ctrl.onHide()
+            }
+            lastActiveController = matched
+        })
+    }
+
+    function sharedOnScroll() {
+        for (const ctrl of hoverControllers) ctrl.onScroll()
+    }
+
+    function registerSharedHover(ctrl: HoverController): () => void {
+        hoverControllers.add(ctrl)
+        if (!sharedMoveAttached) {
+            sharedMoveAttached = true
+            document.addEventListener('mousemove', sharedOnMouseMove, { passive: true })
+            document.addEventListener('scroll', sharedOnScroll, true)
+        }
+        return () => {
+            hoverControllers.delete(ctrl)
+            if (lastActiveController === ctrl) lastActiveController = null
+            if (hoverControllers.size === 0 && sharedMoveAttached) {
+                sharedMoveAttached = false
+                document.removeEventListener('mousemove', sharedOnMouseMove)
+                document.removeEventListener('scroll', sharedOnScroll, true)
+                if (sharedMoveRaf !== null) {
+                    cancelAnimationFrame(sharedMoveRaf)
+                    sharedMoveRaf = null
+                }
+            }
+        }
+    }
+</script>
+
 <script lang="ts">
     import { CheckIcon, XIcon } from '@lucide/svelte';
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { DBState, holdChatEditorOverlay } from 'src/ts/stores.svelte';
+    import { isDevDebugMode } from 'src/ts/devDebugMode.svelte';
     import { language } from 'src/lang';
     import { 
         findAllOriginalRangesFromHtml,
@@ -551,6 +619,37 @@
             if (isEditing) return;
             hideBlockButton();
         };
+
+        if (isDevDebugMode()) {
+            const unregisterShared = registerSharedHover({
+                bodyRoot,
+                onMove: (x, y, elementAtPoint) => {
+                    if (isEditing) return;
+                    const sel = window.getSelection();
+                    if (sel && !sel.isCollapsed) {
+                        hideBlockButton();
+                        return;
+                    }
+                    if (isMouseOnBlockButton(x, y)) return;
+                    if (currentHoveredBlock && isMouseInButtonZone(x, y, currentHoveredBlock)) return;
+                    if (elementAtPoint) {
+                        const block = elementAtPoint.closest(SELECTOR) as HTMLElement | null;
+                        if (block && block !== bodyRoot && bodyRoot.contains(block) && hasTextContent(block)) {
+                            showBlockButton(block);
+                            return;
+                        }
+                    }
+                    hideBlockButton();
+                },
+                onScroll: handleScroll,
+                onHide: () => { if (!isEditing) hideBlockButton(); },
+            });
+            bodyRoot.addEventListener('mouseleave', handleLeave);
+            return () => {
+                unregisterShared();
+                bodyRoot.removeEventListener('mouseleave', handleLeave);
+            };
+        }
 
         // Listen at document level to include button area
         document.addEventListener('mousemove', handleMove);

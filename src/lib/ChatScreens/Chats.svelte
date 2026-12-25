@@ -142,6 +142,7 @@
             isOptimizedStreamingMessage: boolean
             streamingOptimizationMode: StreamingDisplayOptimizationMode
             rawStreamingText: string
+            isStreaming?: boolean
             message?: string
             messageGenerationInfo?: MessageGenerationInfo | null
         }) => void
@@ -171,6 +172,7 @@
         seen: number
         mode: StreamingDisplayOptimizationMode
         active: boolean
+        streaming: boolean
         reroll: boolean
         genInfo: Message['generationInfo']
     }
@@ -292,6 +294,7 @@
             // Only the separate streaming effect subscribes to the growing
             // text. All other fields (swipes, edits, flags) remain tracked.
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
+            const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
             const text = activeStreamingMessage ? untrack(() => message.data) : message.data
             charsFromNewest += typeof text === 'string' ? text.length : 0;
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
@@ -332,6 +335,7 @@
                         largePortrait: messageLargePortrait,
                         messageGenerationInfo: message.generationInfo,
                         role: message.role,
+                        isStreaming,
                         name: message.role === 'user' ? currentUsername : currentCharacter.name,
                         isComment: message.isComment ?? false,
                         disabled: message.disabled ?? false,
@@ -348,7 +352,7 @@
                 rows.set(i, { element: b, inst, key: messageKey, text,
                     id: message.chatId, role: message.role, comment: message.isComment, disabled: message.disabled,
                     large: messageLargePortrait, reload: reloadPointer, swipe, swipeCount, seen: pass,
-                    mode: performanceMode, active: activeStreamingMessage, reroll: isRerollTarget,
+                    mode: performanceMode, active: activeStreamingMessage, streaming: isStreaming, reroll: isRerollTarget,
                     genInfo: message.generationInfo })
                 anchorKeeper?.observe(b);
                 const mountedFar = (stagedBatch && i < batchFrom) || (freshRender && charsBefore >= REVEAL_FIRST_CHARS);
@@ -359,15 +363,17 @@
                 previous = row.element
                 row.seen = pass
                 if (row.text !== text || row.mode !== performanceMode ||
-                    row.active !== activeStreamingMessage || row.genInfo !== message.generationInfo) {
+                    row.active !== activeStreamingMessage || row.streaming !== isStreaming || row.genInfo !== message.generationInfo) {
                     row.text = text
                     row.mode = performanceMode
                     row.active = activeStreamingMessage
+                    row.streaming = isStreaming
                     row.genInfo = message.generationInfo
                     row.inst.updateStreamingDisplay?.({
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
                         rawStreamingText: text,
+                        isStreaming,
                         message: text,
                         messageGenerationInfo: message.generationInfo,
                     })

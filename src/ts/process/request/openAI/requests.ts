@@ -31,7 +31,9 @@ import { callTool, decodeToolCall, encodeToolCall } from "../../mcp/mcp"
 import { inLane, yieldLane } from "../../generationPin"
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from '../request'
 import { toLogSource } from '../logSource'
-import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from '../shared'
+import { applyAdditionalParameters, applyParameters, getAdditionalParameters, isReasoningCapabilityParameter } from '../shared'
+import { replaceThoughtBlocks } from 'src/ts/parser/thoughts'
+import { addPromptCacheBreakpoint, applyGPT56ChatCachePoints, getGPT56PromptCacheKey, isGPT56Model, responsesCacheableContentTypes } from './promptCache'
 
 import type { Contents, OpenAIChatExtra, OpenAIChatFull, ResponseInputItem, ResponseItem, ResponseOutputItem, ToolCall } from './types'
 
@@ -45,6 +47,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         // Split text by tool_call tags and process each segment
         const segments = text.split(/(<tool_call>.*?<\/tool_call>)/gms)
         const processedMessages = []
+        const { cachePoint: originalCachePoint, ...baseOriginalMessage } = originalMessage
         
         let currentContent = ''
         
@@ -59,7 +62,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                     if(call) {
                         // Create assistant message with accumulated content and this tool call
                         processedMessages.push({
-                            ...originalMessage,
+                            ...baseOriginalMessage,
                             role: 'assistant',
                             content: currentContent,
                             tool_calls: [{
@@ -83,8 +86,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                         processedMessages.push({
                             role: 'tool',
                             content: textContents.join('\n'),
-                            tool_call_id: call.call.id,
-                            cachePoint: true
+                            tool_call_id: call.call.id
                         })
 
                         // Reset content for next segment
@@ -100,10 +102,14 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         // If there's remaining content without tool calls, add it as a regular message
         if(currentContent.trim()) {
             processedMessages.push({
-                ...originalMessage,
+                ...baseOriginalMessage,
                 role: 'assistant',
                 content: currentContent
             })
+        }
+
+        if(originalCachePoint && processedMessages.length > 0) {
+            processedMessages[processedMessages.length - 1].cachePoint = true
         }
         
         return processedMessages
@@ -152,7 +158,10 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
             if(arg.modelInfo.flags.includes(LLMFlags.deepSeekPrefix) && i === formatedChat.length-1 && formatedChat[i].role === 'assistant'){
                 formatedChat[i].prefix = true
             }
-            if(arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingInput) && i === formatedChat.length-1 && formatedChat[i].thoughts && formatedChat[i].thoughts.length > 0 && formatedChat[i].role === 'assistant'){
+            const shouldPreserveReasoning =
+                arg.modelInfo.flags.includes(LLMFlags.kimiK3PreservedThinking) ||
+                (arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingInput) && i === formatedChat.length - 1)
+            if(shouldPreserveReasoning && formatedChat[i].thoughts && formatedChat[i].thoughts.length > 0 && formatedChat[i].role === 'assistant'){
                 formatedChat[i].reasoning_content = formatedChat[i].thoughts.join('\n')
             }
             delete formatedChat[i].memo
@@ -160,7 +169,6 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
             delete formatedChat[i].attr
             delete formatedChat[i].multimodals
             delete formatedChat[i].thoughts
-            delete formatedChat[i].cachePoint
         }
         if(aiModel === 'reverse_proxy' && db.reverseProxyOobaMode && formatedChat[i].role === 'system'){
             const cont = formatedChat[i].content
@@ -320,7 +328,8 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                 const msg:OpenAIChatFull = (dat.choices[0].message)
                 return {
                     type: 'success',
-                    result: msg.content ?? ''
+                    result: msg.content ?? '',
+                    finishReason: dat.choices[0]?.finish_reason
                 }
             } catch (error) {                    
                 return {
@@ -402,7 +411,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         body.seed = db.generationSeed
     }
 
-    if(db.jsonSchemaEnabled || arg.schema){
+    if((db.jsonSchemaEnabled || arg.schema) && !arg.modelInfo.flags.includes(LLMFlags.noStructuredOutput)){
         body.response_format = {
             "type": "json_schema",
             "json_schema": getOpenAIJSONSchema(arg.schema)
@@ -445,6 +454,18 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         }
     }
 
+    if(Array.isArray(body.messages)){
+        body.messages = applyGPT56ChatCachePoints(
+            body.messages,
+            body.model
+        )
+
+        const promptCacheKey = getGPT56PromptCacheKey(body.model, body.messages, arg.chatSessionId ?? arg.realChatId)
+        if(promptCacheKey){
+            body.prompt_cache_key = promptCacheKey
+        }
+    }
+
     body = applyParameters(
         body,
         arg.modelInfo.parameters,
@@ -454,6 +475,20 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
             modelId: arg.modelInfo.id
         }
     )
+
+    if(arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingToggle)){
+        if(db.deepseekThinkingType === 'enabled'){
+            body.thinking = { type: 'enabled' }
+            body.reasoning_effort = db.deepseekReasoningEffort ?? 'high'
+            delete body.temperature
+            delete body.top_p
+            delete body.frequency_penalty
+            delete body.presence_penalty
+        }
+        else{
+            body.thinking = { type: 'disabled' }
+        }
+    }
 
     if(arg.tools && arg.tools.length > 0){
         body.tools = arg.tools.map(tool => {
@@ -841,7 +876,8 @@ async function requestHTTPOpenAI(replacerURL:string,body:any, headers:Record<str
             
             return {
                 type: 'success',
-                result: result
+                result: result,
+                finishReason: dat.choices?.[0]?.finish_reason
             }
             
         } catch (error) {                    
@@ -944,6 +980,9 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
     const maxTokens = arg.maxTokens
 
     const items:ResponseItem[] = []
+    const developerRole = arg.modelInfo.flags.includes(LLMFlags.DeveloperRole)
+    const responseModel = arg.modelInfo.internalID ?? aiModel
+    const supportsExplicitPromptCaching = isGPT56Model(responseModel)
 
     for(let i=0;i<formated.length;i++){
         const content = formated[i]
@@ -971,7 +1010,7 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
             case 'system':{
                 const item:ResponseInputItem = {
                     content: [],
-                    role: content.role
+                    role: content.role === 'system' && developerRole ? 'developer' : content.role
                 }
 
                 item.content.push({
@@ -996,25 +1035,41 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
                     }
                 }
 
+                if(content.cachePoint && supportsExplicitPromptCaching){
+                    item.content = addPromptCacheBreakpoint(item.content, responsesCacheableContentTypes)
+                }
+
                 items.push(item)
                 break
             }
         }
     }
 
-    if(items[items.length-1].role === 'assistant'){
+    if(items[items.length-1]?.role === 'assistant'){
         (items[items.length-1] as ResponseOutputItem).status = 'incomplete'
     }
+
+    const responseParameters = arg.modelInfo.parameters.filter((p) =>
+        ['temperature', 'top_p', 'reasoning_effort', 'verbosity'].includes(p) || isReasoningCapabilityParameter(p)
+    )
     
     const body = applyParameters({
-        model: arg.modelInfo.internalID ?? aiModel,
+        model: responseModel,
         input: items,
         max_output_tokens: maxTokens,
         tools: [],
         store: false
-    }, ['temperature', 'top_p'], {}, arg.mode, {
+    }, responseParameters, {
+        reasoning_effort: 'reasoning.effort',
+        verbosity: 'text.verbosity'
+    }, arg.mode, {
         modelId: arg.modelInfo.id
     })
+
+    const responsePromptCacheKey = getGPT56PromptCacheKey(body.model, body.input, arg.chatSessionId ?? arg.realChatId)
+    if(responsePromptCacheKey){
+        body.prompt_cache_key = responsePromptCacheKey
+    }
 
     let requestURL = arg.customURL ?? "https://api.openai.com/v1/responses"
     if(arg.modelInfo?.endpoint){
@@ -1131,8 +1186,13 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
 }
 
 function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Array, StreamResponseChunk> {
-    let dataUint:Uint8Array|Buffer = new Uint8Array([])
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let readed:{[key:string]:string} = {}
     let reasoningContent = ""
+    let reasoningFromStructured = false
+    let streamDone = false
+    const toolCallsData:{[key:string]:any} = {}
     const db = getDatabase()
 
     const appendStreamingFragment = (current:string, incoming?:string) => {
@@ -1145,146 +1205,180 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
         return current + incoming
     }
 
+    const buildReadableState = () => {
+        const current:{[key:string]:string} = { ...readed }
+        if(Object.keys(toolCallsData).length > 0){
+            current["__tool_calls"] = JSON.stringify(toolCallsData)
+        }
+        return current
+    }
+
+    const emit = (control:TransformStreamDefaultController<StreamResponseChunk>) => {
+        const current = buildReadableState()
+        let currentReasoningContent = reasoningContent
+
+        if(arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingOutput) && !reasoningFromStructured){
+            current["0"] = (current["0"] ?? '').replace(/(.*)\<\/think\>/gms, (m, p1) => {
+                currentReasoningContent = p1
+                return ""
+            })
+
+            if(currentReasoningContent){
+                currentReasoningContent = currentReasoningContent.replace(/\<think\>/gm, '')
+            }
+        }
+
+        if(arg.extractJson && (db.jsonSchemaEnabled || arg.schema)){
+            let JSONreaded:{[key:string]:string} = {}
+            for(const key in current){
+                if(key.startsWith('__')){
+                    JSONreaded[key] = current[key]
+                    continue
+                }
+                const extracted = extractJSON(current[key], arg.extractJson)
+                JSONreaded[key] = extracted
+            }
+            console.log(JSONreaded)
+            control.enqueue(JSONreaded)
+        }
+        else if(currentReasoningContent){
+            const chunk:Record<string,string> = {
+                "0": `<Thoughts>\n${currentReasoningContent}\n</Thoughts>\n${current["0"] ?? ''}`,
+            }
+            if(current["__tool_calls"]){
+                chunk["__tool_calls"] = current["__tool_calls"]
+            }
+            if(current["__finish_reason"]){
+                chunk["__finish_reason"] = current["__finish_reason"]
+            }
+            control.enqueue(chunk)
+        }
+        else{
+            control.enqueue(current)
+        }
+    }
+
+    const applyStreamData = (rawChunk:string) => {
+        if(rawChunk.trim() === "[DONE]"){
+            streamDone = true
+            return true
+        }
+
+        try {
+            const choices = JSON.parse(rawChunk).choices
+            if(!Array.isArray(choices)){
+                return false
+            }
+            for(const choice of choices){
+                const chunk = choice.delta?.content ?? choice.text
+                if(chunk){
+                    if(arg.multiGen){
+                        const ind = choice.index.toString()
+                        if(!readed[ind]){
+                            readed[ind] = ""
+                        }
+                        readed[ind] = appendStreamingFragment(readed[ind], chunk)
+                    }
+                    else{
+                        if(!readed["0"]){
+                            readed["0"] = ""
+                        }
+                        readed["0"] = appendStreamingFragment(readed["0"], chunk)
+                    }
+                }
+                if(choice.finish_reason){
+                    readed["__finish_reason"] = choice.finish_reason
+                }
+                if(choice?.delta?.tool_calls){
+                    for(const toolCall of choice.delta.tool_calls) {
+                        const index = toolCall.index ?? 0
+                        const toolCallId = toolCall.id
+
+                        if(!toolCallsData[index]) {
+                            toolCallsData[index] = {
+                                id: toolCallId || null,
+                                type: 'function',
+                                function: {
+                                    name: null,
+                                    arguments: ''
+                                }
+                            }
+                        }
+
+                        if(toolCall.id) {
+                            toolCallsData[index].id = toolCall.id
+                        }
+                        if(toolCall.function?.name) {
+                            toolCallsData[index].function.name = toolCall.function.name
+                        }
+                        if(toolCall.function?.arguments) {
+                            toolCallsData[index].function.arguments = appendStreamingFragment(toolCallsData[index].function.arguments, toolCall.function.arguments)
+                        }
+                    }
+                }
+                const reasoningChunk = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning
+                if(reasoningChunk){
+                    reasoningFromStructured = true
+                    reasoningContent = appendStreamingFragment(reasoningContent, reasoningChunk)
+                }
+            }
+            return true
+        } catch (error) {}
+
+        return false
+    }
+
+    const processBufferedEvents = (control:TransformStreamDefaultController<StreamResponseChunk>, final = false) => {
+        const events = buffer.split(/\r\n\r\n|\n\n|\r\r/)
+        buffer = events.pop() ?? ''
+
+        if(final && buffer.trim()){
+            events.push(buffer)
+            buffer = ''
+        }
+
+        let updated = false
+        for(const rawEvent of events){
+            const dataLines = rawEvent
+                .split(/\r\n|\r|\n/)
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.replace(/^data:\s?/, ''))
+            if(dataLines.length === 0){
+                continue
+            }
+            updated = applyStreamData(dataLines.join('\n')) || updated
+            if(streamDone){
+                emit(control)
+                return true
+            }
+        }
+
+        if(updated){
+            emit(control)
+        }
+        return updated
+    }
+
     return new TransformStream<Uint8Array, StreamResponseChunk>({
         transform(chunk, control) {
-            const combined = new Uint8Array(dataUint.length + chunk.length);
-            combined.set(dataUint, 0);
-            combined.set(chunk, dataUint.length);
-            dataUint = Buffer.from(combined);
-            let JSONreaded:{[key:string]:string} = {}
-            reasoningContent = ""
-                        try {
-                const datas = dataUint.toString().split('\n')
-                let readed:{[key:string]:string} = {}
-                for(const data of datas){
-                    if(data.startsWith("data: ")){
-                        try {
-                            const rawChunk = data.replace("data: ", "")
-                            if(rawChunk === "[DONE]"){
-                                if(arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingOutput)){
-                                    readed["0"] = readed["0"].replace(/(.*)\<\/think\>/gms, (m, p1) => {
-                                        reasoningContent = p1
-                                        return ""
-                                    })
-                
-                                    if(reasoningContent){
-                                        reasoningContent = reasoningContent.replace(/\<think\>/gm, '')
-                                    }
-                                }                
-                                if(arg.extractJson && (db.jsonSchemaEnabled || arg.schema)){
-                                    for(const key in readed){
-                                        const extracted = extractJSON(readed[key], arg.extractJson)
-                                        JSONreaded[key] = extracted
-                                    }
-                                    console.log(JSONreaded)
-                                    control.enqueue(JSONreaded)
-                                }
-                                else if(reasoningContent){
-                                    control.enqueue({
-                                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"] ?? ''}`
-                                    })
-                                }
-                                else{
-                                    control.enqueue(readed)
-                                }
-                                return
-                            }
-                            const choices = JSON.parse(rawChunk).choices
-                            for(const choice of choices){
-                                const chunk = choice.delta.content ?? choice.text
-                                if(chunk){
-                                    if(arg.multiGen){
-                                        const ind = choice.index.toString()
-                                        if(!readed[ind]){
-                                            readed[ind] = ""
-                                        }
-                                        readed[ind] = appendStreamingFragment(readed[ind], chunk)
-                                    }
-                                    else{
-                                        if(!readed["0"]){
-                                            readed["0"] = ""
-                                        }
-                                        readed["0"] = appendStreamingFragment(readed["0"], chunk)
-                                    }
-                                }
-                                // Check for tool calls in the delta
-                                if(choice?.delta?.tool_calls){
-                                    if(!readed["__tool_calls"]){
-                                        readed["__tool_calls"] = JSON.stringify({})
-                                    }
-                                    const toolCallsData = JSON.parse(readed["__tool_calls"])
-                                    
-                                    for(const toolCall of choice.delta.tool_calls) {
-                                        const index = toolCall.index ?? 0
-                                        const toolCallId = toolCall.id
-                                        
-                                        // Initialize tool call data if not exists
-                                        if(!toolCallsData[index]) {
-                                            toolCallsData[index] = {
-                                                id: toolCallId || null,
-                                                type: 'function',
-                                                function: {
-                                                    name: null,
-                                                    arguments: ''
-                                                }
-                                            }
-                                        }
-                                        
-                                        // Update tool call data incrementally
-                                        if(toolCall.id) {
-                                            toolCallsData[index].id = toolCall.id
-                                        }
-                                        if(toolCall.function?.name) {
-                                            toolCallsData[index].function.name = toolCall.function.name
-                                        }
-                                        if(toolCall.function?.arguments) {
-                                            toolCallsData[index].function.arguments = appendStreamingFragment(toolCallsData[index].function.arguments, toolCall.function.arguments)
-                                        }
-                                    }
-                                    
-                                    readed["__tool_calls"] = JSON.stringify(toolCallsData)
-                                }
-                                const reasoningDelta = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning
-                                if(reasoningDelta){
-                                    reasoningContent = appendStreamingFragment(reasoningContent, reasoningDelta)
-                                }
-                            }
-                        } catch (error) {}
-                    }
-                }
-                
-                if(arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingOutput)){
-                    readed["0"] = readed["0"].replace(/(.*)\<\/think\>/gms, (m, p1) => {
-                        reasoningContent = p1
-                        return ""
-                    })
-
-                    if(reasoningContent){
-                        reasoningContent = reasoningContent.replace(/\<think\>/gm, '')
-                    }
-                }
-                if(arg.extractJson && (db.jsonSchemaEnabled || arg.schema)){
-                    for(const key in readed){
-                        const extracted = extractJSON(readed[key], arg.extractJson)
-                        JSONreaded[key] = extracted
-                    }
-                    console.log(JSONreaded)
-                    control.enqueue(JSONreaded)
-                }
-                else if(reasoningContent){
-                    control.enqueue({
-                        // Only reasoning so far: no "undefined" after the block.
-                        "0": `<Thoughts>\n${reasoningContent}\n</Thoughts>\n${readed["0"] ?? ''}`
-                    })
-                }
-                else{
-                    control.enqueue(readed)
-                }
-            } catch (error) {
-                
+            if(streamDone){
+                return
             }
-        }        
+            buffer += decoder.decode(chunk, { stream: true })
+            processBufferedEvents(control)
+        },
+        flush(control) {
+            if(streamDone){
+                return
+            }
+            buffer += decoder.decode()
+            processBufferedEvents(control, true)
+        }
     })
+}
+
+export const __testOpenAIRequestsAPI = {
+    getTranStream
 }
 
 function wrapToolStream(
@@ -1302,6 +1396,18 @@ function wrapToolStream(
             let prefix = ''
             let lastValue
 
+            const extractThoughts = (text:string) => {
+                let reasoningContent = ''
+                const content = replaceThoughtBlocks(text, (inner) => {
+                    reasoningContent += (reasoningContent ? '\n' : '') + inner.trim()
+                    return ''
+                }, { stripTrailingNewlines: true })
+                return {
+                    content,
+                    reasoningContent
+                }
+            }
+
             while(true){
                 let {done, value} = await reader.read()
 
@@ -1313,10 +1419,21 @@ function wrapToolStream(
                     const toolCalls = Object.values(JSON.parse(value?.['__tool_calls'] || '{}') || {}) as ToolCall[]; 
                     if(toolCalls && toolCalls.length > 0){
                         const messages = body.messages as OpenAIChatExtra[]
+                        let assistantContent = content
+                        let assistantReasoningContent = ''
+                        const shouldPassReasoning = arg.modelInfo.flags.includes(LLMFlags.kimiK3PreservedThinking) ||
+                            arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingInput) ||
+                            (arg.modelInfo.flags.includes(LLMFlags.deepSeekThinkingToggle) && db.deepseekThinkingType === 'enabled')
 
-                        messages.push({
+                        if(shouldPassReasoning){
+                            const extracted = extractThoughts(content)
+                            assistantContent = extracted.content
+                            assistantReasoningContent = extracted.reasoningContent
+                        }
+
+                        const assistantMessage: OpenAIChatExtra = {
                             role: 'assistant',
-                            content: (db.simplifiedToolUse ? '' : content),
+                            content: (db.simplifiedToolUse ? '' : assistantContent),
                             tool_calls: toolCalls.map(call => ({
                                 id: call.id,
                                 type: 'function',
@@ -1325,7 +1442,11 @@ function wrapToolStream(
                                     arguments: call.function.arguments
                                 }
                             }))
-                        })
+                        }
+                        if(shouldPassReasoning && assistantReasoningContent){
+                            assistantMessage.reasoning_content = assistantReasoningContent
+                        }
+                        messages.push(assistantMessage)
 
                         const callCodes: string[] = []
                     
@@ -1419,6 +1540,7 @@ function wrapToolStream(
                         sseDoneGuard(resRec.body).pipeTo(transtream.writable).catch(() => {})
                         
                         reader = transtream.readable.getReader()
+                        lastValue = undefined
                         
                         prefix += (content && !db.simplifiedToolUse ? content + '\n\n' : '') + callCodes.join('\n\n')
                         controller.enqueue({"0": prefix})
@@ -1430,7 +1552,11 @@ function wrapToolStream(
                 
                 lastValue = value
                 
-                controller.enqueue({"0": (prefix ? prefix + '\n\n' : '') + content})
+                const chunk: StreamResponseChunk = {"0": (prefix ? prefix + '\n\n' : '') + content}
+                if(value?.['__finish_reason']){
+                    chunk['__finish_reason'] = value['__finish_reason']
+                }
+                controller.enqueue(chunk)
             }
         }
     })

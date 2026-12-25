@@ -1,5 +1,7 @@
 <script lang="ts">
-    import { ChevronDownIcon, ChevronRightIcon, SearchIcon, PlusIcon } from '@lucide/svelte'
+    import { ChevronDownIcon, ChevronRightIcon, SearchIcon, PlusIcon, GitMergeIcon } from '@lucide/svelte'
+    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
+    import { openRealmUpdateInbox } from 'src/ts/realm/realmUpdateInbox.svelte'
     import { onDestroy } from 'svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
@@ -300,12 +302,22 @@
                     <button aria-pressed={order === 'mine'} onclick={() => setOrder('mine')}>{language.newUi.orderMine}</button>
                     <button aria-pressed={order === 'recent'} onclick={() => setOrder('recent')}>{language.newUi.orderRecent}</button>
                 </div>
-                <button class="nu-btn nu-btn-icon nu-btn-sm" title={language.newUi.addCharacter} aria-label={language.newUi.addCharacter}
-                    data-nu-add-menu aria-haspopup="menu" aria-expanded={isMenuOwnedBy(addButton)}
-                    bind:this={addButton}
-                    onclick={(ev) => toggleMenu(ev.currentTarget, addEntries(), { label: language.contextMenu.addMenu, align: 'end', source: ev.detail === 0 ? 'keyboard' : 'button' })}>
-                    <PlusIcon size={16} />
-                </button>
+                <div style="display:flex;align-items:center;gap:4px">
+                    {#if devDebugMode.enabled}
+                        <button class="nu-btn nu-btn-icon nu-btn-sm"
+                            title={DBState.db.language === 'ko' ? 'RisuRealm 봇 업데이트 인박스' : 'RisuRealm Bot Update Inbox'}
+                            aria-label={DBState.db.language === 'ko' ? 'RisuRealm 봇 업데이트 인박스' : 'RisuRealm Update Inbox'}
+                            onclick={() => openRealmUpdateInbox()}>
+                            <GitMergeIcon size={15} />
+                        </button>
+                    {/if}
+                    <button class="nu-btn nu-btn-icon nu-btn-sm" title={language.newUi.addCharacter} aria-label={language.newUi.addCharacter}
+                        data-nu-add-menu aria-haspopup="menu" aria-expanded={isMenuOwnedBy(addButton)}
+                        bind:this={addButton}
+                        onclick={(ev) => toggleMenu(ev.currentTarget, addEntries(), { label: language.contextMenu.addMenu, align: 'end', source: ev.detail === 0 ? 'keyboard' : 'button' })}>
+                        <PlusIcon size={16} />
+                    </button>
+                </div>
             </div>
         {/if}
     </div>

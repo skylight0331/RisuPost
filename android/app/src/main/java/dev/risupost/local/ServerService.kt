@@ -103,6 +103,7 @@ class ServerService : Service() {
     private var foregroundRefused = false
     private val serverLock = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var lastTrimAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -162,14 +163,25 @@ class ServerService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Shed rebuildable server caches early on moderate memory pressure so
-        // low-RAM phones do not LMK-kill the process and force a full reboot.
+        // Shed rebuildable server caches FIRST on memory pressure so low-RAM
+        // phones do not LMK-kill the process and force a server reboot.
+        // Never fire a full DB flush concurrently on foreground RUNNING_* pressure
+        // (serializing database.bin spikes RAM right before LMK kills the process).
         if (level >= TRIM_MEMORY_RUNNING_MODERATE && state == State.READY) {
-            ServerFlush.request(port)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val critical = level >= TRIM_MEMORY_RUNNING_CRITICAL || level == TRIM_MEMORY_UI_HIDDEN
+            if (!critical && now - lastTrimAt < 3_000L) return
+            lastTrimAt = now
             Log.i(TAG, "onTrimMemory($level)")
-            // Off the main thread: purging the allocator walks its free lists.
+            val shouldFlush = level == TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_COMPLETE
+            val currentPort = port
+            // Off the main thread: trim first to drop caches & purge bionic heap,
+            // and only flush to disk afterwards when actually backgrounded.
             thread(name = "pr-trim", isDaemon = true) {
                 NativeServer.tryCall("trimMemory") { NativeServer.trimMemory(level) }
+                if (shouldFlush && currentPort > 0) {
+                    ServerFlush.request(currentPort)
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ import { getAuthorNoteDefaultText, getPersonaPrompt, prebuiltAssetCommand, getUs
 import { additionalInformations } from "../embedding/addinfo";
 import { loadLoreBookV3Prompt } from "../lorebook.svelte";
 import { parseChatML } from "../../parser/chatML";
+import { replaceThoughtBlocks } from "../../parser/thoughts";
 import { systemizeChat } from "./helpers.svelte";
 import { exampleMessage } from "../exampleMessages";
 import { type Chat, type Message, normalizeChat } from "../../storage/database.svelte";
@@ -694,12 +695,12 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
         }
         let thoughts:string[] = []
         const maxThoughtDepth = DBState.db.promptSettings?.maxThoughtTagDepth ?? -1
-        formatedChat = formatedChat.replace(/<Thoughts>(.+)<\/Thoughts>/gms, (match, p1) => {
-            if(maxThoughtDepth === -1 || (maxThoughtDepth - ms.length) <= index){
+        formatedChat = replaceThoughtBlocks(formatedChat, (p1) => {
+            if(p1 && (maxThoughtDepth === -1 || (maxThoughtDepth - ms.length) <= index)){
                 thoughts.push(p1)
             }
             return ''
-        })
+        }, { stripTrailingNewlines: true })
 
         const assetPromises:Promise<void>[] = []
         formatedChat = formatedChat.replace(/\{\{asset_?prompt::(.+?)\}\}/gmsiu, (match, p1) => {

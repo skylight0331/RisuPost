@@ -1,6 +1,6 @@
 <script lang="ts">
     import { publicResource } from 'src/ts/web/standalone'
-    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon, ActivityIcon, RefreshCwIcon, ShieldAlertIcon, RotateCcwIcon } from "@lucide/svelte";
+    import { PlusIcon, LinkIcon, CodeXmlIcon, PowerIcon, PowerOffIcon, ShieldIcon, HardDriveUploadIcon, CloudDownloadIcon, Share2Icon, ActivityIcon, RefreshCwIcon, ShieldAlertIcon, RotateCcwIcon, ArrowUpDownIcon } from "@lucide/svelte";
     import { protonImportDialogOpen } from "src/ts/proton/protonImport";
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
@@ -35,9 +35,11 @@
     import * as pluginStorageStore from "src/ts/plugins/pluginStorageStore";
     import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import { SlidersHorizontalIcon } from "@lucide/svelte";
+    import PluginOrderModal from "src/lib/Others/PluginOrderModal.svelte";
 
     // Plugins are keyed by name (no id); track expanded parameter panels by name.
     let showParams = $state<string[]>([])
+    let showOrder = $state(false)
 
     function toggleParams(index: number) {
         const name = DBState.db.plugins[index]?.name
@@ -412,6 +414,9 @@
         <ShButton size="sm" onclick={() => importPlugin()}><HardDriveUploadIcon />{language.pluginImport}</ShButton>
         <ShButton size="sm" variant="outline" onclick={() => protonImportDialogOpen.set(true)} title={language.protonImport} aria-label={language.protonImport}><CloudDownloadIcon /></ShButton>
         <ShButton size="sm" variant="outline" onclick={openDevTools} title={language.pluginDevTools}><CodeXmlIcon /></ShButton>
+        {#if (DBState.db.plugins?.filter((p) => p.version === '3.0').length ?? 0) > 1}
+            <ShButton size="sm" variant="outline" onclick={() => { showOrder = true }} title={language.pluginLoadOrder} aria-label={language.pluginLoadOrder}><ArrowUpDownIcon /></ShButton>
+        {/if}
     {/snippet}
     {#snippet itemContent(index)}
         {@const plugin = DBState.db.plugins[index]}
@@ -618,4 +623,7 @@
         </div>
     {/if}
 </div>
+{#if showOrder}
+    <PluginOrderModal onclose={() => { showOrder = false }} />
+{/if}
 </SettingPage>

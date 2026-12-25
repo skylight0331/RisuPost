@@ -25,6 +25,7 @@ import { awaitedProviderGenerations, isInAwaitedPluginHook } from '../process/ge
 import { language } from '../../lang'
 import * as stores from '../stores.svelte'
 import { mobileShell } from '../native/mobileWork'
+import { isMobile } from '../platform'
 import { askReplyPermission, notifyMobileReply, replyAlerts, reportReplyProgress } from '../native/replyNotifications'
 
 /** How long a finished card stays before it leaves. */
@@ -433,11 +434,18 @@ async function finalize(l: Live): Promise<void> {
         }
         if (rec.phase === 'done' && typeof rec.outputTokens !== 'number') {
             if (reply) {
-                try {
-                    const { encodeWithTokenizer } = await import('../tokenizer')
-                    rec.outputTokens = (await encodeWithTokenizer(reply, 'tik')).length
+                // On mobile/Android shells, avoid loading the multi-MB tiktoken BPE table
+                // right as a reply finishes and saveLoop serializes the chat (prevents OOM/LMK).
+                if (mobileShell() || isMobile) {
+                    rec.outputTokens = Math.max(1, Math.round(reply.length / 3.2))
                     rec.outputEstimated = true
-                } catch { /* keep chars */ }
+                } else {
+                    try {
+                        const { encodeWithTokenizer } = await import('../tokenizer')
+                        rec.outputTokens = (await encodeWithTokenizer(reply, 'tik')).length
+                        rec.outputEstimated = true
+                    } catch { /* keep chars */ }
+                }
             }
         }
         if (rec.phase === 'done') {

@@ -2605,6 +2605,25 @@ export const languageChineseTraditional = {
         "groupActions": "動作",
         "groupCharacters": "角色",
     },
+    "truncated": "已截斷",
+    "truncatedMessage": "該回覆因達到權杖上限而被截斷，未自然結束，內容可能不完整。",
+    "pluginLoadOrder": "外掛載入順序",
+    "pluginLoadOrderDesc": "外掛將由上而下依序載入。拖曳調整順序，套用後會重新載入外掛。",
+    "pluginLoadOrderPinned": "2.1 外掛一律最先載入。",
+    "confirmOnLeave": "離開頁面前確認（包含返回按鈕）",
+    "confirmLeavePage": "確定要離開此頁面嗎？",
+    "devDebugMode": {
+        "title": "RisuPost 開發者專用除錯模式",
+        "desc": "在此裝置上啟用開發者測試版效能最佳化、UI/UX 改進與實驗性功能。開啟時需要輸入密碼。",
+        "activeBadge": "測試已開啟",
+        "passwordTitle": "開發者驗證",
+        "passwordPrompt": "請輸入開發者密碼以啟用 RisuPost 開發者專用除錯模式。",
+        "passwordPlaceholder": "輸入密碼",
+        "confirm": "啟用",
+        "wrongPassword": "密碼不正確。",
+        "enabledToast": "已啟用 RisuPost 開發者專用除錯模式。",
+        "disabledToast": "已關閉 RisuPost 開發者專用除錯模式。",
+    },
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

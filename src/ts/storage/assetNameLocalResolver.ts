@@ -1,6 +1,37 @@
 import { getCachedFullAssetManifest } from './assetManifestCache'
+import { isDevDebugMode } from '../devDebugMode.svelte'
 import type { AssetManifestTuple, AssetNameResolution } from './nodeStorage'
 import type { ResolveOwners } from './assetNameResolver'
+
+type IndexedManifest = {
+    exact: Map<string, string>
+    trimmed: Array<{ trimmed: string; path: string }> | null
+}
+const manifestIndexCache = new WeakMap<AssetManifestTuple[], IndexedManifest>()
+
+function getIndexedManifest(items: AssetManifestTuple[]): IndexedManifest {
+    let idx = manifestIndexCache.get(items)
+    if (!idx) {
+        const exact = new Map<string, string>()
+        for (const item of items) {
+            const key = item[0].toLocaleLowerCase()
+            if (!exact.has(key)) exact.set(key, item[1])
+        }
+        idx = { exact, trimmed: null }
+        manifestIndexCache.set(items, idx)
+    }
+    return idx
+}
+
+function getTrimmedEntries(items: AssetManifestTuple[], idx: IndexedManifest) {
+    if (!idx.trimmed) {
+        idx.trimmed = items.map((item) => ({
+            trimmed: trimAssetName(item[0].toLocaleLowerCase()),
+            path: item[1],
+        }))
+    }
+    return idx.trimmed
+}
 
 // Client-side mirror of the server's resolveNames (assetManifestStore.cjs).
 //
@@ -86,12 +117,24 @@ export function resolveNamesLocally(
     }
 
     // Exact pass: every owner, in priority order, before any fuzzy fallback.
-    for (const loaded of loadedOwners) {
-        for (const item of loaded.items) {
-            const key = item[0].toLocaleLowerCase()
-            if (wanted.has(key) && !Object.hasOwn(resolved, key)) resolved[key] = item[1]
+    if (isDevDebugMode()) {
+        for (const loaded of loadedOwners) {
+            const idx = getIndexedManifest(loaded.items)
+            for (const name of wanted) {
+                if (Object.hasOwn(resolved, name)) continue
+                const hit = idx.exact.get(name)
+                if (hit !== undefined) resolved[name] = hit
+            }
+            if (Object.keys(resolved).length >= wanted.size) break
         }
-        if (Object.keys(resolved).length >= wanted.size) break
+    } else {
+        for (const loaded of loadedOwners) {
+            for (const item of loaded.items) {
+                const key = item[0].toLocaleLowerCase()
+                if (wanted.has(key) && !Object.hasOwn(resolved, key)) resolved[key] = item[1]
+            }
+            if (Object.keys(resolved).length >= wanted.size) break
+        }
     }
 
     // Legacy fuzzy fallback, only for exact misses and fuzzy owners.
@@ -103,14 +146,26 @@ export function resolveNamesLocally(
         let bestPath = ''
         for (const loaded of loadedOwners) {
             if (!loaded.fuzzy) continue
-            for (const item of loaded.items) {
-                const candidate = trimAssetName(item[0].toLocaleLowerCase())
-                // Length difference is a lower bound on edit distance.
-                if (Math.abs(candidate.length - trimmedName.length) > distanceCeiling) continue
-                const distance = stringDistance(trimmedName, candidate)
-                if (distance < bestDistance) {
-                    bestDistance = distance
-                    bestPath = item[1]
+            if (isDevDebugMode()) {
+                const idx = getIndexedManifest(loaded.items)
+                for (const entry of getTrimmedEntries(loaded.items, idx)) {
+                    if (Math.abs(entry.trimmed.length - trimmedName.length) > distanceCeiling) continue
+                    const distance = stringDistance(trimmedName, entry.trimmed)
+                    if (distance < bestDistance) {
+                        bestDistance = distance
+                        bestPath = entry.path
+                    }
+                }
+            } else {
+                for (const item of loaded.items) {
+                    const candidate = trimAssetName(item[0].toLocaleLowerCase())
+                    // Length difference is a lower bound on edit distance.
+                    if (Math.abs(candidate.length - trimmedName.length) > distanceCeiling) continue
+                    const distance = stringDistance(trimmedName, candidate)
+                    if (distance < bestDistance) {
+                        bestDistance = distance
+                        bestPath = item[1]
+                    }
                 }
             }
         }

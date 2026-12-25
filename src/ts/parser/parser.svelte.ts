@@ -21,6 +21,7 @@ import { getModuleAssets, getModuleLorebooks, getModules } from '../process/modu
 import hljs from 'highlight.js/lib/core'
 import 'highlight.js/styles/atom-one-dark.min.css'
 import { language } from 'src/lang';
+import { replaceThoughtBlocks } from './thoughts';
 import katex from 'katex'
 import { getModelInfo } from '../model/modellist';
 import { registerCBS, type matcherArg, type RegisterCallback } from '../cbs';
@@ -155,7 +156,7 @@ export function risuEscape(text:string){
     })
 }
 
-function renderMarkdown(md:markdownit, data:string){
+function renderMarkdown(md:markdownit, data:string, inline = false){
     let quotes = ['“', '”', '‘', '’']
     if(DBState.db?.customQuotes){
         quotes = DBState.db.customQuotesData ?? quotes
@@ -182,7 +183,7 @@ function renderMarkdown(md:markdownit, data:string){
             return match
         }
     })
-    let text = risuUnescape(md.render(data.replace(/“|”/g, '"').replace(/‘|’/g, "'")))
+    let text = risuUnescape(md[inline ? 'renderInline' : 'render'](data.replace(/“|”/g, '"').replace(/‘|’/g, "'")))
 
     if(DBState.db?.unformatQuotes){
         text = text.replace(/\uE9b0/gu, quotes[0]).replace(/\uE9b1/gu, quotes[1])
@@ -217,6 +218,7 @@ function renderMarkdown(md:markdownit, data:string){
 // so a hit is the same string. Bounded by the characters it holds.
 import { isLowSpecDevice } from '../gui/lowSpec.svelte'
 import { registerMemoryTrimHook } from '../memoryTrim'
+import { isDevDebugMode } from '../devDebugMode.svelte'
 
 const mdRenderCache = new Map<string, string>()
 let mdRenderCacheKey = ''
@@ -517,6 +519,13 @@ registerMemoryTrimHook(() => {
     mdRenderCache.clear()
     mdRenderCacheChars = 0
     fileSrcCache.clear()
+    if (isDevDebugMode()) {
+        trimCache.clear()
+        trimCacheChars = 0
+        styleDecodeCache.clear()
+        styleDecodeCacheChars = 0
+        blobUrlCache.clear()
+    }
 })
 
 async function getFileSrcCached(path:string){
@@ -1130,23 +1139,9 @@ export interface simpleCharacterArgument{
 }
 
 function parseThoughtsAndTools(data:string){
-    let result = '', i = 0
-    while (i < data.length) {
-        if (data.slice(i, i + 10) === '<Thoughts>') {
-            let j = i + 10, depth = 1
-            while (j < data.length && depth > 0) {
-                if (data.slice(j, j + 10) === '<Thoughts>') depth++
-                if (data.slice(j, j + 11) === '</Thoughts>') depth--
-                j++
-            }
-            if (depth === 0) {
-                result += `<details><summary>${language.cot}</summary>${data.substring(i + 10, j - 1)}</details>`
-                i = j + 10
-                continue
-            }
-        }
-        result += data[i++]
-    }
+    const result = replaceThoughtBlocks(data, (content) => {
+        return `<details><summary>${language.cot}</summary>${content}</details>`
+    })
     return result.replace(/<tool_call>(.+?)<\/tool_call>/gms, (full, txt:string) => {
         return `<div class="x-risu-tool-call">🛠️ ${language.toolCalled.replace('{{tool}}',txt.split('\uf100')?.[1] ?? 'unknown')}</div>\n\n`
     })
@@ -1208,6 +1203,7 @@ const trimPurifyConfig = {
 // Chat re-renders hit the same message text repeatedly; this avoids redundant DOM parsing.
 const trimCache = new Map<string, string>()
 const TRIM_CACHE_MAX = 200
+let trimCacheChars = 0
 
 export function trimMarkdown(data:string){
     if(!data){
@@ -1216,14 +1212,36 @@ export function trimMarkdown(data:string){
     // Include hideAllImages in cache key — DOMPurify hook rewrites <img> based on this flag
     const cacheKey = (DBState.db?.hideAllImages ? '1|' : '0|') + data
     let cached = trimCache.get(cacheKey)
-    if (cached !== undefined) return cached
-    cached = trimMarkdownUncached(data)
-    if (trimCache.size >= TRIM_CACHE_MAX) {
-        // evict oldest entry
-        const firstKey = trimCache.keys().next().value
-        if (firstKey !== undefined) trimCache.delete(firstKey)
+    if (cached !== undefined) {
+        if (isDevDebugMode()) {
+            trimCache.delete(cacheKey)
+            trimCache.set(cacheKey, cached)
+        }
+        return cached
     }
-    trimCache.set(cacheKey, cached)
+    cached = trimMarkdownUncached(data)
+    if (isDevDebugMode()) {
+        const maxChars = isLowSpecDevice() ? 750_000 : 3_000_000
+        const entryChars = cacheKey.length + cached.length
+        if (entryChars <= maxChars / 2) {
+            while (trimCache.size > 0 && (trimCache.size >= TRIM_CACHE_MAX || trimCacheChars + entryChars > maxChars)) {
+                const firstKey = trimCache.keys().next().value
+                if (firstKey === undefined) break
+                const prev = trimCache.get(firstKey)
+                trimCache.delete(firstKey)
+                if (prev !== undefined) trimCacheChars = Math.max(0, trimCacheChars - (firstKey.length + prev.length))
+            }
+            trimCache.set(cacheKey, cached)
+            trimCacheChars += entryChars
+        }
+    } else {
+        if (trimCache.size >= TRIM_CACHE_MAX) {
+            // evict oldest entry
+            const firstKey = trimCache.keys().next().value
+            if (firstKey !== undefined) trimCache.delete(firstKey)
+        }
+        trimCache.set(cacheKey, cached)
+    }
     return cached
 }
 
@@ -1377,14 +1395,25 @@ function encodeStyle(txt:string){
     })
 }
 
+const sharedRisuSelectorParser = cssSelectorParser((root) => {
+    root.walkClasses((classes) => {
+        if(classes.type === 'class' && !classes.value.startsWith('x-risu-')){
+            classes.value = 'x-risu-' + classes.value
+        }
+    })
+})
+
+const styleDecodeCache = new Map<string, {css?:string, fallback?:string}>()
+const STYLE_DECODE_CACHE_MAX = 256
+let styleDecodeCacheChars = 0
+
 function decodeStyleRule(rule:CssAtRuleAST){
     if(rule.type === 'rule'){
         if(rule.selectors){
             for(let i=0;i<rule.selectors.length;i++){
                 let slt:string = rule.selectors[i]
                 if(slt){
-
-                    const parser = cssSelectorParser((root) => {
+                    const parser = isDevDebugMode() ? sharedRisuSelectorParser : cssSelectorParser((root) => {
                         root.walkClasses((classes) => {
                             if(classes.type === 'class' && !classes.value.startsWith('x-risu-')){
                                 classes.value = 'x-risu-' + classes.value
@@ -1423,6 +1452,14 @@ function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
         let text = Buffer.from(hexText, 'hex').toString('utf-8')
         // Styles are drawn for the screen.
         text = withShownScope(() => risuChatParser(text))
+        if (isDevDebugMode()) {
+            const cached = styleDecodeCache.get(text)
+            if (cached) {
+                styleDecodeCache.delete(text)
+                styleDecodeCache.set(text, cached)
+                return cached
+            }
+        }
         const ast = css.parse(text)
         const rules = ast?.stylesheet?.rules
         if(rules){
@@ -1431,12 +1468,28 @@ function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
             }
             ast.stylesheet.rules = rules
         }
-        return {
+        const out = {
             css: css.stringify(ast, {
                 indent: '',
                 compress: true,
             })
         }
+        if (isDevDebugMode()) {
+            const entryChars = text.length + (out.css?.length ?? 0)
+            const maxChars = isLowSpecDevice() ? 500_000 : 2_000_000
+            if (entryChars <= maxChars / 2) {
+                while (styleDecodeCache.size > 0 && (styleDecodeCache.size >= STYLE_DECODE_CACHE_MAX || styleDecodeCacheChars + entryChars > maxChars)) {
+                    const firstKey = styleDecodeCache.keys().next().value
+                    if (firstKey === undefined) break
+                    const prev = styleDecodeCache.get(firstKey)
+                    styleDecodeCache.delete(firstKey)
+                    styleDecodeCacheChars = Math.max(0, styleDecodeCacheChars - (firstKey.length + (prev?.css?.length ?? 0)))
+                }
+                styleDecodeCache.set(text, out)
+                styleDecodeCacheChars += entryChars
+            }
+        }
+        return out
     } catch (error) {
         if(DBState.db.returnCSSError){
             return { fallback: `CSS ERROR: ${error}` }
@@ -2339,7 +2392,7 @@ export function applyMarkdownToNode(node: Node) {
     if (node.nodeType === Node.TEXT_NODE) {
         const text = node.textContent;
         if (text) {
-            let markdown = renderMarkdown(md, text);
+            let markdown = renderMarkdown(md, text, true);
             if (markdown !== text) {
                 const span = document.createElement('span');
                 span.innerHTML = markdown;

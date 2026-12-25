@@ -14,6 +14,8 @@
     import RealmPopUp from './RealmPopUp.svelte'
     import RealmBlockedCreators from './RealmBlockedCreators.svelte'
     import RealmTosGate from './RealmTosGate.svelte'
+    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
+    import { readPersistentJson, writePersistentJson } from 'src/ts/storage/persistentKv'
 
     let { link = '', consumeLink, expanded = false, toggleExpanded }: {
         link?: string, consumeLink?: () => void, expanded?: boolean, toggleExpanded?: () => void
@@ -59,6 +61,15 @@
         openChat: index => changeChar(index),
         importById: () => { void importCharacterFromRealmPrompt() },
         manageBlocks: () => { blocked = true },
+        get devDebug() { return devDebugMode.enabled },
+        async loadLibrary() {
+            if (!devDebugMode.enabled) return null
+            return await readPersistentJson<string>('cache/risuregion-library.json')
+        },
+        async saveLibrary(raw: string) {
+            if (!devDebugMode.enabled) return
+            await writePersistentJson('cache/risuregion-library.json', raw)
+        },
     }
     $effect(() => {
         const card = $RealmInitialOpenChar ?? $showRealmInfoStore

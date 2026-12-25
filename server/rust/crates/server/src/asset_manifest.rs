@@ -570,6 +570,94 @@ impl AssetManifestStore {
         Ok((resolved, fuzzy_out))
     }
 
+    /// Dev-debug optimized resolveNames: HashSet O(1) lookup, zero-alloc extension trimming,
+    /// and reusable Levenshtein scratch buffers.
+    pub fn resolve_names_fast(&self, owners: &[Value], names: &[Value], max_distance: f64) -> Result<(Obj, Vec<String>), ManifestError> {
+        let mut wanted: Vec<String> = Vec::with_capacity(names.len());
+        let mut wanted_set: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(names.len());
+        for n in names {
+            let s = jsjson::to_js_string(n).to_lowercase();
+            if wanted_set.insert(s.clone()) {
+                wanted.push(s);
+            }
+        }
+        let mut resolved = Obj::new();
+        let mut fuzzy_out = Vec::new();
+        if wanted.is_empty() {
+            return Ok((resolved, fuzzy_out));
+        }
+        let mut loaded: Vec<(Arc<Vec<Value>>, bool)> = Vec::with_capacity(owners.len());
+        for owner in owners {
+            if !owner.truthy() {
+                continue;
+            }
+            let kind = owner.get("kind").as_str().unwrap_or("");
+            let oid = owner.get("ownerId").as_str().unwrap_or("");
+            let mut id = match owner.get("manifestId").as_str().filter(|s| !s.is_empty()) {
+                Some(m) => Some(m.to_string()),
+                None => self.live_descriptor(kind, oid)?.and_then(|d| d.get("id").as_str().map(str::to_string)),
+            };
+            let Some(mid) = id.take() else { continue };
+            let mut items = self.load_items(&mid)?;
+            if items.is_none() && !kind.is_empty() && !oid.is_empty() {
+                if let Some(d) = self.live_descriptor(kind, oid)? {
+                    items = self.load_items(d.get("id").as_str().unwrap_or(""))?;
+                }
+            }
+            let Some(items) = items else { continue };
+            let fz = !matches!(owner.get("fuzzy"), Value::Bool(false));
+            for it in items.iter() {
+                let raw = it.at(0).as_str().unwrap_or("");
+                let key = raw.to_lowercase();
+                if wanted_set.contains(&key) && !resolved.contains_key(&key) {
+                    resolved.insert(key, it.at(1).clone());
+                }
+            }
+            loaded.push((items, fz));
+            if resolved.len() >= wanted.len() {
+                break;
+            }
+        }
+        let ceiling = if max_distance.is_finite() { max_distance.trunc().max(0.0) as usize } else { 0 };
+        let mut prev_buf: Vec<usize> = Vec::new();
+        let mut cur_buf: Vec<usize> = Vec::new();
+        let mut tn: Vec<u16> = Vec::new();
+        let mut cand: Vec<u16> = Vec::new();
+        for name in &wanted {
+            if resolved.contains_key(name) {
+                continue;
+            }
+            tn.clear();
+            tn.extend(trim_asset_name_fast(name).encode_utf16());
+            let mut best = usize::MAX;
+            let mut best_path: Option<Value> = None;
+            for (items, fz) in &loaded {
+                if !fz {
+                    continue;
+                }
+                for it in items.iter() {
+                    cand.clear();
+                    cand.extend(trim_asset_name_fast(&it.at(0).as_str().unwrap_or("").to_lowercase()).encode_utf16());
+                    if cand.len().abs_diff(tn.len()) > ceiling {
+                        continue;
+                    }
+                    let d = string_distance_buf(&tn, &cand, &mut prev_buf, &mut cur_buf);
+                    if d < best {
+                        best = d;
+                        best_path = Some(it.at(1).clone());
+                    }
+                }
+            }
+            if let Some(p) = best_path.filter(|p| p.truthy()) {
+                if best <= ceiling {
+                    resolved.insert(name.as_str(), p);
+                    fuzzy_out.push(name.clone());
+                }
+            }
+        }
+        Ok((resolved, fuzzy_out))
+    }
+
     pub fn stats(&self) -> Result<Value, ManifestError> {
         let conn = self.kv.lock();
         let (count, items, raw, stored): (i64, i64, i64, i64) = conn.query_row(
@@ -619,6 +707,42 @@ fn js_number(v: &Value) -> Option<f64> {
 }
 
 const TRIMMED_EXT: [&str; 13] = ["webp", "png", "jpg", "jpeg", "gif", "mp4", "webm", "avi", "m4p", "m4v", "mp3", "wav", "ogg"];
+const TRIMMED_DOT_EXT: [&str; 13] = [".webp", ".png", ".jpg", ".jpeg", ".gif", ".mp4", ".webm", ".avi", ".m4p", ".m4v", ".mp3", ".wav", ".ogg"];
+
+fn trim_asset_name_fast(mut s: &str) -> String {
+    for dot in TRIMMED_DOT_EXT {
+        if let Some(stripped) = s.strip_suffix(dot) {
+            s = stripped;
+        }
+    }
+    s.trim().chars().filter(|c| !(*c == '_' || (' '..='.').contains(c))).collect()
+}
+
+fn string_distance_buf(a: &[u16], b: &[u16], prev: &mut Vec<usize>, cur: &mut Vec<usize>) -> usize {
+    if a == b {
+        return 0;
+    }
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let blen = b.len();
+    prev.clear();
+    prev.extend(0..=blen);
+    cur.resize(blen + 1, 0);
+    for (i, &ac) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, &bc) in b.iter().enumerate() {
+            cur[j + 1] = (cur[j] + 1)
+                .min(prev[j + 1] + 1)
+                .min(prev[j] + usize::from(ac != bc));
+        }
+        std::mem::swap(prev, cur);
+    }
+    prev[blen]
+}
 
 fn trim_asset_name(s: &str) -> String {
     let mut s = s.to_string();

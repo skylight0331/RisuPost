@@ -3,6 +3,8 @@
 // overridden by the user, and toggles `html.rp-low-spec` to disable heavy GPU
 // backdrop-filter blur passes and animations while shrinking in-memory caches.
 
+import { isDevDebugMode, onDevDebugChange } from '../devDebugMode.svelte'
+
 const STORAGE_KEY = 'risupost-low-spec-mode'
 
 export function detectLowSpecHardware(
@@ -34,6 +36,13 @@ export function detectLowSpecHardware(
     // Chromium's `deviceMemory` rounds 6GB Android phones down to 4. Only
     // auto-enable on genuinely low-RAM mobile devices (<= 2 GiB reported, i.e. <4GB RAM).
     if (typeof mem === 'number' && mem > 0 && mem <= 2) return true
+    if (isDevDebugMode()) {
+        if (typeof mem === 'number' && mem > 0 && mem <= 4) return true
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+        if (mem === undefined && /iPhone|iPod/.test(ua) && (env.innerWidth ?? window.innerWidth) <= 430) {
+            return true
+        }
+    }
     return false
 }
 
@@ -77,4 +86,11 @@ export function initLowSpecMode() {
     if (initialized) return
     initialized = true
     applyLowSpecClass(lowSpecState.on)
+    onDevDebugChange(() => {
+        if (readStored() !== null) return
+        const auto = detectLowSpecHardware()
+        lowSpecState.on = auto
+        lowSpecState.autoDetected = auto
+        applyLowSpecClass(auto)
+    })
 }

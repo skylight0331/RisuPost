@@ -23,6 +23,7 @@ import { isScreenResting, SCREEN_REST_EVENT } from "../sync/screenRest.svelte";
 import { decodeRisuSave, findDangerousChatOps, normalizeJSON, RisuSaveEncoder, RisuSavePatcher, type toSaveType } from "./risuSave";
 import { isHydrating, saveChatToServer, chatToStub, stubToPlaceholder, hydrationJustApplied, classifyChat, convertStubsToPlaceholders } from "./chatStorage";
 import { registerMemoryTrimHook } from "../memoryTrim";
+import { isDevDebugMode } from "../devDebugMode.svelte";
 import { ConflictError, type PersistWarning } from "./nodeStorage";
 import { supportsPatchSync } from "../platform";
 import { language } from "src/lang";
@@ -1843,6 +1844,10 @@ async function persistTrackedChanges(run: SaveLoopRun,
             console.error('[Save:guard-debug] chats[] distribution per affected character:', charsDistribution)
             }
             // Leave saved=false so the full-write path below kicks in.
+        } else if (isDevDebugMode() && patchData.patch.length === 0) {
+            // No actual database changes — skip redundant empty /api/patch POST.
+            timing.patchRequestMs = 0
+            saved = true
         } else {
             // The revision this client last synced against, read before
             // the patch: a 409 returns the server's current etag, which

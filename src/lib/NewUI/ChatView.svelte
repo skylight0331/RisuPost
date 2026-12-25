@@ -1,6 +1,6 @@
 <script lang="ts">
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
-    import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon } from '@lucide/svelte'
+    import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, PanelLeftIcon, PanelRightIcon, SearchIcon, BookOpenIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
@@ -14,6 +14,10 @@
     import ModelPopup from './ModelPopup.svelte'
     import { yumi } from './yumi'
     import { nuState, syncLayer, writePref, type InspectorTab } from './nav.svelte'
+    import { chatPromptName, chatPersonaName } from './data.svelte'
+    import { getModelInfo } from 'src/ts/model/modellist'
+    import { LEGACY_SLOT } from 'src/ts/preset/types'
+    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
 
     interface Props {
         layout: 'wide' | 'narrow' | 'phone'
@@ -24,6 +28,20 @@
 
     const chara = $derived(DBState.db.characters[$selectedCharID])
     const chat = $derived(chara?.chats?.[chara.chatPage])
+    const activeStackModel = $derived.by(() => {
+        if (!devDebugMode.enabled) return ''
+        const lock = DBState.db.nodeOnlyModelModeLock ?? 'none'
+        const usesPreset = lock === 'preset' ? true : lock === 'legacy' ? false : (chat?.useModelPreset ?? false)
+        const mainId = usesPreset ? chat?.modelBinding?.main : ''
+        if (mainId && mainId !== LEGACY_SLOT) {
+            const preset = DBState.db.modelPresets?.find(p => p.id === mainId)
+            if (preset?.name) return preset.name
+        }
+        const info = getModelInfo(DBState.db.aiModel)
+        return info?.shortName || info?.name || DBState.db.aiModel || ''
+    })
+    const activeStackPreset = $derived(devDebugMode.enabled ? chatPromptName() : '')
+    const activeStackPersona = $derived(devDebugMode.enabled ? chatPersonaName() : '')
     // What the panels show: a failed panel is drawn again when it changes (RenderBoundary resetKey).
     const shownKey = $derived(`${$selectedCharID}:${chara?.chatPage ?? -1}:${chat?.id ?? ''}`)
 
@@ -121,9 +139,41 @@
                             <span>{chat?.name || language.newUi.untitledChat}</span><ChevronDownIcon size={16} aria-hidden="true" />
                         </button>
                     </div>
+                    {#if devDebugMode.enabled && layout !== 'phone'}
+                        <div class="hidden md:flex items-center gap-1 ml-2 min-w-0 max-w-[38%] overflow-hidden" data-testid="dev-active-stack-bar">
+                            {#if activeStackModel}
+                                <button type="button" class="px-2 py-0.5 rounded-full text-[11px] bg-selected/50 hover:bg-selected text-textcolor truncate max-w-[140px] cursor-pointer transition-colors"
+                                    title={`${language.model}: ${activeStackModel}`} onclick={toggleModel}>
+                                    {activeStackModel}
+                                </button>
+                            {/if}
+                            {#if activeStackPreset}
+                                <button type="button" class="px-2 py-0.5 rounded-full text-[11px] border border-darkborderc hover:border-primary/60 text-textcolor2 hover:text-textcolor truncate max-w-[120px] cursor-pointer transition-colors"
+                                    title={`${language.presets}: ${activeStackPreset}`} onclick={() => openPanel('settings')}>
+                                    {activeStackPreset}
+                                </button>
+                            {/if}
+                            {#if activeStackPersona}
+                                <button type="button" class="px-2 py-0.5 rounded-full text-[11px] border border-darkborderc hover:border-primary/60 text-textcolor2 hover:text-textcolor truncate max-w-[110px] cursor-pointer transition-colors"
+                                    title={`${language.persona}: ${activeStackPersona}`} onclick={() => openPanel('settings')}>
+                                    @{activeStackPersona}
+                                </button>
+                            {/if}
+                        </div>
+                    {/if}
                 {/if}
                 <span class="nu-spacer"></span>
                 <AssistantButton compact={layout === 'phone'} />
+                {#if devDebugMode.enabled && chara}
+                    <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'} aria-label={DBState.db.language === 'ko' ? '채팅 내 검색' : 'Find in chat'}
+                        onclick={() => window.dispatchEvent(new CustomEvent('risupost:open-chat-find'))}>
+                        <SearchIcon size={17} />
+                    </button>
+                    <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Novel reader & immersion'} aria-label={DBState.db.language === 'ko' ? '몰입 읽기 모드' : 'Reading mode'}
+                        onclick={() => window.dispatchEvent(new CustomEvent('risupost:toggle-reading-mode'))}>
+                        <BookOpenIcon size={17} />
+                    </button>
+                {/if}
                 {#if layout !== 'wide'}<NotificationBell variant="newui" />{/if}
                 {#if yumi.active}
                     <button class="nu-btn nu-btn-icon" title={language.newUi.switchProxy} aria-label={language.newUi.switchProxy}

@@ -36,6 +36,7 @@
     import OpenrouterSettings from "./OpenrouterSettings.svelte";
     import ChatFormatSettings from "./ChatFormatSettings.svelte";
     import { getModelInfo, LLMFlags, LLMFormat, LLMProvider } from "src/ts/model/modellist";
+    import { resolveClaudeThinkingType } from "src/ts/model/types";
     import SettingRenderer from "../SettingRenderer.svelte";
     import { allBasicParameterItems } from "src/ts/setting/botSettingsParamsData";
     import SeparateParametersSection from "./SeparateParametersSection.svelte";
@@ -117,6 +118,12 @@
     const rotationOn = $derived(activeRotationModels(DBState.db.modelRotation).length >= 2)
     let modelInfo = $derived(getModelInfo(DBState.db.aiModel))
     let subModelInfo = $derived(getModelInfo(DBState.db.subModel))
+    $effect(() => {
+        const resolved = resolveClaudeThinkingType(modelInfo.flags, DBState.db.thinkingType)
+        if (resolved !== DBState.db.thinkingType) {
+            DBState.db.thinkingType = resolved
+        }
+    });
     let nanogptInputMode = $state<'list' | 'manual'>(DBState.db.nanogptRequestModel && !DBState.db.nanogptRequestModelName ? 'manual' : 'list')
     // svelte-ignore state_referenced_locally
     let prevNanogptInputMode = nanogptInputMode;
@@ -521,6 +528,12 @@
             {@render CustomFlagButton('noCivilIntegrity', 20)}
             {@render CustomFlagButton('claudeThinking', 21)}
             {@render CustomFlagButton('claudeAdaptiveThinking', 22)}
+            {@render CustomFlagButton('claudeXHighEffort', 23)}
+            {@render CustomFlagButton('deepSeekThinkingToggle', 24)}
+            {@render CustomFlagButton('noStructuredOutput', 25)}
+            {@render CustomFlagButton('geminiThinkingNoMinimal', 26)}
+            {@render CustomFlagButton('claudeThinkingOnByDefault', 27)}
+            {@render CustomFlagButton('kimiK3PreservedThinking', 28)}
             </div>
         {/if}
     </ShAccordion>

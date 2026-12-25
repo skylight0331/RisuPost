@@ -3,6 +3,9 @@
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
 // stage returns undefined to go on or the value the send returns.
 import { clearPendingSend } from "../request/pendingSends";
+import { isTruncatedFinishReason } from "../request/request"
+import { isDevDebugMode } from "../../devDebugMode.svelte";
+import { recordTurnScriptState } from "../../chatTools/rpgStateSnapshots";
 import { DBState } from "../../stores.svelte";
 import { type StreamingDisplayOptimizationMode, normalizeChat } from "../../storage/database.svelte";
 import { setReplyStreaming, raceAbortAfterGrace } from "../generationState";
@@ -49,6 +52,10 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
         msgIndex -= 1
         const outputMessage = ctx.target().chat.message[msgIndex]
         prefix = outputMessage?.data ?? ''
+        if(outputMessage){
+            outputMessage.generationInfo = ctx.generationInfo
+            outputMessage.promptInfo = ctx.promptInfo
+        }
     }
     else{
         ctx.target().chat.message.push({
@@ -83,7 +90,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     ctx.target().chat.isStreaming = true
     setReplyStreaming(ctx.genKey, true)
     ctx.target().chat.activeStreamingDisplayOptimizationMode = performanceMode
-    ctx.target().char.reloadKeys += 1
+    if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
     let lastResponseChunk:{[key:string]:string} = {}
     let streamAborted:boolean = ctx.abortSignal.aborted
     let receivedStreamingResult = false
@@ -129,7 +136,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                 if(deferStreamingPostProcessing){
                     const target = streamTargetMessage()
                     if(target) target.data = ctx.reformatContent(prefix + nextResult)
-                    ctx.target().char.reloadKeys += 1
+                    if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
                     continue
                 }
                 let result2 = await ctx.owned(processScriptFull(ctx.nowChatroom, ctx.reformatContent(prefix + nextResult), 'editoutput', msgIndex, {}, ctx.hold))
@@ -139,7 +146,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                 const target = streamTargetMessage()
                 if(target) target.data = result2.data
                 ctx.emoChanged = result2.emoChanged
-                ctx.target().char.reloadKeys += 1
+                if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
             } while(streamingFlushQueued || pendingStreamingResult !== null)
         }).finally(() => {
             streamingFlushPromise = null
@@ -188,45 +195,47 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                 throw error
             }
             if(readed.value){
-                receivedStreamingResult = true
-                lastResponseChunk = readed.value
-                const firstChunkKey = Object.keys(lastResponseChunk)[0]
-                ctx.result = lastResponseChunk[firstChunkKey]
-                if(!ctx.result){
-                    ctx.result = ''
+                lastResponseChunk = {
+                    ...lastResponseChunk,
+                    ...readed.value,
                 }
-                trackGenerationChunk(ctx.generationId, ctx.result)
-                if(DBState.db.removeIncompleteResponse){
-                    ctx.result = trimUntilPunctuation(ctx.result)
-                }
-                if(coalesceStreamingDisplay){
-                    pendingStreamingResult = ctx.result
-                    scheduleStreamingDisplayFlush()
-                }
-                else{
-                    const chunkText = ctx.result
-                    const keepReading = await ctx.owned(inLane(ctx.hold, async () => {
-                        let result2: Awaited<ReturnType<typeof processScriptFull>>
-                        try {
-                            result2 = await ctx.owned(raceAbortAfterGrace(processScriptFull(ctx.nowChatroom, ctx.reformatContent(prefix + chunkText), 'editoutput', msgIndex, {}, ctx.hold), ctx.abortSignal, STOP_POSTPROCESS_GRACE_MS))
-                        } catch(error) {
-                            if(ctx.abortSignal.aborted){
-                                streamAborted = true
+                const firstChunkKey = Object.keys(readed.value).find((key) => !key.startsWith('__'))
+                if(firstChunkKey !== undefined){
+                    receivedStreamingResult = true
+                    ctx.result = readed.value[firstChunkKey] || ''
+                    trackGenerationChunk(ctx.generationId, ctx.result)
+                    if(DBState.db.removeIncompleteResponse){
+                        ctx.result = trimUntilPunctuation(ctx.result)
+                    }
+                    if(coalesceStreamingDisplay){
+                        pendingStreamingResult = ctx.result
+                        scheduleStreamingDisplayFlush()
+                    }
+                    else{
+                        const chunkText = ctx.result
+                        const keepReading = await ctx.owned(inLane(ctx.hold, async () => {
+                            let result2: Awaited<ReturnType<typeof processScriptFull>>
+                            try {
+                                result2 = await ctx.owned(raceAbortAfterGrace(processScriptFull(ctx.nowChatroom, ctx.reformatContent(prefix + chunkText), 'editoutput', msgIndex, {}, ctx.hold), ctx.abortSignal, STOP_POSTPROCESS_GRACE_MS))
+                            } catch(error) {
+                                if(ctx.abortSignal.aborted){
+                                    streamAborted = true
+                                    return false
+                                }
+                                throw error
+                            }
+                            if(!ctx.ownTarget()){
                                 return false
                             }
-                            throw error
+                            const target = streamTargetMessage()
+                            if(target) target.data = result2.data
+                            ctx.emoChanged = result2.emoChanged
+                            if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
+                            return true
+                        }))
+                        if(!keepReading){
+                            break
                         }
-                        if(!ctx.ownTarget()){
-                            return false
-                        }
-                        const target = streamTargetMessage()
-                        if(target) target.data = result2.data
-                        ctx.emoChanged = result2.emoChanged
-                        ctx.target().char.reloadKeys += 1
-                        return true
-                    }))
-                    if(!keepReading){
-                        break
                     }
                 }
             }
@@ -290,7 +299,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
             if(target?.chats?.[ctx.selectedChat]){
                 target.chats[ctx.selectedChat].isStreaming = false
                 target.chats[ctx.selectedChat].activeStreamingDisplayOptimizationMode = undefined
-                target.reloadKeys += 1
+                if (!isDevDebugMode()) target.reloadKeys += 1
             }
             void reader.cancel().catch(() => {})
         }
@@ -299,6 +308,13 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     if(streamAborted || ctx.abortSignal.aborted || !ctx.ownTarget()){
         if (ctx.realChatId) clearPendingSend(ctx.realChatId)
         return false
+    }
+    const streamedMsg = streamTargetMessage()
+    const targetGenInfo = streamedMsg?.generationInfo ?? ctx.generationInfo
+    if(targetGenInfo && lastResponseChunk?.['__finish_reason']){
+        targetGenInfo.stopReason = lastResponseChunk['__finish_reason']
+        targetGenInfo.truncated = isTruncatedFinishReason(targetGenInfo.stopReason)
+        if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
     }
     trackGenerationReceived(ctx.generationId)
 
@@ -346,6 +362,10 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
 }
 
 export async function receiveMessages(ctx: SendContext): Promise<boolean | undefined> {
+    if(ctx.generationInfo && ctx.req.type === 'success' && ctx.req.finishReason){
+        ctx.generationInfo.stopReason = ctx.req.finishReason
+        ctx.generationInfo.truncated = isTruncatedFinishReason(ctx.req.finishReason)
+    }
     const msgs = (ctx.req.type === 'success') ? [['char',ctx.req.result]] as const 
                 : (ctx.req.type === 'multiline') ? ctx.req.result
                 : []
@@ -420,7 +440,7 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
         else{
             mrerolls.push(ctx.result)
         }
-        ctx.target().char.reloadKeys += 1
+        if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
         if(DBState.db.ttsAutoSpeech){
             await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
         }
@@ -448,5 +468,14 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
     if(outputMessageId){
         outputMessageIndex = findMessageIndexByChatId(ctx.currentChat, outputMessageId)
         await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, outputMessageIndex, ctx.abortSignal))
+    }
+    if (isDevDebugMode() && ctx.currentChat && !ctx.currentChat._placeholder) {
+        const lastIdx = Math.max(0, (ctx.currentChat.message?.length ?? 1) - 1)
+        recordTurnScriptState(
+            ctx.currentChat.id,
+            lastIdx,
+            ctx.currentChat.scriptstate as Record<string, string | number | boolean> | undefined,
+            ctx.currentChat.message?.[lastIdx]?.chatId,
+        )
     }
 }

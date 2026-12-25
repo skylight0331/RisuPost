@@ -34,10 +34,12 @@ export interface BottomRowInput {
     viewportHeight: number
     /** Length of the message source, the fallback measure. */
     textLength: number
+    /** Developer debug mode: also enable the bottom button row on narrow/mobile layouts. */
+    allowMobile?: boolean
 }
 
 export function bottomButtonsWanted(i: BottomRowInput): boolean {
-    if (!i.newUi || !i.desktop || i.blank || i.comment) return false
+    if (!i.newUi || (!i.desktop && !i.allowMobile) || i.blank || i.comment) return false
     if (!themeHasTopButtonRow(i.theme)) return false
     if (i.bodyHeight > 0 && i.viewportHeight > 0) return i.bodyHeight > i.viewportHeight * LONG_BODY_SHARE
     return i.textLength > LONG_MESSAGE_CHARS

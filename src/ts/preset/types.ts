@@ -180,6 +180,9 @@ export type RegistryTokenizer =
     | 'gemma'
     | 'cohere'
     | 'deepseek'
+    | 'deepseek-v4'
+    | 'glm4'
+    | 'glm5'
 
 export interface ModelProfile {
     id: string

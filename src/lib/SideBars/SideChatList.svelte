@@ -44,6 +44,8 @@
     import { contextMenu, isTouchHoldEvent } from "src/lib/UI/ContextMenu/contextMenuAction";
     import { withSelectEntry } from "src/ts/contextMenus/entries";
     import { buildChatMenu } from "src/ts/contextMenus/actions.svelte";
+    import { isDevDebugMode } from "src/ts/devDebugMode.svelte";
+    import { openGreetingPicker } from "src/ts/chatTools/greetingPicker.svelte";
 
     interface Props {
         chara: character;
@@ -344,6 +346,9 @@
 {/snippet}
 <div class="flex flex-col w-full">
     <ShButton className="relative bottom-2 w-full" onclick={() => {
+        if (isDevDebugMode() && (chara.alternateGreetings?.length ?? 0) > 0) {
+            if (openGreetingPicker($selectedCharID)) return
+        }
         const len = chara.chats.length
         let chats = chara.chats
         const newChat = {

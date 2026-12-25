@@ -227,6 +227,38 @@ pub fn probe(kv: &Kv, key: &str) -> KvResult<Option<Probe>> {
     Ok(Some(Probe { updated_at, len, is_text: t == "text", is_blob: t == "blob", head }))
 }
 
+/// Result of a single-lock probe + conditional inline read for `/api/asset/:hexKey`
+/// (used under Developer Debug Mode to avoid double `spawn_blocking` & double SQLite queries).
+pub enum AssetLookup {
+    NotFound,
+    NotModified(String),
+    Stream { probe: Probe, etag: String, ct: String },
+    Inline { ct: String, etag: String, data: Vec<u8> },
+}
+
+pub fn probe_or_read(kv: &Kv, key: &str, if_none_match: Option<&str>) -> KvResult<AssetLookup> {
+    let Some(p) = probe(kv, key)? else {
+        return Ok(AssetLookup::NotFound);
+    };
+    let etag = format!("\"{}\"", p.updated_at);
+    if if_none_match == Some(etag.as_str()) {
+        return Ok(AssetLookup::NotModified(etag));
+    }
+    let ct = mime_for_key(key, &p.head, p.len as usize, p.is_text);
+    if p.is_blob && p.len >= STREAM_MIN_BYTES {
+        return Ok(AssetLookup::Stream { probe: p, etag, ct });
+    }
+    let Some((data, is_text)) = kv.get_with_type(key)? else {
+        return Ok(AssetLookup::NotFound);
+    };
+    let ct = if is_text == p.is_text {
+        ct
+    } else {
+        mime_for_key(key, &data[..data.len().min(12)], data.len(), is_text)
+    };
+    Ok(AssetLookup::Inline { ct, etag, data })
+}
+
 /// Stream a blob row (or CDC-chunked asset) as an HTTP body. The value is read
 /// in 256 KiB pieces on a dedicated thread from a separate read-only connection
 /// that holds one read transaction (WAL snapshot), so the body is consistent

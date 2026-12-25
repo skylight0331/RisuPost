@@ -112,6 +112,7 @@ type EncodeBlockOption = {
 
 import { isLowSpecDevice } from '../gui/lowSpec.svelte';
 import { registerMemoryTrimHook } from '../memoryTrim';
+import { isDevDebugMode } from '../devDebugMode.svelte';
 
 const risuSaveCacheMap = new Map<string, {type: RisuSaveType, data: string, name: string}>();
 let risuSaveCacheChars = 0;
@@ -1295,6 +1296,21 @@ export class RisuSavePatcher {
             // the exact strings. Compare those and all metadata directly,
             // including untracked edits made by plugins during boot.
             const isPlugins = key === 'plugins'
+            if (isPlugins && hadKey && isDevDebugMode() && !toSave.plugins && Array.isArray(curRoot[key]) && Array.isArray(lastRoot[key]) && curRoot[key].length === lastRoot[key].length) {
+                let quickSame = true
+                for (let pi = 0; pi < curRoot[key].length; pi++) {
+                    const a = curRoot[key][pi], b = lastRoot[key][pi]
+                    if (!a || !b || a.name !== b.name || a.enabled !== b.enabled || a.script !== b.script || a.versionOfPlugin !== b.versionOfPlugin) {
+                        quickSame = false
+                        break
+                    }
+                }
+                if (quickSame && sameJson(curRoot[key], lastRoot[key])) {
+                    removedRootKeys.delete(key)
+                    nextRoot[key] = lastRoot[key]
+                    continue
+                }
+            }
             const plugins = isPlugins ? normalizeJSON(curRoot[key]) : undefined
             if (isPlugins && hadKey && sameJson(plugins, lastRoot[key])) {
                 removedRootKeys.delete(key)
@@ -1471,7 +1487,7 @@ export class RisuSavePatcher {
                 // the normalize + protocol hash + compare entirely.
                 let curJson: string | null = null
                 try { curJson = JSON.stringify(withStubs(curChar)) } catch { curJson = null }
-                if (!trackedBySave && curCharId && curJson !== null && curJson === this.lastCharJsons.get(curCharId)) {
+                if ((!trackedBySave || isDevDebugMode()) && curCharId && curJson !== null && curJson === this.lastCharJsons.get(curCharId)) {
                     continue
                 }
 

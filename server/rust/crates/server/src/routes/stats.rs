@@ -469,10 +469,22 @@ async fn optimize(State(s): State<AppState>, req: Request) -> Resp {
             return express::json(400, &json!({"error": "Insufficient disk space for VACUUM", "required": (pre as f64 * 2.2).ceil() as u64, "free": f}));
         }
     }
+    s.statics.clear_index_cache();
+    let save_for_logs = save.clone();
     let r = s
         .with_db(move |ctx, st| -> Result<serde_json::Value, String> {
             ctx.flush_pending(st).map_err(|e| e.to_string())?;
             let t0 = std::time::Instant::now();
+            // Shed all rebuildable server RAM caches before VACUUM so mobile devices
+            // (Android/iOS) have maximum heap headroom and avoid SQLITE_NOMEM / LMK.
+            let _ = ctx.release_derived(st);
+            let _ = ctx.manifests.clear_cache();
+            if let Some(l) = crate::logs_db::LogsDb::existing(&save_for_logs) {
+                let _ = l.try_shrink_memory();
+            }
+            let _ = crate::memory::run_releasers();
+            let _ = crate::memory::purge_os_allocator();
+
             let gc = ctx.kv.gc_chunks().unwrap_or_else(|e| {
                 log::warn!("[Optimize] chunk gc failed: {e}");
                 0
@@ -481,15 +493,63 @@ async fn optimize(State(s): State<AppState>, req: Request) -> Resp {
                 log::warn!("[Optimize] checkpoint failed: {e}");
             }
             {
+                let (default_cache_kb, default_mmap_bytes, default_temp_store, default_journal_limit) = crate::kv::Kv::platform_pragmas();
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                let soft_heap_bytes: i64 = 8 * 1024 * 1024;
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                let soft_heap_bytes: i64 = 32 * 1024 * 1024;
+
                 let c = ctx.kv.lock();
-                c.execute_batch("PRAGMA temp_store = FILE").map_err(|e| e.to_string())?;
-                let r = c.execute_batch("VACUUM");
-                let _ = c.execute_batch("PRAGMA temp_store = MEMORY");
-                r.map_err(|e| e.to_string())?;
+                c.execute_batch(&format!(
+                    "PRAGMA temp_store = FILE;
+                     PRAGMA mmap_size = 0;
+                     PRAGMA cache_size = -1000;
+                     PRAGMA soft_heap_limit = {soft_heap_bytes};
+                     PRAGMA shrink_memory;"
+                ))
+                .map_err(|e| e.to_string())?;
+
+                // Temporarily leave WAL mode during VACUUM so SQLite writes directly
+                // into risuai.db instead of duplicating the entire DB into risuai.db-wal
+                // plus a huge -shm WAL-index in RAM (a primary cause of Android OOM).
+                let switched_journal = c.pragma_update(None, "journal_mode", "DELETE").is_ok();
+                if !switched_journal {
+                    log::warn!("[Optimize] keeping WAL mode for VACUUM (another reader open)");
+                }
+                let _ = crate::memory::purge_os_allocator();
+
+                let mut vacuum_res = c.execute_batch("VACUUM");
+                if let Err(ref e) = vacuum_res {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if msg.contains("out of memory") || msg.contains("nomem") {
+                        log::warn!("[Optimize] VACUUM hit OOM ({e}); retrying with ultra-low memory cap");
+                        let _ = c.execute_batch(
+                            "PRAGMA cache_size = -512;
+                             PRAGMA soft_heap_limit = 4194304;
+                             PRAGMA shrink_memory;",
+                        );
+                        let _ = crate::memory::purge_os_allocator();
+                        vacuum_res = c.execute_batch("VACUUM");
+                    }
+                }
+
+                // Always restore platform-appropriate pragmas (never flip Android back to temp_store = MEMORY!).
+                let _ = c.execute_batch(&format!(
+                    "PRAGMA soft_heap_limit = 0;
+                     PRAGMA journal_mode = WAL;
+                     PRAGMA synchronous = NORMAL;
+                     PRAGMA temp_store = {default_temp_store};
+                     PRAGMA cache_size = {default_cache_kb};
+                     PRAGMA mmap_size = {default_mmap_bytes};
+                     PRAGMA journal_size_limit = {default_journal_limit};
+                     PRAGMA shrink_memory;"
+                ));
+                vacuum_res.map_err(|e| e.to_string())?;
             }
             if let Err(e) = ctx.kv.checkpoint("TRUNCATE") {
                 log::warn!("[Optimize] post-VACUUM checkpoint failed: {e}");
             }
+            let _ = crate::memory::purge_os_allocator();
             let post = size_of(&db_file);
             Ok(json!({"ok": true, "elapsedMs": t0.elapsed().as_millis() as u64, "preDbSize": pre, "postDbSize": post, "reclaimed": pre.saturating_sub(post), "chunksReclaimed": gc}))
         })

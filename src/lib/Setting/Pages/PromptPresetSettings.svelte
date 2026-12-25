@@ -5,7 +5,9 @@
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import SettingRenderer from "../SettingRenderer.svelte";
     import FolderedList, { type FolderedItemPlacement } from "src/lib/UI/FolderedList.svelte";
-    import { ArrowLeftIcon, GitCompare, HardDriveUploadIcon, InfoIcon, PlusIcon, SquarePenIcon } from "@lucide/svelte";
+    import { ArrowLeftIcon, GitCompare, HardDriveUploadIcon, InfoIcon, PlusIcon, SquarePenIcon, HistoryIcon } from "@lucide/svelte";
+    import { devDebugMode } from "src/ts/devDebugMode.svelte";
+    import SnapshotHistoryModal from "src/lib/Others/SnapshotHistoryModal.svelte";
     import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import PromptDiffModal from "src/lib/Others/PromptDiffModal.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
@@ -122,6 +124,19 @@
     // Prompt diff (display.showPromptComparison): pick two presets with the
     // compare icon to open the diff modal. Same flow as the sidebar picker.
     let showDiffModal = $state(false)
+    let presetSnapshotOpen = $state(false)
+    function captureActivePresetData() {
+        saveCurrentPreset()
+        return DBState.db.botPresets?.[DBState.db.botPresetsId] ?? {}
+    }
+    function restoreActivePresetData(data: unknown) {
+        if (!data || typeof data !== 'object') return
+        const idx = DBState.db.botPresetsId
+        if (!DBState.db.botPresets?.[idx]) return
+        DBState.db.botPresets[idx] = { ...DBState.db.botPresets[idx], ...(data as any) }
+        changeToPreset(idx, false)
+        void requestImmediateSave()
+    }
     let selectedDiffPreset = $state<number | null>(null)
     let firstPresetId = $state<number | null>(null)
     let secondPresetId = $state<number | null>(null)
@@ -202,7 +217,25 @@
 <div class="flex items-center gap-2 mt-2 mb-2">
     <ShButton size="sm" variant="ghost" onclick={backToList}><ArrowLeftIcon />{language.backToList}</ShButton>
     <span class="text-sm text-textcolor2 truncate">{DBState.db.botPresets?.[DBState.db.botPresetsId]?.name ?? '—'}</span>
+    {#if devDebugMode.enabled && DBState.db.botPresets?.[DBState.db.botPresetsId]}
+        <div class="ml-auto">
+            <ShButton size="sm" variant="outline" onclick={() => { presetSnapshotOpen = true }}>
+                <HistoryIcon size={14} /><span>{DBState.db.language === 'ko' ? '스냅샷' : 'Snapshots'}</span>
+            </ShButton>
+        </div>
+    {/if}
 </div>
+{#if devDebugMode.enabled && DBState.db.botPresets?.[DBState.db.botPresetsId]}
+    {@const activePreset = DBState.db.botPresets[DBState.db.botPresetsId]}
+    <SnapshotHistoryModal
+        bind:open={presetSnapshotOpen}
+        scopeKey={`preset:${(activePreset as any).id ?? DBState.db.botPresetsId}`}
+        kind="preset"
+        title={DBState.db.language === 'ko' ? `${activePreset.name || '프리셋'} · 버전 스냅샷` : `${activePreset.name || 'Preset'} · Snapshots`}
+        getCurrentData={captureActivePresetData}
+        onRestore={restoreActivePresetData}
+    />
+{/if}
 <SettingTabs
     tabs={[
         { label: language.basicInfo, value: 0 },

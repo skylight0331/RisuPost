@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
 
 @plugin '@tailwindcss/typography';
 
@@ -403,6 +403,28 @@ body {
   overscroll-behavior-y: none;
 }
 
+/* iOS Safari only (src/ts/gui/iosScrollRest.ts): html and body are each 1px taller, so the document
+   can rest 1px below the top without touching the bottom either; Safari then clears the layer it can
+   leave over the top band after an app switch. No overscroll, so no pull-to-refresh. */
+html.risu-ios-rest {
+  height: calc(var(--risu-height-size) + 1px);
+  overscroll-behavior-y: none;
+}
+
+html.risu-ios-rest body {
+  height: calc(var(--risu-height-size) + 1px);
+  overflow-y: visible;
+  overscroll-behavior-y: none;
+}
+
+/* The app stands fixed, so the document's 1px of travel never moves what is on screen */
+html.risu-ios-rest #app {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+
 .chattext p {
   color: var(--FontColorStandard);
 }
@@ -794,4 +816,60 @@ html.rp-low-spec *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   scroll-behavior: auto !important;
+}
+
+/* C6: Immersion / Novel Reader Mode & Reading Profiles (active ONLY when devDebugMode is enabled) */
+html.rp-reading-active .chattext {
+  font-size: var(--rp-read-scale, 100%) !important;
+  line-height: var(--rp-read-lh, 1.65) !important;
+}
+html.rp-reading-active .risu-chat > div {
+  max-width: var(--rp-read-width, 740px) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+html.rp-reading-immersion .nu-rail,
+html.rp-reading-immersion .nu-nav,
+html.rp-reading-immersion .nu-inspector,
+html.rp-reading-immersion .nu-chat-topbar,
+html.rp-reading-immersion .rs-sidebar {
+  display: none !important;
+}
+html.rp-reading-amoled .rp-thread {
+  --risu-theme-bgcolor: #0a0a0c !important;
+  --risu-theme-darkbg: #000000 !important;
+  --risu-theme-borderc: #222228 !important;
+  --risu-theme-darkborderc: #1c1c22 !important;
+  --color-bgcolor: #0a0a0c !important;
+  --color-darkbg: #000000 !important;
+  --color-borderc: #222228 !important;
+  --color-darkborderc: #1c1c22 !important;
+  background-color: #000000 !important;
+}
+html.rp-reading-sepia .rp-thread {
+  --risu-theme-bgcolor: #faf4e4 !important;
+  --risu-theme-darkbg: #ebe1c8 !important;
+  --risu-theme-selected: #e2d3b2 !important;
+  --risu-theme-borderc: #cbb992 !important;
+  --risu-theme-darkborderc: #d5c5a3 !important;
+  --risu-theme-textcolor: #2c2419 !important;
+  --risu-theme-textcolor2: #665845 !important;
+  --color-bgcolor: #faf4e4 !important;
+  --color-darkbg: #ebe1c8 !important;
+  --color-selected: #e2d3b2 !important;
+  --color-borderc: #cbb992 !important;
+  --color-darkborderc: #d5c5a3 !important;
+  --color-textcolor: #2c2419 !important;
+  --color-textcolor2: #665845 !important;
+  --FontColorStandard: #2c2419 !important;
+  --FontColorItalic: #4a3b2a !important;
+  --FontColorQuote1: #5b3a29 !important;
+  --FontColorQuote2: #3c503a !important;
+  background-color: #ebe1c8 !important;
+  color: #2c2419 !important;
+}
+html.rp-reading-sepia .rp-thread .chattext,
+html.rp-reading-sepia .rp-thread .chattext p,
+html.rp-reading-sepia .rp-thread .risu-chat {
+  color: #2c2419 !important;
 }

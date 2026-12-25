@@ -100,6 +100,7 @@ pub(crate) fn init_state(cfg: Config) -> Result<AppState, StartError> {
         stopping: AtomicBool::new(false),
         import_threads: std::sync::atomic::AtomicUsize::new(0),
         backup_sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
+        dev_debug: AtomicBool::new(false),
         cfg,
     }));
     state.account_import.set_apply(crate::routes::backup::account_apply_fn(&state));
@@ -461,6 +462,14 @@ async fn persist_loop(state: AppState) {
                         if fire {
                             *ctx.persist_due.lock_or_recover() = None;
                             let _ = ctx.write_pending(st, "database");
+                            // On Android/iOS, drop the temporary serialized DB view & shrink SQLite
+                            // right after persisting a turn so peak RAM returns to the OS before LMK triggers.
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            {
+                                let _ = ctx.release_derived(st);
+                                let _ = ctx.kv.try_shrink_memory();
+                                let _ = crate::memory::purge_os_allocator();
+                            }
                         }
                     })
                     .await;

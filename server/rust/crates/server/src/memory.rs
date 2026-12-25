@@ -73,36 +73,8 @@ pub fn release_memory() -> Released {
             }
         }
     }
-    {
-        let mut hooks = RELEASERS.lock().unwrap_or_else(|e| e.into_inner());
-        hooks.retain(|f| {
-            let alive = f();
-            if alive {
-                r.hooks += 1;
-            }
-            alive
-        });
-    }
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        extern "C" {
-            fn malloc_trim(pad: usize) -> std::ffi::c_int;
-        }
-        unsafe {
-            let _ = malloc_trim(0);
-        }
-    }
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GetCurrentProcess() -> *mut std::ffi::c_void;
-            fn SetProcessWorkingSetSize(h_process: *mut std::ffi::c_void, min: usize, max: usize) -> i32;
-        }
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        }
-    }
+    r.hooks += run_releasers();
+    let _ = purge_os_allocator();
     log::info!(
         "[Server] release memory: {} server(s), {} manifest cache entr(ies), {} DB cache(s) dropped{}, {} SQLite cache(s) shrunk, {} hook(s)",
         r.servers,
@@ -113,6 +85,74 @@ pub fn release_memory() -> Released {
         r.hooks
     );
     r
+}
+
+/// Runs registered external cache releasers (request-logs, model-jobs, sync caches)
+/// without acquiring `storage_queue`. Safe to call while already holding `storage_queue`.
+pub fn run_releasers() -> usize {
+    let mut count = 0usize;
+    let mut hooks = RELEASERS.lock().unwrap_or_else(|e| e.into_inner());
+    hooks.retain(|f| {
+        let alive = f();
+        if alive {
+            count += 1;
+        }
+        alive
+    });
+    count
+}
+
+/// Returns freed heap pages back to the OS allocator so Android/iOS LMK and
+/// SQLite VACUUM have maximum headroom.
+pub fn purge_os_allocator() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use std::os::raw::{c_char, c_int, c_void};
+        const RTLD_NOW: c_int = 2;
+        const M_PURGE: c_int = -101;
+        const M_PURGE_ALL: c_int = -104;
+        #[link(name = "dl")]
+        extern "C" {
+            fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        unsafe {
+            let libc = dlopen(c"libc.so".as_ptr(), RTLD_NOW);
+            if libc.is_null() {
+                return false;
+            }
+            let sym = dlsym(libc, c"mallopt".as_ptr());
+            if sym.is_null() {
+                return false;
+            }
+            let mallopt: extern "C" fn(c_int, c_int) -> c_int = std::mem::transmute(sym);
+            return mallopt(M_PURGE_ALL, 0) == 1 || mallopt(M_PURGE, 0) == 1;
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        unsafe {
+            return malloc_trim(0) != 0;
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetProcessWorkingSetSize(h_process: *mut std::ffi::c_void, min: usize, max: usize) -> i32;
+        }
+        unsafe {
+            return SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0;
+        }
+    }
+    #[cfg(not(any(target_os = "android", all(target_os = "linux", target_env = "gnu"), windows)))]
+    {
+        false
+    }
 }
 
 /// Write every running server's pending (debounced) database changes to disk

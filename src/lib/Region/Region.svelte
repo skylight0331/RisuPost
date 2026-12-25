@@ -132,6 +132,8 @@
     let returnScroll = 0
     let refresh = $state(0)
     let mounted = $state(false)
+    let kvSyncTimer: ReturnType<typeof setTimeout> | null = null
+    let lastKvPayload = ''
     const themeKey = 'risuregion.theme.v1'
     let theme = $state<'light' | 'dark'>('light')
     function toggleTheme() {
@@ -297,11 +299,36 @@
             }
         }
         mounted = true
+        if (host?.devDebug && host.loadLibrary) {
+            void host.loadLibrary().then(remoteRaw => {
+                if (!remoteRaw) return
+                const remote = parseLibrary(remoteRaw, true)
+                const byId = new Map(library.bookmarks.map(b => [b.id, b]))
+                let changed = false
+                for (const b of remote.bookmarks) {
+                    if (!byId.has(b.id)) {
+                        byId.set(b.id, b)
+                        changed = true
+                    }
+                }
+                const savedMerged = [...library.saved]
+                for (const s of remote.saved) {
+                    if (!savedMerged.some(x => sameQuery(x, s))) {
+                        savedMerged.push(s)
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    library = { ...library, bookmarks: [...byId.values()], saved: savedMerged.slice(0, 60) }
+                }
+            }).catch(() => {})
+        }
         const sync = (e: StorageEvent) => { if (e.key === storageKey) restore() }
         window.addEventListener('storage', sync)
         return () => {
             migration.abort()
             clearTimeout(timer)
+            if (kvSyncTimer) clearTimeout(kvSyncTimer)
             window.removeEventListener('popstate', route)
             window.removeEventListener('storage', sync)
         }
@@ -311,6 +338,14 @@
         try {
             const next = JSON.stringify(library)
             if (localStorage.getItem(storageKey) !== next) localStorage.setItem(storageKey, next)
+            if (host?.devDebug && host.saveLibrary && next !== lastKvPayload) {
+                const saveFn = host.saveLibrary
+                if (kvSyncTimer) clearTimeout(kvSyncTimer)
+                kvSyncTimer = setTimeout(() => {
+                    lastKvPayload = next
+                    void saveFn(next).catch(() => {})
+                }, 800)
+            }
         } catch { storageError = true }
     })
     $effect(() => {

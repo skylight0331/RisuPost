@@ -1,9 +1,11 @@
 <script lang="ts">
-    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon, SettingsIcon, GitBranchIcon, ListIcon, BugIcon } from '@lucide/svelte'
+    import { PlusIcon, XIcon, SearchIcon, ArrowLeftIcon, Maximize2Icon, SettingsIcon, GitBranchIcon, ListIcon, BugIcon, BookmarkIcon } from '@lucide/svelte'
     import { openPromptInspector } from 'src/ts/debug/promptInspector.svelte'
     import { SlidersHorizontalIcon, MessagesSquareIcon, PencilIcon, PackageIcon, CodeIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
-    import { DBState, selectedCharID } from 'src/ts/stores.svelte'
+    import { bookmarkListOpen, DBState, selectedCharID } from 'src/ts/stores.svelte'
+    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
+    import SetupBundleQuick from 'src/lib/SideBars/SetupBundleQuick.svelte'
     import { changeChatTo } from 'src/ts/globalApi.svelte'
     import { makeAgoText } from 'src/ts/util'
     import ModelBind from 'src/lib/SideBars/ModelBind.svelte'
@@ -110,7 +112,7 @@
         {:else}
             <div style="display:flex;flex-direction:column;gap:var(--nu-s-2);padding:var(--nu-s-3) var(--nu-s-3) var(--nu-s-1)">
                 <div style="display:flex;gap:var(--nu-s-2);align-items:center">
-                <button class="nu-btn nu-btn-secondary" style="justify-content:flex-start;flex:1" onclick={() => { createNewChat(); onPicked() }}>
+                <button class="nu-btn nu-btn-secondary" style="justify-content:flex-start;flex:1" onclick={() => { createNewChat(onPicked) }}>
                     <PlusIcon size={16} aria-hidden="true" />{language.newUi.newChat}
                 </button>
                 {#if chats.length > 1}
@@ -228,6 +230,23 @@
     {:else}
         <div class="nu-inspector-body">
             <div class="nu-classic-embed">
+                {#if devDebugMode.enabled}
+                    <SetupBundleQuick />
+                    {#if chara?.chats?.[chara.chatPage]}
+                        <div class="mt-3 flex flex-col gap-1">
+                            <label class="text-[11px] text-textcolor2 px-1" for="nu-inspector-authors-note">
+                                {language.authorNote}
+                            </label>
+                            <textarea
+                                id="nu-inspector-authors-note"
+                                rows="3"
+                                bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].note}
+                                placeholder={isKo ? '이 채팅에만 적용할 작가의 노트…' : "Per-chat author's note…"}
+                                class="w-full rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 text-xs text-textcolor resize-y outline-hidden focus:border-primary"
+                            ></textarea>
+                        </div>
+                    {/if}
+                {/if}
                 <ModelBind />
                 <PromptBind />
                 <PersonaBind />
@@ -235,8 +254,13 @@
                 <Toggles bind:chara={DBState.db.characters[$selectedCharID]} noContainer />
             </div>
         </div>
-        <div class="nu-inspector-foot">
-            <button class="nu-btn nu-btn-sm nu-btn-block" onclick={() => { openPromptInspector(); onPicked() }}>
+        <div class="nu-inspector-foot" style={devDebugMode.enabled ? 'display:flex;gap:var(--nu-s-2)' : undefined}>
+            {#if devDebugMode.enabled}
+                <button class="nu-btn nu-btn-sm" style="flex:1" onclick={() => { $bookmarkListOpen = true; onPicked() }}>
+                    <BookmarkIcon size={15} aria-hidden="true" />{language.bookmarks}
+                </button>
+            {/if}
+            <button class="nu-btn nu-btn-sm {devDebugMode.enabled ? '' : 'nu-btn-block'}" style={devDebugMode.enabled ? 'flex:1' : undefined} onclick={() => { openPromptInspector(); onPicked() }}>
                 <BugIcon size={15} aria-hidden="true" />{isKo ? '프롬프트 · 로어북 디버거' : 'Prompt & Lorebook Inspector'}
             </button>
         </div>

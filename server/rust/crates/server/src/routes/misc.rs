@@ -32,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/tunnel/start", post(tunnel_start))
         .route("/api/tunnel/stop", post(tunnel_stop))
         .route("/api/termux-notify", post(termux_notify))
+        .route("/api/dev-debug", get(dev_debug_get).post(dev_debug_post))
 }
 
 fn update_url(s: &AppState) -> String {
@@ -264,4 +265,26 @@ async fn termux_notify(State(s): State<AppState>, ConnectInfo(addr): ConnectInfo
             express::json(500, &json!({"error": "notification failed"}))
         }
     }
+}
+
+async fn dev_debug_get(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    express::ok_json(json!({ "enabled": s.is_dev_debug() }))
+}
+
+async fn dev_debug_post(State(s): State<AppState>, req: Request) -> Resp {
+    if let Err(r) = s.check_auth(req.headers()) {
+        return r;
+    }
+    let (parts, b) = req.into_parts();
+    let body = match body::parse_js(&parts.headers, b).await {
+        Ok(JsBody::Json(v)) => v,
+        Ok(_) => Value::Undefined,
+        Err(r) => return r,
+    };
+    let enabled = matches!(body.get("enabled"), Value::Bool(true));
+    s.dev_debug.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    express::ok_json(json!({ "ok": true, "enabled": enabled }))
 }

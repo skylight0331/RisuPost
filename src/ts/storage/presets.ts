@@ -225,7 +225,9 @@ export function saveCurrentPreset(){
         reasonEffort: db.reasoningEffort ?? 0,
         thinkingTokens: db.thinkingTokens ?? null,
         thinkingType: db.thinkingType ?? 'budget',
+        ...(db.deepseekThinkingType ? { deepseekThinkingType: db.deepseekThinkingType } : {}),
         adaptiveThinkingEffort: db.adaptiveThinkingEffort ?? 'high',
+        ...(db.deepseekReasoningEffort ? { deepseekReasoningEffort: db.deepseekReasoningEffort } : {}),
         outputImageModal: db.outputImageModal ?? false,
         seperateModelsForAxModels: false,
         seperateModels: null,
@@ -357,7 +359,9 @@ export function setPreset(db:Database, newPres: botPreset){
     db.reasoningEffort = newPres.reasonEffort ?? 0
     db.thinkingTokens = newPres.thinkingTokens ?? null
     db.thinkingType = newPres.thinkingType ?? 'budget'
+    if(newPres.deepseekThinkingType !== undefined) db.deepseekThinkingType = newPres.deepseekThinkingType
     db.adaptiveThinkingEffort = newPres.adaptiveThinkingEffort ?? 'high'
+    if(newPres.deepseekReasoningEffort !== undefined) db.deepseekReasoningEffort = newPres.deepseekReasoningEffort
     db.outputImageModal = newPres.outputImageModal ?? false
     // Model config (separated aux models) is decoupled from prompt presets in v6:
     // switching a prompt preset no longer overwrites db.seperateModels. The global

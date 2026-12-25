@@ -3796,6 +3796,25 @@ export const languageEnglish = {
     },
     editConfirmWithEnter: "Confirm message edit with Enter (Shift+Enter for newline)",
     languageRestartHint: "Close settings to apply the language change",
+    truncated: "Truncated",
+    truncatedMessage: "This generation was cut off by the token limit instead of finishing naturally. The message may be incomplete.",
+    pluginLoadOrder: "Plugin Load Order",
+    pluginLoadOrderDesc: "Plugins load from the top. Drag to reorder, then apply to reload the plugins.",
+    pluginLoadOrderPinned: "2.1 plugins always load first.",
+    confirmOnLeave: "Confirm Before Leaving the Page (Including Back Button)",
+    confirmLeavePage: "Do you want to leave this page?",
+    devDebugMode: {
+        title: "RisuPost Developer Debug Mode",
+        desc: "Enables developer beta performance optimizations, UI/UX upgrades, and experimental features on this device. Password required to enable.",
+        activeBadge: "Beta Active",
+        passwordTitle: "Developer Authentication",
+        passwordPrompt: "Enter the developer password to enable RisuPost Developer Debug Mode.",
+        passwordPlaceholder: "Password",
+        confirm: "Enable",
+        wrongPassword: "Incorrect password.",
+        enabledToast: "RisuPost Developer Debug Mode enabled.",
+        disabledToast: "RisuPost Developer Debug Mode disabled.",
+    },
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

@@ -584,7 +584,7 @@ export async function loadPlugins() {
 
 // Moved to pluginRegistry.ts (0.9.0 R5); re-exported, same objects.
 export { pluginV2 } from './pluginRegistry';
-export type { PluginV2ProviderArgument, PluginV2ProviderOptions, EditFunction } from './pluginRegistry';
+export type { PluginV2ProviderArgument, PluginV2ProviderOptions, PluginV2ProviderResult, EditFunction } from './pluginRegistry';
 
 export const allowedDbKeys = [
     'characters',
@@ -646,7 +646,7 @@ export const getV2PluginAPIs = () => {
             setDatabaseLite(db)
             trackPluginCharacterWrite(db.characters[charid]?.chaId ?? stored?.chaId, chatWrites)
         },
-        addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string }>, options?: PluginV2ProviderOptions) => {
+        addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string, noRetry?: boolean }>, options?: PluginV2ProviderOptions) => {
             let provs = get(customProviderStore)
             provs.push(name)
             pluginV2.providers.set(name, func)

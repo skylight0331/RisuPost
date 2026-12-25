@@ -1,4 +1,5 @@
 import type { ScriptMode } from 'src/ts/process/scripts'
+import { registerMemoryTrimHook } from 'src/ts/memoryTrim'
 
 export interface PromptSectionBreakdown {
     key: string
@@ -83,6 +84,17 @@ export const promptInspectorState = $state<{
     dryRunBusy: false,
     dryRunError: null,
 })
+
+registerMemoryTrimHook(() => {
+    if (!promptInspectorState.open && !promptInspectorState.dryRunBusy) {
+        promptInspectorState.lastTrace = null
+    }
+})
+
+/** True when the user actively opened the Prompt Inspector or triggered a Dry Run. */
+export function isPromptTraceDetailed(): boolean {
+    return promptInspectorState.open || promptInspectorState.dryRunBusy || !!activeTrace?.isDryRun
+}
 
 interface ActiveTrace {
     startedAt: number
@@ -175,7 +187,8 @@ export function finishPromptTrace(summary: {
         messages: summary.messages,
     }
     activeTrace = null
-    promptInspectorState.lastTrace = trace
+    // Freeze the trace snapshot so Svelte doesn't wrap megabytes of prompt strings in deep reactive proxies.
+    promptInspectorState.lastTrace = Object.freeze(trace)
 }
 
 export async function runPromptDryRun(): Promise<boolean> {

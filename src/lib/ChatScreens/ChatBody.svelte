@@ -10,6 +10,7 @@
     import { withShownScope } from "src/ts/process/generationPin";
     import { getShownCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc, resolvePrioritizedAssetManifestNames } from "src/ts/globalApi.svelte";
+    import { isDevDebugMode } from "src/ts/devDebugMode.svelte";
     import { get } from "svelte/store";
 
     interface Props {
@@ -24,6 +25,7 @@
         retranslate: boolean
         renderRevision?: number
         bodyRoot?: HTMLElement|null
+        isStreaming?: boolean
         modelShortName: string
         renderRawStreaming?: boolean
         rawStreamingText?: string
@@ -40,6 +42,7 @@
         retranslate = $bindable(false),
         renderRevision = 0,
         bodyRoot,
+        isStreaming = false,
         modelShortName = '',
         renderRawStreaming = false,
         rawStreamingText = '',
@@ -50,6 +53,7 @@
     let cameFromRawStreaming = false
     let lastCharArg:string|simpleCharacterArgument = null
     let lastChatId = -10
+    let lastWasStreaming = false
     type TranslationRequest = {
         data: string
         charArg: string | simpleCharacterArgument
@@ -234,22 +238,24 @@
     })
 
     const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number) => {
-        // track 'translated' and 'retranslate' state
+        // track 'translated', 'retranslate', and 'isStreaming' state
         translated;
         retranslate;
+        const streamingNow = isStreaming;
         const preservePendingContent = lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision
         let lastParsedQueue = ''
         let mode = 'notrim' as const
         try {
-            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId)){
+            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || (lastWasStreaming && !streamingNow)){
                 lastParsedQueue = ''
                 lastCharArg = charArg
                 lastChatId = chatID
+                lastWasStreaming = streamingNow
                 let translateText = false
                 try {
                     // The Auto Translation checkbox is hidden while Translator Language is
                     // Disabled (''), so a stale autoTranslate must not keep translating.
-                    if(DBState.db.autoTranslate && DBState.db.translator){
+                    if(DBState.db.autoTranslate && DBState.db.translator && !streamingNow){
                         if(DBState.db.autoTranslateCachedOnly && DBState.db.translatorType === 'llm'){
                             const cache = DBState.db.translateBeforeHTMLFormatting
                             ? await getLLMCache(data)
@@ -280,7 +286,7 @@
                     console.error(error)
                 }
             }
-            if(retranslate || translated){
+            if(!streamingNow && (retranslate || translated)){
                 const translationRequest = {
                     data,
                     charArg,
@@ -444,6 +450,14 @@
             return
         }
         markParsingResult
+        if (isDevDebugMode()) {
+            markParsingResult.then(async () => {
+                await tick() // Wait for Svelte to re-render the {:then} block into DOM
+                await checkImg()
+                if (bodyRoot) resolveInlayPlaceholders(bodyRoot)
+            })
+            return
+        }
         void checkImg()
         markParsingResult.then(async () => {
             await checkImg()

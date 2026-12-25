@@ -6,6 +6,7 @@
 
 import type { SettingItem } from './types';
 import { getShownChat, getDatabase, loadTogglesFromChat } from '../storage/database.svelte';
+import { isNativeAppShell } from '../leaveGuard';
 
 export const accessibilitySettingsItems: SettingItem[] = [
     // Checkboxes
@@ -253,6 +254,14 @@ export const accessibilitySettingsItems: SettingItem[] = [
         bindKey: 'hamburgerButtonBottom',
         helpKey: 'hamburgerButtonBottom',
         keywords: ['hamburger', 'button', 'bottom', 'menu', 'sidebar', 'accessibility'],
+    },
+    {
+        id: 'acc.confirmOnLeave',
+        type: 'check',
+        labelKey: 'confirmOnLeave',
+        bindKey: 'confirmOnLeave',
+        condition: () => !isNativeAppShell(),
+        keywords: ['confirm', 'leave', 'back', 'button', 'exit', 'close'],
     },
     {
         id: 'acc.moveInsteadOfCopyOnCMPConvert',

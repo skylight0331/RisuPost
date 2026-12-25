@@ -58,6 +58,7 @@ export const samplingParameterItems: SettingItem[] = [
         labelKey: 'temperature',
         helpKey: 'tempature',
         bindKey: 'temperature',
+        condition: (ctx) => ctx.modelInfo.parameters.includes('temperature'),
         options: {
             min: 0,
             max: 200,
@@ -147,6 +148,22 @@ export const modelSpecificParameterItems: SettingItem[] = [
         keywords: ['thinking', 'type', 'mode', 'adaptive', 'budget'],
     },
     {
+        id: 'params.deepseekThinkingType',
+        type: 'segmented',
+        fallbackLabel: 'Thinking Mode',
+        getValue: (db) => db.deepseekThinkingType ?? 'off',
+        setValue: (db, val) => { db.deepseekThinkingType = val },
+        condition: (ctx) =>
+            ctx.modelInfo.flags.includes(LLMFlags.deepSeekThinkingToggle),
+        options: {
+            segmentOptions: [
+                { value: 'off', label: 'Off' },
+                { value: 'enabled', label: 'Enabled' },
+            ]
+        },
+        keywords: ['thinking', 'type', 'mode', 'deepseek', 'reasoning'],
+    },
+    {
         id: 'params.thinkingTokens',
         type: 'slider',
         labelKey: 'thinkingTokens',
@@ -177,10 +194,29 @@ export const modelSpecificParameterItems: SettingItem[] = [
                 { value: 'low', label: 'Low' },
                 { value: 'medium', label: 'Medium' },
                 { value: 'high', label: 'High' },
+                { value: 'xhigh', label: 'XHigh', condition: (ctx) => ctx.modelInfo.flags.includes(LLMFlags.claudeXHighEffort) },
                 { value: 'max', label: 'Max' },
             ]
         },
         keywords: ['adaptive', 'thinking', 'effort'],
+    },
+    {
+        id: 'params.deepseekReasoningEffort',
+        type: 'segmented',
+        fallbackLabel: 'Reasoning Effort',
+        getValue: (db) => db.deepseekReasoningEffort ?? 'high',
+        setValue: (db, val) => { db.deepseekReasoningEffort = val },
+        condition: (ctx) =>
+            ctx.modelInfo.flags.includes(LLMFlags.deepSeekThinkingToggle) &&
+            ctx.db.deepseekThinkingType === 'enabled',
+        options: {
+            segmentOptions: [
+                { value: 'low', label: 'Low' },
+                { value: 'high', label: 'High' },
+                { value: 'max', label: 'Max' },
+            ]
+        },
+        keywords: ['deepseek', 'reasoning', 'effort'],
     },
     {
         id: 'params.topK',
@@ -247,33 +283,42 @@ export const modelSpecificParameterItems: SettingItem[] = [
     },
     {
         id: 'params.reasoningEffort',
-        type: 'slider',
+        type: 'segmented',
         fallbackLabel: 'Reasoning Effort',
         helpKey: 'reasoningEffort',
         bindKey: 'reasoningEffort',
-        condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort'),
+        condition: (ctx) =>
+            ctx.modelInfo.parameters.includes('reasoning_effort') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_none') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_xhigh') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_max'),
         options: {
-            min: -1,
-            max: 2,
-            step: 1,
-            fixed: 0,
-            disableable: true,
+            segmentOptions: [
+                { value: -1, label: 'Minimal', condition: (ctx) => !ctx.modelInfo.parameters.includes('reasoning_effort_none') && !ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') },
+                { value: -1, label: 'None', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_none') },
+                { value: 0, label: 'Low', condition: (ctx) => !ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') },
+                { value: 1, label: 'Medium' },
+                { value: 2, label: 'High' },
+                { value: 3, label: 'XHigh', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_xhigh') },
+                { value: 4, label: 'Max', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_max') },
+            ]
         },
-        keywords: ['reasoning', 'effort'],
+        keywords: ['reasoning', 'effort', 'xhigh', 'max'],
     },
     {
         id: 'params.verbosity',
-        type: 'slider',
+        type: 'segmented',
         fallbackLabel: 'Verbosity',
         helpKey: 'verbosity',
         bindKey: 'verbosity',
         condition: (ctx) => ctx.modelInfo.parameters.includes('verbosity'),
         options: {
-            min: 0,
-            max: 2,
-            step: 1,
-            fixed: 0,
-            disableable: true,
+            segmentOptions: [
+                { value: 0, label: 'Low' },
+                { value: 1, label: 'Medium' },
+                { value: 2, label: 'High' },
+            ]
         },
         keywords: ['verbosity', 'length'],
     },
@@ -290,8 +335,10 @@ export const allBasicParameterItems: SettingItem[] = [
 
     // Model-specific sampling parameters (in user-specified order)
     modelSpecificParameterItems.find(i => i.id === 'params.thinkingType')!,
+    modelSpecificParameterItems.find(i => i.id === 'params.deepseekThinkingType')!,
     modelSpecificParameterItems.find(i => i.id === 'params.thinkingTokens')!,
     modelSpecificParameterItems.find(i => i.id === 'params.adaptiveThinkingEffort')!,
+    modelSpecificParameterItems.find(i => i.id === 'params.deepseekReasoningEffort')!,
     ...samplingParameterItems, // temperature
     modelSpecificParameterItems.find(i => i.id === 'params.topK')!,
     modelSpecificParameterItems.find(i => i.id === 'params.minP')!,

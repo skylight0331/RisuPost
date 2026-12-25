@@ -1,6 +1,7 @@
 import { globalFetch } from "src/ts/globalApi.svelte";
 import { getDatabase } from "src/ts/storage/database.svelte";
 import { contextHash, type VectorArray } from "./hypamemory";
+import { getEmbeddingTokenCounter, MAX_EMBEDDING_TOKENS_PER_REQUEST } from "./embeddingBatch";
 
 export interface ContextualEmbeddingProvider {
   readonly modelId: string;
@@ -9,19 +10,44 @@ export interface ContextualEmbeddingProvider {
   getCacheKeySuffix(contextTexts?: string[]): string;
 }
 
+type VoyageContextModel = 'voyageContext3' | 'voyageContext4';
+
+interface VoyageContextModelConfig {
+  readonly modelKey: VoyageContextModel;
+  readonly apiModelId: string;
+  readonly displayName: string;
+  readonly cacheKeySuffix: string;
+  readonly outputDimension?: number;
+  readonly outputDtype?: 'float';
+}
+
+const VOYAGE_CONTEXT_MODELS: Record<VoyageContextModel, VoyageContextModelConfig> = {
+  voyageContext3: {
+    modelKey: 'voyageContext3',
+    apiModelId: 'voyage-context-3',
+    displayName: 'Voyage Context 3',
+    cacheKeySuffix: 'voyageContext3'
+  },
+  voyageContext4: {
+    modelKey: 'voyageContext4',
+    apiModelId: 'voyage-context-4',
+    displayName: 'Voyage Context 4',
+    cacheKeySuffix: 'voyageContext4|dim:2048',
+    outputDimension: 2048,
+    outputDtype: 'float'
+  }
+};
+
 export function isContextModel(model: string): boolean {
-  return model === 'voyageContext3' || model === 'voyageContext4';
+  return Object.prototype.hasOwnProperty.call(VOYAGE_CONTEXT_MODELS, model);
 }
 
 export function getContextProvider(model: string): ContextualEmbeddingProvider | null {
-  switch (model) {
-    case 'voyageContext3':
-      return new VoyageContextProvider('voyage-context-3', 'voyageContext3');
-    case 'voyageContext4':
-      return new VoyageContextProvider('voyage-context-4', 'voyageContext4');
-    default:
-      return null;
+  if (!isContextModel(model)) {
+    return null;
   }
+
+  return new VoyageContextProvider(VOYAGE_CONTEXT_MODELS[model as VoyageContextModel]);
 }
 
 const VOYAGE_API_URL = "https://api.voyageai.com/v1/contextualizedembeddings";
@@ -29,23 +55,29 @@ const MAX_CHUNKS_PER_REQUEST = 16000;
 const MAX_INPUTS_PER_REQUEST = 1000;
 
 class VoyageContextProvider implements ContextualEmbeddingProvider {
-  constructor(
-    readonly modelId: string,
-    private readonly cacheKey: string
-  ) {}
+  readonly modelId: string;
+
+  constructor(private readonly config: VoyageContextModelConfig) {
+    this.modelId = config.apiModelId;
+  }
 
   private getApiKey(): string {
     const db = getDatabase();
     const apiKey = db.voyageApiKey?.trim();
     if (!apiKey) {
-      throw new Error(`${this.modelId} requires a Voyage API Key`);
+      throw new Error(`${this.config.displayName} requires a Voyage API Key`);
     }
     return apiKey;
   }
 
   async embedDocumentGroups(groups: string[][]): Promise<VectorArray[][]> {
     const apiKey = this.getApiKey();
-    const batches = this.batchGroups(groups);
+    const countTokens = getEmbeddingTokenCounter(this.config.modelKey);
+    const tokenCounts = await Promise.all(groups.map(async group => {
+      const counts = await Promise.all(group.map(text => countTokens(text)));
+      return counts.reduce((sum, count) => sum + count, 0);
+    }));
+    const batches = this.batchGroups(groups, tokenCounts);
     const allResults: VectorArray[][] = new Array(groups.length);
 
     let groupOffset = 0;
@@ -58,9 +90,10 @@ class VoyageContextProvider implements ContextualEmbeddingProvider {
           "Content-Type": "application/json"
         },
         body: {
-          "model": this.modelId,
+          "model": this.config.apiModelId,
           "inputs": batch,
-          "input_type": "document"
+          "input_type": "document",
+          ...this.getOutputOptions()
         }
       });
 
@@ -92,8 +125,9 @@ class VoyageContextProvider implements ContextualEmbeddingProvider {
       },
       body: {
         "inputs": queries.map(s => [s]),
-        "model": this.modelId,
-        "input_type": "query"
+        "model": this.config.apiModelId,
+        "input_type": "query",
+        ...this.getOutputOptions()
       }
     });
 
@@ -110,26 +144,38 @@ class VoyageContextProvider implements ContextualEmbeddingProvider {
     const ctxPart = contextTexts && contextTexts.length > 1
       ? `|ctx:${contextHash(contextTexts)}`
       : '';
-    return `|${this.cacheKey}${ctxPart}`;
+    return `|${this.config.cacheKeySuffix}${ctxPart}`;
   }
 
-  private batchGroups(groups: string[][]): string[][][] {
+  private getOutputOptions(): { output_dimension?: number; output_dtype?: 'float' } {
+    return {
+      ...(this.config.outputDimension ? { output_dimension: this.config.outputDimension } : {}),
+      ...(this.config.outputDtype ? { output_dtype: this.config.outputDtype } : {})
+    };
+  }
+
+  private batchGroups(groups: string[][], tokenCounts: number[]): string[][][] {
     const batches: string[][][] = [];
     let currentBatch: string[][] = [];
     let currentChunkCount = 0;
+    let currentTokenCount = 0;
 
-    for (const group of groups) {
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
       if (
         currentBatch.length > 0 &&
         (currentBatch.length + 1 > MAX_INPUTS_PER_REQUEST ||
-         currentChunkCount + group.length > MAX_CHUNKS_PER_REQUEST)
+         currentChunkCount + group.length > MAX_CHUNKS_PER_REQUEST ||
+         currentTokenCount + tokenCounts[i] > MAX_EMBEDDING_TOKENS_PER_REQUEST)
       ) {
         batches.push(currentBatch);
         currentBatch = [];
         currentChunkCount = 0;
+        currentTokenCount = 0;
       }
       currentBatch.push(group);
       currentChunkCount += group.length;
+      currentTokenCount += tokenCounts[i];
     }
 
     if (currentBatch.length > 0) {

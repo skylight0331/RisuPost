@@ -209,15 +209,24 @@ impl Kv {
         Self::init(Connection::open_in_memory()?, threshold, PathBuf::from(":memory:"), None)
     }
 
+    /// Platform-tuned SQLite memory pragmas (`cache_size` KB, `mmap_size` bytes,
+    /// `temp_store`, `journal_size_limit` bytes). Shared by `Kv::init` and
+    /// `stats::optimize` so Android/iOS never silently revert to `temp_store = MEMORY`.
+    pub fn platform_pragmas() -> (i64, i64, &'static str, i64) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            (-4000, 0, "FILE", 33_554_432)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            (-16000, 67_108_864, "MEMORY", 268_435_456)
+        }
+    }
+
     fn init(conn: Connection, threshold: usize, path: PathBuf, save_dir: Option<&Path>) -> KvResult<Kv> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let (cache_kb, mmap_bytes, temp_store, journal_limit): (i64, i64, &str, i64) =
-            (-4000, 0, "FILE", 33_554_432);
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let (cache_kb, mmap_bytes, temp_store, journal_limit): (i64, i64, &str, i64) =
-            (-16000, 67_108_864, "MEMORY", 268_435_456);
+        let (cache_kb, mmap_bytes, temp_store, journal_limit) = Self::platform_pragmas();
         conn.pragma_update(None, "cache_size", cache_kb)?;
         conn.pragma_update(None, "temp_store", temp_store)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
@@ -551,6 +560,8 @@ impl Kv {
     }
 
     /// Mark-sweep chunk GC (chunkStore.gc). Returns chunks deleted.
+    /// Uses `NOT EXISTS` against `idx_manifest_hash` instead of `NOT IN` to avoid
+    /// materializing a large ephemeral hash list in RAM on mobile devices.
     pub fn gc_chunks(&self) -> KvResult<usize> {
         let conn = self.lock();
         conn.prepare_cached(
@@ -558,7 +569,12 @@ impl Kv {
              SELECT 1 FROM kv WHERE kv.key = manifest_chunks.manifest_key AND kv.value = ?)",
         )?
         .execute([CHUNK_MARKER])?;
-        let n = conn.prepare_cached("DELETE FROM chunks WHERE hash NOT IN (SELECT hash FROM manifest_chunks)")?.execute([]);
+        let n = conn
+            .prepare_cached(
+                "DELETE FROM chunks WHERE NOT EXISTS (
+                 SELECT 1 FROM manifest_chunks mc WHERE mc.hash = chunks.hash)",
+            )?
+            .execute([]);
         n
     }
 

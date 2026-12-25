@@ -10,10 +10,25 @@ export type LLMParameter =
     | 'frequency_penalty'
     | 'presence_penalty'
     | 'reasoning_effort'
+    | 'reasoning_effort_min_medium'
+    | 'reasoning_effort_none'
+    | 'reasoning_effort_xhigh'
+    | 'reasoning_effort_max'
     | 'thinking_tokens'
     | 'verbosity'
 
 export type ModelModeExtended = 'model' | 'submodel' | 'memory' | 'emotion' | 'otherAx' | 'translate'
+
+const reasoningCapabilityParameters: LLMParameter[] = [
+    'reasoning_effort_min_medium',
+    'reasoning_effort_none',
+    'reasoning_effort_xhigh',
+    'reasoning_effort_max',
+]
+
+export function isReasoningCapabilityParameter(parameter: LLMParameter): boolean {
+    return reasoningCapabilityParameters.includes(parameter)
+}
 
 export function setObjectValue<T>(obj: T, key: string, value: any): T {
     const splitKey = key.split('.')
@@ -132,7 +147,7 @@ export async function collectStreamingText(stream: ReadableStream<{ [key: string
     while (true) {
         const { done, value } = await reader.read()
         if (value) {
-            const firstKey = Object.keys(value)[0]
+            const firstKey = Object.keys(value).find((key) => !key.startsWith('__'))
             if (firstKey) {
                 lastChunk = value[firstKey] ?? lastChunk
             }
@@ -156,20 +171,30 @@ export function applyParameters(
     },
 ): Record<string, any> {
     const db = getDatabase()
+    const reasoningDisabledEffort = parameters.includes('reasoning_effort_none') ? 'none' : 'minimal'
+    const reasoningMinEffort = parameters.includes('reasoning_effort_min_medium') ? 'medium' : 'low'
+    const supportsXHighReasoning = parameters.includes('reasoning_effort_xhigh')
+    const supportsMaxReasoning = parameters.includes('reasoning_effort_max')
 
-    function getEffort(effort: number) {
+    function getEffort(effort: number, disabledEffort: 'minimal' | 'none' = 'minimal', supportsXHigh = false, supportsMax = false, minEffort: 'low' | 'medium' = 'low') {
         switch (effort) {
             case -1: {
-                return 'minimal'
+                return disabledEffort
             }
             case 0: {
-                return 'low'
+                return minEffort
             }
             case 1: {
                 return 'medium'
             }
             case 2: {
                 return 'high'
+            }
+            case 3: {
+                return supportsXHigh ? 'xhigh' : 'high'
+            }
+            case 4: {
+                return supportsMax ? 'max' : supportsXHigh ? 'xhigh' : 'high'
             }
             default: {
                 return 'medium'
@@ -209,6 +234,9 @@ export function applyParameters(
 
         for (const parameter of parameters) {
             let value: number | string = 0
+            if (isReasoningCapabilityParameter(parameter)) {
+                continue
+            }
             if (parameter === 'top_k' && arg.ignoreTopKIfZero && sepParams[parameter] === 0) {
                 continue
             }
@@ -260,7 +288,13 @@ export function applyParameters(
                     break
                 }
                 case 'reasoning_effort': {
-                    value = getEffort(sepParams.reasoning_effort)
+                    value = getEffort(
+                        sepParams.reasoning_effort,
+                        reasoningDisabledEffort,
+                        supportsXHighReasoning,
+                        supportsMaxReasoning,
+                        reasoningMinEffort
+                    )
                     break
                 }
                 case 'verbosity': {
@@ -285,6 +319,9 @@ export function applyParameters(
 
     for (const parameter of parameters) {
         let value: number | string = 0
+        if (isReasoningCapabilityParameter(parameter)) {
+            continue
+        }
         if (parameter === 'top_k' && arg.ignoreTopKIfZero && db.top_k === 0) {
             continue
         }
@@ -314,7 +351,13 @@ export function applyParameters(
                 break
             }
             case 'reasoning_effort': {
-                value = getEffort(db.reasoningEffort)
+                value = getEffort(
+                    db.reasoningEffort,
+                    reasoningDisabledEffort,
+                    supportsXHighReasoning,
+                    supportsMaxReasoning,
+                    reasoningMinEffort
+                )
                 break
             }
             case 'verbosity': {

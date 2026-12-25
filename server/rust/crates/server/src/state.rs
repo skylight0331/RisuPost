@@ -46,6 +46,8 @@ pub struct Inner {
     /// Per-server chunked backup upload sessions (owned by `AppState` so
     /// shutting down a server drops every session without leaking `Kv` handles).
     pub backup_sessions: Mutex<std::collections::HashMap<String, Arc<crate::routes::backup::ChunkedSession>>>,
+    /// Runtime gate for RisuPost Developer Debug Mode optimizations (Part A Rust).
+    pub dev_debug: AtomicBool,
 }
 
 impl std::ops::Deref for AppState {
@@ -141,6 +143,11 @@ impl Drop for WriteGuard {
 }
 
 impl AppState {
+    /// Whether RisuPost Developer Debug Mode optimizations are currently enabled.
+    pub fn is_dev_debug(&self) -> bool {
+        self.dev_debug.load(Ordering::Relaxed)
+    }
+
     /// Run `f` with the storage queue held, on the blocking pool (FIFO with
     /// every other storage operation).
     pub async fn with_db<T: Send + 'static>(&self, f: impl FnOnce(&DbCtx, &mut DbState) -> T + Send + 'static) -> T {

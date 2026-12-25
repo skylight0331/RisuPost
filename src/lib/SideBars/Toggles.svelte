@@ -6,11 +6,12 @@
     import { language } from "src/lang";
     import type { PromptItem } from "src/ts/process/prompt";
     import type { character } from "src/ts/storage/database.svelte";
-    import { getShownChat, getToggleUnsetValues, snapshotToggleBinding, snapshotToggleValues, saveTogglesToChat } from "src/ts/storage/database.svelte";
+    import { getShownChat, getToggleUnsetValues, loadTogglesFromChat, snapshotToggleBinding, snapshotToggleValues, saveTogglesToChat } from "src/ts/storage/database.svelte";
     import { alertConfirm, alertConfirmMulti, alertTogglePresets, notifySuccess } from "src/ts/alert";
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
-    import { PinIcon, SaveIcon, FolderHeartIcon } from "@lucide/svelte";
+    import { PinIcon, SaveIcon, FolderHeartIcon, RotateCcwIcon } from "@lucide/svelte";
+    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import ShAccordion from '../UI/GUI/ShAccordion.svelte'
     import ShButton from "../UI/GUI/ShButton.svelte";
     import ShSwitch from "../UI/GUI/ShSwitch.svelte";
@@ -78,6 +79,12 @@
     function updatePin() {
         saveTogglesToChat()
         notifySuccess(language.togglePinSaved)
+    }
+
+    function revertToPin() {
+        if (!currentChat) return
+        loadTogglesFromChat(currentChat)
+        notifySuccess(DBState.db.language === 'ko' ? '고정된 토글 값으로 되돌렸습니다.' : 'Reverted toggles to pinned values.')
     }
 
     // Same idea as the model binding's "save as default": new chats start
@@ -268,6 +275,13 @@
                 <span class="truncate">{isDirty ? dirtyCount : language.togglePinUpdateLabel}</span>
             </ShButton>
         </span>
+        {#if devDebugMode.enabled && isDirty}
+            <span use:tooltip={DBState.db.language === 'ko' ? '고정값으로 되돌리기' : 'Revert to pinned'}>
+                <ShButton variant="outline" size="icon" onclick={revertToPin} aria-label={DBState.db.language === 'ko' ? '고정값으로 되돌리기' : 'Revert to pinned'}>
+                    <RotateCcwIcon size={15} />
+                </ShButton>
+            </span>
+        {/if}
     {:else}
         <span class="flex-1 min-w-0 flex" use:tooltip={language.togglePinToChat}>
             <ShButton className="w-full" onclick={pinToChat}>

@@ -366,19 +366,29 @@ export async function requestClaude(arg:RequestDataArgumentExtended):Promise<req
     const thinkingType = resolveClaudeThinkingType(arg.modelInfo.flags, db.thinkingType)
 
     if(thinkingType === 'off'){
-        delete body.thinking
+        if(arg.modelInfo.flags.includes(LLMFlags.claudeThinkingOnByDefault)){
+            body.thinking = { type: 'disabled' }
+        }
+        else {
+            delete body.thinking
+        }
     }
     else if(thinkingType === 'adaptive' && arg.modelInfo.flags.includes(LLMFlags.claudeAdaptiveThinking)){
         // Adaptive thinking mode
         delete body.thinking
-        body.thinking = { type: 'adaptive' }
-        body.output_config = { effort: db.adaptiveThinkingEffort ?? 'high' }
+        body.thinking = { type: 'adaptive', display: 'summarized' }
+        let effort = db.adaptiveThinkingEffort ?? 'high'
+        if(effort === 'xhigh' && !arg.modelInfo.flags.includes(LLMFlags.claudeXHighEffort)){
+            effort = 'high'
+        }
+        body.output_config = { effort }
     }
     else if(body?.thinking?.budget_tokens === 0){
         delete body.thinking
     }
     else if(body?.thinking?.budget_tokens && body?.thinking?.budget_tokens > 0){
         body.thinking.type = 'enabled'
+        body.thinking.display = 'summarized'
     }
     else if(body?.thinking?.budget_tokens === null){
         delete body.thinking
@@ -829,6 +839,7 @@ export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string
         }
         let breakError = ''
         let thinking = false
+        let stopReason = ''
         let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
         let cancelled = false
 
@@ -869,6 +880,10 @@ export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string
                             }
                         }
 
+                        if(parsedData?.type === 'message_delta' && parsedData?.delta?.stop_reason){
+                            stopReason = parsedData.delta.stop_reason
+                        }
+
                         if(parsedData?.type === 'error'){
                             const errormsg:string = parsedData?.error?.message
                             // getDatabase() here, not the `db` const declared further down
@@ -906,7 +921,7 @@ export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string
                         if(done){
                             break
                         }
-                        parserData += (decoder.decode(value))
+                        parserData += decoder.decode(value, { stream: true })
                         let parts = parserData.split('\n')
                         for(;i<parts.length-1;i++){
                             prevText = text
@@ -966,9 +981,11 @@ export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string
                 try {
                     if(thinking){
                         text += "</Thoughts>\n\n"
-                        controller.enqueue({
-                            "0": text
-                        })
+                        const finalChunk: StreamResponseChunk = { "0": text }
+                        if(stopReason) finalChunk["__finish_reason"] = stopReason
+                        controller.enqueue(finalChunk)
+                    } else if(stopReason){
+                        controller.enqueue({ "0": text, "__finish_reason": stopReason })
                     }
                     controller.close()
                 } catch {
@@ -1140,14 +1157,17 @@ export async function requestClaudeHTTP(replacerURL:string, headers:{[key:string
     }
 
     arg.additionalOutput ??= ""
+    const stopReason: string | undefined = res?.data?.stop_reason
     if(arg.extractJson && db.jsonSchemaEnabled){
         return {
             type: 'success',
-            result: arg.additionalOutput + extractJSON(resText, db.jsonSchema)
+            result: arg.additionalOutput + extractJSON(resText, db.jsonSchema),
+            finishReason: stopReason
         }
     }
     return {
         type: 'success',
-        result: arg.additionalOutput + resText
+        result: arg.additionalOutput + resText,
+        finishReason: stopReason
     }
 }

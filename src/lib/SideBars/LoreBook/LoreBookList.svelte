@@ -8,17 +8,41 @@
     import { sleep, sortableOptions } from "src/ts/util";
     import { v4 } from "uuid";
     import { notifyError } from "src/ts/alert";
+    import { getLoreBookSubtree } from "src/ts/process/lorebookFolders";
 
     let reinitializeSortable = false;
+
+    const removeBook = (lore: loreBook[], book: loreBook) => {
+        const removed = getLoreBookSubtree(lore, book)
+        for (const item of removed) {
+            if (openedRefs.has(item)) {
+                onClose(item.mode !== 'folder', item)
+            }
+        }
+
+        // Recursive lists share this array with the owning character, chat, or global lorebook.
+        lore.splice(0, lore.length, ...lore.filter(item => !removed.has(item)))
+    }
 
     interface Props {
         globalMode?: boolean;
         submenu?: number;
         externalLoreBooks?: loreBook[];
-        showFolder?: string
+        showFolder?: string;
+        searchQuery?: string;
     }
 
-    let { globalMode = false, submenu = 0, externalLoreBooks = null, showFolder = '' }: Props = $props();
+    let { globalMode = false, submenu = 0, externalLoreBooks = null, showFolder = '', searchQuery = '' }: Props = $props();
+    const normalizedSearch = $derived(searchQuery.trim().toLocaleLowerCase());
+    function matchesLoreSearch(book: loreBook, allBooks: loreBook[]): boolean {
+        if (!normalizedSearch) return true;
+        const hay = `${book.comment ?? ''}\n${book.key ?? ''}\n${book.secondkey ?? ''}\n${book.content ?? ''}`.toLocaleLowerCase();
+        if (hay.includes(normalizedSearch)) return true;
+        if (book.mode === 'folder') {
+            return allBooks.some(child => child.folder === book.key && matchesLoreSearch(child, allBooks));
+        }
+        return false;
+    }
     let stb: Sortable = null
     let ele: HTMLDivElement = $state()
     let sorted = $state(0)
@@ -359,40 +383,19 @@
                  The script-side globalMode logic (counts, drag write-back) already
                  targets this array; this branch was left empty and showed nothing. -->
             {@const globalLore = DBState.db.loreBook[DBState.db.loreBookPage].data}
-            {@const visibleItems = globalLore.filter(book => (!showFolder && !book.folder) || (showFolder === book.folder))}
+            {@const visibleItems = globalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, globalLore))}
             {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
             {#if globalLore.length === 0}
                 <span class="text-textcolor2">No Lorebook</span>
             {:else}
                 {#each globalLore as book, i}
-                    {#if (!showFolder && !book.folder) || (showFolder === book.folder)}
+                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, globalLore)}
                         <LoreBookData idgroup={idgroup} bind:value={DBState.db.loreBook[DBState.db.loreBookPage].data[i]} idx={i}
                         isOpen={openedRefs.has(book)}
                         openFolders={openFolders()}
                         isLastInContainer={book === lastVisibleItem}
-                        onRemove={() => {
-                            if (openedRefs.has(book)) {
-                                onClose(book.mode !== 'folder', book)
-                            }
-
-                            let lore = DBState.db.loreBook[DBState.db.loreBookPage].data
-
-                            if (book.mode === 'folder') {
-                                lore.forEach(item => {
-                                    if (item.folder === book.key && openedRefs.has(item)) {
-                                        onClose(true, item)
-                                    }
-                                })
-
-                                lore = lore.filter(item =>
-                                    item !== book && item.folder !== book.key
-                                )
-                            } else {
-                                lore.splice(i, 1)
-                            }
-
-                            DBState.db.loreBook[DBState.db.loreBookPage].data = lore
-                        }}
+                        searchQuery={searchQuery}
+                        onRemove={() => removeBook(DBState.db.loreBook[DBState.db.loreBookPage].data, book)}
                         onOpen={(isDetail = true) => onOpen(isDetail, book)}
                         onClose={(isDetail = true) => onClose(isDetail, book)}
                         bind:externalLoreBooks={DBState.db.loreBook[DBState.db.loreBookPage].data}/>
@@ -403,50 +406,19 @@
                 {/each}
             {/if}
         {:else if externalLoreBooks}
-            {@const visibleItems = externalLoreBooks.filter(book => (!showFolder && !book.folder) || (showFolder === book.folder))}
+            {@const visibleItems = externalLoreBooks.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, externalLoreBooks))}
             {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
             {#if externalLoreBooks.length === 0}
                 <span class="text-textcolor2">No Lorebook</span>
             {:else}
                 {#each externalLoreBooks as book, i}
-                    {#if (!showFolder && !book.folder) || (showFolder === book.folder)}
+                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, externalLoreBooks)}
                         <LoreBookData idgroup={idgroup} bind:value={externalLoreBooks[i]} idx={i} 
                         isOpen={openedRefs.has(book)}
                         openFolders={openFolders()}
                         isLastInContainer={book === lastVisibleItem}
-                        onRemove={() => {
-                            // isDetail must use the same basis as the open side
-                            // (LoreBookData passes value.mode !== 'folder'). Keying it
-                            // off book.folder — the parent folder key — leaked the
-                            // counter for lore inside a folder and drove it negative
-                            // for an open top-level folder.
-                            if (openedRefs.has(book)) {
-                                onClose(book.mode !== 'folder', book)
-                            }
-                            
-                            const lore = externalLoreBooks
-
-                            // When deleting a folder, also delete all items that belong to that folder
-                            if (book.mode === 'folder') {
-                                // Close items belonging to the folder if they are open
-                                lore.forEach(item => {
-                                    if (item.folder === book.key && openedRefs.has(item)) {
-                                        onClose(true, item)
-                                    }
-                                })
-
-                                // Remove the folder and its items in place. externalLoreBooks is not
-                                // $bindable, so reassigning it here would drop the deletion on the
-                                // floor and the folder would come back on re-entry.
-                                const kept = lore.filter(item =>
-                                    item !== book && item.folder !== book.key
-                                )
-                                lore.splice(0, lore.length, ...kept)
-                            } else {
-                                // Delete regular item
-                                lore.splice(i, 1)
-                            }
-                        }}
+                        searchQuery={searchQuery}
+                        onRemove={() => removeBook(externalLoreBooks, book)}
                         onOpen={(isDetail = true) => onOpen(isDetail, book)}
                         onClose={(isDetail = true) => onClose(isDetail, book)}
                         bind:externalLoreBooks={externalLoreBooks} />
@@ -457,49 +429,20 @@
                 {/each}
             {/if}
         {:else if submenu === 0}
-            {@const visibleItems = DBState.db.characters[$selectedCharID].globalLore.filter(book => (!showFolder && !book.folder) || (showFolder === book.folder))}
+            {@const charGlobalLore = DBState.db.characters[$selectedCharID].globalLore}
+            {@const visibleItems = charGlobalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, charGlobalLore))}
             {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if DBState.db.characters[$selectedCharID].globalLore.length === 0}
+            {#if charGlobalLore.length === 0}
                 <span class="text-textcolor2">No Lorebook</span>
             {:else}
-                {#each DBState.db.characters[$selectedCharID].globalLore as book, i}
-                    {#if (!showFolder && !book.folder) || (showFolder === book.folder)}
+                {#each charGlobalLore as book, i}
+                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, charGlobalLore)}
                         <LoreBookData idgroup={idgroup} bind:value={DBState.db.characters[$selectedCharID].globalLore[i]} idx={i} 
                         isOpen={openedRefs.has(book)}
                         openFolders={openFolders()}
                         isLastInContainer={book === lastVisibleItem}
-                        onRemove={() => {
-                            // isDetail must use the same basis as the open side
-                            // (LoreBookData passes value.mode !== 'folder'). Keying it
-                            // off book.folder — the parent folder key — leaked the
-                            // counter for lore inside a folder and drove it negative
-                            // for an open top-level folder.
-                            if (openedRefs.has(book)) {
-                                onClose(book.mode !== 'folder', book)
-                            }
-                            
-                            let lore  = DBState.db.characters[$selectedCharID].globalLore
-                            
-                            // When deleting a folder, also delete all items that belong to that folder
-                            if (book.mode === 'folder') {
-                                // Close items belonging to the folder if they are open
-                                lore.forEach(item => {
-                                    if (item.folder === book.key && openedRefs.has(item)) {
-                                        onClose(true, item)
-                                    }
-                                })
-                                
-                                // Filter out the folder and all items belonging to it
-                                lore = lore.filter(item => 
-                                    item !== book && item.folder !== book.key
-                                )
-                            } else {
-                                // Delete regular item
-                                lore.splice(i, 1)
-                            }
-                            
-                            DBState.db.characters[$selectedCharID].globalLore = lore
-                        }} 
+                        searchQuery={searchQuery}
+                        onRemove={() => removeBook(DBState.db.characters[$selectedCharID].globalLore, book)} 
                         onOpen={(isDetail = true) => onOpen(isDetail, book)}
                         onClose={(isDetail = true) => onClose(isDetail, book)}
                         bind:externalLoreBooks={DBState.db.characters[$selectedCharID].globalLore}/>
@@ -510,49 +453,20 @@
                 {/each}
             {/if}
         {:else if submenu === 1}
-            {@const visibleItems = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore.filter(book => (!showFolder && !book.folder) || (showFolder === book.folder))}
+            {@const chatLocalLore = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore}
+            {@const visibleItems = chatLocalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, chatLocalLore))}
             {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore.length === 0}
+            {#if chatLocalLore.length === 0}
                 <span class="text-textcolor2">No Lorebook</span>
             {:else}
-                {#each DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore as book, i}
-                    {#if (!showFolder && !book.folder) || (showFolder === book.folder)}
+                {#each chatLocalLore as book, i}
+                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, chatLocalLore)}
                         <LoreBookData idgroup={idgroup} bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore[i]} idx={i} 
                         isOpen={openedRefs.has(book)}
                         openFolders={openFolders()}
                         isLastInContainer={book === lastVisibleItem}
-                        onRemove={() => {
-                            // isDetail must use the same basis as the open side
-                            // (LoreBookData passes value.mode !== 'folder'). Keying it
-                            // off book.folder — the parent folder key — leaked the
-                            // counter for lore inside a folder and drove it negative
-                            // for an open top-level folder.
-                            if (openedRefs.has(book)) {
-                                onClose(book.mode !== 'folder', book)
-                            }
-                            
-                            let lore  = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore
-                            
-                            // When deleting a folder, also delete all items that belong to that folder
-                            if (book.mode === 'folder') {
-                                // Close items belonging to the folder if they are open
-                                lore.forEach(item => {
-                                    if (item.folder === book.key && openedRefs.has(item)) {
-                                        onClose(true, item)
-                                    }
-                                })
-                                
-                                // Filter out the folder and all items belonging to it
-                                lore = lore.filter(item => 
-                                    item !== book && item.folder !== book.key
-                                )
-                            } else {
-                                // Delete regular item
-                                lore.splice(i, 1)
-                            }
-                            
-                            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore = lore
-                        }} 
+                        searchQuery={searchQuery}
+                        onRemove={() => removeBook(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore, book)} 
                         onOpen={(isDetail = true) => onOpen(isDetail, book)}
                         onClose={(isDetail = true) => onClose(isDetail, book)}
                         bind:externalLoreBooks={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore}/>

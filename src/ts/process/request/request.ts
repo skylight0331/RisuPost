@@ -73,6 +73,7 @@ interface requestDataArgument{
     useEmotion?:boolean
     continue?:boolean
     chatId?:string
+    chatSessionId?:string
     // The REAL chat id (chat.id) of the chat being generated. Distinct from
     // `chatId` above, which is the per-request generationId (historical name;
     // see generation-state-keying.md §1-bis). Absent for aux requests
@@ -142,6 +143,7 @@ export type requestDataResponse = {
     failByServerError?: boolean
     model?: string
     modelLabel?: string
+    finishReason?: string
 }|{
     type: "streaming",
     result: ReadableStream<StreamResponseChunk>,
@@ -164,6 +166,15 @@ export type requestDataResponse = {
 }
 
 export interface StreamResponseChunk{[key:string]:string}
+
+/**
+ * Stop reasons that mean the generation was cut off by a limit
+ * instead of finishing naturally (OpenAI: length, Anthropic: max_tokens,
+ * Google: MAX_TOKENS).
+ */
+export function isTruncatedFinishReason(reason?: string): boolean {
+    return reason === 'length' || reason === 'max_tokens' || reason === 'MAX_TOKENS'
+}
 
 export async function requestChatData(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
     // 0.9.4: an aux request of a rotating send reads its own model as "the
@@ -1735,6 +1746,7 @@ async function requestPlugin(arg:RequestDataArgumentExtended):Promise<requestDat
             return {
                 type: 'fail',
                 result: content,
+                noRetry: d.noRetry === true,
                 model: responseModel
             }
         }

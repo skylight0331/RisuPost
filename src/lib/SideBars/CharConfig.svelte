@@ -40,8 +40,12 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import SliderInput from "../UI/GUI/SliderInput.svelte";
     import { openAssetEditor } from "src/ts/assetEditor/open";
     import { Layers as LayersIcon } from '@lucide/svelte'
-    import { WrenchIcon } from '@lucide/svelte'
+    import { WrenchIcon, HistoryIcon } from '@lucide/svelte'
     import DevTool from "./DevTool.svelte";
+    import SnapshotHistoryModal from "../Others/SnapshotHistoryModal.svelte";
+    import { devDebugMode } from "src/ts/devDebugMode.svelte";
+    import { requestImmediateSave } from "src/ts/globalApi.svelte";
+    import { ReloadGUIPointer } from "src/ts/stores.svelte";
 
     interface Props {
         /** New UI only: a wrench tab after Share that shows the developer
@@ -53,6 +57,42 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     const DEV_TOOL_SUBMENU = 7
 
     let iconRemoveMode = $state(false)
+    let charSnapshotOpen = $state(false)
+    function captureCharacterSnapshotData() {
+        const c = currentCharacter
+        if (!c) return {}
+        return {
+            name: c.name,
+            desc: c.desc,
+            personality: c.personality,
+            scenario: c.scenario,
+            firstMessage: c.firstMessage,
+            alternateGreetings: c.alternateGreetings,
+            systemPrompt: c.systemPrompt,
+            replaceGlobalNote: c.replaceGlobalNote,
+            creatorNotes: c.creatorNotes,
+            globalLore: c.globalLore,
+            customscript: c.customscript,
+        }
+    }
+    function restoreCharacterSnapshotData(data: unknown) {
+        const c = currentCharacter
+        if (!c || !data || typeof data !== 'object') return
+        const d = data as Record<string, any>
+        if (typeof d.name === 'string') c.name = d.name
+        if (typeof d.desc === 'string') c.desc = d.desc
+        if (typeof d.personality === 'string') c.personality = d.personality
+        if (typeof d.scenario === 'string') c.scenario = d.scenario
+        if (typeof d.firstMessage === 'string') c.firstMessage = d.firstMessage
+        if (Array.isArray(d.alternateGreetings)) c.alternateGreetings = d.alternateGreetings
+        if (typeof d.systemPrompt === 'string') c.systemPrompt = d.systemPrompt
+        if (typeof d.replaceGlobalNote === 'string') c.replaceGlobalNote = d.replaceGlobalNote
+        if (typeof d.creatorNotes === 'string') c.creatorNotes = d.creatorNotes
+        if (Array.isArray(d.globalLore)) c.globalLore = d.globalLore
+        if (Array.isArray(d.customscript)) c.customscript = d.customscript
+        void requestImmediateSave()
+        $ReloadGUIPointer += 1
+    }
     let pkgIncludeCharacter = $state(true)
     let pkgIncludeChats = $state(true)
     let pkgIncludePersona = $state(true)
@@ -288,6 +328,11 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         licensed = (DBState.db.characters[$selectedCharID].type === 'character') ? (DBState.db.characters[$selectedCharID] as character).license : ''
     });
     $effect.pre(() => {
+        if (licensed === 'private' && $CharConfigSubMenu !== 0 && $CharConfigSubMenu !== 6) {
+            $CharConfigSubMenu = 0
+        }
+    });
+    $effect.pre(() => {
         if (!currentCharacter) return
         if (DBState.db.characters[$selectedCharID].ttsMode === 'novelai' && (DBState.db.characters[$selectedCharID] as character).naittsConfig === undefined) {
             (DBState.db.characters[$selectedCharID] as character).naittsConfig = {
@@ -407,30 +452,39 @@ import ShButton from "../UI/GUI/ShButton.svelte";
 </script>
 
 {#if currentCharacter}
-{#if licensed !== 'private' && !$MobileGUI}
+{#if licensed === 'private' && !$MobileGUI}
     <div class="flex mb-2" class:gap-2={iconButtonSize === 24} class:gap-1={iconButtonSize < 24}>
-        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 0}}>
+        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={devDebugMode.enabled ? language.basicInfo : undefined} aria-label={devDebugMode.enabled ? language.basicInfo : undefined} onclick={() => {$CharConfigSubMenu = 0}}>
             <UserIcon size={iconButtonSize} />
         </button>
-        <button class={$CharConfigSubMenu === 1 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 1}}>
+        <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} onclick={() => {$CharConfigSubMenu = 6}}>
+            <Share2Icon size={iconButtonSize} />
+        </button>
+    </div>
+{:else if !$MobileGUI}
+    <div class="flex mb-2" class:gap-2={iconButtonSize === 24} class:gap-1={iconButtonSize < 24}>
+        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={devDebugMode.enabled ? language.basicInfo : undefined} aria-label={devDebugMode.enabled ? language.basicInfo : undefined} onclick={() => {$CharConfigSubMenu = 0}}>
+            <UserIcon size={iconButtonSize} />
+        </button>
+        <button class={$CharConfigSubMenu === 1 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.display : undefined} aria-label={devDebugMode.enabled ? language.display : undefined} onclick={() => {$CharConfigSubMenu = 1}}>
             <SmileIcon size={iconButtonSize} />
         </button>
-        <button class={$CharConfigSubMenu === 3 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 3}}>
+        <button class={$CharConfigSubMenu === 3 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.loreBook : undefined} aria-label={devDebugMode.enabled ? language.loreBook : undefined} onclick={() => {$CharConfigSubMenu = 3}}>
             <BookIcon size={iconButtonSize} />
         </button>
         {#if DBState.db.characters[$selectedCharID].type === 'character'}
-            <button class={$CharConfigSubMenu === 5 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 5}}>
+            <button class={$CharConfigSubMenu === 5 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? 'TTS' : undefined} aria-label={devDebugMode.enabled ? 'TTS' : undefined} onclick={() => {$CharConfigSubMenu = 5}}>
                 <Volume2Icon size={iconButtonSize} />
             </button>
-            <button class={$CharConfigSubMenu === 4 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 4}}>
+            <button class={$CharConfigSubMenu === 4 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.scripts : undefined} aria-label={devDebugMode.enabled ? language.scripts : undefined} onclick={() => {$CharConfigSubMenu = 4}}>
                 <Braces size={iconButtonSize} />
             </button>
         {/if}
-        <button class={$CharConfigSubMenu === 2 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 2}}>
+        <button class={$CharConfigSubMenu === 2 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.advancedSettings : undefined} aria-label={devDebugMode.enabled ? language.advancedSettings : undefined} onclick={() => {$CharConfigSubMenu = 2}}>
             <ActivityIcon size={iconButtonSize} />
         </button>
         {#if DBState.db.characters[$selectedCharID].type === 'character'}
-            <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} onclick={() => {$CharConfigSubMenu = 6}}>
+            <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} onclick={() => {$CharConfigSubMenu = 6}}>
                 <Share2Icon size={iconButtonSize} />
             </button>
         {/if}
@@ -441,7 +495,25 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                 <WrenchIcon size={iconButtonSize} />
             </button>
         {/if}
+        {#if devDebugMode.enabled && currentCharacter?.chaId}
+            <button class="text-textcolor2 hover:text-primary ml-auto cursor-pointer"
+                title={DBState.db.language === 'ko' ? '캐릭터 로컬 버전 스냅샷' : 'Character version snapshots'}
+                aria-label={DBState.db.language === 'ko' ? '캐릭터 로컬 버전 스냅샷' : 'Character version snapshots'}
+                onclick={() => { charSnapshotOpen = true }}>
+                <HistoryIcon size={iconButtonSize - 2} />
+            </button>
+        {/if}
     </div>
+{/if}
+{#if devDebugMode.enabled && currentCharacter?.chaId}
+    <SnapshotHistoryModal
+        bind:open={charSnapshotOpen}
+        scopeKey={`character:${currentCharacter.chaId}`}
+        kind="character"
+        title={DBState.db.language === 'ko' ? `${currentCharacter.name} · 캐릭터 스냅샷` : `${currentCharacter.name} · Snapshots`}
+        getCurrentData={captureCharacterSnapshotData}
+        onRestore={restoreCharacterSnapshotData}
+    />
 {/if}
 
 
@@ -479,11 +551,8 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     />
     <span class="text-textcolor2 mb-6 text-sm">{tokens.localNote} {language.tokens}</span>
 
-{:else if licensed === 'private'}
+{:else if licensed === 'private' && $CharConfigSubMenu !== 6}
     <span>You are not allowed</span>
-    {(() => {
-        $CharConfigSubMenu = 0
-    })()}
 {:else if $CharConfigSubMenu === 1}
     {#if !$MobileGUI}
         <h2 class="mb-2 text-2xl font-bold mt-2">{language.characterDisplay}</h2>
@@ -873,36 +942,39 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         </div>
     {/if}
 
-    {#if !licenseRestricted}
-        <Button size="md" onclick={async () => {
-            const res = await exportChar($selectedCharID)
-        }} className="mt-2">{language.exportCharacter}</Button>
-        {#if currentCharacter && !currentCharacter.coldstorage}
-            <Button size="md" className="mt-2" onclick={() => import('src/ts/revisionPicker').then(m => m.applyRevision('bot', $selectedCharID))}>
-                {DBState.db.language === 'ko' ? '대화 유지하고 봇 업데이트' : 'Update bot and keep chats'}
-            </Button>
+    <!-- Edit-protected characters only get the deactivate / move-to-trash buttons -->
+    {#if licensed !== 'private'}
+        {#if !licenseRestricted}
+            <Button size="md" onclick={async () => {
+                const res = await exportChar($selectedCharID)
+            }} className="mt-2">{language.exportCharacter}</Button>
+            {#if currentCharacter && !currentCharacter.coldstorage}
+                <Button size="md" className="mt-2" onclick={() => import('src/ts/revisionPicker').then(m => m.applyRevision('bot', $selectedCharID))}>
+                    {DBState.db.language === 'ko' ? '대화 유지하고 봇 업데이트' : 'Update bot and keep chats'}
+                </Button>
+            {/if}
         {/if}
-    {/if}
 
-    <Button size="md" className="mt-2" disabled={converting} onclick={async () => {
-        if(converting){
-            return
-        }
-        converting = true
-        try {
-            const char = getShownCharacter() as character
-            // Hydrate first: copying the descriptor would make the new module
-            // share the character's manifest, so editing one would change the
-            // other until the next reload.
-            const m = convertCharacterToModule(await hydrateCharacterAssets(char))
-            DBState.db.modules.push(m)
-            notifySuccess(language.successfullyConverted)
-        } catch (error) {
-            alertError(`${error}`)
-        } finally {
-            converting = false
-        }
-    }}>{language.convertToModule}</Button>
+        <Button size="md" className="mt-2" disabled={converting} onclick={async () => {
+            if(converting){
+                return
+            }
+            converting = true
+            try {
+                const char = getShownCharacter() as character
+                // Hydrate first: copying the descriptor would make the new module
+                // share the character's manifest, so editing one would change the
+                // other until the next reload.
+                const m = convertCharacterToModule(await hydrateCharacterAssets(char))
+                DBState.db.modules.push(m)
+                notifySuccess(language.successfullyConverted)
+            } catch (error) {
+                alertError(`${error}`)
+            } finally {
+                converting = false
+            }
+        }}>{language.convertToModule}</Button>
+    {/if}
 
     <Button onclick={async () => {
         await archiveCharacter($selectedCharID)
@@ -912,7 +984,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         removeChar($selectedCharID, DBState.db.characters[$selectedCharID].name)
     }} className="mt-2" size="md">{language.moveToTrash}</Button>
 
-    {#if DBState.db.characters[$selectedCharID].type === 'character'}
+    {#if licensed !== 'private' && DBState.db.characters[$selectedCharID].type === 'character'}
         {@const char = DBState.db.characters[$selectedCharID] as character}
         <div class="mt-6 border-t border-darkborderc pt-4">
             <h3 class="text-lg font-bold mb-3">{language.characterPackage}</h3>

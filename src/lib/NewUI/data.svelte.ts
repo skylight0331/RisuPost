@@ -8,6 +8,8 @@ import { newChatModelDefaults, type folder } from 'src/ts/storage/database.svelt
 import { changeChatTo, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { getCharacterIndexObject } from 'src/ts/util'
 import { nuState, writePref } from './nav.svelte'
+import { isDevDebugMode } from 'src/ts/devDebugMode.svelte'
+import { openGreetingPicker } from 'src/ts/chatTools/greetingPicker.svelte'
 
 export type CharEntry = {
     type: 'char'
@@ -96,9 +98,12 @@ export function currentCharacter() {
 }
 
 /** Same steps as the Classic chat list's "New chat" button. */
-export function createNewChat() {
+export function createNewChat(onCreated?: () => void) {
     const chara = currentCharacter()
     if (!chara) return
+    if (isDevDebugMode() && (chara.alternateGreetings?.length ?? 0) > 0) {
+        if (openGreetingPicker(get(selectedCharID), onCreated)) return
+    }
     const len = chara.chats.length
     const chats = chara.chats
     chats.unshift({
@@ -109,6 +114,7 @@ export function createNewChat() {
     changeChatTo(0)
     void requestImmediateSave()
     ReloadGUIPointer.update(n => n + 1)
+    onCreated?.()
 }
 
 /** Name of the prompt preset this chat uses (bound or global). */

@@ -126,6 +126,9 @@
                 <OptionInput value="10">GoogleCloud</OptionInput>
                 <OptionInput value="11">Cohere</OptionInput>
                 <OptionInput value="13">DeepSeek</OptionInput>
+                <OptionInput value="14">DeepSeek V4</OptionInput>
+                <OptionInput value="15">GLM4</OptionInput>
+                <OptionInput value="16">GLM5</OptionInput>
             </SelectInput>
     {/snippet}
 </SettingRowLayout>
@@ -186,6 +189,15 @@
                 {@render CustomFlagButton(index,'deepSeekPrefix', 17)}
                 {@render CustomFlagButton(index,'deepSeekThinkingInput', 18)}
                 {@render CustomFlagButton(index,'deepSeekThinkingOutput', 19)}
+                {@render CustomFlagButton(index,'noCivilIntegrity', 20)}
+                {@render CustomFlagButton(index,'claudeThinking', 21)}
+                {@render CustomFlagButton(index,'claudeAdaptiveThinking', 22)}
+                {@render CustomFlagButton(index,'claudeXHighEffort', 23)}
+                {@render CustomFlagButton(index,'deepSeekThinkingToggle', 24)}
+                {@render CustomFlagButton(index,'noStructuredOutput', 25)}
+                {@render CustomFlagButton(index,'geminiThinkingNoMinimal', 26)}
+                {@render CustomFlagButton(index,'claudeThinkingOnByDefault', 27)}
+                {@render CustomFlagButton(index,'kimiK3PreservedThinking', 28)}
                 </div>
             </ShAccordion>
             </div>

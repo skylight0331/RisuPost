@@ -267,6 +267,32 @@ async fn asset_inner(s: &AppState, h: &HeaderMap, key: String) -> Result<Resp, S
         return Ok(send_cached("image/webp", &etag, thumb));
     }
     // kv: 304 from updated_at before loading the value.
+    if s.is_dev_debug() {
+        let k2 = key.clone();
+        let inm = h.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string);
+        match s.kv(move |kv| assets::probe_or_read(kv, &k2, inm.as_deref())).await.map_err(|e| e.to_string())? {
+            assets::AssetLookup::NotFound => return Ok(end_cc(404, Some("no-store"))),
+            assets::AssetLookup::NotModified(_) => return Ok(end_cc(304, Some(IMMUTABLE))),
+            assets::AssetLookup::Inline { ct, etag, data } => return Ok(send_cached(&ct, &etag, data)),
+            assets::AssetLookup::Stream { probe: p, etag, ct } => {
+                let part = match part_of(h, &etag, p.len as u64) {
+                    Ok(part) => part,
+                    Err(r) => return Ok(r),
+                };
+                let db = s.kv.path().to_path_buf();
+                let (k3, len) = (key.clone(), p.len);
+                match blocking(move || assets::open_stream(&db, &k3, len, part)).await {
+                    Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, part, body)),
+                    Err(e) => log::debug!("[Asset] stream fallback for {key}: {e}"),
+                }
+                let k4 = key.clone();
+                let data = s.kv(move |kv| kv.get_with_type(&k4)).await.map_err(|e| e.to_string())?;
+                let Some((data, is_text)) = data else { return Ok(end_cc(404, Some("no-store"))) };
+                let ct = if is_text == p.is_text { ct } else { assets::mime_for_key(&key, &data[..data.len().min(12)], data.len(), is_text) };
+                return Ok(send_cached(&ct, &etag, data));
+            }
+        }
+    }
     let k2 = key.clone();
     let probe = s.kv(move |kv| assets::probe(kv, &k2)).await.map_err(|e| e.to_string())?;
     let Some(p) = probe else { return Ok(end_cc(404, Some("no-store"))) };

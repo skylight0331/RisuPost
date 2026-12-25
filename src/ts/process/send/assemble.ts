@@ -13,7 +13,8 @@ import { language } from "../../../lang";
 import { clearPendingSend } from "../request/pendingSends";
 import { getGenerationModelString } from "../models/modelString";
 import type { SendContext } from "./context";
-import { finishPromptTrace, type PromptSectionBreakdown } from "../../debug/promptInspector.svelte";
+import { finishPromptTrace, isPromptTraceDetailed, type PromptSectionBreakdown } from "../../debug/promptInspector.svelte";
+import { isMobile } from "../../platform";
 
 export async function sendAssemblePrompt(ctx: SendContext): Promise<void> {
     ctx.biases = DBState.db.bias.concat(ctx.currentChar.bias).map((v) => {
@@ -412,7 +413,12 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
     ctx.generationModel = ctx.rotation ? getGenerationModelString(ctx.mainModel) : getGenerationModelString()
 
     // Record section & formatted-message telemetry for the Prompt Inspector.
+    // When the inspector is closed (normal sends, especially on phones), skip redundant
+    // second-pass re-tokenization and cap stored message snippets to avoid retaining
+    // multi-MB prompt copies in WebView RAM across turns.
     try {
+        const detailed = isPromptTraceDetailed()
+        const maxContentChars = detailed ? Number.POSITIVE_INFINITY : (isMobile ? 1200 : 4000)
         const sectionDefs: Array<{ key: keyof typeof ctx.unformated; labelKo: string; labelEn: string; color: string }> = [
             { key: 'main', labelKo: '시스템 / 메인', labelEn: 'Main / System', color: '#6366f1' },
             { key: 'description', labelKo: '캐릭터 설명', labelEn: 'Character Desc', color: '#ec4899' },
@@ -431,8 +437,11 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
             let chars = 0
             let tokens = 0
             for (const item of list) {
-                chars += item.content?.length ?? 0
-                tokens += await ctx.owned(ctx.tokenizer.tokenizeChat(item))
+                const len = item.content?.length ?? 0
+                chars += len
+                tokens += detailed
+                    ? await ctx.owned(ctx.tokenizer.tokenizeChat(item))
+                    : Math.ceil(len / 3.2)
             }
             if (tokens > 0 || chars > 0) {
                 sections.push({
@@ -451,16 +460,22 @@ export async function sendTokenBudget(ctx: SendContext): Promise<boolean | undef
             maxContext: ctx.maxContextTokens,
             totalInputTokens: ctx.inputTokens,
             sections,
-            messages: ctx.formated.map((m, index) => ({
-                index,
-                role: m.role,
-                memo: m.memo,
-                name: m.name,
-                cachePoint: m.cachePoint,
-                tokens: msgTokenCounts[index] ?? 0,
-                chars: m.content?.length ?? 0,
-                content: m.content ?? '',
-            })),
+            messages: ctx.formated.map((m, index) => {
+                const raw = m.content ?? ''
+                const clipped = raw.length > maxContentChars
+                    ? raw.slice(0, maxContentChars) + `\n… (+${raw.length - maxContentChars} chars; 드라이런에서 전체 보기)`
+                    : raw
+                return {
+                    index,
+                    role: m.role,
+                    memo: m.memo,
+                    name: m.name,
+                    cachePoint: m.cachePoint,
+                    tokens: msgTokenCounts[index] ?? 0,
+                    chars: raw.length,
+                    content: clipped,
+                }
+            }),
         })
     } catch { /* telemetry must never fail a send */ }
 

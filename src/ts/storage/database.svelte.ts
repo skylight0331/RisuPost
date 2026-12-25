@@ -42,7 +42,7 @@ export { setDatabase, purgeUnsupportedGroupChats } from './databaseMigrate';
 export { isChatStub } from './chatStub';
 
 //APP_VERSION_POINT is to locate the app version in the database file for version bumping
-export let appVer = "2026.2.291" //<APP_VERSION_POINT>
+export let appVer = "2026.12.242" //<APP_VERSION_POINT>
 export let webAppSubVer = ''
 export { nodeOnlyVer, risupostVer } from '../appVersion'
 

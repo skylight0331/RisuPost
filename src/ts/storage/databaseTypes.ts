@@ -452,7 +452,9 @@ export interface Database{
     useExperimentalGoogleTranslator:boolean
     thinkingTokens: number
     thinkingType: 'off' | 'budget' | 'adaptive'
-    adaptiveThinkingEffort: 'low' | 'medium' | 'high' | 'max'
+    deepseekThinkingType?: 'off' | 'enabled'
+    adaptiveThinkingEffort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    deepseekReasoningEffort?: 'low' | 'high' | 'max'
     antiServerOverloads: boolean
     hypaCustomSettings: {
         url: string,
@@ -670,6 +672,7 @@ export interface Database{
     seperateParametersByModel?:boolean
     disableSeperateParameterChangeOnPresetChange?:boolean
     saveSignatures?:boolean
+    confirmOnLeave?:boolean
     keepSessionAlive: 'off' | 'pip' | 'sound'
 }
 
@@ -685,7 +688,9 @@ export interface SeparateParameters{
     reasoning_effort?:number
     thinking_tokens?:number
     thinking_type?: 'off' | 'budget' | 'adaptive'
-    adaptive_thinking_effort?: 'low' | 'medium' | 'high' | 'max'
+    deepseek_thinking_type?: 'off' | 'enabled'
+    adaptive_thinking_effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    deepseek_reasoning_effort?: 'low' | 'high' | 'max'
     outputImageModal?:boolean
     verbosity?:number
 }
@@ -725,6 +730,8 @@ export interface loreBook{
     bookVersion?:number
     id?:string
     folder?:string
+    /** Soft-disable entry without deleting it (honored when developer debug mode is enabled). */
+    disabled?:boolean
 }
 
 /** Stub kept in `nodeOnlyArchivedCharacters` for a deactivated character. Built by the server (/api/characters/:chaId/archive). */
@@ -1012,7 +1019,9 @@ export interface botPreset{
     reasonEffort?:number
     thinkingTokens?:number
     thinkingType?: 'off' | 'budget' | 'adaptive'
-    adaptiveThinkingEffort?: 'low' | 'medium' | 'high' | 'max'
+    deepseekThinkingType?: 'off' | 'enabled'
+    adaptiveThinkingEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    deepseekReasoningEffort?: 'low' | 'high' | 'max'
     outputImageModal?:boolean
     seperateModelsForAxModels?:boolean
     seperateModels?:{
@@ -1376,6 +1385,8 @@ export interface MessageGenerationInfo{
     reasoningTokens?: number
     costUsd?: number
     maxContext?: number
+    stopReason?: string
+    truncated?: boolean
     stageTiming?: {
         stage1?: number
         stage2?: number

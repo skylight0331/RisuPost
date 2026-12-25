@@ -509,12 +509,13 @@ class MainActivity : Activity() {
         val view = webView
         var answered = SystemClock.uptimeMillis() - lastLoadAt < PAGE_LOAD_GRACE_MS
         if (!answered) view.evaluateJavascript("1") { answered = true }
+        val probeWaitMs = if (pageBusy) 35_000L else PAGE_PROBE_MS
         ui.postDelayed({
             if (serial == probeSerial && view === webView && resumed && !answered) {
-                Log.w(TAG, "The page did not answer within ${PAGE_PROBE_MS / 1000} s of returning")
+                Log.w(TAG, "The page did not answer within ${probeWaitMs / 1000} s of returning")
                 endRenderer(view, "did not answer")
             }
-        }, PAGE_PROBE_MS)
+        }, probeWaitMs)
         val port = loadedPort
         thread(name = "pr-health", isDaemon = true) {
             // Retry once after a short delay so a transient wake/flush stall
@@ -717,15 +718,19 @@ class MainActivity : Activity() {
         // most likely to be killed; save what the server still holds in memory,
         // then release rebuildable server caches when backgrounded and idle.
         if (ServerService.state == ServerService.State.READY) {
-            ServerFlush.request(ServerService.port)
             if (visibleActivities == 0 && !pageBusy) {
-                // Ask the frontend to shed rebuildable UI caches before backgrounding.
+                // Ask the frontend to shed rebuildable UI caches before backgrounding,
+                // then flush and trim sequentially on one worker thread to avoid an RSS spike.
                 try {
                     webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('risupost-memory-trim',{detail:{level:20}}))", null)
                 } catch (_: Exception) {}
+                val currentPort = ServerService.port
                 thread(name = "pr-bg-trim", isDaemon = true) {
+                    ServerFlush.flushNow(currentPort)
                     NativeServer.tryCall("trimMemory") { NativeServer.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
                 }
+            } else {
+                ServerFlush.request(ServerService.port)
             }
         }
         super.onStop()

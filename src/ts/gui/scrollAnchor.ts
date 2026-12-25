@@ -23,6 +23,8 @@
 // Pure decision helpers are exported for unit tests; the DOM glue is
 // createScrollAnchorKeeper().
 
+import { isDevDebugMode } from '../devDebugMode.svelte'
+
 /** Reading position is "near the bottom" within this many px: leave it to the
  * column-reverse layout and the existing auto-scroll. */
 export const NEAR_BOTTOM_PX = 80
@@ -515,6 +517,27 @@ export function createScrollAnchorKeeper(opts: {
     const onKeyDown = (e: KeyboardEvent) => {
         if (SCROLL_KEYS.has(e.key) && !isEditable(e.target)) grace()
     }
+    let scrollCaptureRaf: number | null = null
+    let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleCapture = (userScrolling: boolean) => {
+        if (!isDevDebugMode()) {
+            capture()
+            return
+        }
+        if (userScrolling) {
+            if (scrollSettleTimer) clearTimeout(scrollSettleTimer)
+            scrollSettleTimer = setTimeout(() => {
+                scrollSettleTimer = null
+                if (!destroyed && enabled()) capture()
+            }, 140)
+            return
+        }
+        if (scrollCaptureRaf !== null) return
+        scrollCaptureRaf = requestAnimationFrame(() => {
+            scrollCaptureRaf = null
+            if (!destroyed && enabled()) capture()
+        })
+    }
     const onScroll = () => {
         const t = now()
         const userScrolling = isUserScrolling(input, t)
@@ -537,7 +560,7 @@ export function createScrollAnchorKeeper(opts: {
             }
         }
         lastWrite = Number.NaN
-        capture()
+        scheduleCapture(userScrolling)
     }
 
     scroller.addEventListener('wheel', onWheel, { passive: true })
@@ -568,6 +591,8 @@ export function createScrollAnchorKeeper(opts: {
             snap = null
             ro?.disconnect()
             if (idleTimer) clearTimeout(idleTimer)
+            if (scrollCaptureRaf !== null) cancelAnimationFrame(scrollCaptureRaf)
+            if (scrollSettleTimer) clearTimeout(scrollSettleTimer)
             setNativeOff(false)
             scroller.removeEventListener('wheel', onWheel)
             scroller.removeEventListener('touchstart', onTouchStart)

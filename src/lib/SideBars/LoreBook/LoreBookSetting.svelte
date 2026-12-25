@@ -2,7 +2,11 @@
     
     import { DBState } from 'src/ts/stores.svelte';
     import { language } from "../../../lang";
-    import { DownloadIcon, HardDriveUploadIcon, PlusIcon, SunIcon, LinkIcon, FolderPlusIcon } from "@lucide/svelte";
+    import { DownloadIcon, HardDriveUploadIcon, PlusIcon, SunIcon, LinkIcon, FolderPlusIcon, SearchIcon, XIcon, HistoryIcon } from "@lucide/svelte";
+    import { devDebugMode } from "src/ts/devDebugMode.svelte";
+    import LorebookSandbox from "./LorebookSandbox.svelte";
+    import SnapshotHistoryModal from "src/lib/Others/SnapshotHistoryModal.svelte";
+    import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { addLorebook, addLorebookFolder, exportLoreBook, importLoreBook } from "../../../ts/process/lorebook.svelte";
     import Check from "../../UI/GUI/CheckInput.svelte";
     import NumberInput from "../../UI/GUI/NumberInput.svelte";
@@ -11,6 +15,37 @@
     import { selectedCharID } from "src/ts/stores.svelte";
 
     let submenu = $state(0)
+    let loreSearch = $state('')
+    let loreSnapshotOpen = $state(false)
+    const activeLorebooks = $derived.by(() => {
+        if (globalMode) return DBState.db.loreBook?.[DBState.db.loreBookPage]?.data ?? []
+        const ch = DBState.db.characters?.[$selectedCharID]
+        if (!ch) return []
+        if (submenu === 1) return ch.chats?.[ch.chatPage]?.localLore ?? []
+        return ch.globalLore ?? []
+    })
+    const loreSnapshotScope = $derived.by(() => {
+        if (globalMode) return `lorebook:global:${DBState.db.loreBookPage}`
+        const ch = DBState.db.characters?.[$selectedCharID]
+        if (!ch) return ''
+        if (submenu === 1) return `lorebook:chat:${ch.chats?.[ch.chatPage]?.id ?? ch.chatPage}`
+        return `lorebook:char:${ch.chaId}`
+    })
+    function restoreLorebooks(data: unknown) {
+        if (!Array.isArray(data)) return
+        if (globalMode) {
+            DBState.db.loreBook[DBState.db.loreBookPage].data = data as any
+        } else {
+            const ch = DBState.db.characters?.[$selectedCharID]
+            if (!ch) return
+            if (submenu === 1) {
+                ch.chats[ch.chatPage].localLore = data as any
+            } else {
+                ch.globalLore = data as any
+            }
+        }
+        void requestImmediateSave()
+    }
     interface Props {
         globalMode?: boolean;
     }
@@ -73,9 +108,28 @@
 {/if}
 {#if submenu !== 2}
     {#if !globalMode}
-        <span class="text-textcolor2 mt-2 mb-6 text-sm">{submenu === 0 ? language.globalLoreInfo : language.localLoreInfo}</span>
+        <span class="text-textcolor2 mt-2 mb-3 text-sm">{submenu === 0 ? language.globalLoreInfo : language.localLoreInfo}</span>
     {/if}
-    <LoreBookList globalMode={globalMode} submenu={submenu} />
+    {#if devDebugMode.enabled}
+        <div class="flex items-center gap-1.5 rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 mb-2">
+            <SearchIcon size={14} class="text-textcolor2 shrink-0" />
+            <input
+                type="text"
+                bind:value={loreSearch}
+                placeholder={DBState.db.language === 'ko' ? '로어북 이름 · 키워드 · 내용 검색…' : 'Filter lorebook by name, key, or content…'}
+                class="w-full bg-transparent text-xs text-textcolor outline-hidden"
+            />
+            {#if loreSearch}
+                <button type="button" class="text-textcolor2 hover:text-textcolor cursor-pointer" onclick={() => { loreSearch = '' }} aria-label={language.close}>
+                    <XIcon size={13} />
+                </button>
+            {/if}
+        </div>
+    {/if}
+    <LoreBookList globalMode={globalMode} submenu={submenu} searchQuery={devDebugMode.enabled ? loreSearch : ''} />
+    {#if devDebugMode.enabled}
+        <LorebookSandbox lorebooks={activeLorebooks} />
+    {/if}
 {:else}
     {#if DBState.db.characters[$selectedCharID].loreSettings}
         <div class="flex items-center mt-4">
@@ -130,6 +184,11 @@
     }} class="hover:text-textcolor ml-2  cursor-pointer">
         <HardDriveUploadIcon />
     </button>
+    {#if devDebugMode.enabled && loreSnapshotScope}
+        <button onclick={() => { loreSnapshotOpen = true }} class="hover:text-primary ml-2 cursor-pointer" title={DBState.db.language === 'ko' ? '로어북 버전 스냅샷' : 'Lorebook snapshots'} aria-label={DBState.db.language === 'ko' ? '로어북 버전 스냅샷' : 'Lorebook snapshots'}>
+            <HistoryIcon />
+        </button>
+    {/if}
     {#if DBState.db.bulkEnabling}
         <button onclick={() => {
             toggleCharacterLoreAlwaysActive()
@@ -153,4 +212,14 @@
         </button>
     {/if}
 </div>
+{#if devDebugMode.enabled && loreSnapshotScope}
+    <SnapshotHistoryModal
+        bind:open={loreSnapshotOpen}
+        scopeKey={loreSnapshotScope}
+        kind="lorebook"
+        title={DBState.db.language === 'ko' ? '로어북 로컬 스냅샷' : 'Lorebook Version Snapshots'}
+        getCurrentData={() => activeLorebooks}
+        onRestore={restoreLorebooks}
+    />
+{/if}
 {/if}

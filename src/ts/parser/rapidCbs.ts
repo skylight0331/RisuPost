@@ -12,6 +12,7 @@ import { getChatVar, setChatVar } from './chatVar.svelte'
 import { activeCharIndex, activeChatIndexOf, pinnedMainModel, pinnedToggleValue } from '../process/generationPin'
 import { getPersonaPrompt, getUserName } from '../util'
 import { getModuleLorebooks, getModules } from '../process/modules'
+import type { RisuModule } from '../process/modules'
 import { getModelInfo } from '../model/modellist'
 import { LLMFlags, LLMFormat } from '../model/types'
 import type { CbsConditions } from './parser.svelte'
@@ -35,6 +36,7 @@ export interface RapidCbsRenderArgs extends RCBSArgs {
     _charLore?: string[]
     _chatLore?: string[]
     _modLore?: string[]
+    _modules?: RisuModule[]
 }
 
 let rcbsModule: RapidCbsModule | null = null
@@ -92,6 +94,13 @@ function getCharDisplays(args: RapidCbsRenderArgs): string[] | undefined {
         }
     }
     return args._displays ?? undefined
+}
+
+function getCachedModules(args: RapidCbsRenderArgs): RisuModule[] {
+    if (args._modules === undefined) {
+        args._modules = getModules() ?? []
+    }
+    return args._modules
 }
 
 function getLoreStrings(args: RapidCbsRenderArgs, kind: 'charLorebooks' | 'chatLorebooks' | 'moduleLorebooks'): string[] {
@@ -332,20 +341,19 @@ const host: RCBSHost<RapidCbsRenderArgs> = {
         return time ? Number(time) : null
     },
 
-    isModuleEnabled(name) {
-        const modules = getModules() ?? []
-        return modules.some((m) => m.namespace === name)
+    isModuleEnabled(name, args) {
+        return getCachedModules(args).some((m) => m.namespace === name)
     },
 
-    getModuleAssetLen(name) {
-        const mod = (getModules() ?? []).find((m) => m.namespace === name)
+    getModuleAssetLen(name, args) {
+        const mod = getCachedModules(args).find((m) => m.namespace === name)
         if (!mod) return undefined
         const assets = mod.assets ?? getCachedFullAssetManifest(mod.assetManifest?.id)
         return assets?.length
     },
 
-    getModuleAsset(name, at) {
-        const mod = (getModules() ?? []).find((m) => m.namespace === name)
+    getModuleAsset(name, at, args) {
+        const mod = getCachedModules(args).find((m) => m.namespace === name)
         if (!mod) return undefined
         const assets = mod.assets ?? getCachedFullAssetManifest(mod.assetManifest?.id)
         return assets?.[at]?.[0]
@@ -451,6 +459,15 @@ export function tryRenderRapidCbs(text: string, args: RapidCbsRenderArgs): strin
         }
         return out
     } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (msg.includes('depth budget')) {
+            console.error('[RapidCBS] Depth budget exceeded:', err)
+            return 'ERROR: Call stack limit reached'
+        }
+        if (msg.includes('alloc budget')) {
+            console.error('[RapidCBS] Allocation budget exceeded:', err)
+            return 'ERROR: Allocation limit reached'
+        }
         if (!warnedRenderFailure) {
             warnedRenderFailure = true
             console.warn('[RapidCBS] Render failed; falling back to built-in parser:', err)

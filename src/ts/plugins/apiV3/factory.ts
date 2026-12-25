@@ -171,9 +171,10 @@ await (async function() {
         return transferables;
     }
 
-    function replaceStreamsWithPorts(obj) {
+    function replaceStreamsWithPorts(obj, onAllStreamsFinished) {
         const ports = [];
         const cleanups = [];
+        let activeStreams = 0;
         if (!obj || typeof obj !== 'object') return { result: obj, ports, cleanups };
 
         function replace(val) {
@@ -181,6 +182,7 @@ await (async function() {
 
             const ch = new MessageChannel();
             ports.push(ch.port2);
+            activeStreams++;
 
             const reader = val.getReader();
             let credits = 0;
@@ -188,9 +190,14 @@ await (async function() {
             let finished = false;
 
             function finish() {
+                if (finished) return;
                 finished = true;
                 ch.port1.onmessage = null;
                 ch.port1.close();
+                activeStreams--;
+                if (activeStreams === 0 && onAllStreamsFinished) {
+                    onAllStreamsFinished();
+                }
             }
 
             cleanups.push(() => {
@@ -370,6 +377,12 @@ await (async function() {
             let transferables = [];
             let streamCleanups = [];
 
+            const releaseAbortControllers = () => {
+                for (const id of usedAbortIds) {
+                    abortControllers.delete(id);
+                }
+            };
+
             const rollbackStreams = () => {
                 for (const cleanup of streamCleanups) {
                     try { cleanup(); } catch(_) {}
@@ -391,7 +404,7 @@ await (async function() {
                 });
                 const result = await fn(...deserializedArgs);
                 response.result = result;
-                const { result: streamResult, ports: streamPorts, cleanups } = replaceStreamsWithPorts(response.result);
+                const { result: streamResult, ports: streamPorts, cleanups } = replaceStreamsWithPorts(response.result, releaseAbortControllers);
                 response.result = streamResult;
                 streamCleanups = cleanups;
                 transferables = collectTransferables(response, streamPorts);
@@ -400,14 +413,15 @@ await (async function() {
                 delete response.result;
                 response.error = (e && e.message) || String(e || "Guest callback error");
             }
-            // Clean up abort controllers after callback completes
-            for (const id of usedAbortIds) {
-                abortControllers.delete(id);
+            // Keep abort controllers alive while bridged streams remain open
+            if (streamCleanups.length === 0) {
+                releaseAbortControllers();
             }
             try {
                 send(response, transferables);
             } catch (e) {
                 rollbackStreams();
+                releaseAbortControllers();
                 try {
                     send({
                         type: 'CALLBACK_RETURN',
@@ -967,9 +981,10 @@ export class SandboxHost {
         });
     }
 
-    private replaceStreamsWithPorts(obj: any): { result: any, ports: MessagePort[], cleanups: (() => void)[] } {
+    private replaceStreamsWithPorts(obj: any, onAllStreamsFinished?: () => void): { result: any, ports: MessagePort[], cleanups: (() => void)[] } {
         const ports: MessagePort[] = [];
         const cleanups: (() => void)[] = [];
+        let activeStreams = 0;
         if (!obj || typeof obj !== 'object') return { result: obj, ports, cleanups };
 
         const replace = (val: any): any => {
@@ -977,6 +992,7 @@ export class SandboxHost {
 
             const ch = new MessageChannel();
             ports.push(ch.port2);
+            activeStreams++;
 
             const reader = val.getReader();
             let credits = 0;
@@ -984,10 +1000,15 @@ export class SandboxHost {
             let finished = false;
 
             const finish = () => {
+                if (finished) return;
                 finished = true;
                 ch.port1.onmessage = null;
                 ch.port1.close();
                 this.activeStreamCleanups.delete(cleanup);
+                activeStreams--;
+                if (activeStreams === 0) {
+                    onAllStreamsFinished?.();
+                }
             };
 
             const cleanup = () => {
@@ -1217,6 +1238,10 @@ export class SandboxHost {
                 let transferables: Transferable[] = [];
                 let streamCleanups: (() => void)[] = [];
 
+                const releaseAbortControllers = () => {
+                    for (const id of usedAbortIds) this.abortControllers.delete(id);
+                };
+
                 const rollbackStreams = () => {
                     for (const cleanup of streamCleanups) {
                         try { cleanup(); } catch(_) {}
@@ -1243,7 +1268,7 @@ export class SandboxHost {
 
 
                     response.result = this.serialize(result);
-                    const { result: streamResult, ports: streamPorts, cleanups } = this.replaceStreamsWithPorts(response.result);
+                    const { result: streamResult, ports: streamPorts, cleanups } = this.replaceStreamsWithPorts(response.result, releaseAbortControllers);
                     response.result = streamResult;
                     streamCleanups = cleanups;
                     transferables = this.collectTransferables(response, streamPorts);
@@ -1254,7 +1279,9 @@ export class SandboxHost {
                     delete response.result;
                     response.error = err?.message || String(err || "Host execution error");
                 } finally {
-                    for (const id of usedAbortIds) this.abortControllers.delete(id);
+                    if (streamCleanups.length === 0) {
+                        releaseAbortControllers();
+                    }
                     this.callsInFlight--;
                     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - callStartedAt;
                     recordPluginCall(this.pluginName, 'api', elapsed, callError);
@@ -1266,6 +1293,7 @@ export class SandboxHost {
                     this.iframe.contentWindow?.postMessage(response, '*', transferables);
                 } catch (error) {
                     rollbackStreams();
+                    releaseAbortControllers();
                     try {
                         this.iframe.contentWindow?.postMessage({
                             type: 'RESPONSE',

@@ -287,7 +287,7 @@
                 <button class="rr-button" onclick={() => quickImportInput?.click()}>{ko ? '컬렉션 가져오기' : 'Import JSON'}</button>
             {/if}
             <div class="rr-spacer"></div>
-            {#if !history && folders.length}
+            {#if !history && folders.length && !(host?.devDebug && folderList.length > 0)}
                 <select aria-label={ko ? '폴더' : 'Folder'} bind:value={folder}>
                     <option value="">{ko ? '모든 폴더' : 'All folders'} ({library.bookmarks.length})</option>
                     {#each folderList as f}<option value={f.folder}>{f.folder} ({f.count})</option>{/each}

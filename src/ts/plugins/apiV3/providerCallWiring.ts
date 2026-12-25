@@ -9,7 +9,7 @@
 import type { PluginCallScopes } from 'src/ts/network/attemptStatus'
 import type { ProviderFetchTracker } from './providerFetchTracker'
 
-export type ProviderResult = { success: boolean, content: string | ReadableStream<string> }
+export type ProviderResult = { success: boolean, content: string | ReadableStream<string>, noRetry?: boolean }
 export type ProviderFunc<A> = (arg: A, abortSignal?: AbortSignal) => Promise<ProviderResult>
 
 /**
