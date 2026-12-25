@@ -75,7 +75,6 @@ async fn chat_stats(State(s): State<AppState>, req: Request) -> Resp {
         _ => return express::json_value(400, &crate::jsobj! {"error" => "cha required"}),
     };
     let cha2 = cha.clone();
-    let dev_debug = s.is_dev_debug();
     // Under the storage queue: the live character's stubs and their bodies
     // (cheap Arc clones); counting happens outside the queue.
     let loaded = s
@@ -89,30 +88,28 @@ async fn chat_stats(State(s): State<AppState>, req: Request) -> Resp {
             });
             let Some(c) = found else { return Ok(None) };
             let raw_chats = c.get("chats").as_arr().cloned().unwrap_or_default();
-            if dev_debug {
-                // Avoid decoding every chat of every character in the DB when only one
-                // character's stats are requested: try deferred per-chat lookup first,
-                // falling back to ensure_chat_store only if a stub isn't deferred.
-                let mut resolved: Vec<(Value, Option<Value>)> = Vec::with_capacity(raw_chats.len());
-                let mut need_full_store = false;
-                for stub in &raw_chats {
-                    if !stub.get("_stub").truthy() {
-                        resolved.push((stub.get("id").clone(), Some(stub.clone())));
-                        continue;
-                    }
-                    let cid = crate::jsjson::to_js_string(stub.get("id"));
-                    if let Some(body) = ctx.deferred_chat(st, &cha2, &cid).map_err(|e| e.to_string())? {
-                        resolved.push((stub.get("id").clone(), Some(body)));
-                    } else if let Some(body) = st.chat_store.as_ref().and_then(|m| m.get(&cha2)).and_then(|m| m.get(&cid)).cloned() {
-                        resolved.push((stub.get("id").clone(), Some(body)));
-                    } else {
-                        need_full_store = true;
-                        break;
-                    }
+            // Avoid decoding every chat of every character in the DB when only one
+            // character's stats are requested: try deferred per-chat lookup first,
+            // falling back to ensure_chat_store only if a stub isn't deferred.
+            let mut resolved: Vec<(Value, Option<Value>)> = Vec::with_capacity(raw_chats.len());
+            let mut need_full_store = false;
+            for stub in &raw_chats {
+                if !stub.get("_stub").truthy() {
+                    resolved.push((stub.get("id").clone(), Some(stub.clone())));
+                    continue;
                 }
-                if !need_full_store {
-                    return Ok(Some(resolved));
+                let cid = crate::jsjson::to_js_string(stub.get("id"));
+                if let Some(body) = ctx.deferred_chat(st, &cha2, &cid).map_err(|e| e.to_string())? {
+                    resolved.push((stub.get("id").clone(), Some(body)));
+                } else if let Some(body) = st.chat_store.as_ref().and_then(|m| m.get(&cha2)).and_then(|m| m.get(&cid)).cloned() {
+                    resolved.push((stub.get("id").clone(), Some(body)));
+                } else {
+                    need_full_store = true;
+                    break;
                 }
+            }
+            if !need_full_store {
+                return Ok(Some(resolved));
             }
             ctx.ensure_chat_store(st).map_err(|e| e.to_string())?;
             let chars_store = st.chat_store.as_ref().and_then(|m| m.get(&cha2));

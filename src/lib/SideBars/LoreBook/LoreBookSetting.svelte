@@ -3,7 +3,6 @@
     import { DBState } from 'src/ts/stores.svelte';
     import { language } from "../../../lang";
     import { DownloadIcon, HardDriveUploadIcon, PlusIcon, SunIcon, LinkIcon, FolderPlusIcon, SearchIcon, XIcon, HistoryIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import LorebookSandbox from "./LorebookSandbox.svelte";
     import SnapshotHistoryModal from "src/lib/Others/SnapshotHistoryModal.svelte";
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
@@ -110,26 +109,22 @@
     {#if !globalMode}
         <span class="text-textcolor2 mt-2 mb-3 text-sm">{submenu === 0 ? language.globalLoreInfo : language.localLoreInfo}</span>
     {/if}
-    {#if devDebugMode.enabled}
-        <div class="flex items-center gap-1.5 rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 mb-2">
-            <SearchIcon size={14} class="text-textcolor2 shrink-0" />
-            <input
-                type="text"
-                bind:value={loreSearch}
-                placeholder={DBState.db.language === 'ko' ? '로어북 이름 · 키워드 · 내용 검색…' : 'Filter lorebook by name, key, or content…'}
-                class="w-full bg-transparent text-xs text-textcolor outline-hidden"
-            />
-            {#if loreSearch}
-                <button type="button" class="text-textcolor2 hover:text-textcolor cursor-pointer" onclick={() => { loreSearch = '' }} aria-label={language.close}>
-                    <XIcon size={13} />
-                </button>
-            {/if}
-        </div>
-    {/if}
-    <LoreBookList globalMode={globalMode} submenu={submenu} searchQuery={devDebugMode.enabled ? loreSearch : ''} />
-    {#if devDebugMode.enabled}
-        <LorebookSandbox lorebooks={activeLorebooks} />
-    {/if}
+    <div class="flex items-center gap-1.5 rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 mb-2">
+        <SearchIcon size={14} class="text-textcolor2 shrink-0" />
+        <input
+            type="text"
+            bind:value={loreSearch}
+            placeholder={DBState.db.language === 'ko' ? '로어북 이름 · 키워드 · 내용 검색…' : 'Filter lorebook by name, key, or content…'}
+            class="w-full bg-transparent text-xs text-textcolor outline-hidden"
+        />
+        {#if loreSearch}
+            <button type="button" class="text-textcolor2 hover:text-textcolor cursor-pointer" onclick={() => { loreSearch = '' }} aria-label={language.close}>
+                <XIcon size={13} />
+            </button>
+        {/if}
+    </div>
+    <LoreBookList globalMode={globalMode} submenu={submenu} searchQuery={loreSearch} />
+    <LorebookSandbox lorebooks={activeLorebooks} />
 {:else}
     {#if DBState.db.characters[$selectedCharID].loreSettings}
         <div class="flex items-center mt-4">
@@ -184,7 +179,7 @@
     }} class="hover:text-textcolor ml-2  cursor-pointer">
         <HardDriveUploadIcon />
     </button>
-    {#if devDebugMode.enabled && loreSnapshotScope}
+    {#if loreSnapshotScope}
         <button onclick={() => { loreSnapshotOpen = true }} class="hover:text-primary ml-2 cursor-pointer" title={DBState.db.language === 'ko' ? '로어북 버전 스냅샷' : 'Lorebook snapshots'} aria-label={DBState.db.language === 'ko' ? '로어북 버전 스냅샷' : 'Lorebook snapshots'}>
             <HistoryIcon />
         </button>
@@ -212,7 +207,7 @@
         </button>
     {/if}
 </div>
-{#if devDebugMode.enabled && loreSnapshotScope}
+{#if loreSnapshotScope}
     <SnapshotHistoryModal
         bind:open={loreSnapshotOpen}
         scopeKey={loreSnapshotScope}

@@ -4,7 +4,6 @@
 // stage returns undefined to go on or the value the send returns.
 import { clearPendingSend } from "../request/pendingSends";
 import { isTruncatedFinishReason } from "../request/request"
-import { isDevDebugMode } from "../../devDebugMode.svelte";
 import { recordTurnScriptState } from "../../chatTools/rpgStateSnapshots";
 import { DBState } from "../../stores.svelte";
 import { type StreamingDisplayOptimizationMode, normalizeChat } from "../../storage/database.svelte";
@@ -90,7 +89,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     ctx.target().chat.isStreaming = true
     setReplyStreaming(ctx.genKey, true)
     ctx.target().chat.activeStreamingDisplayOptimizationMode = performanceMode
-    if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
     let lastResponseChunk:{[key:string]:string} = {}
     let streamAborted:boolean = ctx.abortSignal.aborted
     let receivedStreamingResult = false
@@ -136,7 +134,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                 if(deferStreamingPostProcessing){
                     const target = streamTargetMessage()
                     if(target) target.data = ctx.reformatContent(prefix + nextResult)
-                    if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
                     continue
                 }
                 let result2 = await ctx.owned(processScriptFull(ctx.nowChatroom, ctx.reformatContent(prefix + nextResult), 'editoutput', msgIndex, {}, ctx.hold))
@@ -146,7 +143,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                 const target = streamTargetMessage()
                 if(target) target.data = result2.data
                 ctx.emoChanged = result2.emoChanged
-                if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
             } while(streamingFlushQueued || pendingStreamingResult !== null)
         }).finally(() => {
             streamingFlushPromise = null
@@ -230,7 +226,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
                             const target = streamTargetMessage()
                             if(target) target.data = result2.data
                             ctx.emoChanged = result2.emoChanged
-                            if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
                             return true
                         }))
                         if(!keepReading){
@@ -299,7 +294,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
             if(target?.chats?.[ctx.selectedChat]){
                 target.chats[ctx.selectedChat].isStreaming = false
                 target.chats[ctx.selectedChat].activeStreamingDisplayOptimizationMode = undefined
-                if (!isDevDebugMode()) target.reloadKeys += 1
             }
             void reader.cancel().catch(() => {})
         }
@@ -314,7 +308,6 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     if(targetGenInfo && lastResponseChunk?.['__finish_reason']){
         targetGenInfo.stopReason = lastResponseChunk['__finish_reason']
         targetGenInfo.truncated = isTruncatedFinishReason(targetGenInfo.stopReason)
-        if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
     }
     trackGenerationReceived(ctx.generationId)
 
@@ -440,7 +433,6 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
         else{
             mrerolls.push(ctx.result)
         }
-        if (!isDevDebugMode()) ctx.target().char.reloadKeys += 1
         if(DBState.db.ttsAutoSpeech){
             await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
         }
@@ -469,7 +461,7 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
         outputMessageIndex = findMessageIndexByChatId(ctx.currentChat, outputMessageId)
         await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, outputMessageIndex, ctx.abortSignal))
     }
-    if (isDevDebugMode() && ctx.currentChat && !ctx.currentChat._placeholder) {
+    if (ctx.currentChat && !ctx.currentChat._placeholder) {
         const lastIdx = Math.max(0, (ctx.currentChat.message?.length ?? 1) - 1)
         recordTurnScriptState(
             ctx.currentChat.id,

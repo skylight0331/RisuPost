@@ -10,7 +10,6 @@
     import { withShownScope } from "src/ts/process/generationPin";
     import { getShownCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc, resolvePrioritizedAssetManifestNames } from "src/ts/globalApi.svelte";
-    import { isDevDebugMode } from "src/ts/devDebugMode.svelte";
     import { get } from "svelte/store";
 
     interface Props {
@@ -450,18 +449,9 @@
             return
         }
         markParsingResult
-        if (isDevDebugMode()) {
-            markParsingResult.then(async () => {
-                await tick() // Wait for Svelte to re-render the {:then} block into DOM
-                await checkImg()
-                if (bodyRoot) resolveInlayPlaceholders(bodyRoot)
-            })
-            return
-        }
-        void checkImg()
         markParsingResult.then(async () => {
-            await checkImg()
             await tick() // Wait for Svelte to re-render the {:then} block into DOM
+            await checkImg()
             if (bodyRoot) resolveInlayPlaceholders(bodyRoot)
         })
     })

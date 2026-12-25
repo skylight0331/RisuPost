@@ -249,7 +249,7 @@ pub fn is_invalid_path_segment(n: &str) -> bool {
 }
 
 pub fn is_safe_inlay_id(id: &str) -> bool {
-    !id.is_empty() && !id.contains('\0') && !id.contains('/') && !id.contains('\\') && id != "." && id != ".."
+    crate::inlays::is_safe_id(id)
 }
 
 /// normalizeInlayExt
@@ -397,9 +397,23 @@ pub fn uncleanable_set(db: &Value, include_module_assets: bool) -> HashSet<Strin
         add(em.get("icon"));
     }
     for it in db.get("characterOrder").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
-        if it.is_obj() && it.has("imgFile") {
-            add(it.get("imgFile"));
+        if it.is_obj() {
+            if it.has("imgFile") {
+                add(it.get("imgFile"));
+            }
+            if it.has("img") {
+                add(it.get("img"));
+            }
         }
+    }
+    for t in db.get("themePresets").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+        add(t.get("customBackground"));
+    }
+    for bp in db.get("botPresets").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+        add(bp.get("image"));
+    }
+    for arch in db.get("nodeOnlyArchivedCharacters").as_arr().map(|a| a.as_slice()).unwrap_or(&[]) {
+        add(arch.get("image"));
     }
     if let Some(ps) = db.get("pluginCustomStorage").as_obj() {
         for v in ps.values() {
@@ -498,12 +512,12 @@ pub fn list_inlay_files(save: &Path) -> Vec<(String, String, PathBuf)> {
         if name == ".migrated_to_fs" || name.ends_with(".meta.json") {
             continue;
         }
-        let ext_raw = match name.rfind('.') {
-            Some(i) if i > 0 => &name[i + 1..],
-            _ => "",
+        let (id_raw, ext_raw) = match name.rfind('.') {
+            Some(i) if i > 0 => (&name[..i], &name[i + 1..]),
+            _ => (name.as_str(), ""),
         };
         let ext = normalize_inlay_ext(&Value::from(ext_raw));
-        let id = if name.len() > ext.len() { name[..name.len() - ext.len() - 1].to_string() } else { String::new() };
+        let id = id_raw.to_string();
         if is_safe_inlay_id(&id) {
             out.push((id, ext, e.path()));
         }
@@ -655,6 +669,21 @@ pub fn settings_plan(doc: &dyn DocStore, include_module_assets: bool) -> Result<
     let kv = doc.kv();
     let Some(raw) = doc.read_encoded().map_err(|e| e.to_string())? else { return Ok(None) };
     let mut db = risusave::decode(&Bytes::from(raw), &DecodeOptions::default()).map_err(|e| e.0)?;
+    // Inline plugin-storage/* KV rows just like full_export_db_parts so settings-only
+    // backups preserve plugin settings and uncleanable_set protects plugin assets.
+    let plugin_rows = kv.tx(|c| plugin_storage::entries_raw(c)).map_err(|e| e.to_string())?;
+    if !plugin_rows.is_empty() {
+        let mut merged = Obj::new();
+        for (k, text) in plugin_rows {
+            merged.insert(k, jsjson::parse(text.as_bytes()).unwrap_or(Value::Null));
+        }
+        if let Some(from_db) = db.get("pluginCustomStorage").as_obj() {
+            for (k, v) in from_db.iter() {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+        db.set("pluginCustomStorage", Value::from(merged));
+    }
     db.set("characters", Value::new_arr());
     db.set("characterOrder", Value::new_arr());
     db.set("nodeOnlyArchivedCharacters", Value::new_arr());
@@ -751,7 +780,7 @@ const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const WAL_CHECKPOINT_BYTES: u64 = 256 * 1024 * 1024;
 /// Threshold above which a streamed non-DB kv asset is stored via CDC chunks
 /// (preventing SQLITE_MAX_LENGTH 1 GiB failures on huge assets).
-const LARGE_ASSET_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const LARGE_ASSET_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ImportResult {
@@ -791,10 +820,52 @@ fn sidecar_json(id: &str, info: &Value) -> Vec<u8> {
     jsjson::to_vec(&v)
 }
 
+const IMPORT_PREV_PREFIX: &str = "__import_prev__/";
+
+fn backup_existing_kv_in(c: &rusqlite::Connection, key: &str) -> crate::kv::KvResult<bool> {
+    let exists = c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([key])?;
+    if !exists {
+        return Ok(false);
+    }
+    let backup_key = format!("{IMPORT_PREV_PREFIX}{key}");
+    c.prepare_cached(
+        "INSERT OR IGNORE INTO kv (key, value, updated_at) SELECT ?, value, updated_at FROM kv WHERE key = ?",
+    )?
+    .execute(rusqlite::params![backup_key.as_str(), key])?;
+    c.prepare_cached(
+        "INSERT OR IGNORE INTO manifest_chunks (manifest_key, seq, hash) SELECT ?, seq, hash FROM manifest_chunks WHERE manifest_key = ?",
+    )?
+    .execute(rusqlite::params![backup_key.as_str(), key])?;
+    Ok(true)
+}
+
+fn restore_backed_up_kv_in(c: &rusqlite::Connection) -> crate::kv::KvResult<()> {
+    let keys = raw::list(c, IMPORT_PREV_PREFIX)?;
+    for bk in &keys {
+        let Some(orig) = bk.strip_prefix(IMPORT_PREV_PREFIX) else {
+            continue;
+        };
+        c.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?.execute([orig])?;
+        c.prepare_cached(
+            "INSERT OR REPLACE INTO manifest_chunks (manifest_key, seq, hash) SELECT ?, seq, hash FROM manifest_chunks WHERE manifest_key = ?",
+        )?
+        .execute(rusqlite::params![orig, bk.as_str()])?;
+        c.prepare_cached(
+            "INSERT OR REPLACE INTO kv (key, value, updated_at) SELECT ?, value, updated_at FROM kv WHERE key = ?",
+        )?
+        .execute(rusqlite::params![orig, bk.as_str()])?;
+    }
+    if !keys.is_empty() {
+        raw::del_prefix(c, IMPORT_PREV_PREFIX)?;
+    }
+    Ok(())
+}
+
 /// The import engine (`importBackupFromSource`), fed entry by entry on a
 /// dedicated thread. kv rows are committed in bounded 16 MiB batches with
-/// periodic PASSIVE WAL checkpoints; `database.risudat` and >8 MiB entries
-/// stream directly to disk so multi-GB backups use O(1) RAM while streaming.
+/// periodic PASSIVE WAL checkpoints while preserving any pre-existing live
+/// rows under `__import_prev__/` until final commit so aborted/failed imports
+/// never corrupt existing data.
 pub struct Importer {
     kv: std::sync::Arc<Kv>,
     /// Where the imported database document goes (R11 S1).
@@ -813,6 +884,7 @@ pub struct Importer {
     legacy_info: HashMap<String, Value>,
     imported_keys: HashSet<String>,
     created_keys: HashSet<String>,
+    backed_up_keys: HashSet<String>,
     pending: Vec<(String, Vec<u8>)>,
     pending_bytes: usize,
     flushed_since_checkpoint: u64,
@@ -823,7 +895,8 @@ pub struct Importer {
 }
 
 impl Importer {
-    /// Prepares staging and switches SQLite to `synchronous=OFF`.
+    /// Prepares staging (leaving SQLite in crash-safe `synchronous=NORMAL` mode)
+    /// and recovers any uncommitted `__import_prev__/` rows from a prior crash.
     pub fn begin(kv: std::sync::Arc<Kv>, doc: std::sync::Arc<dyn DocStore>, save: &Path) -> Result<Importer, ImportError> {
         let staging = save.join("inlays_import_staging");
         let backup_inlays = save.join("inlays_import_backup");
@@ -834,7 +907,7 @@ impl Importer {
         let _ = std::fs::remove_file(&db_spool_path);
         let _ = std::fs::remove_file(&entry_spool_path);
         std::fs::create_dir_all(&staging).map_err(|e| ierr(e.to_string()))?;
-        let _ = kv.lock().pragma_update(None, "synchronous", "OFF");
+        let _ = kv.tx(restore_backed_up_kv_in);
         Ok(Importer {
             kv,
             doc,
@@ -852,6 +925,7 @@ impl Importer {
             legacy_info: HashMap::new(),
             imported_keys: HashSet::new(),
             created_keys: HashSet::new(),
+            backed_up_keys: HashSet::new(),
             pending: Vec::new(),
             pending_bytes: 0,
             flushed_since_checkpoint: 0,
@@ -893,11 +967,16 @@ impl Importer {
         self.pending_bytes = 0;
         let th = self.kv.threshold();
         let created = &mut self.created_keys;
+        let backed_up = &mut self.backed_up_keys;
         self.kv
             .tx(|c| {
                 for (k, v) in &rows {
-                    if !c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([k])? {
-                        created.insert(k.clone());
+                    if !created.contains(k) && !backed_up.contains(k) {
+                        if backup_existing_kv_in(c, k)? {
+                            backed_up.insert(k.clone());
+                        } else {
+                            created.insert(k.clone());
+                        }
                     }
                     if v.len() >= LARGE_ASSET_CHUNK_BYTES {
                         raw::set_chunked(c, k, v, th)?;
@@ -1025,10 +1104,15 @@ impl Importer {
                     self.flush_batch()?;
                     let mut f = std::fs::File::open(&path).map_err(|e| ierr(e.to_string()))?;
                     let created = &mut self.created_keys;
+                    let backed_up = &mut self.backed_up_keys;
                     self.kv
                         .tx(|c| {
-                            if !c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?.exists([&key])? {
-                                created.insert(key.clone());
+                            if !created.contains(&key) && !backed_up.contains(&key) {
+                                if backup_existing_kv_in(c, &key)? {
+                                    backed_up.insert(key.clone());
+                                } else {
+                                    created.insert(key.clone());
+                                }
                             }
                             raw::set_chunked_stream(c, &key, &mut f)
                         })
@@ -1285,6 +1369,7 @@ impl Importer {
                 // DB is already normalized inline with no unresolved REMOTE blocks;
                 // mark migration done so post-import reload uses fast view-only / LazyRows.
                 raw::set(c, crate::db::REMOTE_MIGRATION_MARKER, b"done", th)?;
+                raw::del_prefix(c, IMPORT_PREV_PREFIX)?;
                 let _ = c.execute_batch("DELETE FROM characters; DELETE FROM chats; DELETE FROM settings; DELETE FROM presets; DELETE FROM modules");
                 Ok(())
             })
@@ -1296,6 +1381,7 @@ impl Importer {
         // committed assets if `swap_inlays()` below fails, and invalidate the
         // old in-memory DB cache right away.
         self.created_keys.clear();
+        self.backed_up_keys.clear();
         ctx.invalidate(st);
 
         self.swap_inlays()?;
@@ -1370,24 +1456,31 @@ impl Importer {
                     }
                 }
                 raw::del(c, crate::db::REMOTE_MIGRATION_MARKER)?;
+                raw::del_prefix(c, IMPORT_PREV_PREFIX)?;
                 let _ = c.execute_batch("DELETE FROM characters; DELETE FROM chats; DELETE FROM settings; DELETE FROM presets; DELETE FROM modules");
                 Ok(())
             })
             .map_err(|e| ierr(e.to_string()))?;
+        self.created_keys.clear();
+        self.backed_up_keys.clear();
         self.swap_inlays()?;
         Ok(ImportResult { assets_restored: self.assets_restored, bytes_received: self.bytes_received, cold_storage_failed: 0, plugin_storage_cold_failed: 0 })
     }
 
-    /// Failure path: drop rows created by committed batches, staging dirs and temp spools.
+    /// Failure path: drop rows created by committed batches, restore any
+    /// overwritten pre-existing live KV rows, and remove staging dirs/spools.
     pub fn rollback(&mut self) {
         self.active_large = None;
         self.pending.clear();
         let created: Vec<String> = self.created_keys.drain().collect();
-        if !created.is_empty() {
+        let had_backups = !self.backed_up_keys.is_empty();
+        self.backed_up_keys.clear();
+        if !created.is_empty() || had_backups {
             let _ = self.kv.tx(|c| {
                 for k in &created {
                     raw::del(c, k)?;
                 }
+                restore_backed_up_kv_in(c)?;
                 Ok(())
             });
             let _ = self.kv.gc_chunks();
@@ -1399,7 +1492,6 @@ impl Importer {
     }
 
     pub fn abort(mut self) {
-        let _ = self.kv.lock().pragma_update(None, "synchronous", "NORMAL");
         self.rollback();
     }
 }
@@ -1407,8 +1499,12 @@ impl Importer {
 impl Drop for Importer {
     fn drop(&mut self) {
         self.active_large = None;
-        let _ = std::fs::remove_file(&self.db_spool_path);
-        let _ = std::fs::remove_file(&self.entry_spool_path);
+        if !self.created_keys.is_empty() || !self.backed_up_keys.is_empty() {
+            self.rollback();
+        } else {
+            let _ = std::fs::remove_file(&self.db_spool_path);
+            let _ = std::fs::remove_file(&self.entry_spool_path);
+        }
     }
 }
 

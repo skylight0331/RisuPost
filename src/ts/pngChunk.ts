@@ -27,6 +27,7 @@ class StreamChunkWriter{
                 break
             }
             if(typeString === 'tEXt'){
+                const chunkStart = pos
                 const endPos = 12 + len + pos
                 //get key
                 let key=''
@@ -39,7 +40,7 @@ class StreamChunkWriter{
                 }
 
                 if(key !== 'ccv3' && key !== 'chara'){
-                    await this.pushData(data.slice(pos,endPos))
+                    await this.pushData(data.slice(chunkStart,endPos))
                 }
                 pos = endPos
             }

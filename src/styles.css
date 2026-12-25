@@ -818,7 +818,7 @@ html.rp-low-spec *::after {
   scroll-behavior: auto !important;
 }
 
-/* C6: Immersion / Novel Reader Mode & Reading Profiles (active ONLY when devDebugMode is enabled) */
+/* Immersion / Novel Reader Mode & Reading Profiles */
 html.rp-reading-active .chattext {
   font-size: var(--rp-read-scale, 100%) !important;
   line-height: var(--rp-read-lh, 1.65) !important;

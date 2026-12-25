@@ -7,8 +7,6 @@
  * when the scroller's own computed style changes, so the thumb alpha is a
  * custom property on the scroller that is stepped here frame by frame.
  */
-import { isDevDebugMode } from '../devDebugMode.svelte'
-
 const HIDE_DELAY_MS = 800
 const FADE_MS = 300
 const REST_ALPHA = 0.22
@@ -44,7 +42,7 @@ export function initScrollbarAutoHide() {
     let coarsePointer = false
     try { coarsePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches } catch {}
     document.addEventListener('scroll', (event) => {
-        if (isDevDebugMode() && coarsePointer) return
+        if (coarsePointer) return
         const el = event.target instanceof Element ? event.target : document.documentElement
         const s = stateOf(el)
         if (s.raf !== null) { cancelAnimationFrame(s.raf); s.raf = null }

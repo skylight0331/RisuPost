@@ -44,6 +44,7 @@ struct Running {
     // Dropping the sender also closes upgraded sockets no longer owned by hyper.
     _stop: tokio::sync::watch::Sender<()>,
     task: JoinHandle<()>,
+    address: String,
     url: String,
     fingerprint: String,
     password: String,
@@ -110,21 +111,32 @@ async fn configure(
     if active.as_ref().is_some_and(|r| r.task.is_finished()) {
         *active = None;
     }
+    let has_tailscale = choices.iter().any(|a| crate::sync::lan::is_tailscale_address(a));
+    let tailscale_dns = if has_tailscale { crate::sync::lan::tailscale_dns_name_async().await } else { None };
     if body["action"] == "start" && active.is_none() {
         let address = body["address"].as_str().unwrap_or_default();
         if !choices.iter().any(|s| s == address) {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        match start(&c, address).await {
+        let dns_for_cert = if crate::sync::lan::is_tailscale_address(address) {
+            tailscale_dns.as_deref()
+        } else {
+            None
+        };
+        match start(&c, address, dns_for_cert).await {
             Ok(r) => *active = Some(r),
             Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         }
     }
-    let info = active
-        .as_ref()
-        .map(|r| json!({"url":r.url,"fingerprint":r.fingerprint,"password":r.password}));
-    let has_tailscale = choices.iter().any(|a| crate::sync::lan::is_tailscale_address(a));
-    let tailscale_dns = if has_tailscale { crate::sync::lan::tailscale_dns_name() } else { None };
+    let info = active.as_ref().map(|r| {
+        let stale = !cfg!(test) && !choices.iter().any(|a| a == &r.address);
+        json!({
+            "url": r.url,
+            "fingerprint": r.fingerprint,
+            "password": r.password,
+            "staleAddress": stale,
+        })
+    });
     (
         [("cache-control", "no-store")],
         Json(json!({"addresses":choices,"active":info,"tailscaleDns":tailscale_dns})),
@@ -135,6 +147,7 @@ async fn configure(
 struct Gate {
     stop: BrowserStop,
     authority: String,
+    alt_authority: Option<String>,
     password: String,
     cookie: String,
     limiter: RateLimiter,
@@ -145,8 +158,13 @@ struct Gate {
 async fn start(
     c: &Control,
     address: &str,
+    tailscale_dns: Option<&str>,
 ) -> Result<Running, Box<dyn std::error::Error + Send + Sync>> {
-    let pair = rcgen::generate_simple_self_signed(vec![address.to_string()])?;
+    let mut sans = vec![address.to_string()];
+    if let Some(dns) = tailscale_dns.filter(|d| !d.is_empty()) {
+        sans.push(dns.to_string());
+    }
+    let pair = rcgen::generate_simple_self_signed(sans)?;
     let cert = pair.cert.der().clone();
     let fingerprint = format!("{:X}", Sha256::digest(cert.as_ref()));
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.key_pair.serialize_der());
@@ -158,12 +176,17 @@ async fn start(
     .with_single_cert(vec![cert], key.into())?;
     let tls = TlsAcceptor::from(Arc::new(config));
     let listener = TcpListener::bind((address, if cfg!(test) { 0 } else { 6137 })).await?;
-    let authority = listener.local_addr()?.to_string();
+    let local_addr = listener.local_addr()?;
+    let authority = local_addr.to_string();
+    let alt_authority = tailscale_dns
+        .filter(|d| !d.is_empty())
+        .map(|dns| format!("{dns}:{}", local_addr.port()));
     let password = random_hex(8);
     let (stop, rx) = tokio::sync::watch::channel(());
     let gate = Arc::new(Gate {
         stop: BrowserStop(rx),
         authority: authority.clone(),
+        alt_authority,
         password: password.clone(),
         cookie: random_hex(32),
         limiter: RateLimiter::new(8, 60_000),
@@ -216,6 +239,7 @@ async fn start(
     Ok(Running {
         _stop: stop,
         task,
+        address: address.to_string(),
         url: format!("https://{authority}/"),
         password,
         fingerprint,
@@ -225,10 +249,12 @@ async fn start(
 impl Gate {
     async fn handle(&self, addr: SocketAddr, mut req: Request) -> Response {
         let h = req.headers();
-        let origin = format!("https://{}", self.authority);
-        if header_str(h, "host") != Some(self.authority.as_str()) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
+        let matched_host = match header_str(h, "host") {
+            Some(host) if host == self.authority.as_str() => self.authority.as_str(),
+            Some(host) if self.alt_authority.as_deref() == Some(host) => host,
+            _ => return StatusCode::FORBIDDEN.into_response(),
+        };
+        let origin = format!("https://{matched_host}");
         // A link from the connection assistant is a cross-site navigation.
         // Serve only the public password form, never authenticated content,
         // without relaxing the checks for API, credential or asset requests.
@@ -388,7 +414,7 @@ mod tests {
             phone.oneshot(control("phone-test")).await.unwrap().status(),
             200
         );
-        let running = start(&c, "127.0.0.1").await.unwrap();
+        let running = start(&c, "127.0.0.1", None).await.unwrap();
         let url = running.url.clone();
         let endpoint = url::Url::parse(&url).unwrap().socket_addrs(|| None).unwrap()[0];
         let cert = crate::app_shell::phone::certificate(endpoint).await.expect("phone certificate");

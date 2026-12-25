@@ -67,7 +67,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     import { runSendInputStep } from 'src/ts/process/sendInput';
     import { v4 } from 'uuid';
     import { postChatFile } from 'src/ts/process/files/multisend';
-    import { devDebugMode, isDevDebugMode } from 'src/ts/devDebugMode.svelte';
     import { getInlayAsset } from 'src/ts/process/files/inlays';
     import { CONTINUE_RESPONSE_EVENT, quickMenu } from 'src/ts/hotkey';
     import { afterSend, appendDraftFiles, loadChatDraft, scheduleSaveChatDraft, flushChatDraft, removeChatDraft, registerDraftCheckpoint } from 'src/ts/storage/chatDraft';
@@ -132,12 +131,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     let chatsInstance: any = $state()
 
     $effect(() => {
-        if (!devDebugMode.enabled) {
-            chatSearchOpen = false
-            readingModeOpen = false
-            rpgHudOpen = false
-            return
-        }
         const onFindEvent = () => { chatSearchOpen = !chatSearchOpen }
         const onReadingEvent = () => { readingModeOpen = !readingModeOpen }
         const onRpgHudEvent = () => { rpgHudOpen = !rpgHudOpen }
@@ -177,7 +170,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     }
 
     async function tryHandleSlashCommand(): Promise<'handled' | 'continue'> {
-        if (!devDebugMode.enabled) return 'continue'
         const parsed = parseSlashCommand(messageInput)
         if (!parsed) return 'continue'
         const isKo = DBState.db.language === 'ko'
@@ -719,7 +711,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     })
 
     async function scrollToMessage(index: number) {
-        if (devDebugMode.enabled && index === -1 && viewport && !captureRange) {
+        if (index === -1 && viewport && !captureRange) {
             const scroller = viewport
             if (range.start > 0) {
                 requested = focusWindow(historyTotal, 0)
@@ -809,7 +801,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     }
 
     async function send(){
-        if (devDebugMode.enabled && messageInput.trim().startsWith('/')) {
+        if (messageInput.trim().startsWith('/')) {
             const outcome = await tryHandleSlashCommand()
             if (outcome === 'handled') return
         }
@@ -1139,7 +1131,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         lastMsg.swipeId = lastMsg.swipeId <= 0 ? lastMsg.swipes.length - 1 : lastMsg.swipeId - 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
-        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     function nextSwipe() {
@@ -1148,7 +1139,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         lastMsg.swipeId = lastMsg.swipeId >= lastMsg.swipes.length - 1 ? 0 : lastMsg.swipeId + 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
-        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     function deleteSwipe() {
@@ -1173,7 +1163,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             delete lastMsg.swipes
             delete lastMsg.swipeId
         }
-        if (!isDevDebugMode()) DBState.db.characters[$selectedCharID].reloadKeys += 1
     }
 
     // The abort controller lives in the per-chat generation-state registry so
@@ -1484,7 +1473,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                 const heightChanged = height !== inputHeight
                 inputHeight = height
                 inputEle.style.height = height
-                if (!isDevDebugMode() || heightChanged) {
+                if (heightChanged) {
                     void inputEle.offsetHeight
                 }
                 inputOverflow = sh > maxH
@@ -1631,16 +1620,14 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
 <div class="w-full h-full relative rp-thread" style={customStyle} bind:clientHeight={frameHeight}
     style:--composer-height={pinned && composerHeight ? composerHeight + 'px' : '56px'}>
-    {#if devDebugMode.enabled}
-        <ChatSearchBar
-            bind:open={chatSearchOpen}
-            initialQuery={chatSearchInitialQuery}
-            onClose={() => { chatSearchOpen = false; chatSearchInitialQuery = '' }}
-            onJump={(idx) => { void scrollToMessage(idx) }}
-        />
-        <ReadingModeBar bind:open={readingModeOpen} />
-        <RpgStateHud bind:open={rpgHudOpen} hidePinned={chatSearchOpen || readingModeOpen} />
-    {/if}
+    <ChatSearchBar
+        bind:open={chatSearchOpen}
+        initialQuery={chatSearchInitialQuery}
+        onClose={() => { chatSearchOpen = false; chatSearchInitialQuery = '' }}
+        onJump={(idx) => { void scrollToMessage(idx) }}
+    />
+    <ReadingModeBar bind:open={readingModeOpen} />
+    <RpgStateHud bind:open={rpgHudOpen} hidePinned={chatSearchOpen || readingModeOpen} />
     
     {#if DBState.db.nodeOnlyScrollButtonType !== 'off' && currentChat.length > 0}
         <div
@@ -1689,48 +1676,44 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     #
                 </button>
             {/if}
-            {#if devDebugMode.enabled}
-                <div class="border-t border-darkborderc border-opacity-30"></div>
-                <button
-                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
-                    title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}
-                    onclick={() => { bumpScrollNav(); chatSearchOpen = !chatSearchOpen }}
-                >
-                    <SearchIcon size={16} />
-                </button>
-                <div class="border-t border-darkborderc border-opacity-30"></div>
-                <button
-                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
-                    title={DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Reading mode'}
-                    onclick={() => { bumpScrollNav(); readingModeOpen = !readingModeOpen }}
-                >
-                    <BookOpenIcon size={16} />
-                </button>
-                <div class="border-t border-darkborderc border-opacity-30"></div>
-                <button
-                    class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
-                    title={DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD'}
-                    onclick={() => { bumpScrollNav(); rpgHudOpen = !rpgHudOpen }}
-                >
-                    <SlidersHorizontalIcon size={16} />
-                </button>
-            {/if}
+            <div class="border-t border-darkborderc border-opacity-30"></div>
+            <button
+                class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}
+                onclick={() => { bumpScrollNav(); chatSearchOpen = !chatSearchOpen }}
+            >
+                <SearchIcon size={16} />
+            </button>
+            <div class="border-t border-darkborderc border-opacity-30"></div>
+            <button
+                class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                title={DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Reading mode'}
+                onclick={() => { bumpScrollNav(); readingModeOpen = !readingModeOpen }}
+            >
+                <BookOpenIcon size={16} />
+            </button>
+            <div class="border-t border-darkborderc border-opacity-30"></div>
+            <button
+                class="w-9 h-9 text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
+                title={DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD'}
+                onclick={() => { bumpScrollNav(); rpgHudOpen = !rpgHudOpen }}
+            >
+                <SlidersHorizontalIcon size={16} />
+            </button>
         </div>
     {/if}
 
     {#if jumpOpen && historyTotal > 0}
-        {#if devDebugMode.enabled}
-            <button
-                type="button"
-                aria-label={language.close}
-                class="fixed inset-0 z-40 bg-transparent cursor-default"
-                onclick={() => jumpOpen = false}
-            ></button>
-        {/if}
+        <button
+            type="button"
+            aria-label={language.close}
+            class="fixed inset-0 z-40 bg-transparent cursor-default"
+            onclick={() => jumpOpen = false}
+        ></button>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
             class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm"
-            onkeydown={(e) => { if (devDebugMode.enabled && e.key === 'Escape') { jumpOpen = false; e.stopPropagation() } }}
+            onkeydown={(e) => { if (e.key === 'Escape') { jumpOpen = false; e.stopPropagation() } }}
         >
             <div class="flex items-center justify-between text-xs text-textcolor2">
                 <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
@@ -1746,7 +1729,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     class="w-full px-2 py-1 rounded-md border border-darkborderc bg-darkbg text-textcolor text-xs"
                     onkeydown={(e) => {
                         if (e.key === 'Enter') submitTurnJump()
-                        else if (devDebugMode.enabled && e.key === 'Escape') { jumpOpen = false; e.stopPropagation() }
+                        else if (e.key === 'Escape') { jumpOpen = false; e.stopPropagation() }
                     }}
                 />
                 <button class="px-2.5 py-1 rounded-md bg-primary text-white text-xs shrink-0" onclick={submitTurnJump}>
@@ -1845,7 +1828,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                         <IncomingDraft notice={incomingDraft} disabled={draftBlocked} insert={insertDraft} />
                     {/key}
                 {/if}
-                {#if devDebugMode.enabled && DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
+                {#if DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
                     <QuickRepliesBar
                         {messageInput}
                         onInsert={handleInsertQuickReply}
@@ -1875,11 +1858,9 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             {/snippet}
                         </ShDropdownMenuTrigger>
                         <ShDropdownMenuContent side="top" align="start" class="min-w-48 max-h-[70vh] overflow-y-auto">
-                            {#if devDebugMode.enabled}
-                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
-                                    {DBState.db.language === 'ko' ? 'AI 도구' : 'AI Tools'}
-                                </div>
-                            {/if}
+                            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                {DBState.db.language === 'ko' ? 'AI 도구' : 'AI Tools'}
+                            </div>
                             <ShDropdownMenuItem onSelect={() => openPostPanel('assistant')}>
                                 <BotIcon /><span>{DBState.db.language === 'ko' ? 'AI 도우미' : 'AI assistant'}</span>
                             </ShDropdownMenuItem>
@@ -1897,12 +1878,10 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                                     <BrainIcon /><span>{language.hypaMemoryV3Modal}</span>
                                 </ShDropdownMenuItem>
                             {/if}
-                            {#if devDebugMode.enabled}
-                                <div class="my-1 border-t border-darkborderc/60"></div>
-                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
-                                    {DBState.db.language === 'ko' ? '채팅 관리' : 'Chat Controls'}
-                                </div>
-                            {/if}
+                            <div class="my-1 border-t border-darkborderc/60"></div>
+                            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                {DBState.db.language === 'ko' ? '채팅 관리' : 'Chat Controls'}
+                            </div>
                             <ShDropdownMenuItem
                                 disabled={continueDisabled()}
                                 onSelect={() => sendContinue()}>
@@ -1937,12 +1916,10 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                                     </ShDropdownMenuItem>
                                 {/if}
                             {/if}
-                            {#if devDebugMode.enabled}
-                                <div class="my-1 border-t border-darkborderc/60"></div>
-                                <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
-                                    {DBState.db.language === 'ko' ? '표시 · 첨부' : 'Display & Attach'}
-                                </div>
-                            {/if}
+                            <div class="my-1 border-t border-darkborderc/60"></div>
+                            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 select-none">
+                                {DBState.db.language === 'ko' ? '표시 · 첨부' : 'Display & Attach'}
+                            </div>
                             {#if DBState.db.characters[$selectedCharID]?.ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID]?.ttsMode === 'elevenlab'}
                                 <ShDropdownMenuItem onSelect={() => stopTTS()}>
                                     <MicOffIcon /><span>{language.ttsStop}</span>
@@ -1967,17 +1944,15 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             <ShDropdownMenuItem onSelect={() => { quickMenu() }}>
                                 <ZapIcon /><span>{language.hotkeyDesc.quickMenu}</span>
                             </ShDropdownMenuItem>
-                            {#if devDebugMode.enabled}
-                                <ShDropdownMenuItem onSelect={() => { chatSearchOpen = true }}>
-                                    <SearchIcon /><span>{DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}</span>
-                                </ShDropdownMenuItem>
-                                <ShDropdownMenuItem onSelect={() => { readingModeOpen = !readingModeOpen }}>
-                                    <BookOpenIcon /><span>{DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Novel reader & immersion'}</span>
-                                </ShDropdownMenuItem>
-                                <ShDropdownMenuItem onSelect={() => { rpgHudOpen = !rpgHudOpen }}>
-                                    <SlidersHorizontalIcon /><span>{DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD & Snapshots'}</span>
-                                </ShDropdownMenuItem>
-                            {/if}
+                            <ShDropdownMenuItem onSelect={() => { chatSearchOpen = true }}>
+                                <SearchIcon /><span>{DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'}</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => { readingModeOpen = !readingModeOpen }}>
+                                <BookOpenIcon /><span>{DBState.db.language === 'ko' ? '소설 읽기 · 몰입 모드' : 'Novel reader & immersion'}</span>
+                            </ShDropdownMenuItem>
+                            <ShDropdownMenuItem onSelect={() => { rpgHudOpen = !rpgHudOpen }}>
+                                <SlidersHorizontalIcon /><span>{DBState.db.language === 'ko' ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD & Snapshots'}</span>
+                            </ShDropdownMenuItem>
                             {#each additionalChatMenu as menu}
                                 <ShDropdownMenuItem onSelect={() => { menu.callback() }}>
                                     <PluginDefinedIcon ico={menu} /><span>{menu.name}</span>
@@ -1985,17 +1960,15 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                             {/each}
                         </ShDropdownMenuContent>
                     </ShDropdownMenu>
-                    {#if devDebugMode.enabled}
-                        <button
-                            type="button"
-                            title={language.postFile}
-                            aria-label={language.postFile}
-                            onclick={async () => { await attach(() => postChatFile(messageInput)) }}
-                            class="shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor2 hover:text-textcolor hover:bg-primary/20 transition-colors cursor-pointer"
-                        >
-                            <ImagePlusIcon size={18} />
-                        </button>
-                    {/if}
+                    <button
+                        type="button"
+                        title={language.postFile}
+                        aria-label={language.postFile}
+                        onclick={async () => { await attach(() => postChatFile(messageInput)) }}
+                        class="shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor2 hover:text-textcolor hover:bg-primary/20 transition-colors cursor-pointer"
+                    >
+                        <ImagePlusIcon size={18} />
+                    </button>
                 {:else}
                     <button type="button" onclick={(e) => {
                         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.push({
@@ -2288,7 +2261,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             {#if range.start === 0 && !chatsStaging}
                 <RenderBoundary where="chat-greeting">
                 <Chat
-                    character={devDebugMode.enabled ? greetingSimpleChar : createSimpleCharacter(DBState.db.characters[$selectedCharID])}
+                    character={greetingSimpleChar}
                     name={DBState.db.characters[$selectedCharID].name}
                     message={currentChatFmIndex === -1 ? DBState.db.characters[$selectedCharID].firstMessage :
                         DBState.db.characters[$selectedCharID].alternateGreetings[currentChatFmIndex]}
@@ -2339,47 +2312,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         </div>
         {#if pinned}{@render composerCluster()}{/if}
-            {#if !devDebugMode.enabled && historyTotal > 30}
-                <div class="border-t border-darkborderc border-opacity-30"></div>
-                <button
-                    class="w-9 h-9 text-xs font-mono text-textcolor2 hover:text-textcolor hover:bg-darkbg/50 flex items-center justify-center transition-colors"
-                    title={DBState.db.language === 'ko' ? '턴 번호로 이동' : 'Jump to turn'}
-                    onclick={() => { bumpScrollNav(); jumpOpen = !jumpOpen }}
-                >
-                    #
-                </button>
-            {/if}
-        </div>
-    {/if}
-
-    {#if !devDebugMode.enabled && jumpOpen && historyTotal > 0}
-        <div class="absolute right-14 rp-over-composer z-50 flex flex-col gap-2 p-3 rounded-xl bg-bgcolor/95 backdrop-blur border border-darkborderc shadow-xl w-56 text-sm">
-            <div class="flex items-center justify-between text-xs text-textcolor2">
-                <span>{DBState.db.language === 'ko' ? `턴 이동 (1–${historyTotal})` : `Jump to turn (1–${historyTotal})`}</span>
-                <button class="hover:text-textcolor" onclick={() => jumpOpen = false}><XIcon size={14} /></button>
-            </div>
-            <div class="flex gap-1.5">
-                <input
-                    type="number"
-                    min="1"
-                    max={historyTotal}
-                    bind:value={jumpTurnInput}
-                    placeholder={`1–${historyTotal}`}
-                    class="w-full px-2 py-1 rounded-md border border-darkborderc bg-darkbg text-textcolor text-xs"
-                    onkeydown={(e) => { if (e.key === 'Enter') submitTurnJump() }}
-                />
-                <button class="px-2.5 py-1 rounded-md bg-primary text-white text-xs shrink-0" onclick={submitTurnJump}>
-                    {DBState.db.language === 'ko' ? '이동' : 'Go'}
-                </button>
-            </div>
-            <div class="flex gap-1.5 text-xs">
-                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToMessage(0) }}>
-                    {DBState.db.language === 'ko' ? '처음 (#1)' : 'First (#1)'}
-                </button>
-                <button class="flex-1 py-1 rounded-md border border-darkborderc hover:bg-darkbg" onclick={() => { jumpOpen = false; void scrollToBottom(true) }}>
-                    {DBState.db.language === 'ko' ? '최신' : 'Latest'}
-                </button>
-            </div>
         </div>
     {/if}
 </div>
@@ -2404,7 +2336,6 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         aria-label={language.chatInputExpandTitle}
         class="fixed inset-0 z-50 bg-bgcolor flex flex-col p-4"
         onkeydown={(e) => {
-            if (!devDebugMode.enabled) return
             if (e.key === 'Escape') {
                 e.preventDefault()
                 void exitFullscreen()
@@ -2418,13 +2349,11 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             <div class="flex items-center justify-between mb-2">
                 <div class="flex items-center gap-2">
                     <span class="text-textcolor text-sm">{language.chatInputExpandTitle}</span>
-                    {#if devDebugMode.enabled}
-                        <span class="text-xs text-textcolor2 tabular-nums px-2 py-0.5 rounded-full border border-darkborderc">
-                            {messageInput.length.toLocaleString()} {DBState.db.language === 'ko' ? '자' : 'chars'} · ~{Math.max(0, Math.ceil(messageInput.length / 3.2)).toLocaleString()} tok
-                        </span>
-                    {/if}
+                    <span class="text-xs text-textcolor2 tabular-nums px-2 py-0.5 rounded-full border border-darkborderc">
+                        {messageInput.length.toLocaleString()} {DBState.db.language === 'ko' ? '자' : 'chars'} · ~{Math.max(0, Math.ceil(messageInput.length / 3.2)).toLocaleString()} tok
+                    </span>
                 </div>
-                <button onclick={exitFullscreen} aria-label="minimize" title={devDebugMode.enabled ? 'Esc' : undefined}
+                <button onclick={exitFullscreen} aria-label="minimize" title="Esc"
                         class="shrink-0 flex justify-center items-center w-9 h-9 rounded-full text-textcolor hover:bg-primary/20 transition-colors">
                     <Minimize2 size={18} />
                 </button>
@@ -2437,21 +2366,17 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     class="flex-1 min-h-0 w-full resize-none rounded-md border border-darkborderc bg-transparent p-3 text-textcolor text-base outline-hidden overflow-y-auto focus:border-textcolor transition-colors"
             ></textarea>
             <div class="flex items-center justify-between mt-3 gap-2">
-                {#if devDebugMode.enabled}
-                    <div class="flex items-center gap-2">
-                        <button
-                            type="button"
-                            onclick={async () => { await attach(() => postChatFile(messageInput)) }}
-                            class="flex items-center gap-1.5 px-3 h-9 rounded-full border border-darkborderc text-textcolor2 hover:text-textcolor hover:bg-darkbg text-xs transition-colors"
-                        >
-                            <ImagePlusIcon size={15} />
-                            <span>{language.postFile}</span>
-                        </button>
-                        <span class="hidden sm:inline text-xs text-textcolor2">Ctrl+Enter {language.send} · Esc {language.close}</span>
-                    </div>
-                {:else}
-                    <span></span>
-                {/if}
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onclick={async () => { await attach(() => postChatFile(messageInput)) }}
+                        class="flex items-center gap-1.5 px-3 h-9 rounded-full border border-darkborderc text-textcolor2 hover:text-textcolor hover:bg-darkbg text-xs transition-colors"
+                    >
+                        <ImagePlusIcon size={15} />
+                        <span>{language.postFile}</span>
+                    </button>
+                    <span class="hidden sm:inline text-xs text-textcolor2">Ctrl+Enter {language.send} · Esc {language.close}</span>
+                </div>
                 <button onclick={sendFullscreen} aria-label="send"
                         class="flex items-center gap-1 px-4 h-10 rounded-full bg-primary text-white hover:bg-primary/80 transition-colors">
                     <Send size={18} />

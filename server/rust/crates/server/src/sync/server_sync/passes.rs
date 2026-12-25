@@ -32,7 +32,7 @@ impl Sync {
             }
             vol.relocated_at.insert(id.clone(), now_ms());
         }
-        let found = self.lan.discover(DISCOVER_TIMEOUT).await.into_iter().find(|(d, _, _)| *d == id)?;
+        let found = self.lan.discover_peer(&id, DISCOVER_TIMEOUT).await?;
         let urls = urls_of(peer);
         if urls.contains(&found.2) {
             return None;
@@ -138,7 +138,8 @@ impl Sync {
                 if error.code.as_deref() == Some("SYNC_NOT_READY") {
                     // A screen moved away from home just before the write;
                     // nothing was written on the side that refused.
-                    let here = self.screen_state();
+                    let (screen, available) = self.availability();
+                    let here = if available { "ready" } else { screen };
                     let there = if error.side.as_deref() == Some("remote") { "busy" } else { "ready" };
                     let screens = jsobj! {"here" => here, "there" => there};
                     let mut vol = self.vol.lock_or_recover();
@@ -278,6 +279,19 @@ impl Sync {
             return Ok(None);
         }
         // Files first, so data that arrives next never points at a file this device lacks.
+        // Key `files_settled` by the two devices' blob summaries (after the final `|...:`
+        // separator in `sync_version()`) when both sides expose them, so chat-only edits
+        // skip full asset/inlay scans on both devices.
+        let blob_pair = |local_sv: &str, remote_sv: &str| -> String {
+            let lb = local_sv.rsplit_once('|').and_then(|(_, tail)| tail.split_once(':')).map(|(_, b)| b);
+            let rb = remote_sv.rsplit_once('|').and_then(|(_, tail)| tail.split_once(':')).map(|(_, b)| b);
+            match (lb, rb) {
+                (Some(l), Some(r)) if !l.is_empty() && !r.is_empty() => format!("blob:{l}|{r}"),
+                _ => format!("{local_sv}|{remote_sv}"),
+            }
+        };
+        let remote_v_str = crate::jsjson::to_js_string(&answer.version);
+        let files_key = blob_pair(&dv, &remote_v_str);
         let local_blobs = LocalBlobs { kv: self.state.kv.clone(), save_dir: self.state.cfg.save_dir() };
         let sync_files = || async {
             self.set_progress(id, "files", 0.0, 0.0, None);
@@ -291,13 +305,20 @@ impl Sync {
         let here = if available { "ready" } else { screen };
         let there = if answer.can_sync { "ready" } else { answer.screen };
         if standby || (auto && blocked) {
-            let files_due = !settled_now && self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
+            let files_due = !settled_now && self.vol.lock_or_recover().files_settled.get(id) != Some(&files_key);
             let mut files = blobs::Counts::default();
             let screens = jsobj! {"here" => here, "there" => there};
             if files_due {
                 files = sync_files().await?;
                 if !files.incomplete {
-                    self.vol.lock_or_recover().files_settled.insert(id.to_string(), versions.clone());
+                    let next_fk = if files.pulled > 0 || files.pushed > 0 {
+                        let local_sv = self.blocking(|s| s.sync_version()).await;
+                        let remote_sv = remote.version(PROBE_TIMEOUT).await.ok().map(|v| crate::jsjson::to_js_string(&v.version)).unwrap_or_else(|| remote_v_str.clone());
+                        blob_pair(&local_sv, &remote_sv)
+                    } else {
+                        files_key.clone()
+                    };
+                    self.vol.lock_or_recover().files_settled.insert(id.to_string(), next_fk);
                 }
                 if files.pulled > 0 || files.pushed > 0 {
                     let entry = jsobj! {
@@ -314,10 +335,27 @@ impl Sync {
             return Ok(Some(jsobj! {"standby" => true, "screens" => screens, "files" => files.to_value()}));
         }
         let t_files = Instant::now();
-        // A standby pass may already have transferred every immutable
-        // file for these two versions. A changed version always lists anew.
-        let files_due = self.vol.lock_or_recover().files_settled.get(id) != Some(&versions);
+        // Skip full asset/inlay listing when neither device's blob summary changed
+        // since the last completed file exchange.
+        let files_due = self.vol.lock_or_recover().files_settled.get(id) != Some(&files_key);
         let files = if files_due { sync_files().await? } else { blobs::Counts::default() };
+        if files_due && !files.incomplete {
+            let next_fk = if files.pulled > 0 || files.pushed > 0 {
+                let local_sv = self.blocking(|s| s.sync_version()).await;
+                let remote_sv = remote.version(PROBE_TIMEOUT).await.ok().map(|v| crate::jsjson::to_js_string(&v.version)).unwrap_or_else(|| remote_v_str.clone());
+                blob_pair(&local_sv, &remote_sv)
+            } else {
+                files_key.clone()
+            };
+            self.vol.lock_or_recover().files_settled.insert(id.to_string(), next_fk);
+        }
+        let versions = if files.pulled > 0 || files.pushed > 0 {
+            let local_sv = self.blocking(|s| s.sync_version()).await;
+            let remote_sv = remote.version(PROBE_TIMEOUT).await.ok().map(|v| crate::jsjson::to_js_string(&v.version)).unwrap_or_else(|| remote_v_str.clone());
+            format!("{local_sv}|{remote_sv}")
+        } else {
+            versions
+        };
         log::debug!("[Sync] files {} ms", t_files.elapsed().as_millis());
         let mut device_names = IndexMap::new();
         device_names.insert(self.device_id.clone(), self.device_name.clone());
@@ -392,7 +430,9 @@ impl Sync {
                     p.delete("firstSync");
                     self.blocking(move |s| s.update_peer(&p)).await;
                 }
-                self.vol.lock_or_recover().files_settled.remove(id);
+                if files.incomplete {
+                    self.vol.lock_or_recover().files_settled.remove(id);
+                }
                 // Use the versions sampled *with* the final two indexes.
                 // A /version probe made after an edit could mark that unseen
                 // edit as already synchronized. For old peers which cannot
@@ -480,13 +520,19 @@ impl Sync {
         let me = self.me();
         let fut: BoxFuture<'static, Value> = async move {
             let mut reports = Obj::new();
+            let mut ran_any_peer = false;
             let paused = me.blocking(|s| s.paused_since()).await.is_some();
-            if !paused && !me.updating() && !me.locked() {
+            if !paused && !me.updating() && !me.locked() && !me.is_offline_halted() {
+                let started_epoch = me.vol.lock_or_recover().resume_epoch;
                 let peers = me.blocking(|s| s.get_peers()).await;
                 if let Some(o) = peers.as_obj() {
                     // Overlap only the small GETs. The shared database, undo
                     // point, progress and merge bases still have one writer.
                     let inputs: Vec<_> = o.iter().map(|(pid, peer)| (pid.clone(), peer.clone())).collect();
+                    let total_peers = inputs.len();
+                    ran_any_peer = total_peers > 0;
+                    let mut any_reachable = false;
+                    let mut aborted_early = false;
                     let mut ready = stream::iter(inputs).map(|(pid, peer)| {
                         let sync = me.clone();
                         async move {
@@ -495,14 +541,45 @@ impl Sync {
                         }
                     }).buffer_unordered(4);
                     while let Some((pid, peer, probe)) = ready.next().await {
-                        if me.updating() || me.blocking(|s| s.paused_since().is_some()).await { break; }
+                        if me.updating() || me.blocking(|s| s.paused_since().is_some()).await {
+                            aborted_early = true;
+                            break;
+                        }
                         let r = me.sync_connected(peer, false, Some(probe)).await;
+                        match &r {
+                            Ok(_) => any_reachable = true,
+                            Err(e) if !e.offline => any_reachable = true,
+                            Err(_) => {}
+                        }
                         reports.insert(pid, r.ok().flatten().unwrap_or(Value::Null));
+                    }
+                    if total_peers > 0 && !aborted_early {
+                        if !any_reachable {
+                            // Require 3 consecutive all-offline passes (and no concurrent
+                            // resume/inbound peer) before latching offline halt so brief
+                            // boot/Wi-Fi delays never permanently kill auto-sync.
+                            let should_halt = {
+                                let mut vol = me.vol.lock_or_recover();
+                                if vol.resume_epoch == started_epoch {
+                                    vol.offline_strikes = vol.offline_strikes.saturating_add(1);
+                                    vol.offline_strikes >= 3
+                                } else {
+                                    false
+                                }
+                            };
+                            if should_halt {
+                                me.halt_offline_search();
+                            }
+                        } else {
+                            me.resume_offline_search();
+                        }
                     }
                 }
             }
             *me.running.lock_or_recover() = None;
-            me.notify_ui();
+            if ran_any_peer {
+                me.notify_ui();
+            }
             Value::from(reports)
         }
         .boxed();
@@ -557,34 +634,40 @@ impl Sync {
     }
 
     pub(super) async fn pair_with(&self, url: &str, password: &str) -> Result<Value, SyncError> {
-        let get = |path: &str| self.client.get(format!("{url}{path}")).timeout(REQUEST_TIMEOUT).send();
-        let read = |r: reqwest::Response| async move {
+        let get = |path: &str, timeout: Duration| self.client.get(format!("{url}{path}")).timeout(timeout).send();
+        let read_bounded = |mut r: reqwest::Response, limit: usize| async move {
             let ok = r.status().is_success();
-            let b = r.bytes().await.map_err(|e| transport_error("", e))?;
-            Ok::<_, SyncError>((ok, crate::jsjson::parse(&b).unwrap_or_else(|_| Value::new_obj())))
+            let mut bytes = bytes::BytesMut::new();
+            while let Some(chunk) = r.chunk().await.map_err(|e| transport_error("", e))? {
+                if bytes.len() + chunk.len() > limit {
+                    return Err(SyncError::coded("That address is not a compatible device.", "NOT_A_DEVICE"));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok::<_, SyncError>((ok, crate::jsjson::parse(&bytes).unwrap_or_else(|_| Value::new_obj())))
         };
         let post = |path: &str, body: Value, token: Option<&str>| {
-            let mut r = self.client.post(format!("{url}{path}")).timeout(REQUEST_TIMEOUT).header("content-type", "application/json").body(crate::jsjson::to_vec(&body));
+            let mut r = self.client.post(format!("{url}{path}")).timeout(Duration::from_secs(15)).header("content-type", "application/json").body(crate::jsjson::to_vec(&body));
             if let Some(t) = token {
                 r = r.header("risu-auth", t);
             }
             r.send()
         };
-        let (ok, hello) = read(get("/api/sync/hello").await.map_err(|e| transport_error("", e))?).await?;
+        let (ok, hello) = read_bounded(get("/api/sync/hello", Duration::from_secs(5)).await.map_err(|e| transport_error("", e))?, 16 * 1024).await?;
         if !ok || hello.get("app").as_str() != Some(APP_TAG) {
             return Err(SyncError::coded("That address is not a compatible device.", "NOT_A_DEVICE"));
         }
         if hello.get("protocol").as_f64() != Some(PROTOCOL as f64) {
             return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
         }
-        let (ok, login) = read(post("/api/login", jsobj! {"password" => sha256_hex(password)}, None).await.map_err(|e| transport_error("", e))?).await?;
+        let (ok, login) = read_bounded(post("/api/login", jsobj! {"password" => sha256_hex(password)}, None).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
         let token = login.get("token");
         if !ok || !token.truthy() {
             return Err(SyncError::coded("The password was not accepted.", "BAD_PASSWORD"));
         }
         let token = crate::jsjson::to_js_string(token);
         let (ok, paired) =
-            read(post("/api/sync/pair", jsobj! {"deviceId" => self.device_id.as_str(), "name" => self.device_name.as_str()}, Some(&token)).await.map_err(|e| transport_error("", e))?).await?;
+            read_bounded(post("/api/sync/pair", jsobj! {"deviceId" => self.device_id.as_str(), "name" => self.device_name.as_str()}, Some(&token)).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
         if !ok || !paired.get("token").truthy() {
             return Err(SyncError::coded("Pairing was refused.", "PAIR_REFUSED"));
         }

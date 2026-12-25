@@ -4,7 +4,6 @@
     import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte'
     import { newChatModelDefaults } from 'src/ts/storage/database.svelte'
     import { changeChatTo, requestImmediateSave } from 'src/ts/globalApi.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { greetingPickerState, closeGreetingPicker } from 'src/ts/chatTools/greetingPicker.svelte'
     import { language } from 'src/lang'
 
@@ -79,9 +78,9 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (devDebugMode.enabled && greetingPickerState.open && e.key === 'Escape') { e.preventDefault(); closeGreetingPicker() } }} />
+<svelte:window onkeydown={(e) => { if (greetingPickerState.open && e.key === 'Escape') { e.preventDefault(); closeGreetingPicker() } }} />
 
-{#if devDebugMode.enabled && greetingPickerState.open && chara}
+{#if greetingPickerState.open && chara}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"

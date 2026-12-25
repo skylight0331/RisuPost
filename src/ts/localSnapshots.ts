@@ -1,5 +1,3 @@
-import { isDevDebugMode } from './devDebugMode.svelte'
-
 export type SnapshotKind = 'character' | 'lorebook' | 'preset'
 
 export interface LocalSnapshot<T = unknown> {
@@ -80,7 +78,7 @@ export function saveSnapshot<T>(
     label = '',
     summary = '',
 ): LocalSnapshot<T> | null {
-    if (!isDevDebugMode() || !scopeKey) return null
+    if (!scopeKey) return null
     const store = loadAll()
     const list = store[scopeKey] ?? []
     const entry: LocalSnapshot<T> = {

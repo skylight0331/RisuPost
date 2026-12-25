@@ -112,7 +112,6 @@ type EncodeBlockOption = {
 
 import { isLowSpecDevice } from '../gui/lowSpec.svelte';
 import { registerMemoryTrimHook } from '../memoryTrim';
-import { isDevDebugMode } from '../devDebugMode.svelte';
 
 const risuSaveCacheMap = new Map<string, {type: RisuSaveType, data: string, name: string}>();
 let risuSaveCacheChars = 0;
@@ -1296,7 +1295,7 @@ export class RisuSavePatcher {
             // the exact strings. Compare those and all metadata directly,
             // including untracked edits made by plugins during boot.
             const isPlugins = key === 'plugins'
-            if (isPlugins && hadKey && isDevDebugMode() && !toSave.plugins && Array.isArray(curRoot[key]) && Array.isArray(lastRoot[key]) && curRoot[key].length === lastRoot[key].length) {
+            if (isPlugins && hadKey && !toSave.plugins && Array.isArray(curRoot[key]) && Array.isArray(lastRoot[key]) && curRoot[key].length === lastRoot[key].length) {
                 let quickSame = true
                 for (let pi = 0; pi < curRoot[key].length; pi++) {
                     const a = curRoot[key][pi], b = lastRoot[key][pi]
@@ -1487,7 +1486,7 @@ export class RisuSavePatcher {
                 // the normalize + protocol hash + compare entirely.
                 let curJson: string | null = null
                 try { curJson = JSON.stringify(withStubs(curChar)) } catch { curJson = null }
-                if ((!trackedBySave || isDevDebugMode()) && curCharId && curJson !== null && curJson === this.lastCharJsons.get(curCharId)) {
+                if (curCharId && curJson !== null && curJson === this.lastCharJsons.get(curCharId)) {
                     continue
                 }
 

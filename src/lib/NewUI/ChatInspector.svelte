@@ -4,7 +4,6 @@
     import { SlidersHorizontalIcon, MessagesSquareIcon, PencilIcon, PackageIcon, CodeIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
     import { bookmarkListOpen, DBState, selectedCharID } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import SetupBundleQuick from 'src/lib/SideBars/SetupBundleQuick.svelte'
     import { changeChatTo } from 'src/ts/globalApi.svelte'
     import { makeAgoText } from 'src/ts/util'
@@ -230,22 +229,20 @@
     {:else}
         <div class="nu-inspector-body">
             <div class="nu-classic-embed">
-                {#if devDebugMode.enabled}
-                    <SetupBundleQuick />
-                    {#if chara?.chats?.[chara.chatPage]}
-                        <div class="mt-3 flex flex-col gap-1">
-                            <label class="text-[11px] text-textcolor2 px-1" for="nu-inspector-authors-note">
-                                {language.authorNote}
-                            </label>
-                            <textarea
-                                id="nu-inspector-authors-note"
-                                rows="3"
-                                bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].note}
-                                placeholder={isKo ? '이 채팅에만 적용할 작가의 노트…' : "Per-chat author's note…"}
-                                class="w-full rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 text-xs text-textcolor resize-y outline-hidden focus:border-primary"
-                            ></textarea>
-                        </div>
-                    {/if}
+                <SetupBundleQuick />
+                {#if chara?.chats?.[chara.chatPage]}
+                    <div class="mt-3 flex flex-col gap-1">
+                        <label class="text-[11px] text-textcolor2 px-1" for="nu-inspector-authors-note">
+                            {language.authorNote}
+                        </label>
+                        <textarea
+                            id="nu-inspector-authors-note"
+                            rows="3"
+                            bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].note}
+                            placeholder={isKo ? '이 채팅에만 적용할 작가의 노트…' : "Per-chat author's note…"}
+                            class="w-full rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 text-xs text-textcolor resize-y outline-hidden focus:border-primary"
+                        ></textarea>
+                    </div>
                 {/if}
                 <ModelBind />
                 <PromptBind />
@@ -254,13 +251,11 @@
                 <Toggles bind:chara={DBState.db.characters[$selectedCharID]} noContainer />
             </div>
         </div>
-        <div class="nu-inspector-foot" style={devDebugMode.enabled ? 'display:flex;gap:var(--nu-s-2)' : undefined}>
-            {#if devDebugMode.enabled}
-                <button class="nu-btn nu-btn-sm" style="flex:1" onclick={() => { $bookmarkListOpen = true; onPicked() }}>
-                    <BookmarkIcon size={15} aria-hidden="true" />{language.bookmarks}
-                </button>
-            {/if}
-            <button class="nu-btn nu-btn-sm {devDebugMode.enabled ? '' : 'nu-btn-block'}" style={devDebugMode.enabled ? 'flex:1' : undefined} onclick={() => { openPromptInspector(); onPicked() }}>
+        <div class="nu-inspector-foot" style="display:flex;gap:var(--nu-s-2)">
+            <button class="nu-btn nu-btn-sm" style="flex:1" onclick={() => { $bookmarkListOpen = true; onPicked() }}>
+                <BookmarkIcon size={15} aria-hidden="true" />{language.bookmarks}
+            </button>
+            <button class="nu-btn nu-btn-sm" style="flex:1" onclick={() => { openPromptInspector(); onPicked() }}>
                 <BugIcon size={15} aria-hidden="true" />{isKo ? '프롬프트 · 로어북 디버거' : 'Prompt & Lorebook Inspector'}
             </button>
         </div>

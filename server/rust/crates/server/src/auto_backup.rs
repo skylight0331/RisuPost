@@ -65,11 +65,30 @@ impl AutoBackupSettings {
 #[serde(rename_all = "camelCase")]
 pub struct AutoBackupLast {
     pub last_run_at: i64,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub finished_at: i64,
     pub ok: bool,
     pub filename: Option<String>,
     pub bytes: u64,
     pub pruned: usize,
     pub error: Option<String>,
+}
+
+impl AutoBackupLast {
+    fn normalized(mut self) -> Self {
+        if self.finished_at == 0 {
+            self.finished_at = self.last_run_at;
+        }
+        if self.started_at == 0 {
+            self.started_at = self.finished_at;
+        }
+        if self.last_run_at == 0 {
+            self.last_run_at = self.finished_at;
+        }
+        self
+    }
 }
 
 pub fn is_auto_backup_filename(name: &str) -> bool {
@@ -135,6 +154,8 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
     if s.import_in_progress.load(Ordering::SeqCst) || s.stopping.load(Ordering::SeqCst) {
         return AutoBackupLast {
             last_run_at: now,
+            started_at: now,
+            finished_at: crate::auth::now_ms(),
             ok: false,
             filename: None,
             bytes: 0,
@@ -145,6 +166,8 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
     if AUTO_RUNNING.swap(true, Ordering::SeqCst) {
         return AutoBackupLast {
             last_run_at: now,
+            started_at: now,
+            finished_at: crate::auth::now_ms(),
             ok: false,
             filename: None,
             bytes: 0,
@@ -157,6 +180,8 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
     if let Err(e) = std::fs::create_dir_all(&dir) {
         let res = AutoBackupLast {
             last_run_at: now,
+            started_at: now,
+            finished_at: crate::auth::now_ms(),
             ok: false,
             filename: None,
             bytes: 0,
@@ -176,6 +201,8 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
         Err(e) => {
             let res = AutoBackupLast {
                 last_run_at: now,
+                started_at: now,
+                finished_at: crate::auth::now_ms(),
                 ok: false,
                 filename: None,
                 bytes: 0,
@@ -192,6 +219,8 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
         if need > 0 && free < need {
             let res = AutoBackupLast {
                 last_run_at: now,
+                started_at: now,
+                finished_at: crate::auth::now_ms(),
                 ok: false,
                 filename: None,
                 bytes: 0,
@@ -247,6 +276,7 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
     })
     .await;
 
+    let finished_at = crate::auth::now_ms();
     let last = match write_res {
         Ok(Ok((filename, bytes, pruned))) => {
             log::info!(
@@ -256,7 +286,9 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
                 pruned
             );
             AutoBackupLast {
-                last_run_at: now,
+                last_run_at: finished_at,
+                started_at: now,
+                finished_at,
                 ok: true,
                 filename: Some(filename),
                 bytes,
@@ -267,7 +299,9 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
         Ok(Err(e)) => {
             log::warn!("[AutoBackup] Failed: {e}");
             AutoBackupLast {
-                last_run_at: now,
+                last_run_at: finished_at,
+                started_at: now,
+                finished_at,
                 ok: false,
                 filename: None,
                 bytes: 0,
@@ -276,7 +310,9 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
             }
         }
         Err(e) => AutoBackupLast {
-            last_run_at: now,
+            last_run_at: finished_at,
+            started_at: now,
+            finished_at,
             ok: false,
             filename: None,
             bytes: 0,
@@ -328,22 +364,32 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/api/backup/auto/run", post(run_now))
 }
 
+fn status_payload(s: &AppState, cfg: &AutoBackupSettings, last: Option<AutoBackupLast>) -> serde_json::Value {
+    let last = last.map(AutoBackupLast::normalized);
+    let next_due_at = if cfg.enabled {
+        let base = last.as_ref().map(|l| l.finished_at).unwrap_or_else(crate::auth::now_ms);
+        Some(base + (cfg.interval_hours as i64) * 3_600_000)
+    } else {
+        None
+    };
+    let dir = backups_dir(s).to_string_lossy().into_owned();
+    json!({
+        "ok": last.as_ref().map(|l| l.ok).unwrap_or(true),
+        "settings": cfg,
+        "last": last,
+        "nextDueAt": next_due_at,
+        "dir": dir,
+        "running": AUTO_RUNNING.load(Ordering::SeqCst),
+    })
+}
+
 async fn settings_get(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
     let cfg = read_settings(&s);
     let last = read_last(&s);
-    let dir = backups_dir(&s).to_string_lossy().into_owned();
-    express::json(
-        200,
-        &json!({
-            "settings": cfg,
-            "last": last,
-            "dir": dir,
-            "running": AUTO_RUNNING.load(Ordering::SeqCst),
-        }),
-    )
+    express::json(200, &status_payload(&s, &cfg, last))
 }
 
 async fn settings_put(State(s): State<AppState>, req: Request) -> Resp {
@@ -373,7 +419,8 @@ async fn settings_put(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(e) = write_settings(&s, &cfg) {
         return express::error(500, e);
     }
-    express::json(200, &json!({ "ok": true, "settings": cfg }))
+    let last = read_last(&s);
+    express::json(200, &status_payload(&s, &cfg, last))
 }
 
 async fn run_now(State(s): State<AppState>, req: Request) -> Resp {
@@ -386,7 +433,11 @@ async fn run_now(State(s): State<AppState>, req: Request) -> Resp {
     let cfg = read_settings(&s);
     let last = run_scheduled_backup(&s, cfg.keep_count).await;
     let status = if last.ok { 200 } else { 500 };
-    express::json(status, &json!({ "ok": last.ok, "last": last }))
+    let mut payload = status_payload(&s, &cfg, Some(last.clone()));
+    if !last.ok {
+        payload["error"] = json!(last.error.unwrap_or_else(|| "Auto-backup failed".into()));
+    }
+    express::json(status, &payload)
 }
 
 #[cfg(test)]

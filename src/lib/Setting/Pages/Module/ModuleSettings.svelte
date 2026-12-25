@@ -9,7 +9,6 @@
     import ModuleMenu from "src/lib/Setting/Pages/Module/ModuleMenu.svelte";
     import { exportModule, exportModuleLegacy, hydrateModuleAssets, importModule, importModuleFiles, refreshModules, type RisuModule } from "src/ts/process/modules";
     import { SquarePen, Globe, GlobeLock, Share2Icon, PlusIcon, HardDriveUpload, Waypoints, CloudDownload, ArrowLeftIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import { protonImportDialogOpen } from "src/ts/proton/protonImport";
     import { v4 } from "uuid";
     import { tooltip } from "src/ts/gui/tooltip";
@@ -60,7 +59,7 @@
     function openEditor(index: number) {
         const rmodule = DBState.db.modules[index]
         if (!rmodule || rmodule.mcp) return
-        tempModule = devDebugMode.enabled ? safeStructuredClone($state.snapshot(rmodule)) : rmodule
+        tempModule = safeStructuredClone($state.snapshot(rmodule))
         editModuleIndex = index
         mode = 2
     }
@@ -190,18 +189,16 @@
     </SettingPage>
 {:else if mode === 1}
     <SettingPage title={language.createModule}>
-    {#if devDebugMode.enabled}
-        <div class="mb-3">
-            <ShButton size="sm" variant="outline" onclick={() => { mode = 0 }}>
-                <ArrowLeftIcon size={15} /><span>{language.cancel}</span>
-            </ShButton>
-        </div>
-    {/if}
+    <div class="mb-3">
+        <ShButton size="sm" variant="outline" onclick={() => { mode = 0 }}>
+            <ArrowLeftIcon size={15} /><span>{language.cancel}</span>
+        </ShButton>
+    </div>
     <ModuleMenu bind:currentModule={tempModule}/>
-    {#if devDebugMode.enabled && !tempModule.name.trim()}
+    {#if !tempModule.name.trim()}
         <p class="text-xs text-amber-400 mt-4">{DBState.db.language === 'ko' ? '모듈 이름을 입력해야 저장할 수 있습니다.' : 'Enter a module name to save.'}</p>
     {/if}
-    <ShButton variant="primary" className="mt-6 w-full" disabled={devDebugMode.enabled && !tempModule.name.trim()} onclick={() => {
+    <ShButton variant="primary" className="mt-6 w-full" disabled={!tempModule.name.trim()} onclick={() => {
         DBState.db.modules.push(tempModule)
         notifySuccess(language.moduleCreated)
         mode = 0
@@ -209,67 +206,38 @@
     </SettingPage>
 {:else if mode === 2}
     <SettingPage title={language.editModule}>
-    {#if devDebugMode.enabled}
-        <div class="mb-3">
-            <ShButton size="sm" variant="outline" onclick={() => { mode = 0 }}>
-                <ArrowLeftIcon size={15} /><span>{language.cancel}</span>
-            </ShButton>
-        </div>
-    {/if}
+    <div class="mb-3">
+        <ShButton size="sm" variant="outline" onclick={() => { mode = 0 }}>
+            <ArrowLeftIcon size={15} /><span>{language.cancel}</span>
+        </ShButton>
+    </div>
     <ModuleMenu bind:currentModule={tempModule}/>
-    {#if devDebugMode.enabled}
-        {#if !tempModule.name.trim()}
-            <p class="text-xs text-amber-400 mt-4">{DBState.db.language === 'ko' ? '모듈 이름을 입력해야 저장할 수 있습니다.' : 'Module name cannot be empty.'}</p>
-        {/if}
-        <div class="flex gap-2 mt-6">
-            <ShButton variant="outline" className="flex-1" onclick={() => { mode = 0 }}>{language.cancel}</ShButton>
-            <ShButton variant="primary" className="flex-1" disabled={!tempModule.name.trim()} onclick={() => {
-                DBState.db.modules[editModuleIndex] = tempModule
-                notifySuccess(language.moduleUpdated)
-                mode = 0
-            }}>{language.editModule}</ShButton>
-        </div>
-        <ShButton variant="outline" className="mt-2 w-full" disabled={converting || !tempModule.name.trim()} onclick={async () => {
-            if(converting){
-                return
-            }
-            converting = true
-            try {
-                const char = convertModuleToCharacter(await hydrateModuleAssets(tempModule))
-                DBState.db.characters.push(char)
-                checkCharOrder()
-                notifySuccess(language.successfullyConverted)
-            } catch (error) {
-                alertError(`${error}`)
-            } finally {
-                converting = false
-            }
-        }}>{language.convertToCharacter}</ShButton>
-    {:else if tempModule.name !== ''}
-        <ShButton variant="primary" className="mt-6 w-full" onclick={() => {
+    {#if !tempModule.name.trim()}
+        <p class="text-xs text-amber-400 mt-4">{DBState.db.language === 'ko' ? '모듈 이름을 입력해야 저장할 수 있습니다.' : 'Module name cannot be empty.'}</p>
+    {/if}
+    <div class="flex gap-2 mt-6">
+        <ShButton variant="outline" className="flex-1" onclick={() => { mode = 0 }}>{language.cancel}</ShButton>
+        <ShButton variant="primary" className="flex-1" disabled={!tempModule.name.trim()} onclick={() => {
             DBState.db.modules[editModuleIndex] = tempModule
             notifySuccess(language.moduleUpdated)
             mode = 0
         }}>{language.editModule}</ShButton>
-        <ShButton variant="outline" className="mt-2 w-full" disabled={converting} onclick={async () => {
-            if(converting){
-                return
-            }
-            converting = true
-            try {
-                // Hydrate first: copying the descriptor would make the new
-                // character share the module's manifest, so editing one would
-                // change the other until the next reload.
-                const char = convertModuleToCharacter(await hydrateModuleAssets(tempModule))
-                DBState.db.characters.push(char)
-                checkCharOrder()
-                notifySuccess(language.successfullyConverted)
-            } catch (error) {
-                alertError(`${error}`)
-            } finally {
-                converting = false
-            }
-        }}>{language.convertToCharacter}</ShButton>
-    {/if}
+    </div>
+    <ShButton variant="outline" className="mt-2 w-full" disabled={converting || !tempModule.name.trim()} onclick={async () => {
+        if(converting){
+            return
+        }
+        converting = true
+        try {
+            const char = convertModuleToCharacter(await hydrateModuleAssets(tempModule))
+            DBState.db.characters.push(char)
+            checkCharOrder()
+            notifySuccess(language.successfullyConverted)
+        } catch (error) {
+            alertError(`${error}`)
+        } finally {
+            converting = false
+        }
+    }}>{language.convertToCharacter}</ShButton>
     </SettingPage>
 {/if}

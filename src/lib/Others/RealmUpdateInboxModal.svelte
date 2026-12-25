@@ -1,7 +1,6 @@
 <script lang="ts">
     import { RefreshCwIcon, XIcon, CheckCircle2Icon, AlertCircleIcon, GitMergeIcon, ExternalLinkIcon, LoaderCircleIcon } from '@lucide/svelte'
     import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { requestImmediateSave } from 'src/ts/globalApi.svelte'
     import { notifySuccess, notifyWarning } from 'src/ts/alert'
     import { realmUpdateInboxState, closeRealmUpdateInbox } from 'src/ts/realm/realmUpdateInbox.svelte'
@@ -92,9 +91,9 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (devDebugMode.enabled && realmUpdateInboxState.open && e.key === 'Escape') { e.preventDefault(); close() } }} />
+<svelte:window onkeydown={(e) => { if (realmUpdateInboxState.open && e.key === 'Escape') { e.preventDefault(); close() } }} />
 
-{#if devDebugMode.enabled && realmUpdateInboxState.open}
+{#if realmUpdateInboxState.open}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"

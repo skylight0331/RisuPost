@@ -69,7 +69,6 @@
     import { CheckIcon, XIcon } from '@lucide/svelte';
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { DBState, holdChatEditorOverlay } from 'src/ts/stores.svelte';
-    import { isDevDebugMode } from 'src/ts/devDebugMode.svelte';
     import { language } from 'src/lang';
     import { 
         findAllOriginalRangesFromHtml,
@@ -620,49 +619,33 @@
             hideBlockButton();
         };
 
-        if (isDevDebugMode()) {
-            const unregisterShared = registerSharedHover({
-                bodyRoot,
-                onMove: (x, y, elementAtPoint) => {
-                    if (isEditing) return;
-                    const sel = window.getSelection();
-                    if (sel && !sel.isCollapsed) {
-                        hideBlockButton();
+        const unregisterShared = registerSharedHover({
+            bodyRoot,
+            onMove: (x, y, elementAtPoint) => {
+                if (isEditing) return;
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed) {
+                    hideBlockButton();
+                    return;
+                }
+                if (isMouseOnBlockButton(x, y)) return;
+                if (currentHoveredBlock && isMouseInButtonZone(x, y, currentHoveredBlock)) return;
+                if (elementAtPoint) {
+                    const block = elementAtPoint.closest(SELECTOR) as HTMLElement | null;
+                    if (block && block !== bodyRoot && bodyRoot.contains(block) && hasTextContent(block)) {
+                        showBlockButton(block);
                         return;
                     }
-                    if (isMouseOnBlockButton(x, y)) return;
-                    if (currentHoveredBlock && isMouseInButtonZone(x, y, currentHoveredBlock)) return;
-                    if (elementAtPoint) {
-                        const block = elementAtPoint.closest(SELECTOR) as HTMLElement | null;
-                        if (block && block !== bodyRoot && bodyRoot.contains(block) && hasTextContent(block)) {
-                            showBlockButton(block);
-                            return;
-                        }
-                    }
-                    hideBlockButton();
-                },
-                onScroll: handleScroll,
-                onHide: () => { if (!isEditing) hideBlockButton(); },
-            });
-            bodyRoot.addEventListener('mouseleave', handleLeave);
-            return () => {
-                unregisterShared();
-                bodyRoot.removeEventListener('mouseleave', handleLeave);
-            };
-        }
-
-        // Listen at document level to include button area
-        document.addEventListener('mousemove', handleMove);
+                }
+                hideBlockButton();
+            },
+            onScroll: handleScroll,
+            onHide: () => { if (!isEditing) hideBlockButton(); },
+        });
         bodyRoot.addEventListener('mouseleave', handleLeave);
-        document.addEventListener('scroll', handleScroll, true);
-
         return () => {
-            document.removeEventListener('mousemove', handleMove);
+            unregisterShared();
             bodyRoot.removeEventListener('mouseleave', handleLeave);
-            document.removeEventListener('scroll', handleScroll, true);
-            if (rafId !== null) {
-                cancelAnimationFrame(rafId);
-            }
         };
     });
 

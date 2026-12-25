@@ -32,6 +32,22 @@ impl Screens {
         moved
     }
 
+    /// True if another tab/screen has reported an active, non-closed state
+    /// recently (so auto-adoption must not steal ownership from an open tab).
+    pub(super) fn has_other_live_screen(&self, exclude: &str, now: f64) -> bool {
+        self.reports.iter().any(|(id, (kind, at, _))| {
+            if id == exclude {
+                return false;
+            }
+            let age = now - *at;
+            match kind.as_str() {
+                "home" | "sync" | "other" => age <= 12_000.0,
+                "saving" => age <= 4_000.0,
+                _ => false,
+            }
+        })
+    }
+
     fn state(&mut self, now: f64, ttl: f64) -> (&'static str, bool) {
         self.reports.retain(|_, (_, at, _)| now - *at <= ttl);
         let mut visible = false;
@@ -77,7 +93,17 @@ impl Sync {
         self.availability().1
     }
 
+    pub(super) fn is_active_handoff(&self) -> bool {
+        self.vol
+            .lock_or_recover()
+            .handoff_started
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(15))
+    }
+
     pub(super) fn poll_standby(&self) -> bool {
+        if self.is_offline_halted() {
+            return false;
+        }
         let waiting = {
             let v = self.vol.lock_or_recover();
             let switching = v.handoff_started.filter(|(at, _)| at.elapsed() < Duration::from_secs(15));
@@ -105,8 +131,8 @@ impl Sync {
     pub(super) fn watch_peer(&self, id: &str, remote: &Remote, revision: Option<u64>) {
         let Some(mut last) = revision else { return };
         let mut v = self.vol.lock_or_recover();
-        if let Some((url, task)) = v.watching.get(id) {
-            if url == &remote.url && !task.is_finished() { return; }
+        if let Some((url, tok, task)) = v.watching.get(id) {
+            if url == &remote.url && tok == &remote.token && !task.is_finished() { return; }
             task.abort();
         }
         let weak = self.weak.lock_or_recover().clone();
@@ -121,6 +147,7 @@ impl Sync {
             let mut mode = Mode::Probe;
             loop {
                 let start = Instant::now();
+                let was_probe = matches!(mode, Mode::Probe);
                 let update = match mode {
                     Mode::Probe => tokio::time::timeout(Duration::from_secs(3), other.watch(u64::MAX))
                         .await.ok().and_then(Result::ok),
@@ -150,22 +177,28 @@ impl Sync {
                     mode = Mode::Poll(Instant::now() + Duration::from_secs(60));
                 }
                 let Some(s) = weak.upgrade() else { return };
-                if s.updating() { break; }
+                if s.updating() || s.is_offline_halted() { break; }
                 let key = pid.clone();
                 let current = s.blocking(move |s| s.get_peers().get(&key).clone()).await;
                 if current.get("token").as_str() != Some(&other.token) || current.get("url").as_str() != Some(&other.url) { break; }
-                if !other.url.starts_with("https://") && other.identify(&pid).await.is_err() { break; }
+                // Skip redundant identify() right after the initial Probe (connect() just verified it).
+                if !was_probe && !other.url.starts_with("https://") {
+                    if other.identify(&pid).await.is_err() {
+                        break;
+                    }
+                    s.vol.lock_or_recover().verified.insert(pid.clone(), (other.url.clone(), Instant::now()));
+                }
             }
             if let Some(s) = weak.upgrade() {
                 let mut v = s.vol.lock_or_recover();
-                if v.watching.get(&pid).is_some_and(|(_, t)| t.id() == tokio::task::id()) {
+                if v.watching.get(&pid).is_some_and(|(_, _, t)| t.id() == tokio::task::id()) {
                     v.watching.remove(&pid);
                     v.verified.remove(&pid);
                     s.standby_wake.notify_one();
                 }
             }
         });
-        v.watching.insert(id.to_owned(), (remote.url.clone(), task.abort_handle()));
+        v.watching.insert(id.to_owned(), (remote.url.clone(), remote.token.clone(), task.abort_handle()));
     }
 
     /// A selected previous owner may be behind a shared hub. The hub can
@@ -181,8 +214,14 @@ impl Sync {
         let mut v = self.vol.lock_or_recover();
         if v.received.as_ref() == Some(&t) { return true; }
         self.incoming_draft(&mut v, &t, draft);
-        v.received = Some(t);
+        v.received = Some(t.clone());
         drop(v);
+        // Persist completed handoff receipt so restarting the server/app on the
+        // active device never forgets that the handoff finished.
+        self.set_meta(
+            "receivedTicket",
+            &jsobj! {"id" => t.0.as_str(), "counter" => t.1 as f64, "from" => t.2.as_str()},
+        );
         self.notify_ui();
         self.notify_peers();
         true

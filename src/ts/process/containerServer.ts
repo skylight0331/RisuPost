@@ -42,9 +42,9 @@ export function noteContainerFallback(what: string, reason: unknown) {
     console.warn('[containers] using the page path for', containerStats.lastFallback)
 }
 
-async function headers(extra: Record<string, string> = {}): Promise<Headers> {
+async function headers(extra: Record<string, string> = {}, forceRefresh = false): Promise<Headers> {
     const h = new Headers(extra)
-    h.set('risu-auth', await forageStorage.createAuth())
+    h.set('risu-auth', await forageStorage.createAuth(forceRefresh))
     h.set('x-session-id', await forageStorage.getSessionId())
     // same rule as NodeStorage.authFetchOnce: a page the user is using may take the write lock over
     if (isUserActive()) h.set('x-user-active', '1')
@@ -52,12 +52,12 @@ async function headers(extra: Record<string, string> = {}): Promise<Headers> {
 }
 
 async function authed(url: string, init: RequestInit = {}, extra: Record<string, string> = {}): Promise<Response> {
-    let res = await fetch(url, { ...init, headers: await headers(extra) })
+    let res = await fetch(url, { ...init, headers: await headers(extra, false) })
     if (res.status === 401 || res.status === 400) {
-        // an expired token: createAuth refreshes it; try once more
+        // an expired token: forceRefresh obtains a fresh JWT; try once more
         let retry = false
         try { retry = ['No auth header', 'Invalid Signature', 'Token Expired'].includes((await res.clone().json())?.error) } catch { /* not JSON */ }
-        if (retry) res = await fetch(url, { ...init, headers: await headers(extra) })
+        if (retry) res = await fetch(url, { ...init, headers: await headers(extra, true) })
     }
     return res
 }
@@ -118,9 +118,9 @@ export async function serverImport(kind: 'charx' | 'png' | 'risum', data: Blob |
     let res: { status: number, body: any }
     try {
         const url = `/api/containers/import?kind=${kind}&mode=${mode}`
-        res = await uploadForImport(url, data)
+        res = await uploadForImport(url, data, false)
         if (res.status === 401 || res.status === 400) {
-            if (['No auth header', 'Invalid Signature', 'Token Expired'].includes(res.body?.error)) res = await uploadForImport(url, data)
+            if (['No auth header', 'Invalid Signature', 'Token Expired'].includes(res.body?.error)) res = await uploadForImport(url, data, true)
         }
     } catch (e) {
         noteContainerFallback(`import ${kind}`, e)
@@ -145,8 +145,8 @@ export async function serverImport(kind: 'charx' | 'png' | 'risum', data: Blob |
  * POST the file with upload progress in the usual loading notice; the server
  * answers NDJSON (heartbeat lines while it unpacks, then {type:'result', status, body}).
  */
-async function uploadForImport(url: string, data: Blob | Uint8Array): Promise<{ status: number, body: any }> {
-    const h = await headers({ 'content-type': 'application/x-risupost-container', accept: 'application/x-ndjson' })
+async function uploadForImport(url: string, data: Blob | Uint8Array, forceRefresh = false): Promise<{ status: number, body: any }> {
+    const h = await headers({ 'content-type': 'application/x-risupost-container', accept: 'application/x-ndjson' }, forceRefresh)
     const total = data instanceof Uint8Array ? data.byteLength : data.size
     return await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest()

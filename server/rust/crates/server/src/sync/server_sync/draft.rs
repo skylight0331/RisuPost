@@ -134,7 +134,19 @@ impl Sync {
                         .values()
                         .any(|t| t.get("deviceId").as_str() == Some(to.as_str()))
                 });
-        if !paired || !self.state.session_lock.release(session) {
+        if !paired {
+            return false;
+        }
+        let state = self.state.session_lock.peek(session);
+        let released = if state == "active" {
+            self.state.session_lock.release(session)
+        } else if matches!(state, "fresh" | "free") && self.state.session_lock.active_id().is_none() {
+            self.state.session_lock.revoke_all();
+            true
+        } else {
+            false
+        };
+        if !released {
             return false;
         }
         self.hold_draft(&mut self.vol.lock_or_recover(), draft);
@@ -201,7 +213,11 @@ pub(super) async fn local_draft(Extension(r): Extension<SyncRef>, req: Request) 
     };
     let id = header_str(&headers, "x-session-id").unwrap_or("");
     let receipt = body.get("id").as_str();
-    if id.is_empty() || s.state.session_lock.active_id().as_deref() != Some(id) {
+    let lock_ok = !id.is_empty()
+        && (s.state.session_lock.active_id().as_deref() == Some(id)
+            || (s.state.session_lock.active_id().is_none()
+                && matches!(s.state.session_lock.peek(id), "active" | "fresh" | "free")));
+    if !lock_ok {
         return json_resp(409, jsobj! {"ok" => false});
     }
     let mut v = s.vol.lock_or_recover();

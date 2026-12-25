@@ -8,8 +8,8 @@ import { appVer, type Chat, type Database, type character } from '../storage/dat
 import { CurrentTriggerIdStore, DBState } from '../stores.svelte'
 import { getCachedFullAssetManifest } from '../storage/assetManifestCache'
 import { isNodeServer } from '../platform'
-import { getChatVar, setChatVar } from './chatVar.svelte'
-import { activeCharIndex, activeChatIndexOf, pinnedMainModel, pinnedToggleValue } from '../process/generationPin'
+import { getChatVar, getChatVarOf, setChatVar, setChatVarOf } from './chatVar.svelte'
+import { activeCharIndex, activeChatIndexOf, currentIsReleased, pinnedMainModel, pinnedToggleValue } from '../process/generationPin'
 import { getPersonaPrompt, getUserName } from '../util'
 import { getModuleLorebooks, getModules } from '../process/modules'
 import type { RisuModule } from '../process/modules'
@@ -44,6 +44,10 @@ let initPromise: Promise<boolean> | null = null
 let ready = false
 let warnedLoadFailure = false
 let warnedRenderFailure = false
+let consecutiveErrors = 0
+let pausedUntilMs = 0
+const RAPIDCBS_ERROR_THRESHOLD = 3
+const RAPIDCBS_COOLDOWN_MS = 30_000
 
 const RISU_TAG_RE = /\{\{\s*risu(?:\s*(?:::|:|\}\}))/i
 
@@ -230,6 +234,8 @@ const host: RCBSHost<RapidCbsRenderArgs> = {
         switch (key) {
             case 'isGroup':
                 return (getSelChar(args) as { type?: string } | undefined)?.type === 'group'
+            case 'isCharGroup':
+                return (getAChara(args) as { type?: string } | undefined)?.type === 'group'
             case 'isGreeting':
                 return !!args.cbsConditions?.firstmsg
             case 'jailbreakOn':
@@ -300,11 +306,22 @@ const host: RCBSHost<RapidCbsRenderArgs> = {
         }
     },
 
-    setChatVar(key, value) {
+    setChatVar(key, value, args) {
+        if (currentIsReleased()) return
+        const chat = getChat(args)
+        if (chat) {
+            setChatVarOf(chat, key, value as string)
+            return
+        }
         setChatVar(key, value as string)
     },
 
-    getChatVar(key) {
+    getChatVar(key, args) {
+        const selchar = getSelChar(args)
+        const chat = getChat(args)
+        if (selchar && chat) {
+            return getChatVarOf(chat, key, selchar.defaultVariables)
+        }
         return getChatVar(key)
     },
 
@@ -426,6 +443,8 @@ export function ensureRapidCbsReady(
  * Disabling unloads the WASM instance and frees its linear memory.
  */
 export async function syncRapidCbsState(enabled: boolean): Promise<boolean> {
+    consecutiveErrors = 0
+    pausedUntilMs = 0
     if (enabled) {
         return ensureRapidCbsReady()
     }
@@ -447,11 +466,14 @@ export async function syncRapidCbsState(enabled: boolean): Promise<boolean> {
  */
 export function tryRenderRapidCbs(text: string, args: RapidCbsRenderArgs): string | null {
     if (!ready || !rcbsModule) return null
+    if (pausedUntilMs > 0 && Date.now() < pausedUntilMs) return null
     try {
         let out = rcbsModule.rcbsChatParser(text, {
             ...args,
             compat: 'compat',
         })
+        consecutiveErrors = 0
+        pausedUntilMs = 0
         // RisuPost serves the legacy Risu logo at `legacy-logo.png` (and
         // base-prefixed on standalone web) instead of upstream's `/logo2.png`.
         if (RISU_TAG_RE.test(text) && !text.includes('<img src="/logo2.png"')) {
@@ -467,6 +489,13 @@ export function tryRenderRapidCbs(text: string, args: RapidCbsRenderArgs): strin
         if (msg.includes('alloc budget')) {
             console.error('[RapidCBS] Allocation budget exceeded:', err)
             return 'ERROR: Allocation limit reached'
+        }
+        // @panpka/rapidcbs synchronously re-instantiates the WASM module after
+        // any non-reentrant error. Back off briefly after repeated failures so
+        // an incompatible bot cannot stall rendering on every message.
+        consecutiveErrors++
+        if (consecutiveErrors >= RAPIDCBS_ERROR_THRESHOLD) {
+            pausedUntilMs = Date.now() + RAPIDCBS_COOLDOWN_MS
         }
         if (!warnedRenderFailure) {
             warnedRenderFailure = true

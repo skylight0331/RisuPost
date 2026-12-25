@@ -1,24 +1,32 @@
 <script lang="ts">
     import { onMount } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { appApi, appShellKind } from 'src/ts/native/shell'
-    import { displayFingerprint, preferredAddress, privateNetwork } from 'src/ts/sync/connectionMode'
+    import { appShellKind } from 'src/ts/native/shell'
+    import { displayFingerprint, privateNetwork } from 'src/ts/sync/connectionMode'
+    import { browserServerState, refreshBrowserServer, startBrowserServer, stopBrowserServer } from 'src/ts/sync/browserServerState.svelte'
     import SyncAddress from './SyncAddress.svelte'
     import ShButton from 'src/lib/UI/GUI/ShButton.svelte'
 
     let { desktop = false }: { desktop?: boolean } = $props()
 
     const ko = $derived(DBState.db.language === 'ko')
-    let active = $state<{ url: string, password: string, fingerprint: string } | null>(null)
-    let addresses = $state<string[]>([])
-    let tailscaleDns = $state<string | null>(null)
-    let address = $state('')
-    let busy = $state(false)
-    let failed = $state(false)
+    const active = $derived(browserServerState.active)
+    const addresses = $derived(browserServerState.addresses)
+    const tailscaleDns = $derived(browserServerState.tailscaleDns)
+    const busy = $derived(browserServerState.busy)
+    const failed = $derived(browserServerState.failed)
     let reveal = $state(false)
-    let copied = $state<'password' | 'fingerprint' | null>(null)
+    let copied = $state<'password' | 'fingerprint' | 'magicdns' | null>(null)
     let copyTimer: ReturnType<typeof setTimeout> | undefined
-    async function copy(kind: 'password' | 'fingerprint', value: string) {
+    let lastActiveKey = ''
+    $effect(() => {
+        const key = active ? `${active.url}|${active.password}` : ''
+        if (key !== lastActiveKey) {
+            lastActiveKey = key
+            reveal = false
+        }
+    })
+    async function copy(kind: 'password' | 'fingerprint' | 'magicdns', value: string) {
         try {
             await navigator.clipboard.writeText(value)
             copied = kind
@@ -27,25 +35,14 @@
         } catch { /* clipboard unavailable */ }
     }
     async function request(action: 'status' | 'start' | 'stop') {
-        if (busy) return
-        busy = true
-        failed = false
         if (action !== 'status') reveal = false
-        try {
-            const res = await appApi('/api/browser-server', {action, address})
-            if (!res.ok || !Array.isArray(res.data.addresses)) throw Error()
-            addresses = res.data.addresses
-            tailscaleDns = typeof res.data.tailscaleDns === 'string' && res.data.tailscaleDns ? res.data.tailscaleDns : null
-            address = preferredAddress(addresses, address)
-            if (res.data.active?.url !== active?.url || res.data.active?.password !== active?.password) reveal = false
-            active = res.data.active
-            if (!active) reveal = false
-        } catch { failed = true }
-        finally { busy = false }
+        if (action === 'start') await startBrowserServer(browserServerState.address)
+        else if (action === 'stop') await stopBrowserServer()
+        else await refreshBrowserServer()
     }
     onMount(() => {
-        void request('status')
-        const refresh = () => { if (!document.hidden) void request('status') }
+        void refreshBrowserServer()
+        const refresh = () => { if (!document.hidden) void refreshBrowserServer() }
         document.addEventListener('visibilitychange', refresh)
         return () => {
             clearTimeout(copyTimer)
@@ -63,11 +60,16 @@
                     <SyncAddress url={active.url} kind={ko ? '켜짐 · 다른 기기에서 열 주소' : 'On · Open on the other device'}
                         hint={ko ? 'QR에는 주소만 들어 있어요. 인증서 지문을 먼저 확인한 다음 비밀번호를 직접 입력하세요.' : 'Address only. Verify the certificate fingerprint before entering your password.'} />
                 {/key}
+                {#if active.staleAddress}
+                    <div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300" role="alert">
+                        {ko ? '네트워크 주소가 변경되었어요. 서버를 껐다가 새 주소로 다시 켜세요.' : 'The network IP changed. Stop and restart the server on the new address.'}
+                    </div>
+                {/if}
                 {#if tailscaleDns}
                     <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
                         <span class="font-mono break-all">Tailscale MagicDNS: https://{tailscaleDns}:6137/</span>
-                        <ShButton variant="outline" size="xs" onclick={() => tailscaleDns && copy('fingerprint', `https://${tailscaleDns}:6137/`)}>
-                            {ko ? '복사' : 'Copy'}
+                        <ShButton variant="outline" size="xs" onclick={() => tailscaleDns && copy('magicdns', `https://${tailscaleDns}:6137/`)}>
+                            {copied === 'magicdns' ? (ko ? '복사됨' : 'Copied') : (ko ? '복사' : 'Copy')}
                         </ShButton>
                     </div>
                 {/if}
@@ -99,10 +101,10 @@
                     {#if tailscaleDns}
                         <div class="text-xs text-emerald-400 font-mono">Tailscale MagicDNS {ko ? '감지됨' : 'detected'}: {tailscaleDns}</div>
                     {/if}
-                    <select id="phone-server-ip" class="bg-darkbg rounded border border-darkborderc p-2" bind:value={address}>
+                    <select id="phone-server-ip" class="bg-darkbg rounded border border-darkborderc p-2" bind:value={browserServerState.address}>
                         {#each addresses as ip}<option value={ip}>{ip} · {privateNetwork(ip) === 'overlay' ? (ko ? '가상망 후보' : 'Possible VPN') : (ko ? '로컬' : 'Local')}</option>{/each}
                     </select>
-                    <ShButton disabled={busy || !address} onclick={() => request('start')}>{ko ? '서버 모드 켜기' : 'Start server'}</ShButton>
+                    <ShButton disabled={busy || !browserServerState.address} onclick={() => request('start')}>{ko ? '서버 모드 켜기' : 'Start server'}</ShButton>
                 {:else if !busy}
                     <p>{ko ? '연결할 주소가 없습니다. Wi-Fi 또는 Tailscale 연결을 확인하세요.' : 'Connect to Wi-Fi or Tailscale first.'}</p>
                 {/if}

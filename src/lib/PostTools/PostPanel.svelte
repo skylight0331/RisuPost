@@ -5,7 +5,6 @@
     import { closeWarning, toolsBusy } from 'src/ts/postTools/activity'
     import { memoryEditorDirty, openPostPanel, requestPostClose, closePostPanel, type PostPanel, type PostTab } from 'src/ts/postTools/panel'
     import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import './postTools.css'
 
     let { initial }: { initial: PostPanel } = $props()
@@ -43,29 +42,27 @@
                 {/if}
                 <button onclick={requestPostClose} class="rp-icon" aria-label={ko ? '닫기' : 'Close'}><XIcon size={19} /></button>
             </header>
-            {#if devDebugMode.enabled}
-                <div class="flex items-center gap-1 px-3 py-1.5 border-b border-darkborderc/60 bg-darkbg/50 overflow-x-auto text-xs" role="tablist" aria-label="PostTools">
-                    {#each ([
-                        { id: 'assistant', icon: BotIcon, label: ko ? 'AI 도우미' : 'Assistant' },
-                        { id: 'memory', icon: BookOpenIcon, label: 'PostMemory' },
-                        { id: 'illustration', icon: ImageIcon, label: ko ? '삽화' : 'Illustration' },
-                        { id: 'offline', icon: FileLock2Icon, label: ko ? '이어가기' : 'Transfer' },
-                    ] as const) as item}
-                        {@const ItemIcon = item.icon}
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={tab === item.id}
-                            disabled={$toolsBusy || (!ready && item.id !== 'assistant')}
-                            onclick={() => pick(item.id)}
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md shrink-0 transition-colors cursor-pointer disabled:opacity-45 {tab === item.id ? 'bg-primary text-white font-semibold' : 'text-textcolor2 hover:text-textcolor hover:bg-bgcolor/60'}"
-                        >
-                            <ItemIcon size={13} />
-                            <span>{item.label}</span>
-                        </button>
-                    {/each}
-                </div>
-            {/if}
+            <div class="flex items-center gap-1 px-3 py-1.5 border-b border-darkborderc/60 bg-darkbg/50 overflow-x-auto text-xs" role="tablist" aria-label="PostTools">
+                {#each ([
+                    { id: 'assistant', icon: BotIcon, label: ko ? 'AI 도우미' : 'Assistant' },
+                    { id: 'memory', icon: BookOpenIcon, label: 'PostMemory' },
+                    { id: 'illustration', icon: ImageIcon, label: ko ? '삽화' : 'Illustration' },
+                    { id: 'offline', icon: FileLock2Icon, label: ko ? '이어가기' : 'Transfer' },
+                ] as const) as item}
+                    {@const ItemIcon = item.icon}
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === item.id}
+                        disabled={$toolsBusy || (!ready && item.id !== 'assistant')}
+                        onclick={() => pick(item.id)}
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md shrink-0 transition-colors cursor-pointer disabled:opacity-45 {tab === item.id ? 'bg-primary text-white font-semibold' : 'text-textcolor2 hover:text-textcolor hover:bg-bgcolor/60'}"
+                    >
+                        <ItemIcon size={13} />
+                        <span>{item.label}</span>
+                    </button>
+                {/each}
+            </div>
             {#if $closeWarning}
                 <div class="rp-hint rp-row" role="alert">
                     {#if $memoryEditorDirty && tab === 'memory' && !$toolsBusy}

@@ -30,6 +30,7 @@ export type SyncStatus = {
     activeScreen?: string | null,
     name: string,
     syncing?: boolean,
+    offlineHalted?: boolean,
     peers: SyncPeer[],
     // Newer servers only; absent fields hide the features that need them.
     dataEpoch?: number,
@@ -94,6 +95,7 @@ export { SYNC_DATA_ARRIVED_EVENT } from './dataEpoch'
 
 export const webSession = $state({ personal: false })
 const POLL_MS = 10_000
+const IDLE_POLL_MS = 60_000
 const QUESTION_POLL_MS = 3_000
 
 export const deviceSyncState = $state<{ status: SyncStatus | null, unreachable: boolean }>({
@@ -104,17 +106,59 @@ export const deviceSyncState = $state<{ status: SyncStatus | null, unreachable: 
 let timer: ReturnType<typeof setInterval> | null = null
 let inFlight: Promise<SyncStatus | null> | null = null
 let unsupported = false
+const statusWaiters = new Set<() => void>()
+
+function notifyStatusWaiters() {
+    for (const resolve of Array.from(statusWaiters)) {
+        statusWaiters.delete(resolve)
+        resolve()
+    }
+}
+
+/** Resolves as soon as a fresh `/api/sync/status` arrives, or after `timeoutMs`, or on abort. */
+export function waitForSyncStatusUpdate(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+        const done = () => {
+            clearTimeout(t)
+            statusWaiters.delete(done)
+            signal?.removeEventListener('abort', done)
+            resolve()
+        }
+        const t = setTimeout(done, timeoutMs)
+        statusWaiters.add(done)
+        signal?.addEventListener('abort', done, { once: true })
+    })
+}
 
 export async function syncApi(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', signal?: AbortSignal) {
-    const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth() }
-    // Lets the server count the screens using it (the status' otherScreens).
-    try {
-        const { NodeStorage } = await import('../storage/nodeStorage')
-        headers['x-session-id'] = NodeStorage.currentSessionId()
-    } catch { /* not counted */ }
-    if (path === '/api/sync/status') headers['x-risu-handoff-draft'] = '1'
-    if (body !== undefined) headers['content-type'] = 'application/json'
-    const res = await fetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) })
+    const buildHeaders = async (forceRefresh = false) => {
+        const headers: Record<string, string> = { 'risu-auth': await forageStorage.createAuth(forceRefresh) }
+        // Lets the server count the screens using it (the status' otherScreens).
+        try {
+            const { NodeStorage } = await import('../storage/nodeStorage')
+            headers['x-session-id'] = NodeStorage.currentSessionId()
+        } catch { /* not counted */ }
+        if (path === '/api/sync/status') {
+            headers['x-risu-handoff-draft'] = '1'
+            try {
+                const { getActivationScreenId, isScreenResting } = await import('./screenRest.svelte')
+                if (!isScreenResting()) {
+                    headers['x-activation-screen'] = getActivationScreenId()
+                }
+            } catch { /* fallback to server default */ }
+        }
+        if (body !== undefined) headers['content-type'] = 'application/json'
+        return headers
+    }
+    const encodedBody = body === undefined ? undefined : JSON.stringify(body)
+    let res = await fetch(path, { method, headers: await buildHeaders(false), signal, body: encodedBody })
+    if ((res.status === 401 || res.status === 400) && !signal?.aborted) {
+        const errBody = await res.clone().json().catch(() => null)
+        if (['No auth header', 'Invalid Signature', 'Token Expired'].includes(errBody?.error)) {
+            res = await fetch(path, { method, headers: await buildHeaders(true), signal, body: encodedBody })
+        }
+    }
     if (path === '/api/sync/status' && res.ok) webSession.personal = res.headers?.get?.('x-risupost-web') === '1'
     const data = await res.json().catch(() => ({}))
     return { ok: res.ok, status: res.status, data }
@@ -143,6 +187,7 @@ export function refreshDeviceSync(): Promise<SyncStatus | null> {
             if (status.activeDevice) void import('./screenRest.svelte').then(m => m.followActivation(status)).catch(console.error)
             deviceSyncState.unreachable = false
             dataEpoch.observe(status.dataEpoch)
+            notifyStatusWaiters()
             return status
         } catch {
             deviceSyncState.unreachable = true
@@ -164,6 +209,9 @@ function stopWatch() {
 }
 
 function watchStatus(status: SyncStatus) {
+    // Keep the event long-poll open even when `offlineHalted` is true: a single
+    // parked HTTP wait costs zero CPU and lets manual/inbound/network resume
+    // wake the UI immediately.
     if (!timer || document.visibilityState === 'hidden' || typeof status.eventRevision !== 'number'
         || (!status.activeDevice && !status.otherScreens && !connectedDeviceCount(status))) {
         stopWatch()
@@ -209,9 +257,22 @@ export function startDeviceSyncPolling() {
     let lastPoll = 0
     timer = setInterval(() => {
         if (document.visibilityState === 'hidden') return
+        const st = deviceSyncState.status
+        const hasOpenQuestions = openQuestions(st).length > 0
         // While a question is open, an answer given on the other device
         // closes it here within seconds.
-        if (Date.now() - lastPoll < POLL_MS && !deviceSyncState.status?.questions?.length) return
+        if (hasOpenQuestions) {
+            lastPoll = Date.now()
+            void refreshDeviceSync()
+            return
+        }
+        // When the long-poll event channel is live, offline-halted, or unpaired,
+        // fall back to a low-frequency 60s health check instead of 10s polling.
+        const unpaired = st !== null && !st.activeDevice && !st.otherScreens && connectedDeviceCount(st) === 0
+        const haltedQuiet = Boolean(st?.offlineHalted && !st.otherScreens && !st.syncing)
+        if (haltedQuiet && watch) return
+        const interval = (watch || unpaired || haltedQuiet) ? IDLE_POLL_MS : POLL_MS
+        if (Date.now() - lastPoll < interval) return
         lastPoll = Date.now()
         void refreshDeviceSync()
     }, QUESTION_POLL_MS)

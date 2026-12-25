@@ -145,7 +145,7 @@ fn read_archived(store: &mut dyn LocalStore, db: &Value, active: &[Value]) -> Re
 fn row_for(store: &mut dyn LocalStore, body: &Value, current: Option<&Value>) -> Result<Obj, String> {
     if let Some(cur) = current {
         if let Ok(stored) = store.archive_read(cur) {
-            if canonical_hash(&stored)? == canonical_hash(body)? {
+            if super::entities::strict_eq(&stored, body) || canonical_hash(&stored)? == canonical_hash(body)? {
                 return Ok(derived_of(cur));
             }
         }

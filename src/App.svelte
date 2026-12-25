@@ -24,7 +24,6 @@
     import FileDropOverlay from './lib/Others/FileDropOverlay.svelte';
     import GreetingPickerModal from './lib/Others/GreetingPickerModal.svelte';
     import RealmUpdateInboxModal from './lib/Others/RealmUpdateInboxModal.svelte';
-    import { devDebugMode } from './ts/devDebugMode.svelte';
     import { isExternalFileDrag, type DropBlockReason } from './ts/fileDrop';
     import { currentDropBlockReason, importDroppedFiles } from './ts/fileDropImport';
     import SavePopupIconComp from './lib/Others/SavePopupIcon.svelte';
@@ -391,8 +390,6 @@
     {#if fileDragActive}
         <FileDropOverlay blocked={fileDragBlocked} />
     {/if}
-    {#if devDebugMode.enabled}
-        <GreetingPickerModal />
-        <RealmUpdateInboxModal />
-    {/if}
+    <GreetingPickerModal />
+    <RealmUpdateInboxModal />
 </main>

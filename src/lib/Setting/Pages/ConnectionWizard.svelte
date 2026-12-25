@@ -2,10 +2,10 @@
     import { onMount } from 'svelte'
     import { SmartphoneIcon, MonitorIcon, ArrowLeftRightIcon, CloudIcon, SparklesIcon, CopyIcon, CheckIcon, QrCodeIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { appApi, appShellKind } from 'src/ts/native/shell'
-    import { deviceSyncState } from 'src/ts/sync/deviceSyncStatus.svelte'
-    import { preferredAddress, privateNetwork, type ConnectionMode } from 'src/ts/sync/connectionMode'
-    import { openSettings, SettingsRoute } from 'src/ts/routing'
+    import { appShellKind } from 'src/ts/native/shell'
+    import { displayFingerprint, preferredAddress, privateNetwork, type ConnectionMode } from 'src/ts/sync/connectionMode'
+    import { browserServerState, refreshBrowserServer, startBrowserServer } from 'src/ts/sync/browserServerState.svelte'
+    import { openSettings, SettingsRoute, SystemTab } from 'src/ts/routing'
     import SyncAddress from './SyncAddress.svelte'
 
     let { onChooseMode }: { onChooseMode?: (mode: ConnectionMode) => void } = $props()
@@ -15,59 +15,34 @@
     const isDesktop = shell === 'windows' || shell === 'linux' || shell === 'macos'
 
     let selectedGoal = $state<'pc-to-mobile' | 'phone-to-pc' | 'two-way' | 'cloud' | null>(null)
-    let tailscaleDns = $state<string | null>(null)
-    let tailscaleIp = $state<string | null>(null)
-    let serverAddresses = $state<string[]>([])
-    let activeServer = $state<{ url: string; password: string; fingerprint: string } | null>(null)
-    let starting = $state(false)
+    const serverAddresses = $derived(browserServerState.addresses)
+    const tailscaleDns = $derived(browserServerState.tailscaleDns)
+    const tailscaleIp = $derived(serverAddresses.find(ip => privateNetwork(ip) === 'overlay') ?? null)
+    const activeServer = $derived(browserServerState.active)
+    const starting = $derived(browserServerState.busy)
     let startError = $state('')
-    let copiedDns = $state(false)
+    let revealPassword = $state(false)
+    let copiedKind = $state<'dns' | 'pw' | null>(null)
 
-    function detectFromAddresses(addrs: string[], dns?: string | null) {
-        serverAddresses = addrs
-        tailscaleIp = addrs.find(ip => privateNetwork(ip) === 'overlay') ?? null
-        if (dns) tailscaleDns = dns
-    }
-
-    onMount(async () => {
-        const lan = (deviceSyncState.status as { lan?: { ips?: string[]; tailscaleDns?: string | null } } | undefined)?.lan
-        if (lan?.ips) detectFromAddresses(lan.ips, lan.tailscaleDns ?? null)
-        if (shell) {
-            try {
-                const res = await appApi('/api/browser-server', { action: 'status', address: '' })
-                if (res.ok) {
-                    detectFromAddresses(res.data.addresses ?? [], res.data.tailscaleDns ?? null)
-                    activeServer = res.data.active ?? null
-                }
-            } catch { /* ignore */ }
-        }
+    onMount(() => {
+        if (shell) void refreshBrowserServer()
     })
 
     async function oneClickStartPcServer() {
         if (starting) return
-        starting = true
         startError = ''
-        try {
-            const addr = tailscaleIp ?? preferredAddress(serverAddresses, '')
-            const res = await appApi('/api/browser-server', { action: 'start', address: addr })
-            if (!res.ok || !res.data.active) {
-                throw new Error(res.data?.error || '서버를 시작하지 못했습니다.')
-            }
-            activeServer = res.data.active
-            detectFromAddresses(res.data.addresses ?? [], res.data.tailscaleDns ?? null)
-        } catch (e) {
-            startError = e instanceof Error ? e.message : String(e)
-        } finally {
-            starting = false
+        if (!browserServerState.loaded) await refreshBrowserServer()
+        const addr = tailscaleIp ?? preferredAddress(browserServerState.addresses, '')
+        const ok = await startBrowserServer(addr)
+        if (!ok || !browserServerState.active) {
+            startError = browserServerState.error || (ko ? '서버를 시작하지 못했습니다.' : 'Failed to start the server.')
         }
     }
 
-    function copyMagicDnsUrl() {
-        if (!tailscaleDns) return
-        const url = `https://${tailscaleDns}:6137/`
-        void navigator.clipboard?.writeText(url).then(() => {
-            copiedDns = true
-            setTimeout(() => { copiedDns = false }, 1600)
+    function copyText(kind: 'dns' | 'pw', text: string) {
+        void navigator.clipboard?.writeText(text).then(() => {
+            copiedKind = kind
+            setTimeout(() => { if (copiedKind === kind) copiedKind = null }, 1600)
         })
     }
 </script>
@@ -121,16 +96,35 @@
                         <QrCodeIcon size={16} />
                         <strong>{ko ? 'PC 웹 서버가 켜져 있어요! 폰 카메라로 아래 QR을 스캔하세요.' : 'PC server is running! Scan the QR below on your phone.'}</strong>
                     </div>
-                    <SyncAddress
-                        url={activeServer.url}
-                        kind={tailscaleIp && activeServer.url.includes(tailscaleIp) ? (ko ? 'Tailscale 원격 접속 주소' : 'Tailscale remote URL') : (ko ? '로컬 네트워크 접속 주소' : 'Local network URL')}
-                        hint={ko ? '인증서 지문 확인 후 아래 PC 공유 메뉴의 비밀번호를 입력하세요.' : 'Verify fingerprint, then enter the password shown under Host on this PC.'}
-                    />
+                    {#key activeServer.url}
+                        <SyncAddress
+                            url={activeServer.url}
+                            kind={tailscaleIp && activeServer.url.includes(tailscaleIp) ? (ko ? 'Tailscale 원격 접속 주소' : 'Tailscale remote URL') : (ko ? '로컬 네트워크 접속 주소' : 'Local network URL')}
+                            hint={ko ? '인증서 지문 확인 후 아래 비밀번호를 입력하세요.' : 'Verify the fingerprint, then enter the password below.'}
+                        />
+                    {/key}
+                    {#if activeServer.staleAddress}
+                        <p class="err">{ko ? '네트워크 IP가 바뀌었습니다. 아래 PC 공유 메뉴에서 서버를 다시 시작하세요.' : 'Network IP changed. Restart the server below.'}</p>
+                    {/if}
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="font-mono opacity-85" dir="ltr">SHA-256: {displayFingerprint(activeServer.fingerprint)}</span>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" class="mini-btn" onclick={() => { revealPassword = !revealPassword }}>
+                                {revealPassword ? (ko ? '비밀번호 숨기기' : 'Hide password') : (ko ? '비밀번호 보기' : 'Show password')}
+                            </button>
+                            <button type="button" class="mini-btn" onclick={() => copyText('pw', activeServer.password)}>
+                                {#if copiedKind === 'pw'}<CheckIcon size={13} />{ko ? '복사됨' : 'Copied'}{:else}<CopyIcon size={13} />{ko ? '비밀번호 복사' : 'Copy password'}{/if}
+                            </button>
+                        </div>
+                    </div>
+                    {#if revealPassword}
+                        <div class="font-mono text-sm select-all">{activeServer.password}</div>
+                    {/if}
                     {#if tailscaleDns}
                         <div class="magic-row">
                             <span class="font-mono text-xs">MagicDNS: https://{tailscaleDns}:6137/</span>
-                            <button type="button" class="mini-btn" onclick={copyMagicDnsUrl}>
-                                {#if copiedDns}<CheckIcon size={13} />{ko ? '복사됨' : 'Copied'}{:else}<CopyIcon size={13} />{ko ? '복사' : 'Copy'}{/if}
+                            <button type="button" class="mini-btn" onclick={() => copyText('dns', `https://${tailscaleDns}:6137/`)}>
+                                {#if copiedKind === 'dns'}<CheckIcon size={13} />{ko ? '복사됨' : 'Copied'}{:else}<CopyIcon size={13} />{ko ? '복사' : 'Copy'}{/if}
                             </button>
                         </div>
                     {/if}
@@ -167,7 +161,7 @@
             <p>{ko
                 ? 'WebDAV(Nextcloud · 시놀로지 NAS 등) 또는 Cloudflare R2 · AWS S3에 AES-256-GCM으로 종단간 암호화된 백업을 저장하고 다른 기기에서 복원할 수 있습니다.'
                 : 'Back up and restore end-to-end AES-256-GCM encrypted snapshots via WebDAV, Cloudflare R2, or AWS S3.'}</p>
-            <button type="button" class="primary-btn" onclick={() => openSettings(SettingsRoute.System)}>
+            <button type="button" class="primary-btn" onclick={() => openSettings(SettingsRoute.System, SystemTab.Backups)}>
                 <CloudIcon size={15} />
                 {ko ? '시스템 → 백업의 클라우드 동기화로 이동' : 'Open Cloud Sync in System → Backups'}
             </button>

@@ -6,7 +6,6 @@
     import SettingRenderer from "../SettingRenderer.svelte";
     import FolderedList, { type FolderedItemPlacement } from "src/lib/UI/FolderedList.svelte";
     import { ArrowLeftIcon, GitCompare, HardDriveUploadIcon, InfoIcon, PlusIcon, SquarePenIcon, HistoryIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import SnapshotHistoryModal from "src/lib/Others/SnapshotHistoryModal.svelte";
     import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
     import PromptDiffModal from "src/lib/Others/PromptDiffModal.svelte";
@@ -217,7 +216,7 @@
 <div class="flex items-center gap-2 mt-2 mb-2">
     <ShButton size="sm" variant="ghost" onclick={backToList}><ArrowLeftIcon />{language.backToList}</ShButton>
     <span class="text-sm text-textcolor2 truncate">{DBState.db.botPresets?.[DBState.db.botPresetsId]?.name ?? '—'}</span>
-    {#if devDebugMode.enabled && DBState.db.botPresets?.[DBState.db.botPresetsId]}
+    {#if DBState.db.botPresets?.[DBState.db.botPresetsId]}
         <div class="ml-auto">
             <ShButton size="sm" variant="outline" onclick={() => { presetSnapshotOpen = true }}>
                 <HistoryIcon size={14} /><span>{DBState.db.language === 'ko' ? '스냅샷' : 'Snapshots'}</span>
@@ -225,7 +224,7 @@
         </div>
     {/if}
 </div>
-{#if devDebugMode.enabled && DBState.db.botPresets?.[DBState.db.botPresetsId]}
+{#if DBState.db.botPresets?.[DBState.db.botPresetsId]}
     {@const activePreset = DBState.db.botPresets[DBState.db.botPresetsId]}
     <SnapshotHistoryModal
         bind:open={presetSnapshotOpen}

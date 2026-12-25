@@ -47,7 +47,7 @@ vi.mock('../../process/modules', () => ({
     getModuleTriggers: () => [],
 }))
 
-const { risuChatParser } = await import('../parser.svelte')
+const { hasPotentialCbs, risuChatParser } = await import('../parser.svelte')
 const { ensureRapidCbsReady, isRapidCbsReady, syncRapidCbsState } = await import('../rapidCbs')
 const pin = await import('../../process/generationPin')
 
@@ -236,6 +236,23 @@ describe('RapidCBS opt-in engine & #each optimization', () => {
         const declVars: Record<string, string> = {}
         expect(risuChatParser('{{declare::flag}}ok', { chara: h.db.characters[0], var: declVars })).toBe('ok')
         expect(declVars['__declared_flag__']).toBe('1')
+    })
+
+    test('does not mangle minified CSS {#id selectors under RapidCBS and caches defaultVariables accurately', async () => {
+        expect(await ensureRapidCbsReady(wasmBytes)).toBe(true)
+        h.db = makeDb(true)
+
+        const minifiedCss = '<style>@media(max-width:600px){#panel{color:red}}.card{#title{font-weight:bold}}</style>'
+        expect(hasPotentialCbs(minifiedCss)).toBe(false)
+        expect(risuChatParser(minifiedCss, { chara: h.db.characters[0] })).toBe(minifiedCss)
+
+        // Legacy {#...#} block still triggers CBS when paired with #}
+        expect(hasPotentialCbs('{#if 1}ok#}')).toBe(true)
+
+        // Default variable cache stays accurate when defaultVariables string changes
+        expect(risuChatParser('{{getvar::hp}}', { chara: h.db.characters[0] })).toBe('10')
+        h.db.characters[0].defaultVariables = 'hp=99\nmp=50'
+        expect(risuChatParser('{{getvar::hp}}|{{getvar::mp}}', { chara: h.db.characters[0] })).toBe('99|50')
     })
 
     test('unloads WASM cleanly when toggled off', async () => {

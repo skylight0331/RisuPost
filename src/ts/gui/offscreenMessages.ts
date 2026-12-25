@@ -1,4 +1,3 @@
-import { isDevDebugMode } from '../devDebugMode.svelte'
 
 // Skip the rendering work of chat messages far from the viewport (0.8.0).
 //
@@ -109,11 +108,9 @@ let rulesCheckedAt = 0
 
 function collectPositionRules(): PositionRules {
     if (typeof document === 'undefined') return rules
-    if (isDevDebugMode()) {
-        const t = performance.now()
-        if (rulesSignature && t - rulesCheckedAt < 500) return rules
-        rulesCheckedAt = t
-    }
+    const t = performance.now()
+    if (rulesSignature && t - rulesCheckedAt < 500) return rules
+    rulesCheckedAt = t
     const sheets = Array.from(document.styleSheets)
     const signature = sheetSignature(sheets)
     if (signature === rulesSignature) return rules
@@ -336,8 +333,7 @@ export function createOffscreenSkipper(opts: { scroller: Element, mode?: Offscre
     // A container skipped from the start gets its content asynchronously:
     // look for content containment would move once it is in.
     const recheckLater = (el: HTMLElement) => {
-        const delays = isDevDebugMode() ? [1500] : [1000, 4000, 12000]
-        for (const ms of delays) later(() => { if (el.isConnected && el.hasAttribute(SKIP_ATTR)) checkPinned(el) }, ms)
+        for (const ms of [1500]) later(() => { if (el.isConnected && el.hasAttribute(SKIP_ATTR)) checkPinned(el) }, ms)
     }
 
     const skipper: OffscreenSkipper = {

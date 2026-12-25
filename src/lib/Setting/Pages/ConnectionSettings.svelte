@@ -57,6 +57,15 @@
             notifyError(ko ? '로그아웃을 확인하지 못했어요. 서버 연결을 확인하세요.' : 'Could not confirm logout. Check the server connection.')
         } finally { busy = false }
     }
+    async function resumeOfflineSearch() {
+        if (busy || !status) return
+        busy = true
+        try {
+            await syncApi('/api/sync/run', {})
+            await refreshDeviceSync()
+        } catch { notifyError(ko ? '연결 상태를 확인한 뒤 다시 시도하세요.' : 'Check your connection and try again.') }
+        finally { busy = false }
+    }
     async function togglePair() {
         if (busy || !status) return
         const paused = !status.paused
@@ -96,7 +105,12 @@
         {#if hasPair || status?.paused}
             <div class="paired">
                 <span>{status.paused ? (ko ? '두 기기 동기화 일시 중지됨' : 'Two-device sync paused') :
+                    status.offlineHalted ? (ko ? '연결된 기기를 찾지 못해 자동 탐색이 중단되었어요. 같은 네트워크에서 「지금 동기화」를 누르면 재개됩니다.' : 'Background search stopped because no paired device was reachable. Press Sync now when connected.') :
                     (ko ? '기존 두 기기 동기화가 켜져 있어요. 연결 방법을 둘러봐도 설정은 유지돼요.' : 'Your pairing stays enabled as you explore connection options.')}</span>
+                {#if status.offlineHalted && !status.paused}
+                    <button type="button" disabled={busy || deviceSyncState.unreachable || status.syncing}
+                        onclick={resumeOfflineSearch}>{ko ? '지금 동기화' : 'Sync now'}</button>
+                {/if}
                 <button type="button" disabled={busy || deviceSyncState.unreachable || status.syncing}
                     onclick={togglePair}>{status.paused ? (ko ? '동기화 재개' : 'Resume sync') : (ko ? '동기화 일시 중지' : 'Pause sync')}</button>
             </div>

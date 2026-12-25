@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.os.Build
@@ -103,6 +105,7 @@ class ServerService : Service() {
     private var foregroundRefused = false
     private val serverLock = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var lastTrimAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -155,6 +158,7 @@ class ServerService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(refreshLater)
+        unregisterNetworkCallback()
         if (activeInstance === this) activeInstance = null
         stopServer()
         releaseMulticast()
@@ -225,6 +229,32 @@ class ServerService : Service() {
         multicastLock = null
     }
 
+    @Synchronized private fun registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT < 24 || networkCallback != null) return
+        try {
+            val cm = applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    Log.i(TAG, "Network available; refreshing multicast lock")
+                    updateMulticastLock()
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not register network callback", error)
+        }
+    }
+
+    @Synchronized private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
     private fun startServer() {
         try {
             val started = System.currentTimeMillis()
@@ -247,6 +277,7 @@ class ServerService : Service() {
                 shellToken = token
             }
             updateMulticastLock()
+            registerNetworkCallback()
             Log.i(TAG, "Server ready on port $port after ${System.currentTimeMillis() - started} ms")
             publish(State.READY)
         } catch (error: Throwable) {

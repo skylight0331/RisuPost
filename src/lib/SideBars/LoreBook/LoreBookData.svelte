@@ -1,6 +1,5 @@
 <script lang="ts">
     import { XIcon, LinkIcon, SunIcon, BookCopyIcon, FolderIcon, FolderOpen, PlusIcon, PowerIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import { v4 } from "uuid";
     import { language } from "../../../lang";
     import { getShownCharacter, getShownChat, type loreBook } from "../../../ts/storage/database.svelte";
@@ -206,10 +205,10 @@
             {#if value.mode === 'folder'}
                 <span>{value.comment.length === 0 ? "Unnamed Folder" : value.comment}</span>
             {:else}
-                <span class:line-through={devDebugMode.enabled && value.disabled} class:opacity-50={devDebugMode.enabled && value.disabled}>{value.comment.length === 0 ? value.key.length === 0 ? "Unnamed Lore" : value.key : value.comment}</span>
+                <span class:line-through={value.disabled} class:opacity-50={value.disabled}>{value.comment.length === 0 ? value.key.length === 0 ? "Unnamed Lore" : value.key : value.comment}</span>
             {/if}
         </button>
-        {#if devDebugMode.enabled && value.mode !== 'folder'}
+        {#if value.mode !== 'folder'}
             <button
                 class="mr-1 cursor-pointer transition-colors {value.disabled ? 'text-red-400 hover:text-emerald-400' : 'text-emerald-400 hover:text-textcolor2'}"
                 title={value.disabled ? (DBState.db.language === 'ko' ? '비활성화됨 (클릭하여 활성화)' : 'Disabled (click to enable)') : (DBState.db.language === 'ko' ? '활성화됨 (클릭하여 임시 비활성화)' : 'Enabled (click to soft-disable)')}

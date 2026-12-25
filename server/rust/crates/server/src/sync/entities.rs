@@ -397,13 +397,23 @@ impl Feeder {
     fn put(&mut self, b: &[u8]) {
         self.h.update(b);
     }
-    fn len_prefix(&mut self, tag: u8, n: usize, end: u8) {
-        let mut buf = itoa_buf(n);
-        let s = buf.as_str();
-        self.h.update([tag]);
-        self.h.update(s.as_bytes());
-        self.h.update([end]);
-        buf.clear();
+    fn len_prefix(&mut self, tag: u8, mut n: usize, end: u8) {
+        let mut buf = [0u8; 22];
+        let mut i = buf.len() - 1;
+        buf[i] = end;
+        if n == 0 {
+            i -= 1;
+            buf[i] = b'0';
+        } else {
+            while n > 0 {
+                i -= 1;
+                buf[i] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+        }
+        i -= 1;
+        buf[i] = tag;
+        self.h.update(&buf[i..]);
     }
     fn str(&mut self, s: &[u8]) {
         self.len_prefix(b's', s.len(), b':');
@@ -453,10 +463,6 @@ impl Feeder {
             }
         }
     }
-}
-
-fn itoa_buf(n: usize) -> String {
-    n.to_string()
 }
 
 /// hashValue: SHA-1 of the canonical feed, base64url.

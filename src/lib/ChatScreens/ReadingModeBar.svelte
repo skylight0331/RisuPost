@@ -2,7 +2,6 @@
     import { BookOpenIcon, Maximize2Icon, Minimize2Icon, RotateCcwIcon, XIcon } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { readingMode, applyReadingMode, updateReadingMode, resetReadingMode, type ReadingProfilePreset } from 'src/ts/gui/readingMode.svelte'
 
     interface Props {
@@ -15,7 +14,7 @@
     onMount(() => {
         applyReadingMode()
         const onKey = (e: KeyboardEvent) => {
-            if (devDebugMode.enabled && readingMode.immersion && e.key === 'Escape') {
+            if (readingMode.immersion && e.key === 'Escape') {
                 updateReadingMode({ immersion: false })
             }
         }
@@ -30,8 +29,7 @@
     ]
 </script>
 
-{#if devDebugMode.enabled}
-    {#if readingMode.immersion}
+{#if readingMode.immersion}
         <button
             type="button"
             class="fixed top-3 right-3 z-[110] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-darkborderc bg-bgcolor/90 backdrop-blur text-xs text-textcolor shadow-lg hover:border-primary cursor-pointer transition-colors"
@@ -118,4 +116,3 @@
             </label>
         </div>
     {/if}
-{/if}

@@ -11,7 +11,6 @@
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
     import { PinIcon, SaveIcon, FolderHeartIcon, RotateCcwIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import ShAccordion from '../UI/GUI/ShAccordion.svelte'
     import ShButton from "../UI/GUI/ShButton.svelte";
     import ShSwitch from "../UI/GUI/ShSwitch.svelte";
@@ -275,7 +274,7 @@
                 <span class="truncate">{isDirty ? dirtyCount : language.togglePinUpdateLabel}</span>
             </ShButton>
         </span>
-        {#if devDebugMode.enabled && isDirty}
+        {#if isDirty}
             <span use:tooltip={DBState.db.language === 'ko' ? '고정값으로 되돌리기' : 'Revert to pinned'}>
                 <ShButton variant="outline" size="icon" onclick={revertToPin} aria-label={DBState.db.language === 'ko' ? '고정값으로 되돌리기' : 'Revert to pinned'}>
                     <RotateCcwIcon size={15} />

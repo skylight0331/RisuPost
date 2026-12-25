@@ -4,6 +4,7 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { standaloneWeb } from 'src/ts/web/standalone'
     import { forageStorage, downloadFile, flushSaves } from 'src/ts/globalApi.svelte'
+    import { reportMobileWork } from 'src/ts/native/shell'
     import { alertConfirm, notifyError, notifySuccess } from 'src/ts/alert'
     import {
         deleteRemoteBackup,
@@ -66,31 +67,33 @@
         persist()
         busy = true
         errorMsg = ''
+        reportMobileWork(true)
         try {
             let payload: Uint8Array
-            let ext: string
+            const stamp = new Date().toISOString().slice(0, 19).replaceAll(':', '-').replace('T', '_')
+            let name: string
+            let alreadyEncrypted = false
             if (standaloneWeb) {
-                statusMsg = ko ? '로컬 라이브러리를 패키징하는 중…' : 'Packaging browser library…'
+                statusMsg = ko ? '로컬 라이브러리를 암호화 패키징하는 중…' : 'Encrypting & packaging browser library…'
                 const { vault } = await import('src/ts/web/vault')
                 const { exportLibrary } = await import('src/ts/web/backup')
                 const blob = await exportLibrary(vault, passphrase, () => {})
                 payload = new Uint8Array(await blob.arrayBuffer())
-                ext = 'risuweb'
+                // .risuweb is already AES-256-GCM encrypted with PBKDF2-SHA256 (600k iters).
+                name = `risupost-${stamp}.risuweb`
+                alreadyEncrypted = true
             } else {
                 statusMsg = ko ? '서버 데이터베이스 백업을 준비하는 중…' : 'Exporting server backup…'
                 await flushSaves()
-                const auth = await forageStorage.createAuth()
-                const res = await fetch('/api/backup/export', {
-                    headers: { 'risu-auth': auth },
-                })
+                const res = await forageStorage.authFetch('/api/backup/export', {}, true, false)
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
                 payload = new Uint8Array(await res.arrayBuffer())
-                ext = 'bin'
+                name = `risupost-${stamp}.bin.rpcs`
             }
-            statusMsg = ko ? 'AES-256-GCM 암호화 및 업로드 중…' : 'Encrypting (AES-256-GCM) & uploading…'
-            const stamp = new Date().toISOString().slice(0, 19).replaceAll(':', '-').replace('T', '_')
-            const name = `risupost-${stamp}.${ext}.rpcs`
-            const result = await uploadEncryptedBackup(cfg, name, payload, passphrase)
+            statusMsg = alreadyEncrypted
+                ? (ko ? '클라우드에 업로드 중…' : 'Uploading encrypted backup…')
+                : (ko ? 'AES-256-GCM 암호화 및 업로드 중…' : 'Encrypting (AES-256-GCM) & uploading…')
+            const result = await uploadEncryptedBackup(cfg, name, payload, passphrase, globalThis.fetch, alreadyEncrypted)
             statusMsg = ko
                 ? `업로드 완료: ${result.name} (${fmtBytes(result.bytes)})`
                 : `Uploaded ${result.name} (${fmtBytes(result.bytes)})`
@@ -102,32 +105,38 @@
             statusMsg = ''
             notifyError(errorMsg)
         } finally {
+            reportMobileWork(false)
             busy = false
         }
     }
 
     async function downloadAndRestore(item: RemoteBackupItem) {
         if (busy) return
-        if (passphrase.length < 8) {
+        const isWebArchive = item.name.endsWith('.risuweb')
+        if (!isWebArchive && passphrase.length < 8) {
             errorMsg = ko ? '복호화할 비밀번호를 8자 이상 입력하세요.' : 'Enter the decryption passphrase (8+ chars).'
             return
         }
         busy = true
         errorMsg = ''
-        statusMsg = ko ? `${item.name} 다운로드 및 복호화 중…` : `Downloading & decrypting ${item.name}…`
+        statusMsg = isWebArchive
+            ? (ko ? `${item.name} 다운로드 중…` : `Downloading ${item.name}…`)
+            : (ko ? `${item.name} 다운로드 및 복호화 중…` : `Downloading & decrypting ${item.name}…`)
+        reportMobileWork(true)
         try {
             const plain = await downloadEncryptedBackup(cfg, item.name, passphrase)
-            const outName = item.name.replace(/\.rpcs$/i, '') || 'risupost-cloud-backup.bin'
+            const outName = isWebArchive ? item.name : (item.name.replace(/\.rpcs$/i, '') || 'risupost-cloud-backup.bin')
             await downloadFile(outName, plain)
             statusMsg = ko
-                ? `복호화 완료! ${outName} (${fmtBytes(plain.length)})을 저장했습니다. 로컬 백업 불러오기에서 바로 복원할 수 있어요.`
-                : `Decrypted & saved ${outName} (${fmtBytes(plain.length)}). Restore it via Local Backup Import.`
+                ? `${isWebArchive ? '다운로드' : '복호화'} 완료! ${outName} (${fmtBytes(plain.length)})을 저장했습니다. 로컬 백업 불러오기에서 바로 복원할 수 있어요.`
+                : `${isWebArchive ? 'Downloaded' : 'Decrypted'} & saved ${outName} (${fmtBytes(plain.length)}). Restore it via Local Backup Import.`
             notifySuccess(statusMsg)
         } catch (e) {
             errorMsg = e instanceof Error ? e.message : String(e)
             statusMsg = ''
             notifyError(errorMsg)
         } finally {
+            reportMobileWork(false)
             busy = false
         }
     }

@@ -23,7 +23,6 @@
 // Pure decision helpers are exported for unit tests; the DOM glue is
 // createScrollAnchorKeeper().
 
-import { isDevDebugMode } from '../devDebugMode.svelte'
 
 /** Reading position is "near the bottom" within this many px: leave it to the
  * column-reverse layout and the existing auto-scroll. */
@@ -520,10 +519,6 @@ export function createScrollAnchorKeeper(opts: {
     let scrollCaptureRaf: number | null = null
     let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null
     const scheduleCapture = (userScrolling: boolean) => {
-        if (!isDevDebugMode()) {
-            capture()
-            return
-        }
         if (userScrolling) {
             if (scrollSettleTimer) clearTimeout(scrollSettleTimer)
             scrollSettleTimer = setTimeout(() => {

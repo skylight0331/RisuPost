@@ -11,6 +11,8 @@
     import { changeChar } from "src/ts/characters";
     import { DBState, ReloadGUIPointer, selectedCharID, settingsOpen } from "src/ts/stores.svelte";
     import { deviceSyncState, formatBytes, openQuestions, openSyncQuestion, refreshDeviceSync, standbyReason, syncApi, type SyncPeer, type SyncProgress } from "src/ts/sync/deviceSyncStatus.svelte";
+    import { markSilentReload } from "src/ts/sync/screenPresence.svelte";
+    import { suppressUnloadPrompt } from "src/preload";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import ShInput from "src/lib/UI/GUI/ShInput.svelte";
     import ShAlert from "src/lib/UI/GUI/ShAlert.svelte";
@@ -30,7 +32,7 @@
     };
     type HistoryConflict = { id: string, kind: string, winner?: 'local' | 'remote', name?: string, uncertain?: boolean };
 
-    const text = language.deviceSync;
+    const text = $derived(language.deviceSync);
     const firstSyncModes: FirstSync[] = ['adopt-remote', 'adopt-local', 'merge-local', 'merge-remote'];
     // Suffix the sync server adds to a conflict copy's name (server/node/sync/session.cjs).
     // Chat stubs keep only a few fields, so the name is what survives lazy loading.
@@ -102,14 +104,18 @@
 
     async function addAddress(peer: Peer) {
         addressMessage = '';
-        const result = await api(`/api/sync/peers/${encodeURIComponent(peer.id)}/urls`, { url: extraAddress.trim() });
-        if (result.ok) {
-            extraAddress = '';
-            addingFor = null;
-            await refresh();
-            return;
+        try {
+            const result = await api(`/api/sync/peers/${encodeURIComponent(peer.id)}/urls`, { url: extraAddress.trim() });
+            if (result.ok) {
+                extraAddress = '';
+                addingFor = null;
+                await refresh();
+                return;
+            }
+            addressMessage = result.data.code === 'OTHER_DEVICE' ? text.addAddressOther : `${text.addAddressFailed}: ${result.data.error ?? result.status}`;
+        } catch (err) {
+            addressMessage = `${text.addAddressFailed}: ${err instanceof Error ? err.message : String(err)}`;
         }
-        addressMessage = result.data.code === 'OTHER_DEVICE' ? text.addAddressOther : `${text.addAddressFailed}: ${result.data.error ?? result.status}`;
     }
 
     function describeProgress(p: SyncProgress) {
@@ -168,16 +174,21 @@
     async function setLan(enabled: boolean) {
         lanBusy = true;
         serveError = '';
-        const result = await api('/api/sync/lan', { enabled });
-        if (result.ok) {
-            lan = result.data;
-            askPassword = false;
-        } else if (result.data.code === 'PASSWORD_REQUIRED') {
-            askPassword = true;
-        } else {
-            serveError = `${text.lanFailed}: ${result.data.error ?? ''}`;
+        try {
+            const result = await api('/api/sync/lan', { enabled });
+            if (result.ok) {
+                lan = result.data;
+                askPassword = false;
+            } else if (result.data.code === 'PASSWORD_REQUIRED') {
+                askPassword = true;
+            } else {
+                serveError = `${text.lanFailed}: ${result.data.error ?? ''}`;
+            }
+        } catch (err) {
+            serveError = `${text.lanFailed}: ${err instanceof Error ? err.message : String(err)}`;
+        } finally {
+            lanBusy = false;
         }
-        lanBusy = false;
     }
 
     // Same hashing and endpoint as the first-run password prompt
@@ -246,55 +257,87 @@
     async function runUndo() {
         if (!await alertConfirm(text.undoConfirm)) return;
         undoing = true;
-        const result = await api('/api/sync/undo', {});
-        if (result.ok) {
-            location.reload();
-            return;
+        try {
+            const result = await api('/api/sync/undo', {});
+            if (result.ok) {
+                markSilentReload('sync');
+                suppressUnloadPrompt();
+                location.reload();
+                return;
+            }
+            notifyError(`${text.undoFailed}: ${result.data.error ?? result.status}`);
+        } catch (err) {
+            notifyError(`${text.undoFailed}: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            undoing = false;
         }
-        undoing = false;
-        notifyError(`${text.undoFailed}: ${result.data.error ?? result.status}`);
     }
 
     async function search() {
         searching = true;
         message = null;
-        const result = await api('/api/sync/discover', {});
-        found = result.ok ? result.data.devices : [];
-        searching = false;
+        try {
+            const result = await api('/api/sync/discover', {});
+            found = result.ok ? result.data.devices : [];
+        } catch {
+            found = [];
+        } finally {
+            searching = false;
+        }
     }
 
     async function pair() {
         pairing = true;
         message = null;
-        const result = await api('/api/sync/peers', { url: address.trim(), password, firstSync });
-        pairing = false;
-        if (result.ok) {
-            password = '';
-            address = '';
-            found = null;
-            message = { kind: 'info', text: text.paired };
-            await refresh();
-            // This device's data may have just been replaced by the other's.
-            if (firstSync !== 'adopt-local') location.reload();
-            return;
+        try {
+            const result = await api('/api/sync/peers', { url: address.trim(), password, firstSync });
+            if (result.ok) {
+                password = '';
+                address = '';
+                found = null;
+                message = { kind: 'info', text: text.paired };
+                await refresh();
+                // Reload only if this device's data was actually updated by the first sync.
+                const rep = result.data?.report;
+                const localChanged = firstSync === 'adopt-remote'
+                    || (firstSync !== 'adopt-local' && (!rep || rep.pulled > 0 || rep.removedHere > 0 || (rep.files?.pulled ?? 0) > 0));
+                if (localChanged) {
+                    markSilentReload('sync');
+                    suppressUnloadPrompt();
+                    location.reload();
+                }
+                return;
+            }
+            if (result.data?.code === 'FIRST_SYNC_FAILED') {
+                await refresh();
+            }
+            const reasons: Record<string, string> = {
+                BAD_PASSWORD: text.errorPassword,
+                NOT_A_DEVICE: text.errorNotDevice,
+                PROTOCOL_MISMATCH: text.errorVersion,
+            };
+            message = { kind: 'error', text: reasons[result.data?.code] ?? `${text.errorPair}: ${result.data?.error ?? ''}` };
+        } catch (err) {
+            message = { kind: 'error', text: `${text.errorPair}: ${err instanceof Error ? err.message : String(err)}` };
+        } finally {
+            pairing = false;
         }
-        const reasons: Record<string, string> = {
-            BAD_PASSWORD: text.errorPassword,
-            NOT_A_DEVICE: text.errorNotDevice,
-            PROTOCOL_MISMATCH: text.errorVersion,
-        };
-        message = { kind: 'error', text: reasons[result.data.code] ?? `${text.errorPair}: ${result.data.error ?? ''}` };
     }
 
     async function syncNow() {
         syncing = true;
-        const result = await api('/api/sync/run', {});
-        await refresh();
-        syncing = false;
-        if (result.data?.code === 'SYNC_PAUSED') notifyError(text.syncPausedNow);
-        // A wait for the screens shows its reason under the button (waiting).
-        // A sync by hand brings back a question put off with "later".
-        else if (openQuestions(deviceSyncState.status).length > 0) openSyncQuestion();
+        try {
+            const result = await api('/api/sync/run', {});
+            await refresh();
+            if (result.data?.code === 'SYNC_PAUSED') notifyError(text.syncPausedNow);
+            // A wait for the screens shows its reason under the button (waiting).
+            // A sync by hand brings back a question put off with "later".
+            else if (openQuestions(deviceSyncState.status).length > 0) openSyncQuestion();
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err));
+        } finally {
+            syncing = false;
+        }
     }
 
     const paused = $derived(deviceSyncState.status?.paused ?? null);
@@ -316,8 +359,12 @@
 
     async function remove(peer: Peer) {
         if (!await alertConfirm(text.removeConfirm(peer.name || peer.url))) return;
-        await api(`/api/sync/peers/${encodeURIComponent(peer.id)}`, undefined, 'DELETE');
-        await refresh();
+        try {
+            await api(`/api/sync/peers/${encodeURIComponent(peer.id)}`, undefined, 'DELETE');
+            await refresh();
+        } catch (err) {
+            notifyError(err instanceof Error ? err.message : String(err));
+        }
     }
 
     function describe(peer: Peer) {
@@ -334,8 +381,10 @@
     }
 
     onMount(() => {
-        refresh();
-        timer = setInterval(refresh, 5000);
+        void refresh();
+        timer = setInterval(() => {
+            if (document.visibilityState === 'visible') void refresh();
+        }, 5000);
     });
     onDestroy(() => {
         if (timer) clearInterval(timer);
@@ -407,7 +456,15 @@
                     <RefreshCwIcon size={16} class={syncing ? 'animate-spin' : ''} />
                     {text.syncNow}
                 </ShButton>
-                {#if paused}<p class="text-sm text-textcolor2">{text.syncPausedNow}</p>{/if}
+                {#if paused}
+                    <p class="text-sm text-textcolor2">{text.syncPausedNow}</p>
+                {:else if deviceSyncState.status?.offlineHalted}
+                    <p class="text-xs text-textcolor2">
+                        {DBState.db.language === 'ko'
+                            ? '동기화할 기기를 찾지 못해 불필요한 탐색과 메모리 사용을 줄이려고 자동 탐색을 중단했습니다. 같은 네트워크에 연결된 뒤 「지금 동기화」를 누르면 바로 재개됩니다.'
+                            : 'No paired device was found, so background search stopped to save memory. Connect both devices to the same network and press Sync now to resume.'}
+                    </p>
+                {/if}
             {/if}
             {#if waiting && !paused}
                 <ShAlert variant="info">
@@ -568,10 +625,15 @@
                         {text.passwordRepeat}
                         <ShInput type="password" bind:value={repeatPassword} autocomplete="new-password" />
                     </label>
-                    <ShButton onclick={setPasswordAndServe} disabled={lanBusy || !newPassword || !repeatPassword} className="self-start">
-                        {#if lanBusy}<LoaderCircleIcon class="animate-spin" size={16} />{/if}
-                        {text.passwordSave}
-                    </ShButton>
+                    <div class="flex flex-wrap gap-2">
+                        <ShButton onclick={setPasswordAndServe} disabled={lanBusy || !newPassword || !repeatPassword}>
+                            {#if lanBusy}<LoaderCircleIcon class="animate-spin" size={16} />{/if}
+                            {text.passwordSave}
+                        </ShButton>
+                        <ShButton variant="outline" disabled={lanBusy} onclick={() => { askPassword = false; newPassword = ''; repeatPassword = ''; serveError = ''; }}>
+                            {language.cancel}
+                        </ShButton>
+                    </div>
                 </div>
             {:else}
                 <ShButton onclick={() => setLan(true)} disabled={lanBusy} className="self-start">{text.serveStart}</ShButton>

@@ -103,8 +103,7 @@
 
     async function loadAutoBackup() {
         try {
-            const auth = await forageStorage.createAuth()
-            const res = await fetch('/api/backup/auto/settings', { headers: { 'risu-auth': auth } })
+            const res = await forageStorage.authFetch('/api/backup/auto/settings')
             if (!res.ok) return
             autoBackup = await res.json()
             autoBackupHours = String(autoBackup?.settings.intervalHours ?? 24)
@@ -114,12 +113,11 @@
 
     async function saveAutoBackup(patch: { enabled?: boolean; intervalHours?: number; keepCount?: number }) {
         try {
-            const auth = await forageStorage.createAuth()
-            const res = await fetch('/api/backup/auto/settings', {
+            const res = await forageStorage.authFetch('/api/backup/auto/settings', {
                 method: 'PUT',
-                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                headers: { 'content-type': 'application/json' },
                 body: JSON.stringify(patch),
-            })
+            }, true, false)
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
             autoBackup = await res.json()
             autoBackupHours = String(autoBackup?.settings.intervalHours ?? 24)
@@ -134,12 +132,11 @@
         if (autoBackupBusy) return
         autoBackupBusy = true
         try {
-            const auth = await forageStorage.createAuth()
-            const res = await fetch('/api/backup/auto/run', {
+            const res = await forageStorage.authFetch('/api/backup/auto/run', {
                 method: 'POST',
-                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                headers: { 'content-type': 'application/json' },
                 body: '{}',
-            })
+            }, true, false)
             const json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
             autoBackup = json
@@ -185,8 +182,7 @@
         assetBusy = true
         assetResult = null
         try {
-            const auth = await forageStorage.createAuth()
-            const res = await fetch('/api/assets/compress/preview', { headers: { 'risu-auth': auth } })
+            const res = await forageStorage.authFetch('/api/assets/compress/preview')
             const json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
             assetPreview = json
@@ -205,17 +201,16 @@
         if (!(await alertConfirm(msg))) return
         assetBusy = true
         try {
-            const auth = await forageStorage.createAuth()
             const maxDimNum = Number(assetMaxDim)
-            const res = await fetch('/api/assets/compress/run', {
+            const res = await forageStorage.authFetch('/api/assets/compress/run', {
                 method: 'POST',
-                headers: { 'risu-auth': auth, 'content-type': 'application/json' },
+                headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                     quality: Number(assetQuality) || 82,
                     maxDimension: maxDimNum > 0 ? maxDimNum : null,
                     deleteOrphans: assetDeleteOrphans,
                 }),
-            })
+            }, true, false)
             const json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
             assetResult = json

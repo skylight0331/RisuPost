@@ -39,29 +39,57 @@ where
     Err(error)
 }
 
+/// Priority rank for direct LAN vs virtual-bridge vs overlay/WAN URLs:
+/// 0 = 127.x / 192.168.x / 10.x (typical home/office Wi-Fi & Ethernet)
+/// 1 = 172.16-31.x (LAN or Docker/WSL virtual bridges)
+/// 2 = Tailscale / WAN / HTTPS relays
+fn lan_url_rank(url: &str) -> u8 {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return 2 };
+    let Some(host) = parsed.host_str() else { return 2 };
+    let Ok(ip) = host.parse::<std::net::Ipv4Addr>() else { return 2 };
+    let [a, b, _, _] = ip.octets();
+    if a == 127 || a == 10 || (a == 192 && b == 168) {
+        0
+    } else if a == 172 && (16..=31).contains(&b) {
+        1
+    } else {
+        2
+    }
+}
+
+fn prioritize_lan_urls(known: &[String]) -> Vec<String> {
+    let mut ranked: Vec<(u8, usize, String)> = known
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (lan_url_rank(u), i, u.clone()))
+        .collect();
+    ranked.sort_by_key(|(rank, idx, _)| (*rank, *idx));
+    ranked.into_iter().map(|(_, _, u)| u).collect()
+}
+
 impl Sync {
-    fn warm_path(&self, id: &str) -> Option<String> {
+    fn warm_path(&self, id: &str, url: &str) -> bool {
+        let ttl = if url.starts_with("https://") { Duration::from_secs(60) } else { Duration::from_secs(45) };
         self.vol.lock_or_recover().verified.get(id)
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(60))
-            .map(|(url, _)| url.clone())
+            .is_some_and(|(u, at)| u == url && at.elapsed() < ttl)
     }
 
     pub(super) async fn connect(&self, peer: &Value) -> Result<Connection, SyncError> {
         let known = urls_of(peer);
+        let ordered = prioritize_lan_urls(&known);
         let id = peer.get("id").as_str().unwrap_or("");
-        let warm = self.warm_path(id);
-        let checks = known.iter().map(|url| {
+        let checks = ordered.iter().map(|url| {
             let remote = self.remote_for(peer, url);
-            // A private IPv4 address can immediately be reassigned on a
-            // Wi-Fi switch. Only cache the identity check on HTTPS paths.
-            let verified = url.starts_with("https://") && warm.as_ref() == Some(url);
+            // Reuse verified identity on warm LAN paths (45s) and HTTPS (60s);
+            // invalidated immediately on any transport error or watch disconnect.
+            let verified = self.warm_path(id, url);
             async move {
                 if !verified { remote.identify(id).await?; }
                 let answer = remote.version(PROBE_TIMEOUT).await?;
-                Ok((remote, answer, verified))
+                Ok((remote, answer))
             }
         }).collect();
-        let (remote, answer, verified) = match race(checks).await {
+        let (remote, answer) = match race(checks).await {
             Ok(value) => value,
             Err(e) => {
                 self.vol.lock_or_recover().verified.remove(id);
@@ -69,9 +97,9 @@ impl Sync {
             }
         };
         let url = &remote.url;
-        if !verified {
-            self.vol.lock_or_recover().verified.insert(id.to_string(), (url.clone(), Instant::now()));
-        }
+        // Refresh verified timestamp on every successful probe so warm LAN paths
+        // stay warm across 30s intervals without extra /hello RTTs.
+        self.vol.lock_or_recover().verified.insert(id.to_string(), (url.clone(), Instant::now()));
         let mut all = vec![Value::from(url.as_str())];
         all.extend(str_vals(&known));
         all.extend(str_vals(&answer.addresses));
@@ -89,11 +117,20 @@ impl Sync {
         Ok((reached, remote, answer))
     }
 
-    /// Activation and pause are small control messages. Race only the
-    /// unauthenticated hello, then send the message once to the winner.
+    /// Activation and pause are small control messages. Prefer LAN and warm
+    /// verified paths to skip unnecessary /hello roundtrips.
     pub(super) async fn signal_peer(&self, peer: &Value, body: Value) -> Result<Value, SyncError> {
         let id = peer.get("id").as_str().unwrap_or("");
-        let paths = urls_of(peer);
+        let paths = prioritize_lan_urls(&urls_of(peer));
+        if let Some(warm_url) = paths.iter().find(|u| self.warm_path(id, u)) {
+            let remote = self.remote_for(peer, warm_url);
+            match remote.question(body.clone()).await {
+                Ok(ans) => return Ok(ans),
+                Err(_) => {
+                    self.vol.lock_or_recover().verified.remove(id);
+                }
+            }
+        }
         let checks = paths.iter().map(|url| {
             let remote = self.remote_for(peer, url);
             async move {
@@ -101,7 +138,9 @@ impl Sync {
                 Ok(remote)
             }
         }).collect();
-        race(checks).await?.question(body).await
+        let remote = race(checks).await?;
+        self.vol.lock_or_recover().verified.insert(id.to_string(), (remote.url.clone(), Instant::now()));
+        remote.question(body).await
     }
 }
 
@@ -141,5 +180,24 @@ mod tests {
             else { Err(SyncError::offline("offline")) }
         }).collect();
         assert_eq!(race(paths).await.unwrap_err().code.as_deref(), Some("PROTOCOL_MISMATCH"));
+    }
+
+    #[test]
+    fn prioritizes_direct_lan_urls_ahead_of_overlay_relays() {
+        let known = vec![
+            "https://100.88.1.2:6137".to_string(),
+            "http://192.168.0.25:6137".to_string(),
+            "https://example.com".to_string(),
+            "http://10.0.0.5:6137".to_string(),
+        ];
+        assert_eq!(
+            prioritize_lan_urls(&known),
+            vec![
+                "http://192.168.0.25:6137".to_string(),
+                "http://10.0.0.5:6137".to_string(),
+                "https://100.88.1.2:6137".to_string(),
+                "https://example.com".to_string(),
+            ]
+        );
     }
 }

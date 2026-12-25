@@ -17,7 +17,6 @@
     import { chatPromptName, chatPersonaName } from './data.svelte'
     import { getModelInfo } from 'src/ts/model/modellist'
     import { LEGACY_SLOT } from 'src/ts/preset/types'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
 
     interface Props {
         layout: 'wide' | 'narrow' | 'phone'
@@ -29,7 +28,6 @@
     const chara = $derived(DBState.db.characters[$selectedCharID])
     const chat = $derived(chara?.chats?.[chara.chatPage])
     const activeStackModel = $derived.by(() => {
-        if (!devDebugMode.enabled) return ''
         const lock = DBState.db.nodeOnlyModelModeLock ?? 'none'
         const usesPreset = lock === 'preset' ? true : lock === 'legacy' ? false : (chat?.useModelPreset ?? false)
         const mainId = usesPreset ? chat?.modelBinding?.main : ''
@@ -40,8 +38,8 @@
         const info = getModelInfo(DBState.db.aiModel)
         return info?.shortName || info?.name || DBState.db.aiModel || ''
     })
-    const activeStackPreset = $derived(devDebugMode.enabled ? chatPromptName() : '')
-    const activeStackPersona = $derived(devDebugMode.enabled ? chatPersonaName() : '')
+    const activeStackPreset = $derived(chatPromptName())
+    const activeStackPersona = $derived(chatPersonaName())
     // What the panels show: a failed panel is drawn again when it changes (RenderBoundary resetKey).
     const shownKey = $derived(`${$selectedCharID}:${chara?.chatPage ?? -1}:${chat?.id ?? ''}`)
 
@@ -139,7 +137,7 @@
                             <span>{chat?.name || language.newUi.untitledChat}</span><ChevronDownIcon size={16} aria-hidden="true" />
                         </button>
                     </div>
-                    {#if devDebugMode.enabled && layout !== 'phone'}
+                    {#if layout !== 'phone'}
                         <div class="hidden md:flex items-center gap-1 ml-2 min-w-0 max-w-[38%] overflow-hidden" data-testid="dev-active-stack-bar">
                             {#if activeStackModel}
                                 <button type="button" class="px-2 py-0.5 rounded-full text-[11px] bg-selected/50 hover:bg-selected text-textcolor truncate max-w-[140px] cursor-pointer transition-colors"
@@ -164,7 +162,7 @@
                 {/if}
                 <span class="nu-spacer"></span>
                 <AssistantButton compact={layout === 'phone'} />
-                {#if devDebugMode.enabled && chara}
+                {#if chara}
                     <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'} aria-label={DBState.db.language === 'ko' ? '채팅 내 검색' : 'Find in chat'}
                         onclick={() => window.dispatchEvent(new CustomEvent('risupost:open-chat-find'))}>
                         <SearchIcon size={17} />

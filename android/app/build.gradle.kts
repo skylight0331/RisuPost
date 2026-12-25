@@ -38,7 +38,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 54
-        versionName = "1.4.3"
+        versionName = "1.5.0"
         testInstrumentationRunner = "dev.risupost.local.ReplyAlertsProbe"
         // ABIs are chosen by `splits.abi` below.
         testVersion?.let { (code, name) ->

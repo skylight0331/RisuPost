@@ -57,7 +57,7 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
 })();"""
     }
 
-    private class Pending(val name: String, val mime: String, val write: (Uri) -> Unit)
+    private class Pending(val name: String, val mime: String, val spoolId: String?, val write: (Uri) -> Unit)
 
     private val main = Handler(Looper.getMainLooper())
     private val spools = ConcurrentHashMap<String, File>()
@@ -90,14 +90,16 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
         val target = data?.data
         if (resultCode != Activity.RESULT_OK || target == null) {
             // Cancelled: drop a spooled file that will not be saved.
-            spools.remove(request.name)?.delete()
+            request.spoolId?.let { spools.remove(it)?.delete() }
             return
         }
         request.write(target)
     }
 
-    private fun askWhereToSave(name: String, mime: String, write: (Uri) -> Unit) {
-        pending = Pending(name, mime, write)
+    private fun askWhereToSave(name: String, mime: String, spoolId: String? = null, write: (Uri) -> Unit) {
+        // Drop any superseded pending spool so cache files never leak on rapid double-clicks.
+        pending?.spoolId?.let { spools.remove(it)?.delete() }
+        pending = Pending(name, mime, spoolId, write)
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(mime)
@@ -107,6 +109,7 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
             activity.startActivityForResult(intent, REQUEST_SAVE)
         } catch (error: Exception) {
             pending = null
+            spoolId?.let { spools.remove(it)?.delete() }
             toast("No app can save files: ${error.message}")
         }
     }
@@ -118,7 +121,7 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
                 val connection = URL(url).openConnection() as HttpURLConnection
                 if (cookie != null) connection.setRequestProperty("Cookie", cookie)
                 connection.connectTimeout = 15_000
-                connection.readTimeout = 0
+                connection.readTimeout = 60_000
                 val code = connection.responseCode
                 if (code !in 200..299) throw IllegalStateException("server answered $code")
                 connection.inputStream.use { copyTo(it, target) }
@@ -181,22 +184,21 @@ class Downloads(private val activity: Activity, private val currentWebView: () -
 
     @JavascriptInterface
     fun end(id: String, name: String, mime: String) {
-        val file = spools.remove(id) ?: return
+        val file = spools[id] ?: return
         val fileName = name.ifBlank { "download" }
         val type = mime.ifBlank { "application/octet-stream" }
         main.post {
-            spools[fileName] = file
-            askWhereToSave(fileName, type) { target ->
-                spools.remove(fileName)
+            askWhereToSave(fileName, type, spoolId = id) { target ->
+                val spooled = spools.remove(id) ?: file
                 thread(name = "pr-download") {
                     try {
-                        file.inputStream().use { copyTo(it, target) }
+                        spooled.inputStream().use { copyTo(it, target) }
                         toast("Saved $fileName")
                     } catch (error: Exception) {
                         Log.e(TAG, "Saving $fileName failed", error)
                         toast("Saving failed: ${error.message}")
                     } finally {
-                        file.delete()
+                        spooled.delete()
                     }
                 }
             }

@@ -109,19 +109,21 @@ pub fn list_sync_blobs(kv: &Kv) -> KvResult<Vec<(String, i64)>> {
     Ok(out)
 }
 
-/// Cheap aggregate summary `(count, raw_bytes, max_updated_at)` across all synced KV
+/// Cheap aggregate summary `(count, logical_bytes, max_updated_at)` across all synced KV
 /// blob prefixes (`assets/`, `inlay_meta/`, `coldstorage/`) so `sync_version()` detects
-/// blob-only mutations without scanning values.
+/// blob-only mutations without scanning values (accurately accounting for CDC-chunked rows).
 pub fn blob_sync_summary(kv: &Kv) -> KvResult<(i64, i64, i64)> {
     let c = kv.lock();
     let mut count = 0i64;
     let mut bytes = 0i64;
     let mut max_upd = 0i64;
     let mut stmt = c.prepare_cached(
-        "SELECT COUNT(*), COALESCE(SUM(LENGTH(value)), 0), COALESCE(MAX(updated_at), 0) FROM kv WHERE key >= ? AND key < ?",
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN typeof(value) = 'blob' AND LENGTH(value) = 13 AND value = ? \
+         THEN COALESCE((SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = kv.key), LENGTH(value)) \
+         ELSE LENGTH(value) END), 0), COALESCE(MAX(updated_at), 0) FROM kv WHERE key >= ? AND key < ?",
     )?;
     for (lo, hi) in [("assets/", "assets0"), ("inlay_meta/", "inlay_meta0"), ("coldstorage/", "coldstorage0")] {
-        let (n, b, u): (i64, i64, i64) = stmt.query_row(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let (n, b, u): (i64, i64, i64) = stmt.query_row(params![crate::kv::CHUNK_MARKER, lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         count += n;
         bytes += b;
         if u > max_upd {
@@ -154,6 +156,24 @@ pub fn read(kv: &Kv, key: &str) -> KvResult<Option<Vec<u8>>> {
     kv.get(key)
 }
 
+/// Batch read multiple sync blob keys under a single `kv.lock()` acquisition.
+pub fn read_many(kv: &Kv, keys: &[String]) -> KvResult<Vec<(String, Bytes)>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let c = kv.lock();
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        if !is_sync_key(key) {
+            continue;
+        }
+        if let Some(v) = crate::kv::raw::get(&c, key)? {
+            out.push((key.clone(), Bytes::from(v)));
+        }
+    }
+    Ok(out)
+}
+
 pub fn write(kv: &Kv, key: &str, value: &[u8]) -> KvResult<()> {
     kv.set(key, value)
 }
@@ -165,6 +185,60 @@ pub fn write_if_missing(kv: &Kv, key: &str, value: &[u8]) -> KvResult<bool> {
         .prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
         .execute(params![key, value, crate::auth::now_ms()])?;
     Ok(n > 0)
+}
+
+/// Store a batch of missing asset keys inside a single SQLite transaction so
+/// syncing dozens/hundreds of character assets doesn't fsync per file. Large
+/// assets (`>= LARGE_ASSET_CHUNK_BYTES`) are CDC-chunked to keep SQLite rows
+/// lean, and multi-megabyte batches trigger a passive WAL checkpoint.
+pub fn write_many_if_missing(kv: &Kv, items: &[(String, bytes::Bytes)]) -> KvResult<u64> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let th = kv.threshold();
+    let mut written = 0u64;
+    let mut written_bytes = 0usize;
+    {
+        let c = kv.lock();
+        let now = crate::auth::now_ms();
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        let res: KvResult<()> = (|| {
+            let mut exists_stmt = c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?;
+            let mut ins_stmt = c.prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?;
+            for (key, value) in items {
+                if !is_sync_key(key) {
+                    continue;
+                }
+                if value.len() >= crate::backup::LARGE_ASSET_CHUNK_BYTES {
+                    if !exists_stmt.exists([key.as_str()])? {
+                        crate::kv::raw::set_chunked(&c, key.as_str(), value.as_ref(), th)?;
+                        written += 1;
+                        written_bytes += value.len();
+                    }
+                } else {
+                    let n = ins_stmt.execute(params![key.as_str(), value.as_ref(), now])?;
+                    if n > 0 {
+                        written += 1;
+                        written_bytes += value.len();
+                    }
+                }
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                c.execute_batch("COMMIT")?;
+            }
+            Err(e) => {
+                let _ = c.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+    }
+    if written_bytes >= 16 * 1024 * 1024 {
+        let _ = kv.checkpoint("PASSIVE");
+    }
+    Ok(written)
 }
 
 pub fn delete(kv: &Kv, key: &str) -> KvResult<()> {
@@ -445,7 +519,17 @@ mod tests {
         assert_eq!(stats(&kv).unwrap(), Stats { count: 2, bytes: 13 });
         assert!(!write_if_missing(&kv, "assets/a.png", &[9]).unwrap());
         assert!(write_if_missing(&kv, "assets/c", &[9]).unwrap());
+        let batch = vec![
+            ("assets/a.png".to_string(), Bytes::from_static(b"overwrite-blocked")),
+            ("assets/d.webp".to_string(), Bytes::from_static(b"new-1")),
+            ("assets/e.webp".to_string(), Bytes::from_static(b"new-2")),
+            ("not-sync/skip".to_string(), Bytes::from_static(b"ignored")),
+        ];
+        assert_eq!(write_many_if_missing(&kv, &batch).unwrap(), 2);
         assert_eq!(read(&kv, "assets/a.png").unwrap().unwrap(), vec![1, 2, 3]);
+        assert_eq!(read(&kv, "assets/d.webp").unwrap().unwrap(), b"new-1");
+        assert_eq!(read(&kv, "assets/e.webp").unwrap().unwrap(), b"new-2");
+        assert!(read(&kv, "not-sync/skip").unwrap().is_none());
         let p = probe(&kv, "assets/b").unwrap().unwrap();
         assert_eq!((p.len, p.is_blob, p.head.len()), (10, true, 10));
     }

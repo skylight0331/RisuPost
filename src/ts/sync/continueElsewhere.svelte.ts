@@ -32,8 +32,9 @@ export function recordOpenChat() {
     const db = DBState.db as unknown as Record<string, Record<string, DeviceRow> | undefined>
     const rows = db[DEVICES_KEY]
     const row = rows?.[deviceId]
-    if (row?.chaId === target.chaId && row?.chatId === target.chatId && row?.name === name) return
-    db[DEVICES_KEY] = { ...(rows ?? {}), [deviceId]: { ...target, at: Date.now(), name } }
+    const now = Date.now()
+    if (row?.chaId === target.chaId && row?.chatId === target.chatId && row?.name === name && now - (row.at ?? 0) < 5 * 60_000) return
+    db[DEVICES_KEY] = { ...(rows ?? {}), [deviceId]: { ...target, at: now, name } }
 }
 
 export function rememberDestination(target: Target) {
@@ -85,17 +86,25 @@ export function startContinueTracking() {
 
 /** The newest row of another device whose chat exists here, with where to find it. */
 export function latestElsewhere(): (DeviceRow & { deviceId: string, charIndex: number, chatIndex: number, charName: string, chatName: string }) | null {
-    const ownId = deviceSyncState.status?.deviceId
+    const status = deviceSyncState.status
+    const ownId = status?.deviceId
     // Other devices' rows come from the sync status (kept apart from the
     // database since 0.6.0); rows still in this page's database are older.
     const inDb = (DBState.db as unknown as Record<string, Record<string, DeviceRow> | undefined>)[DEVICES_KEY]
     const rows: Record<string, DeviceRow> = { ...(inDb ?? {}) }
-    for (const [id, row] of Object.entries(deviceSyncState.status?.devices ?? {})) {
+    for (const [id, row] of Object.entries(status?.devices ?? {})) {
         if (row && typeof row === 'object' && (!rows[id] || (row.at ?? 0) >= (rows[id].at ?? 0))) rows[id] = row as DeviceRow
     }
     if (!ownId) return null
+    const pairedIds = new Set<string>()
+    for (const peer of status?.peers ?? []) pairedIds.add(peer.id)
+    for (const inbound of status?.inbound ?? []) pairedIds.add(inbound.id)
+    const ownAt = rows[ownId]?.at ?? 0
     const others = Object.entries(rows)
-        .filter(([id, row]) => id !== ownId && row && typeof row.chaId === 'string' && typeof row.chatId === 'string')
+        .filter(([id, row]) => id !== ownId
+            && (pairedIds.size === 0 || pairedIds.has(id))
+            && row && typeof row.chaId === 'string' && typeof row.chatId === 'string'
+            && (row.at ?? 0) > ownAt)
         .map(([deviceId, row]) => ({ ...row, deviceId }))
         .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
     for (const row of others) {

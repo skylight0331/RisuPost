@@ -102,13 +102,14 @@ fn content_disposition_attachment(filename: &str) -> HeaderValue {
     HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"backup.bin\""))
 }
 
-/// Boot sweep of `risu-backup-<ts>.bin.tmp` older than an hour.
+/// Boot sweep of `risu-backup-<ts>.bin.tmp` and `risu-auto-backup-<ts>.bin.tmp` older than an hour.
 pub fn sweep_stale_tmp(dir: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let Some(base) = n.strip_suffix(".tmp") else { continue };
-        if !is_backup_filename(base) {
+        let clean_base = base.rsplit_once(".r").map(|(b, _)| b).unwrap_or(base);
+        if !is_backup_filename(clean_base) && !crate::auto_backup::is_auto_backup_filename(clean_base) {
             continue;
         }
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d >= Duration::from_secs(3600)).unwrap_or(false);
@@ -176,7 +177,18 @@ fn stream_plan(s: &AppState, plan: ExportPlan) -> mpsc::Receiver<Result<Bytes, s
     let kv = s.kv.clone();
     tokio::task::spawn_blocking(move || {
         for e in &plan.entries {
-            let Some(v) = backup::read_entry(&kv, e) else { continue };
+            let Some(v) = backup::read_entry(&kv, e) else {
+                let msg = format!("Backup entry '{}' vanished during export", e.name);
+                log::warn!("[Backup Export] {msg}");
+                let _ = tx.blocking_send(Err(std::io::Error::other(msg)));
+                return;
+            };
+            if v.len() as u64 != e.size {
+                let msg = format!("Backup entry '{}' changed size during export ({} != {})", e.name, v.len(), e.size);
+                log::warn!("[Backup Export] {msg}");
+                let _ = tx.blocking_send(Err(std::io::Error::other(msg)));
+                return;
+            }
             let hdr = match backup::try_entry_header(&e.name, v.len() as u64) {
                 Ok(h) => h,
                 Err(msg) => {
@@ -1132,10 +1144,9 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
             let kv = &ctx.kv;
             let mut t = ctx.doc.size().ok().flatten().unwrap_or(0) as u64;
             t += kv.tx(|c| crate::plugin_storage::list(c)).map(|l| l.iter().map(|(_, s)| *s as u64).sum()).unwrap_or(0);
-            for p in ["assets/", "inlay_meta/"] {
+            for p in ["assets/", "inlay_meta/", "coldstorage/"] {
                 t += kv.list_with_sizes(p).map(|l| l.iter().map(|(_, s)| *s as u64).sum()).unwrap_or(0);
             }
-            t += backup::cold_storage_entries(kv).map(|l| l.iter().map(|e| e.size).sum()).unwrap_or(0);
             for k in kv.list(Some(crate::archive::PREFIX)).unwrap_or_default() {
                 t += kv.size(&k).ok().flatten().unwrap_or(0) as u64;
             }
@@ -1162,11 +1173,14 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
     let kv = s.kv.clone();
     tokio::task::spawn_blocking(move || {
         use std::io::Write;
+        static SAVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = SAVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let filename = format!("risu-backup-{}.bin", now_ms());
         let fin = dir.join(&filename);
-        let tmp = dir.join(format!("{filename}.tmp"));
-        let total_entries = plan.entries.len() + 1;
-        let total_bytes: u64 = plan.entries.iter().map(|e| e.size).sum();
+        let tmp = dir.join(format!("{filename}.r{seq}.tmp"));
+        let total_entries = plan.entries.len() + usize::from(plan.db.as_ref().is_some_and(|d| !d.is_empty()));
+        let total_bytes: u64 = plan.entries.iter().map(|e| e.size).sum::<u64>()
+            + plan.db.as_ref().map(|d| d.len() as u64).unwrap_or(0);
         let r = (|| -> std::io::Result<u64> {
             let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
             let mut written = 0usize;
@@ -1717,6 +1731,8 @@ pub(crate) fn apply_hex_entries(doc: &dyn crate::doc_store::DocStore, c: &rusqli
     for (k, v) in entries {
         if k == DB_BLOB_KEY {
             db = Some(v);
+        } else if v.len() >= backup::LARGE_ASSET_CHUNK_BYTES {
+            crate::kv::raw::set_chunked(c, &k, &v, backup::LARGE_ASSET_CHUNK_BYTES)?;
         } else {
             c.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?.execute(rusqlite::params![k, v, now])?;
         }
@@ -1738,13 +1754,21 @@ async fn import_hex(s: &AppState, entries: Vec<(String, Vec<u8>)>) -> Result<usi
     if let Some((k, _)) = entries.iter().find(|(k, _)| crate::doc_rows::is_internal_key(k)) {
         return Err(format!("{k} belongs to the database storage and is not imported"));
     }
-    let marker = s.cfg.save_dir().join(".migrated_to_sqlite");
+    let save_dir = s.cfg.save_dir();
+    let marker = save_dir.join(".migrated_to_sqlite");
     s.with_db(move |ctx, st| -> Result<usize, String> {
         ctx.flush_pending(st).map_err(|e| e.message)?;
         ctx.create_backup(st, false);
         ctx.invalidate(st);
         let n = entries.len();
         ctx.kv.tx(move |c| apply_hex_entries(&*ctx.doc, c, entries)).map_err(|e| e.to_string())?;
+        // Clear stale filesystem inlays so migrated hex data starts clean.
+        let inlays_dir = save_dir.join("inlays");
+        if inlays_dir.exists() {
+            let _ = std::fs::remove_dir_all(&inlays_dir);
+        }
+        let _ = ctx.kv.gc_chunks();
+        let _ = ctx.kv.checkpoint("TRUNCATE");
         let _ = std::fs::write(&marker, crate::kv::httpdate_iso(std::time::SystemTime::now()));
         Ok(n)
     })

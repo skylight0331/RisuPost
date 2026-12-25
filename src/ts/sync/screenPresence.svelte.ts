@@ -18,8 +18,9 @@ export type ScreenKind = 'home' | 'sync' | 'other'
 
 // While resting on home or sync, data from the other device can arrive at any
 // moment; look more often so the screen catches up within seconds.
-const RESTING_REPORT_MS = 3_000
+const RESTING_REPORT_MS = 2_000
 const BUSY_REPORT_MS = 10_000
+const QUIET_REPORT_MS = 30_000
 const RELOAD_MARK = 'risu-sync-silent-reload'
 
 const overlays = [openCharacterManager, openPresetList, openModelPresetList, openModelProfileBrowser,
@@ -52,12 +53,21 @@ let started = false
 let lastSent: string | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 
-async function headers(): Promise<Record<string, string>> {
+let lastAuthToken = ''
+let lastSessionId = ''
+let pendingNetworkOnline = false
+let syncStatusRef: { status: import('./deviceSyncStatus.svelte').SyncStatus | null } | null = null
+
+async function headers(forceRefresh = false): Promise<Record<string, string>> {
     const { forageStorage } = await import("../globalApi.svelte")
     const { NodeStorage } = await import("../storage/nodeStorage")
+    const token = await forageStorage.createAuth(forceRefresh)
+    const sid = NodeStorage.currentSessionId()
+    lastAuthToken = token
+    lastSessionId = sid
     return {
-        'risu-auth': await forageStorage.createAuth(),
-        'x-session-id': NodeStorage.currentSessionId(),
+        'risu-auth': token,
+        'x-session-id': sid,
         'content-type': 'application/json',
     }
 }
@@ -66,26 +76,52 @@ let sequence = 0
 let lastSerial = 0
 let visibleReady = false
 
-async function report(screen: ScreenKind | 'hidden', flushed: boolean, resume = false) {
+async function report(screen: ScreenKind | 'hidden', flushed: boolean, resume = false, networkOnline = false) {
     // Include a page epoch so a previous document's late pagehide cannot
     // override the next page in the same tab (same writer session).
     const serial = lastSerial = Math.max(lastSerial + 1, Math.floor((performance.timeOrigin + performance.now()) * 1000))
     const keepalive = screen === 'hidden'
+    const sendOnline = networkOnline || pendingNetworkOnline
     try {
-        const auth = await headers()
+        let auth: Record<string, string>
+        if (keepalive && lastAuthToken && lastSessionId) {
+            // Avoid awaiting during pagehide so the keepalive fetch dispatches synchronously.
+            auth = {
+                'risu-auth': lastAuthToken,
+                'x-session-id': lastSessionId,
+                'content-type': 'application/json',
+            }
+        } else {
+            auth = await headers(false)
+        }
         if (!started) return
-        const res = await fetch('/api/sync/presence', {
-            method: 'POST', headers: auth, body: JSON.stringify({ screen, serial, flushed, resume }), keepalive,
+        const payload: Record<string, unknown> = { screen, serial, flushed, resume }
+        if (sendOnline) payload.networkOnline = true
+        const body = JSON.stringify(payload)
+        let res = await fetch('/api/sync/presence', {
+            method: 'POST', headers: auth, body, keepalive,
         })
+        if (!keepalive && (res.status === 401 || res.status === 400)) {
+            const errBody = await res.clone().json().catch(() => null)
+            if (['No auth header', 'Invalid Signature', 'Token Expired'].includes(errBody?.error)) {
+                auth = await headers(true)
+                if (!started) return
+                res = await fetch('/api/sync/presence', {
+                    method: 'POST', headers: auth, body, keepalive,
+                })
+            }
+        }
         if (res.status === 404) {
             // No sync on this server.
             stopScreenPresence()
             return
         }
+        if (res.ok && sendOnline) pendingNetworkOnline = false
         const data = await res.json().catch(() => null)
         if (started && res.ok && typeof data?.dataEpoch === 'number') {
             dataEpoch.observe(data.dataEpoch)
             const { deviceSyncState, refreshDeviceSync } = await import("./deviceSyncStatus.svelte")
+            syncStatusRef = deviceSyncState
             // Data changed: the shared reader notices and fires the arrival event.
             // Only other devices' open-chat rows changed: the reader brings
             // them to the "continue from another device" card, no reload.
@@ -103,7 +139,7 @@ export function checkpointScreen(): Promise<boolean> {
     if (!canYieldScreen()) return Promise.resolve(false)
     if (checkpoint) return checkpoint
     checkpoint = (async () => {
-        const [{ recordOpenChat }, { checkpointChatDraft, draftRevision }, { flushSaves }] = await Promise.all([
+        const [{ recordOpenChat }, { checkpointChatDraft, draftRevision }, { flushSaves, hasUnsavedChanges }] = await Promise.all([
             import('./continueElsewhere.svelte'), import('../storage/chatDraft'), import('../globalApi.svelte'),
         ])
         // A slow network write may outlast the composer snapshot. Before
@@ -113,6 +149,7 @@ export function checkpointScreen(): Promise<boolean> {
             recordOpenChat()
             const [draft, saved] = await Promise.all([checkpointChatDraft(), flushSaves()])
             if (!draft || !saved || !canYieldScreen()) return false
+            if (draftRevision() === before && !hasUnsavedChanges()) return true
             if (draftRevision() === before && await flushSaves() && canYieldScreen() && draftRevision() === before) return true
         }
         return false
@@ -120,22 +157,28 @@ export function checkpointScreen(): Promise<boolean> {
     return checkpoint
 }
 
-async function publish(screen: ScreenKind | 'hidden', resume = false) {
+async function publish(screen: ScreenKind | 'hidden', resume = false, networkOnline = false) {
     const run = ++sequence
-    lastSent = screen
     if (screen === 'other') {
+        lastSent = 'other'
         visibleReady = false
-        await report(screen, false, resume)
+        await report(screen, false, resume, networkOnline)
         return
     }
     const hidden = screen === 'hidden'
-    if (!hidden && visibleReady && !resume) {
+    if (!hidden && visibleReady && !resume && !networkOnline && !pendingNetworkOnline) {
         const { hasUnsavedChanges } = await import('../globalApi.svelte')
         if (!started || run !== sequence) return
-        if (!hasUnsavedChanges()) return report(screen, true)
+        if (!hasUnsavedChanges()) {
+            lastSent = screen
+            return report(screen, true)
+        }
     }
     visibleReady = false
-    if (hidden && !screenRest.resting) void report('hidden', false)
+    if (hidden) {
+        lastSent = 'hidden'
+        if (!screenRest.resting) void report('hidden', false)
+    }
     const safe = await checkpointScreen()
     if (!started || run !== sequence) return
     if (hidden) {
@@ -143,18 +186,27 @@ async function publish(screen: ScreenKind | 'hidden', resume = false) {
         return
     }
     visibleReady = safe
-    await report(safe ? screen : 'other', safe, resume)
+    const reportedScreen = safe ? screen : 'other'
+    lastSent = reportedScreen
+    await report(reportedScreen, safe, resume, networkOnline)
 }
 
 function schedule() {
     if (timer) clearTimeout(timer)
     if (!started || document.visibilityState === 'hidden') return
     const screen = currentScreen()
+    const st = syncStatusRef?.status ?? null
+    const noPeers = st !== null && !st.activeDevice && !st.otherScreens
+        && (st.peers?.length ?? 0) === 0 && (st.inboundDevices ?? 0) === 0 && (st.inbound?.length ?? 0) === 0
+    const haltedQuiet = Boolean(st?.offlineHalted && !st.otherScreens && !st.syncing)
+    const delay = (noPeers || haltedQuiet)
+        ? QUIET_REPORT_MS
+        : (screen === 'other' ? BUSY_REPORT_MS : RESTING_REPORT_MS)
     timer = setTimeout(() => {
         timer = null
         if (document.visibilityState === 'hidden') return
         void publish(currentScreen()).finally(schedule)
-    }, screen === 'other' ? BUSY_REPORT_MS : RESTING_REPORT_MS)
+    }, delay)
 }
 
 let couldYield = false
@@ -199,6 +251,13 @@ const onBack = () => {
     void publish(currentScreen(), true)
     schedule()
 }
+const onOnline = () => {
+    if (!started) return
+    pendingNetworkOnline = true
+    if (document.visibilityState === 'hidden') return
+    void publish(currentScreen(), true, true)
+    schedule()
+}
 
 const unsubscribers: (() => void)[] = []
 
@@ -226,7 +285,7 @@ export function startScreenPresence() {
     window.addEventListener(SCREEN_REST_EVENT, onBack)
     window.addEventListener('focus', onBack)
     window.addEventListener('pageshow', onBack)
-    window.addEventListener('online', onBack)
+    window.addEventListener('online', onOnline)
     if (document.visibilityState !== 'hidden') void publish(currentScreen(), true)
     schedule()
 }
@@ -237,6 +296,7 @@ export function stopScreenPresence() {
     started = false
     sequence++
     visibleReady = false
+    pendingNetworkOnline = false
     if (timer) clearTimeout(timer)
     timer = null
     for (const unsubscribe of unsubscribers.splice(0)) unsubscribe()
@@ -245,7 +305,7 @@ export function stopScreenPresence() {
     window.removeEventListener(SCREEN_REST_EVENT, onBack)
     window.removeEventListener('focus', onBack)
     window.removeEventListener('pageshow', onBack)
-    window.removeEventListener('online', onBack)
+    window.removeEventListener('online', onOnline)
 }
 
 /**

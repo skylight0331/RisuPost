@@ -1,7 +1,6 @@
 <script lang="ts">
     import { SlidersIcon, PinIcon, HistoryIcon, PlusIcon, Trash2Icon, XIcon, RotateCcwIcon, SearchIcon } from '@lucide/svelte'
     import { DBState, ReloadGUIPointer, selectedCharID } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { notifySuccess } from 'src/ts/alert'
     import {
         cloneVars,
@@ -38,7 +37,7 @@
     const rawVars = $derived((chat?.scriptstate ?? {}) as Record<string, string | number | boolean>)
 
     const pinnedEntries = $derived.by(() => {
-        if (!devDebugMode.enabled || !chat) return [] as [string, string | number | boolean][]
+        if (!chat) return [] as [string, string | number | boolean][]
         return pinnedKeys
             .filter(k => k in rawVars)
             .map(k => [k, rawVars[k]] as [string, string | number | boolean])
@@ -102,9 +101,9 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (devDebugMode.enabled && open && e.key === 'Escape') { e.preventDefault(); open = false } }} />
+<svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.preventDefault(); open = false } }} />
 
-{#if devDebugMode.enabled && chat}
+{#if chat}
     {#if pinnedEntries.length > 0 && !open && !hidePinned}
         <button
             type="button"

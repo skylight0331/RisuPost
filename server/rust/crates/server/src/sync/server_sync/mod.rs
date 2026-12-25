@@ -46,17 +46,17 @@ const TOKEN_HEADER: &str = "x-sync-token";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_INTERVAL_MS: u64 = 30_000;
 const DEFAULT_RELOCATE_INTERVAL_MS: f64 = 60_000.0;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const HEAD_START: Duration = Duration::from_millis(180);
-const DEFAULT_QUESTION_POLL_MS: u64 = 3_000;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const HEAD_START: Duration = Duration::from_millis(50);
+const DEFAULT_QUESTION_POLL_MS: u64 = 1_500;
 const SCREEN_SEEN_MS: i64 = 25_000;
 /// A screen's report of where it is (/api/sync/presence) holds this long.
 const DEFAULT_PRESENCE_TTL_MS: f64 = 25_000.0;
 /// After a screen moved, changes made before are dated this soon (notice).
-const NOTICE_DELAY: Duration = Duration::from_millis(1500);
+const NOTICE_DELAY: Duration = Duration::from_millis(350);
 const MAX_PEER_URLS: usize = 8;
 const HISTORY_LIMIT: usize = 200;
-const DISCOVER_TIMEOUT: Duration = Duration::from_millis(1500);
+const DISCOVER_TIMEOUT: Duration = Duration::from_millis(700);
 /// How long the decoded database and hash cache outlive their last use.
 const CACHE_TTL: Duration = Duration::from_secs(45);
 pub const SYNC_UNDO_ID: &str = "sync-undo";
@@ -154,8 +154,8 @@ struct Vol {
     screens: IndexMap<String, i64>,
     language: Option<String>,
     presence: handoff::Screens,
-    /// The selected address and a cancellation token for each pending long poll.
-    watching: HashMap<String, (String, tokio::task::AbortHandle)>,
+    /// The selected address, token, and cancellation handle for each pending long poll.
+    watching: HashMap<String, (String, String, tokio::task::AbortHandle)>,
     /// Matching (owner, counter) only, never transferable to the next switch.
     received: Option<handoff::Ticket>,
     /// A proxy can accept a watch and buffer it beyond the switch deadline.
@@ -172,6 +172,17 @@ struct Vol {
     noticed_version: Option<String>,
     noticing: bool,
     notice_timer: u64,
+    /// True once consecutive passes find zero reachable peers: halts background
+    /// retries, LAN UDP discovery, and cached DB projections until resumed
+    /// (manual sync, network recovery, new peer/URL, or inbound peer contact).
+    offline_halted: bool,
+    /// Consecutive all-offline passes since the last reachable peer or resume.
+    offline_strikes: u8,
+    /// Bumped whenever offline search is resumed or an inbound peer contacts us,
+    /// preventing an older in-flight `sync_all()` from latching `offline_halted`.
+    resume_epoch: u64,
+    /// Monotonic generation for `touch_cache()` so only the newest timer evicts.
+    cache_gen: u64,
 }
 
 #[derive(Default)]
@@ -208,6 +219,9 @@ pub struct Sync {
 impl Drop for Sync {
     fn drop(&mut self) {
         self.lan.disable();
+        for (_, (_, _, task)) in self.vol.lock_or_recover().watching.drain() {
+            task.abort();
+        }
     }
 }
 
@@ -279,6 +293,54 @@ impl Sync {
         self.state.db.locked()
     }
 
+    pub(super) fn is_offline_halted(&self) -> bool {
+        self.vol.lock_or_recover().offline_halted
+    }
+
+    pub(super) fn halt_offline_search(&self) {
+        let already = {
+            let mut vol = self.vol.lock_or_recover();
+            let prev = vol.offline_halted;
+            vol.offline_halted = true;
+            vol.offline_strikes = 0;
+            vol.active_probe = None;
+            vol.progress = None;
+            vol.verified.clear();
+            for (_, (_, _, task)) in vol.watching.drain() {
+                task.abort();
+            }
+            prev
+        };
+        {
+            let mut c = self.cache.lock_or_reset();
+            *c = DecodedCache::default();
+        }
+        crate::memory::purge_os_allocator();
+        if !already {
+            log::info!("[Sync] No paired devices found on the network; halting background sync search to save memory.");
+        }
+        self.notify_ui();
+    }
+
+    pub(super) fn resume_offline_search(&self) {
+        let was_halted = {
+            let mut vol = self.vol.lock_or_recover();
+            vol.offline_strikes = 0;
+            vol.resume_epoch = vol.resume_epoch.wrapping_add(1);
+            let prev = vol.offline_halted;
+            if prev {
+                vol.offline_halted = false;
+                vol.relocated_at.clear();
+            }
+            prev
+        };
+        if was_halted {
+            self.standby_wake.notify_one();
+            self.question_wake.notify_one();
+            self.notify_ui();
+        }
+    }
+
     fn notice(&self, even_if_busy: bool) {
         if self.locked() || self.vol.lock_or_recover().noticing || self.running.lock_or_recover().is_some() {
             return;
@@ -297,12 +359,22 @@ impl Sync {
                 }
                 vol.noticing = true;
             }
-            let r = ServerLocal(me.clone()).run(|h| store::notice(h)).await;
-            let dv2 = me.blocking(|s| s.data_version()).await;
+            struct NoticeGuard(Arc<Sync>);
+            impl Drop for NoticeGuard {
+                fn drop(&mut self) {
+                    self.0.vol.lock_or_recover().noticing = false;
+                }
+            }
+            let _guard = NoticeGuard(me.clone());
+            let r = ServerLocal(me.clone())
+                .run(|h| {
+                    store::notice(h)?;
+                    Ok(h.sync.data_version())
+                })
+                .await;
             let mut vol = me.vol.lock_or_recover();
-            vol.noticing = false;
             match r {
-                Ok(()) => vol.noticed_version = Some(dv2),
+                Ok(dv2) => vol.noticed_version = Some(dv2),
                 Err(e) => log::warn!("[Sync] Could not look for changes: {}", e.message),
             }
         });
@@ -358,6 +430,7 @@ impl Sync {
             next.set("from", from.into());
         }
         self.set_meta("activeDevice", &next);
+        self.set_meta("receivedTicket", &Value::Null);
         {
             let mut v = self.vol.lock_or_recover();
             v.received = None;
@@ -584,13 +657,30 @@ impl Sync {
 
     fn touch_cache(&self) {
         self.cache.lock_or_reset().last_used = Some(Instant::now());
+        let gen = {
+            let mut vol = self.vol.lock_or_recover();
+            vol.cache_gen = vol.cache_gen.wrapping_add(1);
+            vol.cache_gen
+        };
         let weak = self.weak.lock_or_recover().clone();
         tokio::spawn(async move {
             tokio::time::sleep(CACHE_TTL + Duration::from_millis(50)).await;
             if let Some(s) = weak.upgrade() {
-                let mut c = s.cache.lock_or_reset();
-                if c.last_used.map(|t| t.elapsed() >= CACHE_TTL).unwrap_or(true) {
-                    *c = DecodedCache::default();
+                if s.vol.lock_or_recover().cache_gen != gen {
+                    return;
+                }
+                let freed = {
+                    let mut c = s.cache.lock_or_reset();
+                    if c.last_used.map(|t| t.elapsed() >= CACHE_TTL).unwrap_or(true) {
+                        let had_data = c.projected.is_some() || c.db.is_some() || !c.hashes.is_empty() || !c.archive.is_empty();
+                        *c = DecodedCache::default();
+                        had_data
+                    } else {
+                        false
+                    }
+                };
+                if freed {
+                    crate::memory::purge_os_allocator();
                 }
             }
         });

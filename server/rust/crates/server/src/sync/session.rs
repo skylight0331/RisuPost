@@ -174,6 +174,8 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     let (li, ri) = tokio::join!(local.index(), remote.index());
     let (li, ri) = (li?, ri?);
     let mut base = local.get_base(&ri.device_id).await;
+    let base_existed = base.is_some();
+    let original_base = base.clone();
     let mut prefer: Option<Side> = None;
     let mut picks: IndexMap<String, Pick> = IndexMap::new();
     let mut decided_prefer: Option<Side> = None;
@@ -324,10 +326,32 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
         let Some(chat) = values.get(id).filter(|c| c.truthy()) else {
             return Ok(None);
         };
-        let copy_id = uuid::Uuid::new_v4().to_string();
-        let label = (opts.copy_label)();
         let loser_index = if *loser == Side::Local { &li } else { &ri };
+        let winner_index = if *loser == Side::Local { &ri } else { &li };
         let loser_id = loser_index.device_id.clone();
+        // Deterministic conflict copy UUID derived from (loser device, entity id,
+        // loser hash, winner hash) so retrying after a partial apply is idempotent
+        // and never produces duplicate conflict copies.
+        let loser_hash = loser_index.entries.get(id.as_str()).and_then(|e| e.h.as_deref()).unwrap_or("");
+        let winner_hash = winner_index.entries.get(id.as_str()).and_then(|e| e.h.as_deref()).unwrap_or("");
+        let copy_id = {
+            use sha2::{Digest, Sha256};
+            let mut h = Sha256::new();
+            h.update(b"risupost-conflict-copy-v1\0");
+            h.update(loser_id.as_bytes());
+            h.update([0]);
+            h.update(id.as_bytes());
+            h.update([0]);
+            h.update(loser_hash.as_bytes());
+            h.update([0]);
+            h.update(winner_hash.as_bytes());
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&h.finalize()[..16]);
+            b[6] = (b[6] & 0x0f) | 0x50;
+            b[8] = (b[8] & 0x3f) | 0x80;
+            uuid::Uuid::from_bytes(b).to_string()
+        };
+        let label = (opts.copy_label)();
         let colon = id.rfind(':').unwrap();
         let from = opts.device_names.get(&loser_id).filter(|n| !n.is_empty()).cloned().unwrap_or(loser_id);
         let mut marker = Obj::new();
@@ -401,43 +425,56 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     let pushed = to_remote.len();
     let pulled = to_local.len();
     let rows_pulled = to_local.keys().filter(|id| id.starts_with("device:")).count();
-    let remote_change = Change {
-        expect: expectation(&ri.entries, &to_remote, &remove_remote),
-        upserts: to_remote,
-        removes: remove_remote.clone(),
-        guard: None,
-        require_ready: opts.ready.is_some(),
-        last_interaction: last_interaction.clone(),
-    };
-    let remote_result = remote.apply(remote_change).await?;
-    if remote_result.refused.as_deref() == Some("screen") {
-        return Err(not_ready("remote"));
-    }
-    if !remote_result.ok {
-        return Ok(None);
+    let remote_wrote = !to_remote.is_empty() || !remove_remote.is_empty();
+    let local_wrote = !to_local.is_empty() || !remove_local.is_empty();
+    if remote_wrote {
+        let remote_change = Change {
+            expect: expectation(&ri.entries, &to_remote, &remove_remote),
+            upserts: to_remote,
+            removes: remove_remote.clone(),
+            guard: None,
+            require_ready: opts.ready.is_some(),
+            last_interaction: last_interaction.clone(),
+        };
+        let remote_result = remote.apply(remote_change).await?;
+        if remote_result.refused.as_deref() == Some("screen") {
+            return Err(not_ready("remote"));
+        }
+        if !remote_result.ok {
+            return Ok(None);
+        }
     }
     progress("apply", 1.0, 2.0);
     stop_if_resting()?;
-    let guard: Option<super::store::Guard> = opts.ready.clone().map(|r| Box::new(move || r()) as super::store::Guard);
-    let local_change = Change {
-        expect: expectation(&li.entries, &to_local, &remove_local),
-        upserts: to_local,
-        removes: remove_local.clone(),
-        guard,
-        require_ready: false,
-        last_interaction,
-    };
-    let local_result = local.apply(local_change).await?;
-    if local_result.refused.as_deref() == Some("screen") {
-        return Err(not_ready("local"));
-    }
-    if !local_result.ok {
-        return Ok(None);
+    if local_wrote {
+        let guard: Option<super::store::Guard> = opts.ready.clone().map(|r| Box::new(move || r()) as super::store::Guard);
+        let local_change = Change {
+            expect: expectation(&li.entries, &to_local, &remove_local),
+            upserts: to_local,
+            removes: remove_local.clone(),
+            guard,
+            require_ready: false,
+            last_interaction,
+        };
+        let local_result = local.apply(local_change).await?;
+        if local_result.refused.as_deref() == Some("screen") {
+            return Err(not_ready("local"));
+        }
+        if !local_result.ok {
+            return Ok(None);
+        }
     }
     progress("apply", 2.0, 2.0);
 
-    let (after, remote_after) = tokio::join!(local.index(), remote.index());
-    let (after, remote_after) = (after?, remote_after?);
+    let (after, remote_after) = match (local_wrote, remote_wrote) {
+        (true, true) => {
+            let (l, r) = tokio::join!(local.index(), remote.index());
+            (l?, r?)
+        }
+        (true, false) => (local.index().await?, ri),
+        (false, true) => (li, remote.index().await?),
+        (false, false) => (li, ri),
+    };
     let mut agreed = Base::new();
     let mut diverged = 0;
     for (id, e) in after.entries.iter() {
@@ -453,8 +490,15 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
             diverged += 1;
         }
     }
-    local.set_base(&ri.device_id, agreed.clone()).await?;
-    remote.set_base(&li.device_id, agreed).await?;
+    let base_unchanged = base_existed && !local_wrote && !remote_wrote && original_base.as_ref() == Some(&agreed);
+    if !base_unchanged {
+        let (lb, rb) = tokio::join!(
+            local.set_base(&remote_after.device_id, agreed.clone()),
+            remote.set_base(&after.device_id, agreed),
+        );
+        lb?;
+        rb?;
+    }
 
     // Names for the history: what was settled which way, in words.
     let mut names = IndexMap::new();
@@ -471,7 +515,7 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     let uncertain = plan.conflicts.iter().filter(|c| c.uncertain).count();
 
     Ok(Some(Outcome::Done(Report {
-        peer: ri.device_id.clone(),
+        peer: remote_after.device_id.clone(),
         snapshots: (after.snapshot, remote_after.snapshot),
         peer_revision: remote_after.rev,
         pulled,

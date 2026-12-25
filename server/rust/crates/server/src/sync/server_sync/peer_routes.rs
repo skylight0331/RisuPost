@@ -40,7 +40,24 @@ fn authorize_device(s: &Sync, h: &axum::http::HeaderMap) -> Result<Value, Resp> 
     let device = if token.is_empty() { None } else { s.meta("tokens").map(|t| t.get(&sha256_hex(token)).clone()).filter(|d| d.truthy()) };
     match device {
         Some(d) => {
-            s.vol.lock_or_recover().inbound_seen.insert(d.get("deviceId").as_str().unwrap_or("").to_string(), now_ms());
+            let was_halted = {
+                let mut vol = s.vol.lock_or_recover();
+                vol.inbound_seen.insert(d.get("deviceId").as_str().unwrap_or("").to_string(), now_ms());
+                vol.offline_strikes = 0;
+                vol.resume_epoch = vol.resume_epoch.wrapping_add(1);
+                let prev = vol.offline_halted;
+                if prev {
+                    vol.offline_halted = false;
+                    vol.relocated_at.clear();
+                }
+                prev
+            };
+            if was_halted {
+                s.pass_wake.notify_one();
+                s.standby_wake.notify_one();
+                s.question_wake.notify_one();
+                s.notify_ui();
+            }
             Ok(d)
         }
         None => Err(json_resp(401, jsobj! {"error" => "Unknown sync token", "code" => "SYNC_UNAUTHORIZED"})),
@@ -182,7 +199,7 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
             "activeDevice" => active, "handoffReady" => received,
             "draftTransfer" => if drafts { Value::Num(1.0) } else { Value::Undefined },
             "draftOffered" => if offered { Value::Bool(true) } else { Value::Undefined },
-            "chatBlocks" => if header_str(req.headers(), "x-risu-chat-blocks") == Some("1") { Value::Num(1.0) } else { Value::Undefined },
+            "chatBlocks" => if header_str(req.headers(), "x-risu-chat-blocks") == Some("1") && s.state.db.doc.kind() != crate::doc_store::DocKind::Legacy { Value::Num(1.0) } else { Value::Undefined },
             "lastUsedAt" => last_used.map(Value::Num).unwrap_or(Value::Null), "now" => now_ms(),
             "decision" => decision, "question" => question,
         },
@@ -438,13 +455,21 @@ async fn blobs_read(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let names = |k: &str| -> Vec<String> { body.get(k).as_arr().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default() };
     let lb = local_blobs(&s);
     let (a, i) = (names("assets"), names("inlays"));
-    let assets = match lb.read(Kind::Assets, a).await {
-        Ok(p) => p,
-        Err(e) => return err_resp(e),
+    let assets = if a.is_empty() {
+        Vec::new()
+    } else {
+        match lb.read(Kind::Assets, a).await {
+            Ok(p) => p,
+            Err(e) => return err_resp(e),
+        }
     };
-    let inlays = match lb.read(Kind::Inlays, i).await {
-        Ok(p) => p,
-        Err(e) => return err_resp(e),
+    let inlays = if i.is_empty() {
+        Vec::new()
+    } else {
+        match lb.read(Kind::Inlays, i).await {
+            Ok(p) => p,
+            Err(e) => return err_resp(e),
+        }
     };
     let mut ao = Obj::new();
     for (k, b) in assets {
@@ -454,7 +479,13 @@ async fn blobs_read(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     for (k, b) in inlays {
         io.insert(k, Value::Bin(b));
     }
-    packed(&jsobj! {"assets" => Value::from(ao), "inlays" => Value::from(io)})
+    let payload = jsobj! {"assets" => Value::from(ao), "inlays" => Value::from(io)};
+    let bytes = tokio::task::spawn_blocking(move || crate::risusave::pack(&payload))
+        .await
+        .unwrap_or_default();
+    let mut resp = express::bytes(200, "application/octet-stream", bytes);
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-transform"));
+    resp
 }
 
 async fn blobs_write(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
@@ -472,13 +503,17 @@ async fn blobs_write(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let (a, i) = (items("assets"), items("inlays"));
     drop(body);
     let mut written = 0;
-    match lb.write(Kind::Assets, a).await {
-        Ok(n) => written += n,
-        Err(e) => return err_resp(e),
+    if !a.is_empty() {
+        match lb.write(Kind::Assets, a).await {
+            Ok(n) => written += n,
+            Err(e) => return err_resp(e),
+        }
     }
-    match lb.write(Kind::Inlays, i).await {
-        Ok(n) => written += n,
-        Err(e) => return err_resp(e),
+    if !i.is_empty() {
+        match lb.write(Kind::Inlays, i).await {
+            Ok(n) => written += n,
+            Err(e) => return err_resp(e),
+        }
     }
     if written > 0 {
         let did = device.get("deviceId").as_str().unwrap_or("").to_string();

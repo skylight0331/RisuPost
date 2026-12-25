@@ -48,7 +48,7 @@ pub(super) fn bases(host: &mut ServerHost<'_>, ids: &[String]) -> Chats {
     let mut wanted = Vec::new();
     {
         let c = host.ctx.kv.lock();
-        for id in ids.iter().take(64) {
+        for id in ids.iter().filter(|id| id.starts_with("chat:")).take(64) {
             let Some((cha, chat)) = id.strip_prefix("chat:").and_then(|s| s.split_once(':')) else { continue };
             let Ok(Some(size)) = crate::doc_rows::chat_size(&c, cha, chat) else { continue };
             if size >= MIN && size <= left && !wanted.contains(id) {

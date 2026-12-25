@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { setDevDebugMode } from './devDebugMode.svelte'
 import { computeObjectDiffSummary, deleteSnapshot, listSnapshots, saveSnapshot } from './localSnapshots'
 
 function installMockStorage() {
@@ -16,13 +15,11 @@ function installMockStorage() {
 describe('localSnapshots', () => {
     beforeEach(() => {
         installMockStorage()
-        setDevDebugMode(true)
     })
 
-    it('blocks saving when developer debug mode is OFF', () => {
-        setDevDebugMode(false)
-        expect(saveSnapshot('character:c1', 'character', { name: 'A' }, 'v1')).toBeNull()
-        expect(listSnapshots('character:c1')).toEqual([])
+    it('returns null for an empty scope key', () => {
+        expect(saveSnapshot('', 'character', { name: 'A' }, 'v1')).toBeNull()
+        expect(listSnapshots('')).toEqual([])
     })
 
     it('keeps a rolling cap of 10 snapshots per scope and supports deletion', () => {

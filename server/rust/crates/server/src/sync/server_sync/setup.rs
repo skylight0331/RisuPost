@@ -12,7 +12,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(3))
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(6)
+        .pool_idle_timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_millis(1500))
         .build()
         .expect("sync HTTP client");
     let lan = Arc::new(Lan::new(APP_TAG, device_id.clone(), device_name.clone(), lan::discovery_port(&state.cfg.env)));
@@ -36,7 +39,12 @@ pub fn router(state: &AppState) -> Router<AppState> {
     });
     *sync.weak.lock_or_recover() = Arc::downgrade(&sync);
     let relay = sync.meta("settings").is_some_and(|v| v.get("relay").as_bool() == Some(true));
-    sync.vol.lock_or_recover().presence.relay = relay;
+    let persisted_received = sync.meta("receivedTicket").as_ref().and_then(handoff::ticket);
+    {
+        let mut vol = sync.vol.lock_or_recover();
+        vol.presence.relay = relay;
+        vol.received = persisted_received;
+    }
     // Memory pressure (memory.rs release_memory): drop the decoded database
     // and hash caches; the next pass rebuilds them. Never blocks.
     {
@@ -96,14 +104,32 @@ pub(super) fn start(sync: &Arc<Sync>) {
         loop {
             iv.tick().await;
             let Some(s) = weak.upgrade() else { break };
-            // A backgrounded hub has no UI polling. Still relay ownership.
-            let peers = s.blocking(|s| s.get_peers()).await;
-            s.probe_activation(&peers, false);
-            let f = s.sync_all();
-            drop(s);
-            f.await;
+            // Stop all periodic probes, LAN discovery, and DB decoding when no
+            // peer was found on the network; resume on manual sync or peer contact.
+            if s.is_offline_halted() {
+                continue;
+            }
+            // Fast-skip when this device has no paired peers or inbound tokens
+            // so idle single-device installs do zero background sync work.
+            let (has_peers, has_partners) = s
+                .blocking(|s| {
+                    let has_p = s.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false);
+                    let has_t = s.meta("tokens").and_then(|t| t.as_obj().map(|o| !o.is_empty())).unwrap_or(false);
+                    (has_p, has_p || has_t)
+                })
+                .await;
+            if !has_partners {
+                continue;
+            }
+            if has_peers {
+                let f = s.sync_all();
+                drop(s);
+                f.await;
+            }
             if let Some(s) = weak.upgrade() {
-                s.notice(false);
+                if !s.is_offline_halted() {
+                    s.notice(false);
+                }
             }
         }
     });
@@ -120,8 +146,9 @@ pub(super) fn start(sync: &Arc<Sync>) {
                     continue;
                 }
             }
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
             let Some(s) = weak.upgrade() else { break };
+            if s.is_offline_halted() { continue; }
             let current = s.running.lock_or_recover().clone();
             if let Some(pass) = current { pass.await; }
             s.sync_all().await;
@@ -136,7 +163,7 @@ pub(super) fn start(sync: &Arc<Sync>) {
         let idle_poll = Duration::from_millis(poll.max(30_000));
         loop {
             let Some(s) = weak.upgrade() else { break };
-            let active = s.poll_standby();
+            let (active, fast_handoff) = (s.poll_standby(), s.is_active_handoff());
             drop(s);
             if !active {
                 tokio::select! {
@@ -145,7 +172,8 @@ pub(super) fn start(sync: &Arc<Sync>) {
                 }
                 continue;
             }
-            tokio::time::sleep(Duration::from_millis(poll)).await;
+            let wait_ms = if fast_handoff { poll.min(400) } else { poll };
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
             let Some(s) = weak.upgrade() else { break };
             if s.poll_standby() {
                 let f = s.sync_all();
@@ -160,7 +188,7 @@ pub(super) fn start(sync: &Arc<Sync>) {
     tokio::spawn(async move {
         loop {
             let Some(s) = weak.upgrade() else { break };
-            let open = !s.vol.lock_or_recover().questions.is_empty();
+            let open = !s.is_offline_halted() && !s.vol.lock_or_recover().questions.is_empty();
             if !open {
                 let wake = s.question_wake.clone();
                 drop(s);
@@ -174,7 +202,7 @@ pub(super) fn start(sync: &Arc<Sync>) {
             drop(s);
             tokio::time::sleep(Duration::from_millis(poll)).await;
             let Some(s) = weak.upgrade() else { break };
-            if !s.vol.lock_or_recover().questions.is_empty() {
+            if !s.is_offline_halted() && !s.vol.lock_or_recover().questions.is_empty() {
                 let f = s.sync_all();
                 drop(s);
                 f.await;

@@ -3,7 +3,6 @@ import { get } from 'svelte/store'
 import { DBState } from 'src/ts/stores.svelte'
 import type { Message } from 'src/ts/storage/databaseTypes'
 import { chatGenKey, generationStates } from 'src/ts/process/generationState'
-import { isDevDebugMode } from 'src/ts/devDebugMode.svelte'
 import { cloneVars, type ScriptStateMap } from 'src/ts/chatTools/rpgStateSnapshots'
 
 export interface ChatUndoEntry {
@@ -49,12 +48,10 @@ export function pushChatUndo(
     if (!chaId || !chatId || !Array.isArray(messages)) return null
     const id = `chat-undo-${++seq}`
     let savedScriptstate: ScriptStateMap | undefined
-    if (isDevDebugMode()) {
-        const chara = DBState.db?.characters?.find(c => c?.chaId === chaId)
-        const chat = chara?.chats?.find(c => c?.id === chatId)
-        if (chat?.scriptstate) {
-            savedScriptstate = cloneVars(chat.scriptstate as ScriptStateMap)
-        }
+    const chara = DBState.db?.characters?.find(c => c?.chaId === chaId)
+    const chat = chara?.chats?.find(c => c?.id === chatId)
+    if (chat?.scriptstate) {
+        savedScriptstate = cloneVars(chat.scriptstate as ScriptStateMap)
     }
     const entry: ChatUndoEntry = {
         id,
@@ -97,7 +94,7 @@ function applyEntry(entry: ChatUndoEntry): boolean {
         return false
     }
     chat.message = cloneMessages(entry.messages)
-    if (isDevDebugMode() && entry.scriptstate !== undefined) {
+    if (entry.scriptstate !== undefined) {
         chat.scriptstate = cloneVars(entry.scriptstate)
     }
     chara.reloadKeys = (chara.reloadKeys ?? 0) + 1

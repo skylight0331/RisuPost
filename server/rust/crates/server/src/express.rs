@@ -227,14 +227,14 @@ pub async fn express_layer(req: Request, next: Next) -> Resp {
 
     if resp.extensions().get::<SendBody>().is_some() {
         if let Some(BodyBytes(body)) = resp.extensions_mut().remove::<BodyBytes>() {
-            if !resp.headers().contains_key(header::ETAG) {
-                let tag = weak_etag(&body);
-                resp.headers_mut().insert(header::ETAG, HeaderValue::from_str(&tag).unwrap());
-            }
             let status = resp.status().as_u16();
             let fresh_eligible = (info.method == Method::GET || info.method == Method::HEAD)
                 && ((200..300).contains(&status) || status == 304);
             if fresh_eligible {
+                if !resp.headers().contains_key(header::ETAG) {
+                    let tag = weak_etag(&body);
+                    resp.headers_mut().insert(header::ETAG, HeaderValue::from_str(&tag).unwrap());
+                }
                 let etag = resp.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
                 let lm = resp.headers().get(header::LAST_MODIFIED).and_then(|v| v.to_str().ok()).map(str::to_string);
                 if is_fresh(info.if_none_match.as_deref(), info.if_modified_since.as_deref(), info.no_cache, etag.as_deref(), lm.as_deref()) {
@@ -265,7 +265,11 @@ pub async fn express_layer(req: Request, next: Next) -> Resp {
 const THRESHOLD: usize = 1024;
 
 fn should_compress(url: &str, headers: &HeaderMap) -> bool {
-    if url.starts_with("/proxy") || url.starts_with("/api/backup/export") || url.starts_with("/api/backup/server/download/") {
+    if url.starts_with("/proxy")
+        || url.starts_with("/api/backup/export")
+        || url.starts_with("/api/backup/server/download/")
+        || url.starts_with("/api/sync/blobs/read")
+    {
         return false;
     }
     let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();

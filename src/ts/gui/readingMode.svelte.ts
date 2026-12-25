@@ -1,5 +1,3 @@
-import { devDebugMode, onDevDebugChange } from '../devDebugMode.svelte'
-
 export type ReadingProfilePreset = 'classic' | 'amoled' | 'sepia'
 
 export interface ReadingModeState {
@@ -62,13 +60,6 @@ function persist() {
 export function applyReadingMode() {
     if (typeof document === 'undefined') return
     const root = document.documentElement
-    if (!devDebugMode.enabled) {
-        root.classList.remove('rp-reading-active', 'rp-reading-immersion', 'rp-reading-amoled', 'rp-reading-sepia')
-        root.style.removeProperty('--rp-read-scale')
-        root.style.removeProperty('--rp-read-lh')
-        root.style.removeProperty('--rp-read-width')
-        return
-    }
     const customized =
         readingMode.immersion ||
         readingMode.profile !== 'classic' ||
@@ -103,10 +94,3 @@ export function resetReadingMode() {
     persist()
     applyReadingMode()
 }
-
-onDevDebugChange(() => {
-    if (!devDebugMode.enabled) {
-        readingMode.immersion = false
-    }
-    applyReadingMode()
-})

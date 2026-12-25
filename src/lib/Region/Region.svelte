@@ -299,7 +299,7 @@
             }
         }
         mounted = true
-        if (host?.devDebug && host.loadLibrary) {
+        if (host?.loadLibrary) {
             void host.loadLibrary().then(remoteRaw => {
                 if (!remoteRaw) return
                 const remote = parseLibrary(remoteRaw, true)
@@ -338,7 +338,7 @@
         try {
             const next = JSON.stringify(library)
             if (localStorage.getItem(storageKey) !== next) localStorage.setItem(storageKey, next)
-            if (host?.devDebug && host.saveLibrary && next !== lastKvPayload) {
+            if (host?.saveLibrary && next !== lastKvPayload) {
                 const saveFn = host.saveLibrary
                 if (kvSyncTimer) clearTimeout(kvSyncTimer)
                 kvSyncTimer = setTimeout(() => {

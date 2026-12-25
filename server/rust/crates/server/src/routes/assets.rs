@@ -207,6 +207,15 @@ async fn asset(State(s): State<AppState>, Path(hex): Path<String>, req: Request)
 }
 
 async fn asset_inner(s: &AppState, h: &HeaderMap, key: String) -> Result<Resp, String> {
+    if key.starts_with("database/")
+        || key.starts_with("doc/")
+        || key.starts_with("sync/")
+        || key.starts_with("plugin-storage/")
+        || key.starts_with("archive/")
+        || key.starts_with("snapshots/")
+    {
+        return Ok(end_cc(404, Some("no-store")));
+    }
     if let Some(id) = key.strip_prefix("inlay/") {
         let id = id.to_string();
         let store = store_of(s);
@@ -266,58 +275,31 @@ async fn asset_inner(s: &AppState, h: &HeaderMap, key: String) -> Result<Resp, S
         let thumb = inlay_thumbnail(store, id, src, mtime, size).await?;
         return Ok(send_cached("image/webp", &etag, thumb));
     }
-    // kv: 304 from updated_at before loading the value.
-    if s.is_dev_debug() {
-        let k2 = key.clone();
-        let inm = h.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string);
-        match s.kv(move |kv| assets::probe_or_read(kv, &k2, inm.as_deref())).await.map_err(|e| e.to_string())? {
-            assets::AssetLookup::NotFound => return Ok(end_cc(404, Some("no-store"))),
-            assets::AssetLookup::NotModified(_) => return Ok(end_cc(304, Some(IMMUTABLE))),
-            assets::AssetLookup::Inline { ct, etag, data } => return Ok(send_cached(&ct, &etag, data)),
-            assets::AssetLookup::Stream { probe: p, etag, ct } => {
-                let part = match part_of(h, &etag, p.len as u64) {
-                    Ok(part) => part,
-                    Err(r) => return Ok(r),
-                };
-                let db = s.kv.path().to_path_buf();
-                let (k3, len) = (key.clone(), p.len);
-                match blocking(move || assets::open_stream(&db, &k3, len, part)).await {
-                    Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, part, body)),
-                    Err(e) => log::debug!("[Asset] stream fallback for {key}: {e}"),
-                }
-                let k4 = key.clone();
-                let data = s.kv(move |kv| kv.get_with_type(&k4)).await.map_err(|e| e.to_string())?;
-                let Some((data, is_text)) = data else { return Ok(end_cc(404, Some("no-store"))) };
-                let ct = if is_text == p.is_text { ct } else { assets::mime_for_key(&key, &data[..data.len().min(12)], data.len(), is_text) };
-                return Ok(send_cached(&ct, &etag, data));
-            }
-        }
-    }
+    // kv: single-query probe + inline read for small assets, streaming for large ones.
     let k2 = key.clone();
-    let probe = s.kv(move |kv| assets::probe(kv, &k2)).await.map_err(|e| e.to_string())?;
-    let Some(p) = probe else { return Ok(end_cc(404, Some("no-store"))) };
-    let etag = format!("\"{}\"", p.updated_at);
-    if inm_exact(h, &etag) {
-        return Ok(end_cc(304, Some(IMMUTABLE)));
-    }
-    let ct = assets::mime_for_key(&key, &p.head, p.len as usize, p.is_text);
-    if p.is_blob && p.len >= assets::STREAM_MIN_BYTES {
-        let part = match part_of(h, &etag, p.len as u64) {
-            Ok(part) => part,
-            Err(r) => return Ok(r),
-        };
-        let db = s.kv.path().to_path_buf();
-        let (k3, len) = (key.clone(), p.len);
-        match blocking(move || assets::open_stream(&db, &k3, len, part)).await {
-            Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, part, body)),
-            Err(e) => log::debug!("[Asset] stream fallback for {key}: {e}"),
+    let inm = h.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string);
+    match s.kv(move |kv| assets::probe_or_read(kv, &k2, inm.as_deref())).await.map_err(|e| e.to_string())? {
+        assets::AssetLookup::NotFound => Ok(end_cc(404, Some("no-store"))),
+        assets::AssetLookup::NotModified(_) => Ok(end_cc(304, Some(IMMUTABLE))),
+        assets::AssetLookup::Inline { ct, etag, data } => Ok(send_cached(&ct, &etag, data)),
+        assets::AssetLookup::Stream { probe: p, etag, ct } => {
+            let part = match part_of(h, &etag, p.len as u64) {
+                Ok(part) => part,
+                Err(r) => return Ok(r),
+            };
+            let db = s.kv.path().to_path_buf();
+            let (k3, len) = (key.clone(), p.len);
+            match blocking(move || assets::open_stream(&db, &k3, len, part)).await {
+                Ok(body) => return Ok(stream_cached(h, &ct, &etag, p.len as u64, part, body)),
+                Err(e) => log::debug!("[Asset] stream fallback for {key}: {e}"),
+            }
+            let k4 = key.clone();
+            let data = s.kv(move |kv| kv.get_with_type(&k4)).await.map_err(|e| e.to_string())?;
+            let Some((data, is_text)) = data else { return Ok(end_cc(404, Some("no-store"))) };
+            let ct = if is_text == p.is_text { ct } else { assets::mime_for_key(&key, &data[..data.len().min(12)], data.len(), is_text) };
+            Ok(send_cached(&ct, &etag, data))
         }
     }
-    let k4 = key.clone();
-    let data = s.kv(move |kv| kv.get_with_type(&k4)).await.map_err(|e| e.to_string())?;
-    let Some((data, is_text)) = data else { return Ok(end_cc(404, Some("no-store"))) };
-    let ct = if is_text == p.is_text { ct } else { assets::mime_for_key(&key, &data[..data.len().min(12)], data.len(), is_text) };
-    Ok(send_cached(&ct, &etag, data))
 }
 
 // ── thumbnails ───────────────────────────────────────────────────────────
@@ -679,6 +661,15 @@ async fn inlay_references(State(s): State<AppState>, req: Request) -> Resp {
 
 // ── POST /api/inlays/compress (SSE) ──────────────────────────────────────
 
+static INLAY_COMPRESS_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct InlayCompressGuard;
+impl Drop for InlayCompressGuard {
+    fn drop(&mut self) {
+        INLAY_COMPRESS_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_session_cookie(req.headers()) {
         return r;
@@ -687,6 +678,10 @@ async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
         Ok(g) => g,
         Err(r) => return r,
     };
+    if INLAY_COMPRESS_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return express::error(409, "Inlay compression is already running");
+    }
+    let running_guard = InlayCompressGuard;
     let (parts, b) = req.into_parts();
     let quality = match crate::body::parse_js(&parts.headers, b).await {
         Ok(crate::body::JsBody::Json(v)) => v.get("quality").as_f64().unwrap_or(85.0),
@@ -698,13 +693,14 @@ async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
     let kv = s.kv.clone();
     tokio::spawn(async move {
         let _guard = guard;
+        let _running_guard = running_guard;
         let send = |v: Value| {
             let tx = tx.clone();
             async move {
                 let mut line = b"data: ".to_vec();
                 line.extend_from_slice(&crate::jsjson::to_vec(&v));
                 line.extend_from_slice(b"\n\n");
-                let _ = tx.send(Bytes::from(line)).await;
+                tx.send(Bytes::from(line)).await.is_ok()
             }
         };
         let st = store.clone();
@@ -727,13 +723,16 @@ async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
         let files = match listed {
             Ok(f) => f,
             Err(e) => {
-                send(crate::jsobj! {"type" => "error", "message" => e.as_str()}).await;
+                let _ = send(crate::jsobj! {"type" => "error", "message" => e.as_str()}).await;
                 return;
             }
         };
         let total = files.len() as f64;
         let (mut compressed, mut skipped, mut saved) = (0.0, 0.0, 0.0);
         for (i, e) in files.into_iter().enumerate() {
+            if tx.is_closed() {
+                break;
+            }
             let st = store.clone();
             let kv = kv.clone();
             let r = {
@@ -762,9 +761,11 @@ async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
                 }
                 _ => skipped += 1.0,
             }
-            send(crate::jsobj! {"type" => "progress", "current" => (i + 1) as f64, "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await;
+            if !send(crate::jsobj! {"type" => "progress", "current" => (i + 1) as f64, "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await {
+                break;
+            }
         }
-        send(crate::jsobj! {"type" => "done", "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await;
+        let _ = send(crate::jsobj! {"type" => "done", "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await;
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<Bytes, std::io::Error>(b), rx)) });
     let mut r = Response::new(Body::from_stream(stream));

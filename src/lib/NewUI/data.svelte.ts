@@ -8,7 +8,6 @@ import { newChatModelDefaults, type folder } from 'src/ts/storage/database.svelt
 import { changeChatTo, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { getCharacterIndexObject } from 'src/ts/util'
 import { nuState, writePref } from './nav.svelte'
-import { isDevDebugMode } from 'src/ts/devDebugMode.svelte'
 import { openGreetingPicker } from 'src/ts/chatTools/greetingPicker.svelte'
 
 export type CharEntry = {
@@ -101,7 +100,7 @@ export function currentCharacter() {
 export function createNewChat(onCreated?: () => void) {
     const chara = currentCharacter()
     if (!chara) return
-    if (isDevDebugMode() && (chara.alternateGreetings?.length ?? 0) > 0) {
+    if ((chara.alternateGreetings?.length ?? 0) > 0) {
         if (openGreetingPicker(get(selectedCharID), onCreated)) return
     }
     const len = chara.chats.length

@@ -675,7 +675,6 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
-    let dev_debug = s.is_dev_debug();
     let h = req.headers().clone();
     let expected = header_str(&h, "x-chat-id").filter(|v| !v.is_empty()).map(str::to_string);
     let index = parse_int(&idx);
@@ -686,7 +685,7 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
                     if !ctx.restore_cold_chat(&mut body) {
                         return Ok(express::json(500, &serde_json::json!({"error": "Cold storage restore failed"})));
                     }
-                    return Ok(send_chat(&h, &body, dev_debug.then_some((cha.as_str(), id.as_str()))));
+                    return Ok(send_chat(&h, &body, Some((cha.as_str(), id.as_str()))));
                 }
             }
             ctx.ensure_chat_store(st)?;
@@ -696,7 +695,7 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
                     if !ctx.restore_cold_chat(chat) {
                         return Ok(express::json(500, &serde_json::json!({"error": "Cold storage restore failed"})));
                     }
-                    return Ok(send_chat(&h, chat, dev_debug.then_some((cha.as_str(), id.as_str()))));
+                    return Ok(send_chat(&h, chat, Some((cha.as_str(), id.as_str()))));
                 }
             }
             let Some(raw) = ctx.doc.read_encoded()? else {
@@ -717,7 +716,7 @@ pub async fn chat_content_get(State(s): State<AppState>, Path((cha, idx)): Path<
                 return Ok(express::json(500, &serde_json::json!({"error": "Cold storage restore failed"})));
             }
             let cid = expected.as_deref().or_else(|| chat.get("id").as_str());
-            Ok(send_chat(&h, &chat, dev_debug.then(|| cid.map(|id| (cha.as_str(), id))).flatten()))
+            Ok(send_chat(&h, &chat, cid.map(|id| (cha.as_str(), id))))
         })();
         r.unwrap_or_else(err500)
     })
@@ -743,7 +742,6 @@ pub async fn chat_content_post(State(s): State<AppState>, Path((cha, _idx)): Pat
         Ok(v) => v,
         Err(e) => return e,
     };
-    let dev_debug = s.is_dev_debug();
     let h = parts.headers;
     let expected = header_str(&h, "x-chat-id").filter(|v| !v.is_empty()).map(str::to_string);
     s.with_db(move |ctx, st| {
@@ -775,16 +773,14 @@ pub async fn chat_content_post(State(s): State<AppState>, Path((cha, _idx)): Pat
             let Some(stored) = stored.filter(|s| s.is_obj()) else {
                 return express::json(409, &serde_json::json!({"error": "Chat delta base does not match", "code": "CHAT_DELTA_BASE_MISMATCH"}));
             };
-            if !ctx.restore_cold_chat(stored) || !chat.get("message").is_arr() || !prefix_matches_cached(&cha, &chat_id, stored, &base, dev_debug) {
+            if !ctx.restore_cold_chat(stored) || !chat.get("message").is_arr() || !prefix_matches_cached(&cha, &chat_id, stored, &base, true) {
                 return express::json(409, &serde_json::json!({"error": "Chat delta base does not match", "code": "CHAT_DELTA_BASE_MISMATCH"}));
             }
             let mut msgs: Vec<Value> = stored.get("message").as_arr().unwrap()[..base.0].to_vec();
             msgs.extend(chat.get("message").as_arr().unwrap().iter().cloned());
             chat.set("message", Value::from(msgs));
         }
-        if dev_debug {
-            invalidate_prefix_fp(&cha, &chat_id);
-        }
+        invalidate_prefix_fp(&cha, &chat_id);
         ctx.stage_chat(st, cha.clone(), chat_id.clone(), chat);
         ctx.record_chat_post(st, &cha, &chat_id);
         ctx.schedule_persist(SAVE_INTERVAL);
@@ -893,14 +889,10 @@ pub async fn manifests_owner_get(State(s): State<AppState>, Path((kind, owner)):
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
-    let r = if s.is_dev_debug() {
-        let db = s.db.clone();
-        tokio::task::spawn_blocking(move || db.manifests.live_descriptor(&kind, &owner).map(|d| (d, kind, owner)))
-            .await
-            .expect("manifests task panicked")
-    } else {
-        s.with_db(move |ctx, _| ctx.manifests.live_descriptor(&kind, &owner).map(|d| (d, kind, owner))).await
-    };
+    let db = s.db.clone();
+    let r = tokio::task::spawn_blocking(move || db.manifests.live_descriptor(&kind, &owner).map(|d| (d, kind, owner)))
+        .await
+        .expect("manifests task panicked");
     match r {
         Ok((None, _, _)) => express::json(404, &serde_json::json!({"error": "Asset manifest owner not found"})),
         Ok((Some(mut d), kind, owner)) => {
@@ -919,14 +911,10 @@ pub async fn manifests_get(State(s): State<AppState>, Path(id): Path<String>, Qu
     let num = |k: &str, d: f64| q.get(k).map(|v| if v.trim().is_empty() { 0.0 } else { v.trim().parse().unwrap_or(f64::NAN) }).unwrap_or(d);
     let (off, lim) = (num("offset", 0.0), num("limit", 100.0));
     let search = q.get("search").cloned().unwrap_or_default();
-    let r = if s.is_dev_debug() {
-        let db = s.db.clone();
-        tokio::task::spawn_blocking(move || db.manifests.page(&id, off, lim, &search))
-            .await
-            .expect("manifests task panicked")
-    } else {
-        s.with_db(move |ctx, _| ctx.manifests.page(&id, off, lim, &search)).await
-    };
+    let db = s.db.clone();
+    let r = tokio::task::spawn_blocking(move || db.manifests.page(&id, off, lim, &search))
+        .await
+        .expect("manifests task panicked");
     match r {
         Ok(None) => {
             let mut resp = express::json(404, &serde_json::json!({"error": "Asset manifest not found"}));
@@ -964,14 +952,10 @@ pub async fn manifests_resolve(State(s): State<AppState>, req: Request) -> Resp 
         Value::Bool(b) => if *b { 1.0 } else { 0.0 },
         v => v.as_f64().unwrap_or(0.0),
     };
-    let r = if s.is_dev_debug() {
-        let db = s.db.clone();
-        tokio::task::spawn_blocking(move || db.manifests.resolve_names_fast(&owners, &names, md))
-            .await
-            .expect("manifests task panicked")
-    } else {
-        s.with_db(move |ctx, _| ctx.manifests.resolve_names(&owners, &names, md)).await
-    };
+    let db = s.db.clone();
+    let r = tokio::task::spawn_blocking(move || db.manifests.resolve_names_fast(&owners, &names, md))
+        .await
+        .expect("manifests task panicked");
     match r {
         Ok((resolved, fuzzy)) => express::json_value(200, &jsobj! {"resolved" => resolved, "fuzzy" => fuzzy.into_iter().map(Value::from).collect::<Vec<_>>()}),
         Err(e) => err500(e),

@@ -1,7 +1,6 @@
 <script lang="ts">
     import { PlusIcon, XIcon, ZapIcon, ChevronDownIcon, ChevronUpIcon, Trash2Icon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { filterSlashCommands, type SlashCommandDef } from 'src/ts/chatTools/slashCommands'
 
     interface QuickReplyItem {
@@ -85,11 +84,10 @@
         saveItems(items.filter(i => i.id !== id))
     }
 
-    const slashMatches = $derived(devDebugMode.enabled ? filterSlashCommands(messageInput) : [])
+    const slashMatches = $derived(filterSlashCommands(messageInput))
 </script>
 
-{#if devDebugMode.enabled}
-    {#if slashMatches.length > 0}
+{#if slashMatches.length > 0}
         <div class="mb-1.5 rounded-xl border border-darkborderc bg-bgcolor/95 backdrop-blur shadow-lg overflow-hidden text-xs">
             <div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-textcolor2 border-b border-darkborderc/50 bg-darkbg/40">
                 {isKo ? '슬래시 명령어' : 'Slash Commands'}
@@ -186,4 +184,3 @@
             </div>
         {/if}
     </div>
-{/if}

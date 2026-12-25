@@ -19,8 +19,6 @@ export interface RegionHost {
     blocked: ReadonlySet<string>
     dialogOpen: boolean
     notice?: string
-    /** Developer debug mode flag passed from RisuPost host. */
-    devDebug?: boolean
     /** Optional persistent KV mirror for RisuRegion library inside RisuPost. */
     loadLibrary?: () => Promise<string | null>
     saveLibrary?: (raw: string) => Promise<void>

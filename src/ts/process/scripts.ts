@@ -8,7 +8,7 @@ import { downloadFile, loadAssetManifestItems } from "../globalApi.svelte";
 import { alertError, notifySuccess } from "../alert";
 import { language } from "src/lang";
 import { selectSingleFile } from "../util";
-import { assetRegex, type CbsConditions, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
+import { assetRegex, type CbsConditions, hasPotentialCbs, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
 import { hydrateAssetListsForCbs } from "../parser/assetListHydration";
 import { getModuleAssets, getModules } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
@@ -17,7 +17,6 @@ import { pluginV2 } from "../plugins/pluginRegistry";
 import { runTrigger } from "./triggers";
 import { WeightedCache } from "../weightedCache";
 import { registerMemoryTrimHook } from "../memoryTrim";
-import { isDevDebugMode } from "../devDebugMode.svelte";
 import { isPromptRegexTraceActive, recordRegexTrace } from "../debug/promptInspector.svelte";
 
 const dreg = /{{data}}/g
@@ -81,9 +80,6 @@ const compiledRegexCache = new Map<string, RegExp>()
 const COMPILED_REGEX_CACHE_MAX = 512
 
 function getCachedRegExp(input: string, flag: string): RegExp {
-    if (!isDevDebugMode()) {
-        return new RegExp(input, flag)
-    }
     const key = flag + '\0' + input
     let reg = compiledRegexCache.get(key)
     if (reg) {
@@ -128,11 +124,9 @@ export function resetScriptCache(){
 // stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
 setScriptCacheResetHandler(resetScriptCache)
 registerMemoryTrimHook(() => {
-    if (isDevDebugMode()) {
-        processScriptCache.clear()
-        bestMatchCache.clear()
-        compiledRegexCache.clear()
-    }
+    processScriptCache.clear()
+    bestMatchCache.clear()
+    compiledRegexCache.clear()
 })
 
 const MAX_SCRIPT_CBS_PASSES = 5
@@ -160,10 +154,11 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // another chat is generating (see risuChatParser).
     const ownerChara = (char as character)?.chaId && (char as any).type !== 'group' ? { chara: char as character } : {}
     const parseScriptCBS = (text: string): string => {
+        if (!hasPotentialCbs(text)) return text
         let current = text
         for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES; pass++) {
             const next = parse(current, { chatID, cbsConditions, ...ownerChara })
-            if (next === current || (!next.includes('{') && !next.includes('<'))) {
+            if (next === current || !hasPotentialCbs(next)) {
                 return next
             }
             current = next
@@ -191,7 +186,6 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                 })
     
                 data = d?.displayData ?? data
-                if (!isDevDebugMode()) console.log('Trigger time', performance.now() - perf)
             }
             catch(e){
                 console.error(e)

@@ -199,8 +199,13 @@ async function cloudFetch(
     const bodyBytes = typeof body === 'string' ? new TextEncoder().encode(body) : body
     if (!standaloneWeb && fetchImpl === globalThis.fetch) {
         const { forageStorage } = await import('src/ts/globalApi.svelte')
-        const auth = await forageStorage.createAuth()
-        const res = await fetch('/api/cloud-sync/proxy', buildCloudProxyInit(method, url, headers, bodyBytes, auth))
+        const init = buildCloudProxyInit(method, url, headers, bodyBytes, '')
+        const reqHeaders = new Headers(init.headers)
+        reqHeaders.delete('risu-auth')
+        const res = await forageStorage.authFetch('/api/cloud-sync/proxy', {
+            ...init,
+            headers: reqHeaders,
+        }, true, false)
         const buf = new Uint8Array(await res.arrayBuffer())
         return {
             ok: res.ok,
@@ -222,6 +227,23 @@ async function cloudFetch(
         body: buf,
         text: () => new TextDecoder().decode(buf),
     }
+}
+
+function unescapeXml(s: string): string {
+    return s
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+}
+
+function safeDecodeURIComponent(s: string): string {
+    try { return decodeURIComponent(s) } catch { return s }
+}
+
+function isCloudBackupName(name: string): boolean {
+    return name.endsWith('.rpcs') || name.endsWith('.risuweb')
 }
 
 // ── WebDAV ─────────────────────────────────────────────────────────────────
@@ -246,10 +268,10 @@ export function parseWebDavListXml(xml: string): RemoteBackupItem[] {
         const block = match[1]
         const hrefMatch = /<(?:\w+:)?href\b[^>]*>([\s\S]*?)<\/(?:\w+:)?href>/i.exec(block)
         if (!hrefMatch) continue
-        const rawHref = hrefMatch[1].trim().replace(/\/+$/, '')
+        const rawHref = unescapeXml(hrefMatch[1].trim()).replace(/\/+$/, '')
         const seg = rawHref.split('/').pop() ?? ''
-        const name = decodeURIComponent(seg)
-        if (!name.endsWith('.rpcs')) continue
+        const name = safeDecodeURIComponent(seg)
+        if (!isCloudBackupName(name)) continue
         const sizeMatch = /<(?:\w+:)?getcontentlength\b[^>]*>(\d+)<\/(?:\w+:)?getcontentlength>/i.exec(block)
         const modMatch = /<(?:\w+:)?getlastmodified\b[^>]*>([\s\S]*?)<\/(?:\w+:)?getlastmodified>/i.exec(block)
         items.push({
@@ -273,11 +295,12 @@ function buildS3Url(cfg: CloudSyncConfig, key = '', query?: Record<string, strin
         ? (cleanPrefix ? `${cleanPrefix}/${key}` : key)
         : ''
     const encodedKey = fullKey.split('/').map(encodeURIComponent).join('/')
+    const basePath = parsed.pathname.replace(/\/+$/, '')
     if (cfg.s3ForcePathStyle) {
-        parsed.pathname = `/${encodeURIComponent(cfg.s3Bucket.trim())}${encodedKey ? `/${encodedKey}` : ''}`
+        parsed.pathname = `${basePath}/${encodeURIComponent(cfg.s3Bucket.trim())}${encodedKey ? `/${encodedKey}` : ''}`
     } else {
         parsed.hostname = `${cfg.s3Bucket.trim()}.${parsed.hostname}`
-        parsed.pathname = encodedKey ? `/${encodedKey}` : '/'
+        parsed.pathname = `${basePath}${encodedKey ? `/${encodedKey}` : '/'}`
     }
     if (query) {
         for (const [k, v] of Object.entries(query)) parsed.searchParams.set(k, v)
@@ -303,6 +326,9 @@ async function signS3Request(
     })
     const query: Record<string, string> = {}
     url.searchParams.forEach((v, k) => { query[k] = v })
+    // Over HTTPS, use UNSIGNED-PAYLOAD so large backups don't freeze the UI thread
+    // computing pure-JS SHA-256 over tens/hundreds of megabytes.
+    const unsignedPayload = url.protocol === 'https:'
     const signed = await signer.sign({
         method,
         protocol: url.protocol,
@@ -312,9 +338,10 @@ async function signS3Request(
         query,
         headers: {
             host: url.host,
+            ...(unsignedPayload ? { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' } : {}),
             ...extraHeaders,
         },
-        body,
+        body: unsignedPayload ? undefined : body,
     })
     const out: Record<string, string> = {}
     for (const [k, v] of Object.entries(signed.headers)) {
@@ -333,11 +360,11 @@ export function parseS3ListXml(xml: string, prefix = ''): RemoteBackupItem[] {
         const block = match[1]
         const keyMatch = /<Key>([\s\S]*?)<\/Key>/i.exec(block)
         if (!keyMatch) continue
-        let name = keyMatch[1].trim()
+        let name = unescapeXml(keyMatch[1].trim())
         if (cleanPrefix && name.startsWith(cleanPrefix + '/')) {
             name = name.slice(cleanPrefix.length + 1)
         }
-        if (!name.endsWith('.rpcs')) continue
+        if (!isCloudBackupName(name)) continue
         const sizeMatch = /<Size>(\d+)<\/Size>/i.exec(block)
         const modMatch = /<LastModified>([\s\S]*?)<\/LastModified>/i.exec(block)
         items.push({
@@ -370,14 +397,25 @@ export async function listRemoteBackups(cfg: CloudSyncConfig, fetchImpl = global
     }
 
     const cleanPrefix = cfg.s3Prefix.replace(/^\/+/, '').replace(/\/+$/, '')
-    const url = buildS3Url(cfg, '', {
-        'list-type': '2',
-        ...(cleanPrefix ? { prefix: `${cleanPrefix}/` } : {}),
-    })
-    const headers = await signS3Request(cfg, 'GET', url)
-    const res = await cloudFetch('GET', url.toString(), headers, undefined, fetchImpl)
-    if (!res.ok) throw new Error(`S3/R2 목록 조회 실패 (HTTP ${res.status})`)
-    return parseS3ListXml(res.text(), cfg.s3Prefix)
+    const allItems: RemoteBackupItem[] = []
+    let continuationToken: string | undefined
+    for (let page = 0; page < 20; page++) {
+        const url = buildS3Url(cfg, '', {
+            'list-type': '2',
+            ...(cleanPrefix ? { prefix: `${cleanPrefix}/` } : {}),
+            ...(continuationToken ? { 'continuation-token': continuationToken } : {}),
+        })
+        const headers = await signS3Request(cfg, 'GET', url)
+        const res = await cloudFetch('GET', url.toString(), headers, undefined, fetchImpl)
+        if (!res.ok) throw new Error(`S3/R2 목록 조회 실패 (HTTP ${res.status})`)
+        const xml = res.text()
+        allItems.push(...parseS3ListXml(xml, cfg.s3Prefix))
+        const truncated = /<IsTruncated>\s*true\s*<\/IsTruncated>/i.test(xml)
+        const nextMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/i.exec(xml)
+        if (!truncated || !nextMatch) break
+        continuationToken = unescapeXml(nextMatch[1].trim())
+    }
+    return allItems.sort((a, b) => b.name.localeCompare(a.name))
 }
 
 export async function uploadEncryptedBackup(
@@ -386,31 +424,45 @@ export async function uploadEncryptedBackup(
     plaintext: Uint8Array,
     passphrase: string,
     fetchImpl = globalThis.fetch,
+    alreadyEncrypted = false,
 ): Promise<{ name: string; bytes: number }> {
-    const encrypted = await encryptCloudPayload(plaintext, passphrase)
-    const safeName = filename.endsWith('.rpcs') ? filename : `${filename}.rpcs`
+    const payload = alreadyEncrypted ? plaintext : await encryptCloudPayload(plaintext, passphrase)
+    const safeName = alreadyEncrypted
+        ? filename
+        : (filename.endsWith('.rpcs') ? filename : `${filename}.rpcs`)
     if (cfg.provider === 'webdav') {
         const url = joinUrl(cfg.webdavUrl.trim(), safeName)
-        const res = await cloudFetch(
+        let res = await cloudFetch(
             'PUT',
             url,
             { ...webdavAuthHeader(cfg), 'Content-Type': 'application/octet-stream' },
-            encrypted,
+            payload,
             fetchImpl,
         )
+        if (res.status === 404 || res.status === 409) {
+            // Ensure remote WebDAV folder exists on first upload, then retry PUT once.
+            await cloudFetch('MKCOL', joinUrl(cfg.webdavUrl.trim(), ''), webdavAuthHeader(cfg), undefined, fetchImpl).catch(() => {})
+            res = await cloudFetch(
+                'PUT',
+                url,
+                { ...webdavAuthHeader(cfg), 'Content-Type': 'application/octet-stream' },
+                payload,
+                fetchImpl,
+            )
+        }
         if (!res.ok && res.status !== 201 && res.status !== 204) {
             throw new Error(`WebDAV 업로드 실패 (HTTP ${res.status})`)
         }
-        return { name: safeName, bytes: encrypted.length }
+        return { name: safeName, bytes: payload.length }
     }
 
     const url = buildS3Url(cfg, safeName)
-    const headers = await signS3Request(cfg, 'PUT', url, encrypted, {
+    const headers = await signS3Request(cfg, 'PUT', url, payload, {
         'content-type': 'application/octet-stream',
     })
-    const res = await cloudFetch('PUT', url.toString(), headers, encrypted, fetchImpl)
+    const res = await cloudFetch('PUT', url.toString(), headers, payload, fetchImpl)
     if (!res.ok) throw new Error(`S3/R2 업로드 실패 (HTTP ${res.status})`)
-    return { name: safeName, bytes: encrypted.length }
+    return { name: safeName, bytes: payload.length }
 }
 
 export async function downloadEncryptedBackup(
@@ -432,6 +484,7 @@ export async function downloadEncryptedBackup(
         if (!res.ok) throw new Error(`S3/R2 다운로드 실패 (HTTP ${res.status})`)
         raw = res.body
     }
+    if (filename.endsWith('.risuweb')) return raw
     return decryptCloudPayload(raw, passphrase)
 }
 

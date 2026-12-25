@@ -1,7 +1,6 @@
 <script lang="ts">
     import { FlaskConicalIcon, ChevronDownIcon, ChevronRightIcon, SparklesIcon } from '@lucide/svelte'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import type { loreBook } from 'src/ts/storage/databaseTypes'
 
     interface Props {
@@ -43,7 +42,7 @@
     }
 
     const evaluation = $derived.by(() => {
-        if (!open || !devDebugMode.enabled) return { active: [] as { book: loreBook; reason: string; tokens: number }[], totalTokens: 0 }
+        if (!open) return { active: [] as { book: loreBook; reason: string; tokens: number }[], totalTokens: 0 }
         const text = sampleText
         const active: { book: loreBook; reason: string; tokens: number }[] = []
         for (const book of lorebooks ?? []) {
@@ -72,8 +71,7 @@
     const budget = $derived(DBState.db.characters[$selectedCharID]?.loreSettings?.tokenBudget ?? DBState.db.loreBookToken ?? 800)
 </script>
 
-{#if devDebugMode.enabled}
-    <div class="mt-3 rounded-xl border border-darkborderc bg-darkbg/50 overflow-hidden text-xs">
+<div class="mt-3 rounded-xl border border-darkborderc bg-darkbg/50 overflow-hidden text-xs">
         <button
             type="button"
             class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-darkbg cursor-pointer"
@@ -138,4 +136,3 @@
             </div>
         {/if}
     </div>
-{/if}

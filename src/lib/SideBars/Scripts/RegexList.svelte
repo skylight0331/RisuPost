@@ -6,7 +6,6 @@
     import { onDestroy, onMount } from "svelte";
   import { DownloadIcon, HardDriveUploadIcon, PlusIcon } from "@lucide/svelte";
   import { exportRegex, importRegex } from "src/ts/process/scripts";
-  import { devDebugMode } from "src/ts/devDebugMode.svelte";
   import RegexSandbox from "./RegexSandbox.svelte";
     interface Props {
         value?: customscript[];
@@ -110,6 +109,4 @@
         }}><HardDriveUploadIcon /></button>
     </div>
 {/if}
-{#if devDebugMode.enabled}
-    <RegexSandbox scripts={value} />
-{/if}
+<RegexSandbox scripts={value} />

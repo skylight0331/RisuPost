@@ -280,6 +280,13 @@ pub async fn bulk_write(State(s): State<AppState>, req: Request) -> Resp {
     if entries.iter().any(|e| e.get("key").and_then(|k| k.as_str()) == Some(DB_BLOB_KEY)) {
         return express::json(400, &json!({"error": "database/database.bin cannot be written through bulk-write"}));
     }
+    if entries.iter().any(|e| {
+        e.get("key")
+            .and_then(|k| k.as_str())
+            .is_some_and(|k| k.starts_with("inlay/") || k.starts_with("inlay_info/"))
+    }) {
+        return express::json(400, &json!({"error": "inlay/ and inlay_info/ keys cannot be written through bulk-write"}));
+    }
     if let Some(r) = entries.iter().find_map(|e| e.get("key").and_then(|k| k.as_str()).and_then(refuse_doc_key)) {
         return r;
     }
@@ -292,9 +299,9 @@ pub async fn bulk_write(State(s): State<AppState>, req: Request) -> Resp {
         rows.push((k.to_string(), node_b64url_decode(v)));
     }
     let res = s
-        .kv(move |kv| -> rusqlite::Result<()> {
+        .with_db(move |ctx, _| -> rusqlite::Result<()> {
             for chunk in rows.chunks(BULK_BATCH) {
-                kv.set_many(chunk)?;
+                ctx.kv.set_many(chunk)?;
             }
             Ok(())
         })

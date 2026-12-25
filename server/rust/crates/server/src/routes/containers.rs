@@ -901,31 +901,44 @@ async fn export_file(State(s): State<AppState>, Path(id): Path<String>, Query(q)
         Ok(f) => f,
         Err(e) => return err(404, "GONE", e.to_string()),
     };
-    // Read in pieces; once the last byte is handed over, the file and the session go.
+    // Read in pieces; schedule delayed cleanup in Drop so even client-aborted
+    // downloads never leak `export-*.part` files on disk, while still keeping
+    // the finished export alive briefly (120s) for Android WebView DownloadListener
+    // + SAF header-inspection + follow-up GET.
     struct St {
         f: tokio::fs::File,
         left: u64,
         path: PathBuf,
         id: String,
+        cleanup_scheduled: bool,
     }
-    let st = St { f: file, left: size, path, id };
-    let stream = futures_util::stream::unfold(Some(st), |st| async move {
-        use tokio::io::AsyncReadExt;
-        let mut st = st?;
-        if st.left == 0 {
-            drop(st.f);
-            // Keep the finished export briefly (120s) so clients that issue a
-            // header-inspection GET followed by the actual download GET (e.g.
-            // Android WebView DownloadListener + SAF) or retry once do not hit
-            // 404 NO_SESSION and leave a 0-byte file on disk.
-            let path = st.path;
-            let id = st.id;
+    impl St {
+        fn schedule_cleanup(&mut self) {
+            if self.cleanup_scheduled {
+                return;
+            }
+            self.cleanup_scheduled = true;
+            let path = self.path.clone();
+            let id = self.id.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(120)).await;
                 if drop_session(&id).is_some() {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             });
+        }
+    }
+    impl Drop for St {
+        fn drop(&mut self) {
+            self.schedule_cleanup();
+        }
+    }
+    let st = St { f: file, left: size, path, id, cleanup_scheduled: false };
+    let stream = futures_util::stream::unfold(Some(st), |st| async move {
+        use tokio::io::AsyncReadExt;
+        let mut st = st?;
+        if st.left == 0 {
+            st.schedule_cleanup();
             return None;
         }
         let mut buf = vec![0u8; (256 * 1024).min(st.left as usize)];

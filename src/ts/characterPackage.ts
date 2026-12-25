@@ -11,7 +11,7 @@ import { selectSingleFile } from './util'
 import { createBlankChar } from './characters'
 import { CharXWriter } from './process/processzip'
 import { getInlayAsset, setInlayAsset, getInlayInfosBatch, type InlayAsset } from './process/files/inlays'
-import { getInlayMeta, setInlayMeta, type InlayAssetMeta } from './process/files/inlayMeta'
+import { getInlayMetasBatch, setInlayMeta, type InlayAssetMeta } from './process/files/inlayMeta'
 import { PngChunk } from './pngChunk'
 import { reencodeImage } from './process/files/inlays'
 
@@ -37,6 +37,7 @@ interface PackageManifest {
         icon?: string
         note?: string
         largePortrait?: boolean
+        embeddedModule?: unknown
     }[]
     inlays?: {
         count: number
@@ -85,7 +86,22 @@ export function scanCharacterInlayIds(char: character): Set<string> {
         }
     }
 
+    scanText(char.firstMessage)
+    scanText(char.desc)
+    scanText(char.notes)
+    scanText(char.systemPrompt)
+    if (Array.isArray(char.alternateGreetings)) {
+        for (const g of char.alternateGreetings) scanText(g)
+    }
+    if (Array.isArray(char.globalLore)) {
+        for (const entry of char.globalLore) scanText(entry?.content)
+    }
+
     for (const chat of char.chats) {
+        scanText(chat?.note)
+        if (Array.isArray(chat?.localLore)) {
+            for (const entry of chat.localLore) scanText(entry?.content)
+        }
         if (chat?.scriptstate) scanUnknown(chat.scriptstate)
         if (Array.isArray(chat?.postArt?.items)) {
             for (const item of chat.postArt.items) scanText(item?.ref)
@@ -122,9 +138,12 @@ function sanitizeFilename(name: string): string {
     return name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/[. ]+$/, '') || 'unnamed'
 }
 
-async function buildPersonaPng(persona: { name: string, personaPrompt: string, icon: string, note?: string }): Promise<Uint8Array> {
-    let img: Uint8Array
-    if (!persona.icon) {
+async function buildPersonaPng(persona: { name: string, personaPrompt: string, icon: string, note?: string, largePortrait?: boolean, embeddedModule?: unknown }): Promise<Uint8Array> {
+    let img: Uint8Array | null = null
+    if (persona.icon) {
+        img = await readImage(persona.icon)
+    }
+    if (!img) {
         const canvas = document.createElement('canvas')
         canvas.width = 256
         canvas.height = 256
@@ -136,15 +155,15 @@ async function buildPersonaPng(persona: { name: string, personaPrompt: string, i
         const dataUrl = canvas.toDataURL('image/png')
         const base64 = dataUrl.split(',')[1]
         img = new Uint8Array(Buffer.from(base64, 'base64'))
-    } else {
-        img = await readImage(persona.icon)
     }
 
-    const card = {
+    const card: Record<string, unknown> = {
         name: persona.name,
         personaPrompt: persona.personaPrompt,
         note: persona.note,
     }
+    if (persona.largePortrait !== undefined) card.largePortrait = persona.largePortrait
+    if (persona.embeddedModule !== undefined) card.embeddedModule = persona.embeddedModule
 
     img = (await PngChunk.write(await reencodeImage(img), {
         "persona": Buffer.from(JSON.stringify(card)).toString('base64')
@@ -209,15 +228,16 @@ async function importPersonas(
     manifest: PackageManifest,
     unzipped: fflate.Unzipped,
     progress: ProgressFn
-): Promise<Record<string, string>> {
+): Promise<{ personaIdMap: Record<string, string>, addedPersonaIds: string[] }> {
     const personaIdMap: Record<string, string> = {}
-    if (!manifest.personas || manifest.personas.length === 0) return personaIdMap
+    const addedPersonaIds: string[] = []
+    if (!manifest.personas || manifest.personas.length === 0) return { personaIdMap, addedPersonaIds }
 
     progress(language.characterPackageProgressImportPersona)
     const db = getDatabase()
 
     // Parse all persona PNGs first
-    const parsed: { entry: typeof manifest.personas[0], pngBytes: Uint8Array, card: { name: string, personaPrompt: string, note?: string } }[] = []
+    const parsed: { entry: typeof manifest.personas[0], pngBytes: Uint8Array, card: { name: string, personaPrompt: string, note?: string, largePortrait?: boolean, embeddedModule?: unknown } }[] = []
     const { AppendableBuffer: AB } = await import('./globalApi.svelte')
 
     for (const personaEntry of manifest.personas) {
@@ -255,7 +275,7 @@ async function importPersonas(
             && p.name === card.name
             && p.personaPrompt === card.personaPrompt
             && (p.note ?? '') === (card.note ?? '')
-            && (p.largePortrait ?? false) === (entry.largePortrait ?? false)
+            && (p.largePortrait ?? false) === ((card.largePortrait ?? entry.largePortrait) ?? false)
             && p.icon === (entry.icon ?? '')
         )
 
@@ -266,17 +286,22 @@ async function importPersonas(
         }
 
         const newId = v4()
+        const largePortrait = card.largePortrait ?? entry.largePortrait
+        const embeddedModule = card.embeddedModule ?? entry.embeddedModule
         db.personas.push({
             name: card.name,
             icon: await saveImage(await reencodeImage(pngBytes)),
             personaPrompt: card.personaPrompt,
             note: card.note,
+            ...(largePortrait !== undefined ? { largePortrait } : {}),
+            ...(embeddedModule !== undefined ? { embeddedModule: embeddedModule as any } : {}),
             id: newId,
         })
+        addedPersonaIds.push(newId)
         personaIdMap[entry.originalId] = newId
     }
 
-    return personaIdMap
+    return { personaIdMap, addedPersonaIds }
 }
 
 function importChatsToCharacter(
@@ -286,23 +311,27 @@ function importChatsToCharacter(
     personaIdMap: Record<string, string>,
     progress: ProgressFn,
     mode: 'replace' | 'append' = 'replace'
-): Chat[] {
-    if (!manifest.chats) return []
+): { chats: Chat[], chatIdMap: Record<string, string> } {
+    const chatIdMap: Record<string, string> = {}
+    if (!manifest.chats) return { chats: [], chatIdMap }
 
     progress(language.characterPackageProgressImportChats)
     const chatsBytes = unzipped[manifest.chats.file]
-    if (!chatsBytes) return []
+    if (!chatsBytes) return { chats: [], chatIdMap }
 
     const chatsJson = JSON.parse(new TextDecoder().decode(chatsBytes))
-    if (chatsJson.type !== 'risuAllChats' || chatsJson.ver !== 2 || !Array.isArray(chatsJson.data)) return []
+    if (chatsJson.type !== 'risuAllChats' || chatsJson.ver !== 2 || !Array.isArray(chatsJson.data)) return { chats: [], chatIdMap }
 
     const importedChats: Chat[] = chatsJson.data
 
     for (const chat of importedChats) {
+        const oldId = chat.id
         if (chat.bindedPersona && personaIdMap[chat.bindedPersona]) {
             chat.bindedPersona = personaIdMap[chat.bindedPersona]
         }
-        chat.id = v4()
+        const nextId = v4()
+        if (oldId) chatIdMap[oldId] = nextId
+        chat.id = nextId
     }
 
     let normalizedChats: Chat[]
@@ -338,13 +367,14 @@ function importChatsToCharacter(
         }
         targetChar.chatPage = 0
     }
-    return normalizedChats
+    return { chats: normalizedChats, chatIdMap }
 }
 
 async function importInlays(
     manifest: PackageManifest,
     unzipped: fflate.Unzipped,
     targetCharId: string,
+    chatIdMap: Record<string, string>,
     importCurrentStep: number,
     importTotalSteps: number,
     progressLabel: string
@@ -366,63 +396,67 @@ async function importInlays(
     })
     const existingInfos = await getInlayInfosBatch(allInlayIds)
 
-    let processed = 0
-    let skipped = 0
-    for (const filePath of manifest.inlays.files) {
-        processed++
+    const toImport = manifest.inlays.files.filter((filePath, idx) => {
+        const id = allInlayIds[idx]
+        return Boolean(unzipped[filePath]) && !existingInfos[id]
+    })
+    if (toImport.length === 0) return
 
-        const fileBytes = unzipped[filePath]
-        if (!fileBytes) continue
+    let completed = 0
+    let cursor = 0
+    const workers = Array.from({ length: Math.min(4, toImport.length) }, async () => {
+        while (cursor < toImport.length) {
+            const filePath = toImport[cursor++]
+            const fileBytes = unzipped[filePath]
+            if (!fileBytes) continue
 
-        const fileName = filePath.split('/').pop() || ''
-        const lastDot = fileName.lastIndexOf('.')
-        const id = lastDot > 0 ? fileName.substring(0, lastDot) : fileName
-        const ext = lastDot > 0 ? fileName.substring(lastDot + 1) : 'png'
+            const fileName = filePath.split('/').pop() || ''
+            const lastDot = fileName.lastIndexOf('.')
+            const id = lastDot > 0 ? fileName.substring(0, lastDot) : fileName
+            const ext = lastDot > 0 ? fileName.substring(lastDot + 1) : 'png'
 
-        if (existingInfos[id]) {
-            skipped++
-            continue
-        }
+            const meta = metaMap[id]
+            const inlayType = (meta?.type as InlayAsset['type']) || 'image'
+            const resolvedExt = (meta?.ext || ext).toLowerCase()
+            let inlayData: Blob | string
+            if (inlayType === 'signature') {
+                inlayData = new TextDecoder().decode(fileBytes)
+            } else {
+                const mimeType = inlayType === 'audio'
+                    ? `audio/${resolvedExt === 'mp3' ? 'mpeg' : resolvedExt}`
+                    : inlayType === 'video'
+                        ? `video/${resolvedExt}`
+                        : `image/${resolvedExt === 'jpg' ? 'jpeg' : resolvedExt}`
+                inlayData = new Blob([fileBytes.slice()], { type: mimeType })
+            }
 
-        alertStore.set({
-            type: 'progress',
-            msg: `${progressLabel} (${importCurrentStep + 1}/${importTotalSteps})\n${language.characterPackageProgressImportInlays} (${processed - skipped}/${manifest.inlays.files.length - skipped})`,
-            submsg: String(((importCurrentStep + (processed - skipped) / (manifest.inlays.files.length - skipped || 1)) / importTotalSteps * 100).toFixed(0))
-        })
+            await setInlayAsset(id, {
+                data: inlayData,
+                ext: meta?.ext || ext,
+                name: meta?.name || id,
+                type: inlayType,
+                width: meta?.width,
+                height: meta?.height,
+            })
 
-        const meta = metaMap[id]
-        const inlayType = (meta?.type as InlayAsset['type']) || 'image'
-        const resolvedExt = (meta?.ext || ext).toLowerCase()
-        let inlayData: Blob | string
-        if (inlayType === 'signature') {
-            inlayData = new TextDecoder().decode(fileBytes)
-        } else {
-            const mimeType = inlayType === 'audio'
-                ? `audio/${resolvedExt === 'mp3' ? 'mpeg' : resolvedExt}`
-                : inlayType === 'video'
-                    ? `video/${resolvedExt}`
-                    : `image/${resolvedExt === 'jpg' ? 'jpeg' : resolvedExt}`
-            inlayData = new Blob([fileBytes.slice()], { type: mimeType })
-        }
-
-        await setInlayAsset(id, {
-            data: inlayData,
-            ext: meta?.ext || ext,
-            name: meta?.name || id,
-            type: inlayType,
-            width: meta?.width,
-            height: meta?.height,
-        })
-
-        if (meta?.createdAt) {
+            const now = Date.now()
+            const mappedChatId = meta?.chatId ? (chatIdMap[meta.chatId] ?? meta.chatId) : undefined
             await setInlayMeta(id, {
-                createdAt: meta.createdAt,
-                updatedAt: meta.updatedAt || Date.now(),
+                createdAt: meta?.createdAt || now,
+                updatedAt: meta?.updatedAt || now,
                 charId: targetCharId,
-                chatId: meta.chatId,
+                chatId: mappedChatId,
+            })
+
+            completed++
+            alertStore.set({
+                type: 'progress',
+                msg: `${progressLabel} (${importCurrentStep + 1}/${importTotalSteps})\n${language.characterPackageProgressImportInlays} (${completed}/${toImport.length})`,
+                submsg: String(((importCurrentStep + completed / toImport.length) / importTotalSteps * 100).toFixed(0))
             })
         }
-    }
+    })
+    await Promise.all(workers)
 }
 
 // ── Export ──
@@ -447,17 +481,29 @@ export async function exportCharacterPackage(
 
         const charName = sanitizeFilename(char.name || 'character')
 
-        // Hydrate placeholder chats from server before any scan/export
+        // Hydrate placeholder chats from server with bounded concurrency before scan/export
+        const placeholderIndices: number[] = []
         for (let i = 0; i < char.chats.length; i++) {
-            const chat = char.chats[i]
-            if (chat._placeholder && chat.id) {
-                const full = await fetchChatFromServer(char.chaId, i, chat.id)
-                if (full) {
-                    char.chats[i] = full as Chat
-                } else {
-                    alertError(`Chat data missing for "${char.name}" / "${chat.name}". Export aborted to prevent data loss.`)
-                    return
+            if (char.chats[i]?._placeholder && char.chats[i]?.id) placeholderIndices.push(i)
+        }
+        if (placeholderIndices.length > 0) {
+            let missingError: string | null = null
+            let cur = 0
+            await Promise.all(Array.from({ length: Math.min(6, placeholderIndices.length) }, async () => {
+                while (cur < placeholderIndices.length && !missingError) {
+                    const idx = placeholderIndices[cur++]
+                    const chat = char.chats[idx]
+                    const full = await fetchChatFromServer(char.chaId, idx, chat.id)
+                    if (full) {
+                        char.chats[idx] = full as Chat
+                    } else {
+                        missingError = `Chat data missing for "${char.name}" / "${chat.name}". Export aborted to prevent data loss.`
+                    }
                 }
+            }))
+            if (missingError) {
+                alertError(missingError)
+                return
             }
         }
 
@@ -535,8 +581,7 @@ export async function exportCharacterPackage(
                     })
                 }
             })
-            const charxPath = `character/${charName}.charx`
-            await zipWriter.write(charxPath, virtualWriter.buf.buffer)
+            const charxPath = await zipWriter.write(`character/${charName}.charx`, virtualWriter.buf.buffer)
             manifest.character.file = charxPath
         }
 
@@ -549,8 +594,7 @@ export async function exportCharacterPackage(
                 data: char.chats,
                 folders: char.chatFolders ?? []
             }, null, 2)
-            const chatsPath = 'chats/chats.json'
-            await zipWriter.write(chatsPath, chatsData, 6)
+            const chatsPath = await zipWriter.write('chats/chats.json', chatsData, 6)
             manifest.chats = { count: char.chats.length, file: chatsPath }
         }
 
@@ -569,8 +613,7 @@ export async function exportCharacterPackage(
                 usedNames.add(uniqueName)
 
                 const pngBytes = await buildPersonaPng(persona)
-                const personaPath = `persona/${uniqueName}.png`
-                await zipWriter.write(personaPath, pngBytes)
+                const personaPath = await zipWriter.write(`persona/${uniqueName}.png`, pngBytes)
                 manifest.personas.push({
                     name: persona.name,
                     originalId: id,
@@ -578,6 +621,7 @@ export async function exportCharacterPackage(
                     icon: persona.icon,
                     note: persona.note,
                     largePortrait: persona.largePortrait,
+                    ...(persona.embeddedModule !== undefined ? { embeddedModule: persona.embeddedModule } : {}),
                 })
             }
         }
@@ -591,40 +635,47 @@ export async function exportCharacterPackage(
 
             const [infos, metas] = await Promise.all([
                 getInlayInfosBatch(ids),
-                Promise.all(ids.map(async id => [id, await getInlayMeta(id)] as const)).then(
-                    entries => Object.fromEntries(entries.filter(([, v]) => v !== null)) as Record<string, InlayAssetMeta>
-                )
+                getInlayMetasBatch(ids),
             ])
 
-            for (const id of ids) {
+            const fetched = new Array<{ id: string, asset: InlayAsset, bytes: Uint8Array } | null>(ids.length).fill(null)
+            let cursor = 0
+            await Promise.all(Array.from({ length: Math.min(6, ids.length) }, async () => {
+                while (cursor < ids.length) {
+                    const idx = cursor++
+                    const id = ids[idx]
+                    const asset = await getInlayAsset(id)
+                    if (!asset) {
+                        console.warn(`[characterPackage] Inlay ${id} not found, skipping`)
+                        continue
+                    }
+                    let inlayBytes: Uint8Array
+                    if (asset.type === 'signature') {
+                        const text = typeof asset.data === 'string'
+                            ? asset.data
+                            : await (asset.data as Blob).text()
+                        inlayBytes = new TextEncoder().encode(text)
+                    } else if (typeof asset.data !== 'string' && asset.data && typeof (asset.data as Blob).arrayBuffer === 'function') {
+                        inlayBytes = new Uint8Array(await (asset.data as Blob).arrayBuffer())
+                    } else {
+                        inlayBytes = base64ToUint8Array(asset.data as string)
+                    }
+                    fetched[idx] = { id, asset, bytes: inlayBytes }
+                }
+            }))
+
+            for (const item of fetched) {
                 processed++
                 alertStore.set({
                     type: 'progress',
                     msg: `${language.characterPackageExport} (${currentStep + 1}/${totalSteps})\n${language.characterPackageProgressInlays} (${processed}/${ids.length})`,
                     submsg: String(((currentStep + processed / ids.length) / totalSteps * 100).toFixed(0))
                 })
-
-                const asset = await getInlayAsset(id)
-                if (!asset) {
-                    console.warn(`[characterPackage] Inlay ${id} not found, skipping`)
-                    continue
-                }
-
+                if (!item) continue
+                const { id, asset, bytes: inlayBytes } = item
                 const ext = asset.ext || (asset.type === 'signature' ? 'txt' : 'png')
-                const filePath = `inlays/${id}.${ext}`
-                let inlayBytes: Uint8Array
-                if (asset.type === 'signature') {
-                    const text = typeof asset.data === 'string'
-                        ? asset.data
-                        : await (asset.data as Blob).text()
-                    inlayBytes = new TextEncoder().encode(text)
-                } else if (typeof asset.data !== 'string' && asset.data && typeof (asset.data as Blob).arrayBuffer === 'function') {
-                    inlayBytes = new Uint8Array(await (asset.data as Blob).arrayBuffer())
-                } else {
-                    inlayBytes = base64ToUint8Array(asset.data as string)
-                }
-                await zipWriter.write(filePath, inlayBytes)
-                inlayFiles.push(filePath)
+                const writtenPath = await zipWriter.write(`inlays/${id}.${ext}`, inlayBytes)
+                inlayFiles.push(writtenPath)
 
                 const info = infos[id]
                 const meta = metas[id]
@@ -643,8 +694,7 @@ export async function exportCharacterPackage(
             currentStep++
 
             if (inlayFiles.length > 0) {
-                const metaPath = 'inlays/meta.json'
-                await zipWriter.write(metaPath, JSON.stringify(metaMap, null, 2), 6)
+                const metaPath = await zipWriter.write('inlays/meta.json', JSON.stringify(metaMap, null, 2), 6)
                 manifest.inlays = { count: inlayFiles.length, metaFile: metaPath, files: inlayFiles }
             }
         }
@@ -725,13 +775,15 @@ export async function importCharacterPackage(): Promise<void> {
         }
 
         let db = getDatabase()
+        let addedPersonaIds: string[] = []
 
         try {
             const newChar = db.characters[newCharIndex] as character
 
-            const personaIdMap = await importPersonas(manifest, unzipped, importProgress)
-            const importedChats = importChatsToCharacter(manifest, unzipped, newChar, personaIdMap, importProgress)
-            await importInlays(manifest, unzipped, newChar.chaId, importCurrentStep, importTotalSteps, progressLabel)
+            const personaRes = await importPersonas(manifest, unzipped, importProgress)
+            addedPersonaIds = personaRes.addedPersonaIds
+            const { chats: importedChats, chatIdMap } = importChatsToCharacter(manifest, unzipped, newChar, personaRes.personaIdMap, importProgress)
+            await importInlays(manifest, unzipped, newChar.chaId, chatIdMap, importCurrentStep, importTotalSteps, progressLabel)
 
             setDatabase(db)
             checkCharOrder()
@@ -743,7 +795,12 @@ export async function importCharacterPackage(): Promise<void> {
             notifySuccess(language.characterPackageImportSuccess)
         } catch (error) {
             db.characters.splice(newCharIndex, 1)
+            if (addedPersonaIds.length > 0) {
+                const drop = new Set(addedPersonaIds)
+                db.personas = db.personas.filter(p => !drop.has(p.id))
+            }
             setDatabase(db)
+            checkCharOrder()
             throw error
         }
     } catch (error) {
@@ -799,17 +856,32 @@ export async function importPackageToCharacter(charIndex: number): Promise<void>
             })
         }
 
-        const personaIdMap = await importPersonas(manifest, unzipped, importProgress)
-        const importedChats = importChatsToCharacter(manifest, unzipped, targetChar, personaIdMap, importProgress, 'append')
-        await importInlays(manifest, unzipped, targetChar.chaId, importCurrentStep, importTotalSteps, progressLabel)
+        const prevChats = [...targetChar.chats]
+        const prevFolders = targetChar.chatFolders ? [...targetChar.chatFolders] : undefined
+        let addedPersonaIds: string[] = []
+        try {
+            const personaRes = await importPersonas(manifest, unzipped, importProgress)
+            addedPersonaIds = personaRes.addedPersonaIds
+            const { chats: importedChats, chatIdMap } = importChatsToCharacter(manifest, unzipped, targetChar, personaRes.personaIdMap, importProgress, 'append')
+            await importInlays(manifest, unzipped, targetChar.chaId, chatIdMap, importCurrentStep, importTotalSteps, progressLabel)
 
-        setDatabase(db)
-        trackCharacterForSave(targetChar.chaId)
-        for (const chat of importedChats) {
-            if (chat.id) trackChatForSave(targetChar.chaId, chat.id)
+            setDatabase(db)
+            trackCharacterForSave(targetChar.chaId)
+            for (const chat of importedChats) {
+                if (chat.id) trackChatForSave(targetChar.chaId, chat.id)
+            }
+            await flushSaves()
+            notifySuccess(language.characterPackageImportSuccess)
+        } catch (error) {
+            targetChar.chats = prevChats
+            targetChar.chatFolders = prevFolders
+            if (addedPersonaIds.length > 0) {
+                const drop = new Set(addedPersonaIds)
+                db.personas = db.personas.filter(p => !drop.has(p.id))
+            }
+            setDatabase(db)
+            throw error
         }
-        await flushSaves()
-        notifySuccess(language.characterPackageImportSuccess)
     } catch (error) {
         alertError(error)
     }

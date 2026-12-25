@@ -19,24 +19,83 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
     let event_revision = *s.ui_event.borrow();
     let drafts = header_str(req.headers(), "x-risu-handoff-draft") == Some("1");
     let screen = header_str(req.headers(), "x-session-id").unwrap_or("").to_string();
+    let activation_screen = header_str(req.headers(), "x-activation-screen")
+        .filter(|v| !v.is_empty() && v.len() <= 128)
+        .unwrap_or("")
+        .to_string();
     let now = crate::auth::now_ms();
-    let (mode, last_used, paused, epoch, undo, peers, tokens) = s
-        .blocking(|s| (s.sync_mode(), s.last_used_at(), s.paused_since(), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0), s.undo_state(), s.get_peers(), s.meta("tokens").filter(|t| t.is_obj()).unwrap_or_else(Value::new_obj)))
+    let (mode, last_used, paused, epoch, undo, peers, tokens, mut active, mut owner, devices, devices_epoch) = s
+        .blocking(|s| {
+            (
+                s.sync_mode(),
+                s.last_used_at(),
+                s.paused_since(),
+                s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                s.undo_state(),
+                s.get_peers(),
+                s.meta("tokens").filter(|t| t.is_obj()).unwrap_or_else(Value::new_obj),
+                s.meta("activeDevice"),
+                s.meta("activeScreen"),
+                s.other_rows(),
+                s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            )
+        })
         .await;
-    s.probe_activation(&peers, false);
-    let (active, owner) = s.blocking(|s| (s.meta("activeDevice"), s.meta("activeScreen"))).await;
+    if !s.is_offline_halted() {
+        s.probe_activation(&peers, false);
+    }
     let ask = mode == "ask";
     let (screen_now, can_sync) = s.availability();
     let handoff_ready = active.as_ref().is_some_and(|a| !a.has("from") || s.received(a));
-    let (devices, devices_epoch) = s.blocking(|s| (s.other_rows(), s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
-    let other_screens = {
+    let (other_screens, has_other_live) = {
         let mut vol = s.vol.lock_or_recover();
         if !screen.is_empty() {
             vol.screens.insert(screen.clone(), now);
         }
         vol.screens.retain(|_, seen| now - *seen <= SCREEN_SEEN_MS);
-        vol.screens.keys().filter(|id| **id != screen).count()
+        let others = vol.screens.keys().filter(|id| **id != screen).count();
+        let other_live = vol.presence.has_other_live_screen(&screen, now as f64);
+        (others, other_live)
     };
+    // Reopening the last active device after closing the app/tab creates a new
+    // per-tab screenId (sessionStorage is cleared). Atomically adopt it when no
+    // other live tab or active writer session holds this device, so the user
+    // never gets trapped on the "resting" screen on their own active device
+    // (including when sync is locally paused).
+    let other_writer_active = s.state.session_lock.active_id().is_some_and(|a| !a.is_empty() && a != screen)
+        || !s.state.session_lock.is_idle();
+    if !activation_screen.is_empty()
+        && !has_other_live
+        && !other_writer_active
+        && handoff_ready
+        && active.as_ref().and_then(|a| a.get("id").as_str()) == Some(s.device_id.as_str())
+        && owner.as_ref().and_then(|v| v.as_str()) != Some(activation_screen.as_str())
+    {
+        let next_owner = activation_screen.clone();
+        let expected_owner = owner.as_ref().and_then(|v| v.as_str()).map(str::to_string);
+        let (fresh_active, fresh_owner, adopted) = s
+            .blocking(move |s| {
+                let _g = s.meta_lock.lock_or_recover();
+                let cur_active = s.meta("activeDevice");
+                let cur_owner = s.meta("activeScreen");
+                let still_ours = cur_active.as_ref().and_then(|a| a.get("id").as_str()) == Some(s.device_id.as_str());
+                let still_ready = cur_active.as_ref().is_some_and(|a| !a.has("from") || s.received(a));
+                let owner_unchanged = cur_owner.as_ref().and_then(|v| v.as_str()) == expected_owner.as_deref();
+                if still_ours && still_ready && owner_unchanged {
+                    let val = Value::from(next_owner.as_str());
+                    s.set_meta("activeScreen", &val);
+                    (cur_active, Some(val), true)
+                } else {
+                    (cur_active, cur_owner, false)
+                }
+            })
+            .await;
+        active = fresh_active;
+        owner = fresh_owner;
+        if adopted {
+            s.notify_ui();
+        }
+    }
     let questions = s.question_list(&peers, &tokens);
     let vol = s.vol.lock_or_recover();
     let peer_list: Vec<Value> = peers
@@ -79,6 +138,7 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
         "deviceId" => s.device_id.as_str(),
         "name" => s.device_name.as_str(),
         "syncing" => syncing,
+        "offlineHalted" => vol.offline_halted,
         "ask" => ask,
         "mode" => mode, "relay" => vol.presence.relay,
         "screen" => screen_now, "canSync" => can_sync,
@@ -161,6 +221,7 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
     };
     let sv = saved.clone();
     s.blocking(move |s| s.save_peer(&sv)).await;
+    s.resume_offline_search();
     match s.sync_peer(saved, false).await {
         Ok(report) => json_resp(
             200,
@@ -174,22 +235,32 @@ pub(super) async fn peers_delete(Extension(r): Extension<SyncRef>, Path(id): Pat
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
     let id2 = id.clone();
-    s.blocking(move |s| {
-        let _g = s.meta_lock.lock_or_recover();
-        let mut peers = s.get_peers();
-        peers.delete(&id2);
-        s.set_meta("peers", &peers);
-    })
-    .await;
+    let remaining_peers = s
+        .blocking(move |s| {
+            let _g = s.meta_lock.lock_or_recover();
+            let mut peers = s.get_peers();
+            peers.delete(&id2);
+            s.set_meta("peers", &peers);
+            peers.as_obj().map(|o| o.len()).unwrap_or(0)
+        })
+        .await;
     let mut vol = s.vol.lock_or_recover();
-    if let Some((_, task)) = vol.watching.remove(&id) { task.abort(); }
+    if let Some((_, _, task)) = vol.watching.remove(&id) { task.abort(); }
     vol.verified.remove(&id);
     vol.files_settled.remove(&id);
     vol.status.remove(&id);
     vol.settled.remove(&id);
+    vol.relocated_at.remove(&id);
+    vol.told_standby.remove(&id);
+    vol.snoozed.remove(&format!("out:{id}"));
     vol.questions.shift_remove(&id);
     vol.decisions.remove(&id);
+    if remaining_peers == 0 {
+        vol.offline_halted = false;
+        vol.offline_strikes = 0;
+    }
     drop(vol);
+    s.notify_ui();
     json_resp(200, jsobj! {"ok" => true})
 }
 
@@ -236,6 +307,7 @@ pub(super) async fn peers_urls(Extension(r): Extension<SyncRef>, Path(id): Path<
     saved.set("urls", Value::from(str_vals(&unique(all))));
     let sv = saved.clone();
     s.blocking(move |s| s.update_peer(&sv)).await;
+    s.resume_offline_search();
     s.pass_wake.notify_one();
     json_resp(200, jsobj! {"ok" => true, "urls" => Value::from(str_vals(&urls_of(&saved)))})
 }
@@ -258,6 +330,7 @@ pub(super) async fn run_route(Extension(r): Extension<SyncRef>, req: Request) ->
     }
     // Asked for by hand: bring back snoozed questions and clear settled caches
     // so both entities and blobs are re-checked instead of skipped from cache.
+    s.resume_offline_search();
     {
         let mut vol = s.vol.lock_or_recover();
         vol.snoozed.clear();
@@ -323,6 +396,7 @@ pub(super) async fn answer(Extension(r): Extension<SyncRef>, req: Request) -> Re
     let snooze_key = format!("{}:{peer_id}", if outgoing { "out" } else { "in" });
     if decision.get("choice").as_str() == Some("later") {
         s.vol.lock_or_recover().snoozed.insert(snooze_key, question.get("signature").as_str().unwrap_or("").to_string());
+        s.notify_ui();
         return json_resp(200, jsobj! {"ok" => true, "later" => true});
     }
     s.vol.lock_or_recover().snoozed.remove(&snooze_key);
@@ -330,8 +404,10 @@ pub(super) async fn answer(Extension(r): Extension<SyncRef>, req: Request) -> Re
         // Wake the paired client immediately.
         s.vol.lock_or_recover().inbound_decisions.insert(peer_id, decide::flip_decision(&decision));
         s.notify_peers();
+        s.notify_ui();
         return json_resp(200, jsobj! {"ok" => true, "waiting" => "peer", "choice" => choice_via.0, "via" => choice_via.1});
     }
+    s.resume_offline_search();
     s.vol.lock_or_recover().decisions.insert(peer_id.clone(), decision.clone());
     if s.blocking(|s| s.paused_since()).await.is_some() {
         return json_resp(200, jsobj! {"ok" => true, "waiting" => "paused"});
@@ -383,6 +459,7 @@ pub(super) async fn settings(Extension(r): Extension<SyncRef>, req: Request) -> 
             s.sync_mode()
         })
         .await;
+    s.resume_offline_search();
     {
         let mut vol = s.vol.lock_or_recover();
         vol.settled.clear();
@@ -415,18 +492,33 @@ pub(super) async fn presence(Extension(r): Extension<SyncRef>, req: Request) -> 
     let flushed = body.get("flushed").as_bool() == Some(true);
     let moved = s.vol.lock_or_recover().presence.report(id, &screen, now_ms(), serial, flushed);
     let (now, can_sync) = s.availability();
-    let (paused, has_peers, epoch) = s.blocking(|s| (s.paused_since().is_some(), s.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false), s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0))).await;
+    let (paused, has_peers, epoch, devices_epoch) = s
+        .blocking(|s| {
+            (
+                s.paused_since().is_some(),
+                s.get_peers().as_obj().map(|o| !o.is_empty()).unwrap_or(false),
+                s.meta("epoch").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            )
+        })
+        .await;
     // Arrived on home or sync with every screen: catch up within seconds (the
     // pass dates what changed). Otherwise date what changed on the screen left.
     let resume = body.get("resume").as_bool() == Some(true);
-    let arrived = can_sync && (!before.1 || moved) && !paused;
-    if !paused && (arrived || resume) {
-        s.notify_peers();
-        if has_peers { s.pass_wake.notify_one(); }
+    let network_online = body.get("networkOnline").as_bool() == Some(true);
+    if network_online && !paused {
+        s.resume_offline_search();
     }
-    if moved && !(arrived && has_peers) { s.notice_soon(); }
+    let halted = s.is_offline_halted();
+    let arrived = can_sync && (!before.1 || moved) && !paused;
+    if !paused && (arrived || resume || network_online) {
+        s.notify_peers();
+        if has_peers && !halted { s.pass_wake.notify_one(); }
+    }
+    // Even while offline_halted, keep dating local edits when leaving a screen
+    // so conflict ordering preserves real edit timestamps once reconnected.
+    if moved && !(arrived && has_peers && !halted) { s.notice_soon(); }
     let syncing = s.running.lock_or_recover().is_some();
-    let devices_epoch = s.blocking(|s| s.meta("devicesEpoch").and_then(|v| v.as_f64()).unwrap_or(0.0)).await;
     json_resp(200, jsobj! {"ok" => true, "screen" => now, "canSync" => can_sync, "dataEpoch" => epoch, "devicesEpoch" => devices_epoch, "syncing" => syncing})
 }
 
@@ -472,6 +564,10 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
         })
         .await;
     let mut active = Value::Null;
+    if !paused && !keep_paused {
+        // Clear offline halt BEFORE activation() fires pass_wake so the wakeup is never dropped.
+        s.resume_offline_search();
+    }
     if !paused {
         if let Some(screen) = body.get("activate").as_str().filter(|v| !v.is_empty() && v.len() <= 128) {
             let screen = screen.to_string();
@@ -484,7 +580,6 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
                 }
                 s.activation(&request, Some(screen))
             }).await;
-            if since.is_none() { s.probe_activation(&peers, true); }
         }
     }
     if keep_paused && since.is_some() {
@@ -493,22 +588,25 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
     }
     s.notify_peers();
     s.notify_ui();
-    // Let the devices this one syncs with show it as resting. Best effort.
-    if let Some(o) = peers.as_obj() {
-        for peer in o.values() {
-            let peer = peer.clone();
-            let s2 = s.clone();
-            tokio::spawn(async move {
-                let _ = s2.signal_peer(&peer, jsobj! {"paused" => paused}).await;
-            });
+    if paused {
+        // Let the devices this one syncs with show it as resting. Best effort.
+        if let Some(o) = peers.as_obj() {
+            for peer in o.values() {
+                let peer = peer.clone();
+                let s2 = s.clone();
+                tokio::spawn(async move {
+                    let _ = s2.signal_peer(&peer, jsobj! {"paused" => true}).await;
+                });
+            }
         }
-    }
-    if !paused {
+    } else {
         {
             let mut vol = s.vol.lock_or_recover();
             vol.snoozed.clear();
             vol.settled.clear();
         }
+        // sync_all() carries our activation & unpaused state directly to every
+        // peer without a redundant triple burst of probe_activation + signal_peer.
         let _ = s.sync_all();
     }
     json_resp(200, jsobj! {"ok" => true, "activeDevice" => active, "paused" => match since { Some(at) => jsobj! {"at" => at}, None => Value::Null }})
@@ -517,8 +615,9 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
 pub(super) async fn lan_get(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     let s = sync_or_resp!(r);
     check_auth!(s, req.headers());
-    let st = s.lan.state();
-    express::json(200, &st.to_json())
+    let st = s.blocking(|s| s.lan.state()).await;
+    let body = st.to_json_async().await;
+    express::json(200, &body)
 }
 
 pub(super) async fn lan_post(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
@@ -551,7 +650,8 @@ pub(super) async fn lan_post(Extension(r): Extension<SyncRef>, req: Request) -> 
         Ok(st) => {
             let saved = jsobj! {"enabled" => enabled, "port" => st.port.map(|p| p as f64).unwrap_or(port)};
             s.blocking(move |s| s.set_meta("lan", &saved)).await;
-            express::json(200, &st.to_json())
+            let body = st.to_json_async().await;
+            express::json(200, &body)
         }
         Err((code, e)) => json_resp(409, jsobj! {"error" => e.as_str(), "code" => if e.contains("EADDRINUSE") { "EADDRINUSE" } else if e.contains("EACCES") { "EACCES" } else { code }}),
     }
@@ -593,6 +693,7 @@ pub(super) async fn undo(Extension(r): Extension<SyncRef>, req: Request) -> Resp
             })();
             {
                 let mut c = s2.cache.lock_or_reset();
+                c.projected = None;
                 c.fingerprint = None;
                 c.db = None;
             }

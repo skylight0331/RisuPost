@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 pub const ASSET_PREFIX: &str = "assets/";
 pub const MAX_BATCH_BYTES: u64 = 24 * 1024 * 1024;
-pub const MAX_BATCH_ITEMS: usize = 64;
+pub const MAX_BATCH_ITEMS: usize = 128;
 
 /// Safe raw inlay file name in `save/inlays/` (matching `InlayStore::is_raw_name`).
 pub fn is_inlay_name(name: &str) -> bool {
@@ -127,11 +127,7 @@ impl LocalBlobs {
         let mut out = Vec::new();
         match kind {
             Kind::Assets => {
-                for key in names.iter().filter(|k| is_asset_key(k)) {
-                    if let Some(v) = crate::assets::read(&self.kv, key).map_err(|e| e.to_string())? {
-                        out.push((key.clone(), Bytes::from(v)));
-                    }
-                }
+                out = crate::assets::read_many(&self.kv, names).map_err(|e| e.to_string())?;
             }
             Kind::Inlays => {
                 let st = self.inlays();
@@ -150,19 +146,11 @@ impl LocalBlobs {
         let mut written = 0;
         match kind {
             Kind::Assets => {
-                for (key, value) in items {
-                    if is_asset_key(&key) && crate::assets::write_if_missing(&self.kv, &key, &value).map_err(|e| e.to_string())? {
-                        written += 1;
-                    }
-                }
+                written += crate::assets::write_many_if_missing(&self.kv, &items).map_err(|e| e.to_string())?;
             }
             Kind::Inlays => {
                 let st = self.inlays();
-                for (name, value) in items {
-                    if is_inlay_name(&name) && st.write_raw_if_missing(&name, &value).map_err(|e| e.to_string())? {
-                        written += 1;
-                    }
-                }
+                written += st.write_raw_many_if_missing(&items).map_err(|e| e.to_string())?;
             }
         }
         Ok(written)

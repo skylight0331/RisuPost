@@ -69,20 +69,30 @@ async function encodeCanvasJpeg(img: Uint8Array): Promise<Uint8Array | null> {
 }
 
 /** Zip entry name as CharXWriter writes it: unsafe characters replaced, duplicates numbered. */
-function sanitizeZipFilename(filename:string, takenFilenames:Set<string>) {
+export function sanitizeZipFilename(filename:string, takenFilenames:Set<string>) {
     let sanitized = filename.replace(/[<>:"\\|?*\x00-\x1F]/g, '_');
-    sanitized = sanitized.replace(/[. ]+$/, '');
+    // Strip path traversal segments (`..`, `.`, leading/empty segments) while keeping safe subdirectories.
+    sanitized = sanitized
+        .split('/')
+        .map(seg => seg.replace(/[. ]+$/, ''))
+        .filter(seg => seg && seg !== '.' && seg !== '..')
+        .join('/');
     const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-    if (reservedNames.test(sanitized)) {
-        sanitized = '_' + sanitized;
+    const parts = sanitized.split('/');
+    const lastSeg = parts[parts.length - 1] ?? '';
+    if (reservedNames.test(lastSeg)) {
+        parts[parts.length - 1] = '_' + lastSeg;
+        sanitized = parts.join('/');
     }
     if (!sanitized || sanitized === '.' || sanitized === '..') {
         sanitized = 'file_' + Date.now();
     }
 
-    const splitName = sanitized.split('.');
-    let baseName = splitName.slice(0, -1).join('.');
-    const extension = splitName.length > 1 ? '.' + splitName[splitName.length - 1] : '';
+    const lastSlash = sanitized.lastIndexOf('/');
+    const lastDot = sanitized.lastIndexOf('.');
+    const hasExt = lastDot > lastSlash + 1;
+    const baseName = hasExt ? sanitized.slice(0, lastDot) : sanitized;
+    const extension = hasExt ? sanitized.slice(lastDot) : '';
     let counter = 1;
     let uniqueName = baseName + extension;
     while (takenFilenames.has(uniqueName)) {
@@ -116,19 +126,21 @@ export class ServerCharXWriter{
             await this.session.part('raw', jpeg)
         }
     }
-    async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9){
+    async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9): Promise<string>{
         key = sanitizeZipFilename(key, this.#takenFilenames)
         const dat = typeof data === 'string' ? new TextEncoder().encode(data) : data
         if(dat.byteLength <= 64 * 1024){
             await this.#enqueue({ name: key, data: Buffer.from(dat).toString('base64') }, dat.byteLength)
-            return
+            return key
         }
         await this.#flush()
         await this.session.part('file', dat, key)
+        return key
     }
-    async writeRef(key:string, asset:string){
+    async writeRef(key:string, asset:string): Promise<string>{
         key = sanitizeZipFilename(key, this.#takenFilenames)
         await this.#enqueue({ name: key, asset }, 64)
+        return key
     }
     async #enqueue(item:{name:string, data:string}|{name:string, asset:string}, bytes:number){
         this.#queue.push(item)
@@ -182,7 +194,7 @@ export class CharXWriter{
         this.apb.append(jpeg)
     }
 
-    async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9){
+    async write(key:string,data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9): Promise<string>{
         key = sanitizeZipFilename(key, this.#takenFilenames)
         let dat:Uint8Array
         if(typeof data === 'string'){
@@ -202,7 +214,7 @@ export class CharXWriter{
         if(this.writeEnd){
             await this.writer.close()
         }
-        
+        return key
     }
 
     async end(){
@@ -410,7 +422,7 @@ export class CharXImporter{
         file.ondata = (_err, dat, final) => this.#handleFileData(assetIndex, dat, final)
 
         // Only process files smaller than MAX_ASSET_SIZE_BYTES (50MB)
-        if(file.originalSize ?? 0 < MAX_ASSET_SIZE_BYTES){
+        if((file.originalSize ?? 0) < MAX_ASSET_SIZE_BYTES){
             file.start()
         }
     }

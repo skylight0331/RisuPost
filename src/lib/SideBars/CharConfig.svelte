@@ -43,7 +43,6 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import { WrenchIcon, HistoryIcon } from '@lucide/svelte'
     import DevTool from "./DevTool.svelte";
     import SnapshotHistoryModal from "../Others/SnapshotHistoryModal.svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { ReloadGUIPointer } from "src/ts/stores.svelte";
 
@@ -454,37 +453,37 @@ import ShButton from "../UI/GUI/ShButton.svelte";
 {#if currentCharacter}
 {#if licensed === 'private' && !$MobileGUI}
     <div class="flex mb-2" class:gap-2={iconButtonSize === 24} class:gap-1={iconButtonSize < 24}>
-        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={devDebugMode.enabled ? language.basicInfo : undefined} aria-label={devDebugMode.enabled ? language.basicInfo : undefined} onclick={() => {$CharConfigSubMenu = 0}}>
+        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={language.basicInfo} aria-label={language.basicInfo} onclick={() => {$CharConfigSubMenu = 0}}>
             <UserIcon size={iconButtonSize} />
         </button>
-        <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} onclick={() => {$CharConfigSubMenu = 6}}>
+        <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export'} aria-label={DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export'} onclick={() => {$CharConfigSubMenu = 6}}>
             <Share2Icon size={iconButtonSize} />
         </button>
     </div>
 {:else if !$MobileGUI}
     <div class="flex mb-2" class:gap-2={iconButtonSize === 24} class:gap-1={iconButtonSize < 24}>
-        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={devDebugMode.enabled ? language.basicInfo : undefined} aria-label={devDebugMode.enabled ? language.basicInfo : undefined} onclick={() => {$CharConfigSubMenu = 0}}>
+        <button class={$CharConfigSubMenu === 0 ? 'text-textcolor ' : 'text-textcolor2'} title={language.basicInfo} aria-label={language.basicInfo} onclick={() => {$CharConfigSubMenu = 0}}>
             <UserIcon size={iconButtonSize} />
         </button>
-        <button class={$CharConfigSubMenu === 1 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.display : undefined} aria-label={devDebugMode.enabled ? language.display : undefined} onclick={() => {$CharConfigSubMenu = 1}}>
+        <button class={$CharConfigSubMenu === 1 ? 'text-textcolor' : 'text-textcolor2'} title={language.display} aria-label={language.display} onclick={() => {$CharConfigSubMenu = 1}}>
             <SmileIcon size={iconButtonSize} />
         </button>
-        <button class={$CharConfigSubMenu === 3 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.loreBook : undefined} aria-label={devDebugMode.enabled ? language.loreBook : undefined} onclick={() => {$CharConfigSubMenu = 3}}>
+        <button class={$CharConfigSubMenu === 3 ? 'text-textcolor' : 'text-textcolor2'} title={language.loreBook} aria-label={language.loreBook} onclick={() => {$CharConfigSubMenu = 3}}>
             <BookIcon size={iconButtonSize} />
         </button>
         {#if DBState.db.characters[$selectedCharID].type === 'character'}
-            <button class={$CharConfigSubMenu === 5 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? 'TTS' : undefined} aria-label={devDebugMode.enabled ? 'TTS' : undefined} onclick={() => {$CharConfigSubMenu = 5}}>
+            <button class={$CharConfigSubMenu === 5 ? 'text-textcolor' : 'text-textcolor2'} title="TTS" aria-label="TTS" onclick={() => {$CharConfigSubMenu = 5}}>
                 <Volume2Icon size={iconButtonSize} />
             </button>
-            <button class={$CharConfigSubMenu === 4 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.scripts : undefined} aria-label={devDebugMode.enabled ? language.scripts : undefined} onclick={() => {$CharConfigSubMenu = 4}}>
+            <button class={$CharConfigSubMenu === 4 ? 'text-textcolor' : 'text-textcolor2'} title={language.scripts} aria-label={language.scripts} onclick={() => {$CharConfigSubMenu = 4}}>
                 <Braces size={iconButtonSize} />
             </button>
         {/if}
-        <button class={$CharConfigSubMenu === 2 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? language.advancedSettings : undefined} aria-label={devDebugMode.enabled ? language.advancedSettings : undefined} onclick={() => {$CharConfigSubMenu = 2}}>
+        <button class={$CharConfigSubMenu === 2 ? 'text-textcolor' : 'text-textcolor2'} title={language.advancedSettings} aria-label={language.advancedSettings} onclick={() => {$CharConfigSubMenu = 2}}>
             <ActivityIcon size={iconButtonSize} />
         </button>
         {#if DBState.db.characters[$selectedCharID].type === 'character'}
-            <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export') : undefined} onclick={() => {$CharConfigSubMenu = 6}}>
+            <button class={$CharConfigSubMenu === 6 ? 'text-textcolor' : 'text-textcolor2'} title={DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export'} aria-label={DBState.db.language === 'ko' ? '공유 · 내보내기' : 'Share & Export'} onclick={() => {$CharConfigSubMenu = 6}}>
                 <Share2Icon size={iconButtonSize} />
             </button>
         {/if}
@@ -495,7 +494,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                 <WrenchIcon size={iconButtonSize} />
             </button>
         {/if}
-        {#if devDebugMode.enabled && currentCharacter?.chaId}
+        {#if currentCharacter?.chaId}
             <button class="text-textcolor2 hover:text-primary ml-auto cursor-pointer"
                 title={DBState.db.language === 'ko' ? '캐릭터 로컬 버전 스냅샷' : 'Character version snapshots'}
                 aria-label={DBState.db.language === 'ko' ? '캐릭터 로컬 버전 스냅샷' : 'Character version snapshots'}
@@ -505,7 +504,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         {/if}
     </div>
 {/if}
-{#if devDebugMode.enabled && currentCharacter?.chaId}
+{#if currentCharacter?.chaId}
     <SnapshotHistoryModal
         bind:open={charSnapshotOpen}
         scopeKey={`character:${currentCharacter.chaId}`}

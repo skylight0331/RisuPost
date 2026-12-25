@@ -29,11 +29,23 @@ export const screenRest = $state({
     // Browsing an inactive copy never hands it a writer lock.
     browsing: false,
     draft: '' as '' | 'sending' | 'offered' | 'failed',
-    switching: false, issue: null as SwitchIssue | null,
+    switching: false, canOpenLocal: false, issue: null as SwitchIssue | null,
     ticket: null as Ticket | null, target: null as Destination | null,
 })
 
 let releasing: Promise<boolean> | undefined
+let activationAbort: AbortController | null = null
+
+export function cancelActivation() {
+    if (!screenRest.switching) return
+    activationAbort?.abort()
+    activationAbort = null
+    screenRest.switching = false
+    screenRest.canOpenLocal = false
+    screenRest.ticket = null
+    screenRest.target = null
+    screenRest.issue = null
+}
 
 async function release(offer?: () => DraftOffer | undefined) {
     const [{ checkpointScreen }, { forageStorage }, { NodeStorage }] = await Promise.all([
@@ -95,6 +107,10 @@ const screenId = (() => {
     return id
 })()
 
+export function getActivationScreenId(): string {
+    return screenId
+}
+
 export function currentRole(status: SyncStatus | null, unreachable = false) {
     return deviceRole(status, screenId, screenRest.resting, unreachable)
 }
@@ -145,20 +161,31 @@ async function openHere(status: SyncStatus, useLocal = false) {
 export async function activateDevice(target?: Destination, localOnly = false) {
     if (screenRest.switching) return
     if (screenRest.browsing) {
-        const [{ canYieldScreen }, { alertConfirm, notifyWarning }, { language }] = await Promise.all([
-            import('./screenPresence.svelte'), import('../alert'), import('../../lang'),
+        // While browsing an inactive copy, changes aren't persisted anyway;
+        // only block if a blocking overlay or active generation is running so
+        // the user can activate from any Settings page (e.g. ConnectionSettings).
+        const [{ get }, { loadedStore, loadingOverlayStore }, { isAnyGenerating, preparingGenerations }, { alertConfirm, notifyWarning }, { language }] = await Promise.all([
+            import('svelte/store'), import('../stores.svelte'), import('../process/generationState'), import('../alert'), import('../../lang'),
         ])
-        if (!canYieldScreen()) { notifyWarning(language.deviceSync.handoffUnsaved); return }
+        const canLeavePreview = get(loadedStore) && !get(loadingOverlayStore).active
+            && !get(isAnyGenerating) && !get(preparingGenerations).size
+        if (!canLeavePreview) { notifyWarning(language.deviceSync.handoffUnsaved); return }
         if (!await alertConfirm(language.deviceSync.discardPreview) || screenRest.switching) return
         screenRest.browsing = false
     }
     screenRest.switching = true
+    screenRest.canOpenLocal = false
     screenRest.issue = null
-    if (target) screenRest.target = target
+    screenRest.target = target ?? null
+    const ctrl = activationAbort = new AbortController()
+    const localOfferTimer = setTimeout(() => {
+        if (activationAbort === ctrl && screenRest.switching) screenRest.canOpenLocal = true
+    }, 3_000)
     let opening = false
     try {
-        const { syncApi, refreshDeviceSync, deviceSyncState } = await import('./deviceSyncStatus.svelte')
+        const { syncApi, refreshDeviceSync, deviceSyncState, waitForSyncStatusUpdate } = await import('./deviceSyncStatus.svelte')
         if (!await restThisScreen()) return
+        if (ctrl.signal.aborted) return
         let ticket = screenRest.ticket
         if (!ticket || target || localOnly) {
             const result = await syncApi('/api/sync/pause', {
@@ -166,11 +193,13 @@ export async function activateDevice(target?: Destination, localOnly = false) {
                 // Changing tabs on the very same server must not implicitly
                 // restart an intentionally paused second database.
                 keepPaused: !screenRest.target,
-            })
+            }, 'POST', ctrl.signal)
+            if (ctrl.signal.aborted) return
             if (!result.ok) throw Error('Activation failed')
             ticket = result.data.activeDevice
             if (!ticket && localOnly) {
                 const status = await refreshDeviceSync()
+                if (ctrl.signal.aborted) return
                 if (!status) throw Error('No local status')
                 await openHere(status, true)
                 opening = true
@@ -181,8 +210,9 @@ export async function activateDevice(target?: Destination, localOnly = false) {
         }
         const started = performance.now()
         let delay = 75
-        while (true) {
+        while (!ctrl.signal.aborted) {
             const status = await refreshDeviceSync()
+            if (ctrl.signal.aborted) return
             if (!status || deviceSyncState.unreachable) throw Error('Device server unavailable')
             const outcome = switchResult(status, ticket, screenId)
             if (outcome === 'ready') {
@@ -192,7 +222,10 @@ export async function activateDevice(target?: Destination, localOnly = false) {
             }
             if (outcome !== 'pending') {
                 screenRest.issue = outcome
-                if (outcome === 'handoffNewer') screenRest.ticket = null
+                if (outcome === 'handoffNewer') {
+                    screenRest.ticket = null
+                    screenRest.target = null
+                }
                 return
             }
             if (performance.now() - started > (status.progress ? 120_000 : 12_000)) {
@@ -200,15 +233,24 @@ export async function activateDevice(target?: Destination, localOnly = false) {
                 screenRest.issue = peer?.state === 'offline' || peer?.state === 'paused' ? 'handoffOffline' : 'handoffWaiting'
                 // A retry should also reprobe a previously unreachable peer.
                 screenRest.ticket = null
+                screenRest.target = null
                 return
             }
-            await new Promise(resolve => setTimeout(resolve, delay))
+            await waitForSyncStatusUpdate(delay, ctrl.signal)
             delay = Math.min(Math.round(delay * 1.6), 700)
         }
     } catch {
-        screenRest.issue = 'handoffError'
-        screenRest.ticket = null
+        if (!ctrl.signal.aborted) {
+            screenRest.issue = 'handoffError'
+            screenRest.ticket = null
+            screenRest.target = null
+        }
     } finally {
-        if (!opening) screenRest.switching = false
+        clearTimeout(localOfferTimer)
+        if (activationAbort === ctrl) activationAbort = null
+        if (!opening) {
+            screenRest.switching = false
+            screenRest.canOpenLocal = false
+        }
     }
 }

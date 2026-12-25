@@ -418,6 +418,63 @@ fn allowed_cloud_method(m: &str) -> Option<Method> {
     }
 }
 
+fn is_blocked_cloud_url(parsed: &reqwest::Url) -> bool {
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return true;
+    }
+    match parsed.host() {
+        None => true,
+        Some(url::Host::Domain(dom)) => {
+            let lower = dom.trim_end_matches('.').to_ascii_lowercase();
+            lower == "localhost"
+                || lower.ends_with(".localhost")
+                || lower == "metadata.google.internal"
+        }
+        Some(url::Host::Ipv4(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                v4.is_loopback()
+                    || v4.is_unspecified()
+                    || v4.is_link_local()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+            } else {
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || (ip.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+            }
+        }
+    }
+}
+
+fn cloud_sync_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(120))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("Too many cloud sync redirects");
+                }
+                if is_blocked_cloud_url(attempt.url()) {
+                    return attempt.error("Redirect to blocked cloud target");
+                }
+                attempt.follow()
+            }))
+            .build()
+            .expect("cloud sync HTTP client")
+    })
+}
+
 async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
@@ -442,6 +499,11 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("{}")
         .to_string();
+    let incoming_content_len = req
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
 
     let Ok(parsed) = reqwest::Url::parse(&target_url) else {
         return express::error(400, "Invalid x-cloud-url");
@@ -449,25 +511,15 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
     if !matches!(parsed.scheme(), "https" | "http") {
         return express::error(400, "Only http/https cloud URLs are supported");
     }
-    if let Some(host) = parsed.host_str() {
-        let lower = host.to_ascii_lowercase();
-        if lower == "localhost" || lower == "127.0.0.1" || lower == "::1" || lower == "0.0.0.0" {
-            return express::error(403, "Loopback cloud target is not allowed");
-        }
+    if is_blocked_cloud_url(&parsed) {
+        return express::error(403, "Blocked cloud target address");
     }
     let Some(method) = allowed_cloud_method(&method_str) else {
         return express::error(400, "Unsupported cloud HTTP method");
     };
 
-    let body_bytes = match axum::body::to_bytes(req.into_body(), 256 * 1024 * 1024).await {
-        Ok(b) => b,
-        Err(e) => return express::error(413, format!("Cloud sync body too large: {e}")),
-    };
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(120)).build() {
-        Ok(c) => c,
-        Err(e) => return express::error(500, e.to_string()),
-    };
-    let mut builder = client.request(method, parsed);
+    let client = cloud_sync_client();
+    let mut builder = client.request(method.clone(), parsed);
     if let Ok(map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&headers_json) {
         for (k, v) in map {
             if let Some(vs) = v.as_str() {
@@ -477,22 +529,43 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
             }
         }
     }
-    if !body_bytes.is_empty() {
-        builder = builder.body(body_bytes);
+    // Stream upload bodies directly without buffering up to 256 MiB in server RAM.
+    let has_body = matches!(
+        method.as_str(),
+        "PUT" | "POST" | "PROPFIND" | "MKCOL"
+    ) && incoming_content_len != Some(0);
+    if has_body {
+        if let Some(len) = incoming_content_len {
+            builder = builder.header(reqwest::header::CONTENT_LENGTH, len);
+        }
+        let body_stream = req.into_body().into_data_stream();
+        builder = builder.body(reqwest::Body::wrap_stream(body_stream));
     }
     match builder.send().await {
         Ok(resp) => {
-            let status = resp.status().as_u16();
+            let status = resp.status();
             let ct = resp
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_string();
-            match resp.bytes().await {
-                Ok(bytes) => express::bytes(status, &ct, bytes),
-                Err(e) => express::error(502, format!("Cloud sync response body failed: {e}")),
+            let cl = resp.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
+            let stream = resp.bytes_stream();
+            let mut out = axum::response::Response::new(axum::body::Body::from_stream(stream));
+            *out.status_mut() = axum::http::StatusCode::from_u16(status.as_u16())
+                .unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
+            if let Ok(ct_val) = HeaderValue::from_str(&ct) {
+                out.headers_mut().insert(axum::http::header::CONTENT_TYPE, ct_val);
             }
+            if let Some(cl_val) = cl.and_then(|v| v.to_str().ok().and_then(|s| HeaderValue::from_str(s).ok())) {
+                out.headers_mut().insert(axum::http::header::CONTENT_LENGTH, cl_val);
+            }
+            out.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, no-transform"),
+            );
+            out
         }
         Err(e) => express::error(502, format!("Cloud sync request failed: {e}")),
     }

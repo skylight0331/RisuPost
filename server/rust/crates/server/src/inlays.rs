@@ -311,11 +311,12 @@ impl InlayStore {
             if name == MIGRATION_MARKER || name.ends_with(".meta.json") {
                 continue;
             }
-            let ext = normalize_ext(Some(extname(&name)));
-            // name.slice(0, -(ext.length + 1)) in UTF-16 units
-            let units: Vec<u16> = name.encode_utf16().collect();
-            let cut = ext.encode_utf16().count() + 1;
-            let id = if cut <= units.len() { String::from_utf16_lossy(&units[..units.len() - cut]) } else { String::new() };
+            let (id_raw, ext_raw) = match name.rfind('.') {
+                Some(i) if i > 0 => (&name[..i], &name[i + 1..]),
+                _ => (name.as_str(), ""),
+            };
+            let ext = normalize_ext(Some(ext_raw));
+            let id = id_raw.to_string();
             if !is_safe_id(&id) {
                 continue;
             }
@@ -382,29 +383,33 @@ impl InlayStore {
     }
 
     /// Cheap summary `(count, total_bytes, max_mtime_ms)` of raw-name inlay files
-    /// so `sync_version()` detects added/changed inlay files without reading bodies.
+    /// so `sync_version()` detects added/changed inlay files without reading bodies or sorting.
     pub fn summary_raw(&self) -> io::Result<(u64, u64, u64)> {
-        match self.dir_files() {
-            Ok(v) => {
-                let mut count = 0u64;
-                let mut bytes = 0u64;
-                let mut max_mt = 0u64;
-                for (n, m) in v {
-                    if !Self::is_raw_name(&n) {
-                        continue;
-                    }
-                    count += 1;
-                    bytes = bytes.saturating_add(m.len());
-                    let mt = mtime_ms(&m).max(0.0) as u64;
-                    if mt > max_mt {
-                        max_mt = mt;
-                    }
-                }
-                Ok((count, bytes, max_mt))
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(r) => r,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0, 0)),
+            Err(e) => return Err(e),
+        };
+        let mut count = 0u64;
+        let mut bytes = 0u64;
+        let mut max_mt = 0u64;
+        for entry in rd.flatten() {
+            let n = entry.file_name().to_string_lossy().into_owned();
+            if !Self::is_raw_name(&n) {
+                continue;
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((0, 0, 0)),
-            Err(e) => Err(e),
+            let Ok(m) = entry.metadata() else { continue };
+            if !m.is_file() {
+                continue;
+            }
+            count += 1;
+            bytes = bytes.saturating_add(m.len());
+            let mt = mtime_ms(&m).max(0.0) as u64;
+            if mt > max_mt {
+                max_mt = mt;
+            }
         }
+        Ok((count, bytes, max_mt))
     }
 
     pub fn read_raw(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
@@ -419,17 +424,24 @@ impl InlayStore {
     }
 
     /// Store a raw file unless one with that name exists (written under a
-    /// name listings skip, then renamed). True = written.
+    /// unique temp name listings skip, then atomically renamed). True = written.
     pub fn write_raw_if_missing(&self, name: &str, bytes: &[u8]) -> io::Result<bool> {
         if !Self::is_raw_name(name) {
             return Ok(false);
         }
         self.ensure_dir()?;
+        self.write_raw_if_missing_unchecked_dir(name, bytes)
+    }
+
+    fn write_raw_if_missing_unchecked_dir(&self, name: &str, bytes: &[u8]) -> io::Result<bool> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(1);
         let target = self.dir.join(name);
         if target.exists() {
             return Ok(false);
         }
-        let partial = self.dir.join(format!(".partial-{}-{name}", std::process::id()));
+        let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
+        let partial = self.dir.join(format!(".partial-{}-{seq}-{name}", std::process::id()));
         let r = (|| -> io::Result<bool> {
             std::fs::write(&partial, bytes)?;
             if target.exists() {
@@ -438,8 +450,25 @@ impl InlayStore {
             std::fs::rename(&partial, &target)?;
             Ok(true)
         })();
-        let _ = std::fs::remove_file(&partial);
+        if !matches!(r, Ok(true)) {
+            let _ = std::fs::remove_file(&partial);
+        }
         r
+    }
+
+    /// Batch version of [`write_raw_if_missing`] that ensures the directory once.
+    pub fn write_raw_many_if_missing(&self, items: &[(String, bytes::Bytes)]) -> io::Result<u64> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        self.ensure_dir()?;
+        let mut written = 0u64;
+        for (name, value) in items {
+            if Self::is_raw_name(name) && self.write_raw_if_missing_unchecked_dir(name, value)? {
+                written += 1;
+            }
+        }
+        Ok(written)
     }
 
     // ── kv payload shapes ──

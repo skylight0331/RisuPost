@@ -1,7 +1,6 @@
 <script lang="ts">
     import { HistoryIcon, SaveIcon, RotateCcwIcon, Trash2Icon, XIcon, ChevronDownIcon, ChevronRightIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { notifySuccess, notifyWarning } from 'src/ts/alert'
     import {
         computeObjectDiffSummary,
@@ -30,7 +29,7 @@
 
     const snapshots = $derived.by(() => {
         void revision
-        if (!open || !devDebugMode.enabled) return [] as LocalSnapshot[]
+        if (!open) return [] as LocalSnapshot[]
         return listSnapshots(scopeKey)
     })
 
@@ -61,9 +60,9 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (devDebugMode.enabled && open && e.key === 'Escape') { e.preventDefault(); open = false } }} />
+<svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.preventDefault(); open = false } }} />
 
-{#if devDebugMode.enabled && open}
+{#if open}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="fixed inset-0 z-[125] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"

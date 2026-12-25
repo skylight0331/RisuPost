@@ -52,24 +52,63 @@ pub struct Network {
     pub kind: &'static str,
 }
 
-/// IPv4 addresses of this machine on its networks, with their broadcast addresses.
+fn is_virtual_adapter_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("vethernet")
+        || lower.contains("wsl")
+        || lower.contains("docker")
+        || lower.contains("hyper-v")
+        || lower.contains("vmware")
+        || lower.contains("vmnet")
+        || lower.contains("vbox")
+        || lower.starts_with("virbr")
+        || lower.starts_with("br-")
+        || lower.contains("virtual")
+}
+
+/// IPv4 addresses of this machine on its private/Tailscale networks, filtered
+/// to exclude link-local (169.254.x.x), public, and non-routable adapters, and
+/// ordered so real physical Wi-Fi/Ethernet LANs rank ahead of virtual bridges.
 pub fn local_networks() -> Vec<Network> {
-    let mut out = Vec::new();
-    let Ok(ifs) = if_addrs::get_if_addrs() else { return out };
+    let mut out: Vec<(u8, Network)> = Vec::new();
+    let Ok(ifs) = if_addrs::get_if_addrs() else { return Vec::new() };
     for i in ifs {
         if i.is_loopback() {
             continue;
         }
         if let if_addrs::IfAddr::V4(v4) = &i.addr {
+            if v4.ip.is_link_local() || v4.ip.is_unspecified() || v4.ip.is_broadcast() {
+                continue;
+            }
             let a = v4.ip.octets();
-            let m = v4.netmask.octets();
-            let b = Ipv4Addr::new(a[0] | !m[0], a[1] | !m[1], a[2] | !m[2], a[3] | !m[3]);
             let address = v4.ip.to_string();
-            let kind = if is_tailscale_address(&address) { "tailscale" } else { "lan" };
-            out.push(Network { address, broadcast: b.to_string(), kind });
+            let is_ts = is_tailscale_address(&address);
+            let is_private_lan = a[0] == 10 || (a[0] == 192 && a[1] == 168) || (a[0] == 172 && (16..=31).contains(&a[1]));
+            if !is_ts && !is_private_lan {
+                continue;
+            }
+            let m = v4.netmask.octets();
+            // Skip /32 point-to-point broadcast (broadcast == own IP)
+            let broadcast = if v4.netmask == Ipv4Addr::BROADCAST {
+                String::new()
+            } else {
+                Ipv4Addr::new(a[0] | !m[0], a[1] | !m[1], a[2] | !m[2], a[3] | !m[3]).to_string()
+            };
+            let kind = if is_ts { "tailscale" } else { "lan" };
+            let rank = if is_ts {
+                3
+            } else if is_virtual_adapter_name(&i.name) {
+                2
+            } else if a[0] == 172 && (16..=31).contains(&a[1]) {
+                1
+            } else {
+                0
+            };
+            out.push((rank, Network { address, broadcast, kind }));
         }
     }
-    out
+    out.sort_by_key(|(rank, _)| *rank);
+    out.into_iter().map(|(_, n)| n).collect()
 }
 
 pub fn discovery_port(env: &std::collections::HashMap<String, String>) -> u16 {
@@ -97,50 +136,79 @@ pub struct LanState {
     pub tailscale: bool,
 }
 
-/// Best-effort cached Tailscale MagicDNS hostname (`<host>.<tailnet>.ts.net`),
-/// queried via `tailscale status --json` at most once every 60 seconds.
+static TS_DNS_CACHE: LazyLock<Mutex<Option<(Instant, Option<String>)>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Non-blocking cached Tailscale MagicDNS lookup (never blocks a Tokio worker).
+/// Use [`tailscale_dns_name_async`] in async handlers to refresh with a 1.5s timeout.
 pub fn tailscale_dns_name() -> Option<String> {
-    static CACHE: LazyLock<Mutex<Option<(Instant, Option<String>)>>> = LazyLock::new(|| Mutex::new(None));
-    if let Ok(guard) = CACHE.lock() {
+    if let Ok(guard) = TS_DNS_CACHE.lock() {
         if let Some((at, ref cached)) = *guard {
             if at.elapsed() < Duration::from_secs(60) {
                 return cached.clone();
             }
         }
     }
-    let found = (|| -> Option<String> {
-        let mut cmd = std::process::Command::new("tailscale");
-        cmd.args(["status", "--json"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    None
+}
+
+/// Async Tailscale MagicDNS hostname (`<host>.<tailnet>.ts.net`), queried via
+/// `tailscale status --json` at most once every 60 seconds with a 1.5s timeout.
+pub async fn tailscale_dns_name_async() -> Option<String> {
+    if let Ok(guard) = TS_DNS_CACHE.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < Duration::from_secs(60) {
+                return cached.clone();
+            }
         }
-        let out = cmd.output().ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-        let dns = val
-            .get("Self")
-            .and_then(|s| s.get("DNSName"))
-            .and_then(|d| d.as_str())?
-            .trim()
-            .trim_end_matches('.')
-            .to_string();
-        if dns.is_empty() { None } else { Some(dns) }
-    })();
-    if let Ok(mut guard) = CACHE.lock() {
-        *guard = Some((Instant::now(), found.clone()));
     }
-    found
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(mut guard) = TS_DNS_CACHE.lock() {
+            *guard = Some((Instant::now(), None));
+        }
+        return None;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let task = tokio::task::spawn_blocking(|| {
+            let mut cmd = std::process::Command::new("tailscale");
+            cmd.args(["status", "--json"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            cmd.output()
+        });
+        let found = match tokio::time::timeout(Duration::from_millis(1500), task).await {
+            Ok(Ok(Ok(out))) if out.status.success() => serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                .ok()
+                .and_then(|val| {
+                    val.get("Self")
+                        .and_then(|s| s.get("DNSName"))
+                        .and_then(|d| d.as_str())
+                        .map(|s| s.trim().trim_end_matches('.').to_string())
+                })
+                .filter(|s| !s.is_empty()),
+            _ => None,
+        };
+        if let Ok(mut guard) = TS_DNS_CACHE.lock() {
+            *guard = Some((Instant::now(), found.clone()));
+        }
+        found
+    }
 }
 
 impl LanState {
     pub fn to_json(&self) -> serde_json::Value {
         let ts_dns = if self.tailscale { tailscale_dns_name() } else { None };
+        self.to_json_with_dns(ts_dns)
+    }
+
+    pub fn to_json_with_dns(&self, ts_dns: Option<String>) -> serde_json::Value {
         json!({
             "enabled": self.enabled,
             "port": self.port,
@@ -148,6 +216,11 @@ impl LanState {
             "tailscale": self.tailscale,
             "tailscaleDns": ts_dns,
         })
+    }
+
+    pub async fn to_json_async(&self) -> serde_json::Value {
+        let ts_dns = if self.tailscale { tailscale_dns_name_async().await } else { None };
+        self.to_json_with_dns(ts_dns)
     }
 }
 
@@ -191,10 +264,17 @@ impl Lan {
                 let reply = serde_json::to_vec(&json!({"app": self.app_tag, "deviceId": self.device_id, "name": self.name, "port": port})).unwrap();
                 tokio::spawn(async move {
                     let mut buf = [0u8; 512];
+                    let mut consecutive_errs = 0u32;
                     loop {
                         tokio::select! {
                             r = sock.recv_from(&mut buf) => {
-                                let Ok((n, from)) = r else { continue };
+                                let Ok((n, from)) = r else {
+                                    consecutive_errs = consecutive_errs.saturating_add(1);
+                                    let backoff = (consecutive_errs.min(20) as u64) * 50;
+                                    tokio::time::sleep(Duration::from_millis(backoff)).await;
+                                    continue;
+                                };
+                                consecutive_errs = 0;
                                 if &buf[..n] == PROBE {
                                     let _ = sock.send_to(&reply, from).await;
                                 }
@@ -233,35 +313,63 @@ impl Lan {
     }
 
     /// Devices on the local network that accept sync, other than this one:
-    /// (deviceId, name, url).
+    /// (deviceId, name, url). Sends a second UDP probe burst after 180ms to
+    /// overcome Wi-Fi broadcast packet loss.
     pub async fn discover(&self, timeout: Duration) -> Vec<(String, String, String)> {
+        self.discover_inner(timeout, None).await
+    }
+
+    /// Fast targeted relocation lookup: returns immediately as soon as `target_id` answers.
+    pub async fn discover_peer(&self, target_id: &str, timeout: Duration) -> Option<(String, String, String)> {
+        self.discover_inner(timeout, Some(target_id)).await.into_iter().find(|(id, _, _)| id == target_id)
+    }
+
+    async fn discover_inner(&self, timeout: Duration, stop_on_id: Option<&str>) -> Vec<(String, String, String)> {
         let mut found: indexmap::IndexMap<String, (String, String)> = indexmap::IndexMap::new();
         let Ok(sock) = bind_udp(0, false) else { return Vec::new() };
         let _ = sock.set_broadcast(true);
         let mut targets: indexmap::IndexSet<String> = indexmap::IndexSet::new();
         targets.insert("127.0.0.1".into());
         targets.insert("255.255.255.255".into());
-        for n in local_networks().into_iter().filter(|n| n.kind == "lan") {
+        for n in local_networks().into_iter().filter(|n| n.kind == "lan" && !n.broadcast.is_empty()) {
             targets.insert(n.broadcast);
         }
-        for t in &targets {
-            if let Ok(ip) = t.parse::<Ipv4Addr>() {
-                let _ = sock.send_to(PROBE, SocketAddr::from((ip, self.discovery_port))).await;
-            }
+        let target_addrs: Vec<SocketAddr> = targets
+            .iter()
+            .filter_map(|t| t.parse::<Ipv4Addr>().ok().map(|ip| SocketAddr::from((ip, self.discovery_port))))
+            .collect();
+        for addr in &target_addrs {
+            let _ = sock.send_to(PROBE, *addr).await;
         }
-        let deadline = tokio::time::Instant::now() + timeout;
+        let start = tokio::time::Instant::now();
+        let deadline = start + timeout;
+        let retry_at = start + Duration::from_millis(180);
+        let mut retried = timeout <= Duration::from_millis(200);
         let mut buf = vec![0u8; 2048];
         loop {
-            let r = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await;
+            let wait_until = if !retried { retry_at.min(deadline) } else { deadline };
+            let r = tokio::time::timeout_at(wait_until, sock.recv_from(&mut buf)).await;
             let Ok(Ok((n, from))) = r else {
                 if r.is_err() {
+                    if !retried && tokio::time::Instant::now() < deadline {
+                        retried = true;
+                        for addr in &target_addrs {
+                            let _ = sock.send_to(PROBE, *addr).await;
+                        }
+                        continue;
+                    }
                     break;
                 }
+                // Brief sleep avoids spinning on persistent ICMP/WSAECONNRESET errors
+                tokio::time::sleep(Duration::from_millis(10)).await;
                 continue;
             };
             let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else { continue };
             let Some(id) = reply.get("deviceId").and_then(|v| v.as_str()) else { continue };
-            let port = reply.get("port").and_then(|v| v.as_f64()).filter(|p| p.fract() == 0.0);
+            let port = reply
+                .get("port")
+                .and_then(|v| v.as_f64())
+                .filter(|p| p.fract() == 0.0 && *p >= 1.0 && *p <= 65535.0);
             if reply.get("app").and_then(|v| v.as_str()) != Some(self.app_tag) || id == self.device_id || port.is_none() {
                 continue;
             }
@@ -274,7 +382,10 @@ impl Lan {
                 std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v| v.to_string()).unwrap_or_else(|| v6.to_string()),
                 std::net::IpAddr::V4(v4) => v4.to_string(),
             };
-            found.insert(id.to_string(), (name, format!("http://{host}:{}", port.unwrap() as i64)));
+            found.insert(id.to_string(), (name, format!("http://{host}:{}", port.unwrap() as u16)));
+            if stop_on_id == Some(id) {
+                break;
+            }
         }
         found.into_iter().map(|(id, (name, url))| (id, name, url)).collect()
     }

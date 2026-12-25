@@ -72,12 +72,23 @@ impl Remote {
             req = req.header(TOKEN_HEADER, self.token.as_str());
         }
         if path == "/api/sync/version" { req = req.header("x-risu-chat-blocks", "1").header("x-risu-handoff-draft", "1"); }
+        // Avoid wasting pure-Rust Brotli CPU on already-compressed media blobs,
+        // and prefer fast gzip over Brotli q4 on structured sync responses.
+        if path == "/api/sync/blobs/read" {
+            req = req.header("accept-encoding", "identity");
+        } else if matches!(path, "/api/sync/index" | "/api/sync/entities" | "/api/sync/blobs") {
+            req = req.header("accept-encoding", "gzip");
+        }
         let mut sent = 0usize;
         req = match body {
             Body::None => req,
             Body::Packed(v) => {
-                let (b, gzip) = if self.local.is_some() && matches!(path, "/api/sync/apply" | "/api/sync/apply-blocks") {
+                let is_apply = self.local.is_some() && matches!(path, "/api/sync/apply" | "/api/sync/apply-blocks");
+                let (b, gzip) = if is_apply {
                     tokio::task::spawn_blocking(move || chat_blocks::encode(&v)).await.map_err(|e| SyncError::new(e.to_string()))?
+                } else if path == "/api/sync/blobs/write" {
+                    let packed = tokio::task::spawn_blocking(move || crate::risusave::pack(&v)).await.map_err(|e| SyncError::new(e.to_string()))?;
+                    (packed, false)
                 } else {
                     (crate::risusave::pack(&v), false)
                 };
@@ -86,9 +97,30 @@ impl Remote {
                 req.header("content-type", "application/octet-stream").body(b)
             }
             Body::Json(v) => {
-                let b = crate::jsjson::to_vec(&v);
-                sent = b.len();
-                req.header("content-type", "application/json").body(b)
+                let raw = crate::jsjson::to_vec(&v);
+                if path == "/api/sync/base" && raw.len() >= 16 * 1024 {
+                    let zipped = tokio::task::spawn_blocking(move || {
+                        use std::io::Write;
+                        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                        enc.write_all(&raw).ok()?;
+                        let out = enc.finish().ok()?;
+                        (out.len() + 256 < raw.len()).then_some(out)
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    if let Some(z) = zipped {
+                        sent = z.len();
+                        req.header("content-type", "application/json").header("content-encoding", "gzip").body(z)
+                    } else {
+                        let b = crate::jsjson::to_vec(&v);
+                        sent = b.len();
+                        req.header("content-type", "application/json").body(b)
+                    }
+                } else {
+                    sent = raw.len();
+                    req.header("content-type", "application/json").body(raw)
+                }
             }
         };
         let resp = req.send().await.map_err(|e| transport_error(path, e))?;
@@ -117,14 +149,23 @@ impl Remote {
             return Err(e);
         }
         if ct.contains("application/octet-stream") {
-            crate::risusave::unpack(&bytes, false).map_err(|e| SyncError::new(format!("{path}: {}", e.0)))
+            if bytes.len() >= 64 * 1024 {
+                let path_owned = path.to_string();
+                tokio::task::spawn_blocking(move || {
+                    crate::risusave::unpack(&bytes, false).map_err(|e| SyncError::new(format!("{path_owned}: {}", e.0)))
+                })
+                .await
+                .map_err(|e| SyncError::new(e.to_string()))?
+            } else {
+                crate::risusave::unpack(&bytes, false).map_err(|e| SyncError::new(format!("{path}: {}", e.0)))
+            }
         } else {
             crate::jsjson::parse(&bytes).map_err(|e| SyncError::new(format!("{path}: {e}")))
         }
     }
 
     pub(super) async fn identify(&self, expected: &str) -> Result<(), SyncError> {
-        let hello = self.call("/api/sync/hello", reqwest::Method::GET, Body::None, Duration::from_secs(4)).await?;
+        let hello = self.call("/api/sync/hello", reqwest::Method::GET, Body::None, Duration::from_secs(2)).await?;
         if hello.get("app").as_str() != Some(APP_TAG) || hello.get("deviceId").as_str() != Some(expected) {
             return Err(SyncError { offline: true, ..SyncError::coded("Another device answered at that address.", "OTHER_DEVICE") });
         }
@@ -140,7 +181,7 @@ impl Remote {
     }
 
     pub(super) async fn revision(&self) -> Result<u64, SyncError> {
-        let v = self.call("/api/sync/version?revision=1", reqwest::Method::GET, Body::None, Duration::from_secs(4)).await?;
+        let v = self.call("/api/sync/version?revision=1", reqwest::Method::GET, Body::None, Duration::from_secs(2)).await?;
         if v.get("protocol").as_f64() != Some(PROTOCOL as f64) {
             return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
         }

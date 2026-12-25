@@ -3,7 +3,6 @@
     import { HardDriveIcon } from "@lucide/svelte"
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { AccessibilityIcon, ActivityIcon, BookOpenIcon, PackageIcon, PaletteIcon, BotIcon, CodeIcon, CogIcon, ContactIcon, FlaskConicalIcon, ImageIcon, LanguagesIcon, MonitorIcon, MonitorSmartphoneIcon, Sailboat, ScrollTextIcon, SearchIcon, UserIcon, CircleXIcon, KeyboardIcon, TruckIcon, FileBoxIcon, Volume2Icon, HeartIcon, BrainIcon, RefreshCwIcon, ZapIcon, CheckIcon, LoaderCircleIcon, XIcon, SparklesIcon } from "@lucide/svelte";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     import { syncRapidCbsState } from "src/ts/parser/rapidCbs";
     import { notifyError, notifyInfo, notifySuccess } from "src/ts/alert";
     import { uiMode } from '../NewUI/uiMode.svelte'
@@ -78,7 +77,7 @@
         !!(DBState.db.openAIKey || DBState.db.claudeAPIKey || DBState.db.google?.accessToken || DBState.db.proxyKey || DBState.db.openrouterKey || DBState.db.nanogptKey || (DBState.db.customModels?.length ?? 0) > 0 || (DBState.db.modelPresets?.length ?? 0) > 0)
     )
     const showQuickOnboarding = $derived(
-        devDebugMode.enabled && !$isLite && !onboardingDismissed && (!onboardingHasChars || !onboardingHasModel)
+        !$isLite && !onboardingDismissed && (!onboardingHasChars || !onboardingHasModel)
     )
     const rapidCbsEnabled = $derived(!!DBState.db.useRapidCbs)
     const rapidCbsCopy = $derived.by(() => {
@@ -191,7 +190,7 @@
     <div class="text-xs text-textcolor2 px-1 font-semibold" class:mt-3={!first} class:mt-1={first}>{label}</div>
 {/snippet}
 <div class="h-full w-full flex flex-col items-center rs-setting-cont" class:bg-bgcolor={$MobileGUI} class:setting-bg={!$MobileGUI}>
-    {#if !$isLite && !(devDebugMode.enabled && rapidCbsBannerDismissed)}
+    {#if !$isLite && !rapidCbsBannerDismissed}
         <div class="w-full max-w-4xl shrink-0 px-3 sm:px-4 py-2 border-b border-darkborderc bg-darkbg z-20">
             <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors {rapidCbsEnabled ? 'border-primary bg-primary/15' : 'border-darkborderc bg-bgcolor'}">
                 <div class="flex items-center gap-2 min-w-0">
@@ -217,17 +216,15 @@
                             <span>{rapidCbsCopy.tryBtn}</span>
                         {/if}
                     </button>
-                    {#if devDebugMode.enabled}
-                        <button
-                            type="button"
-                            onclick={dismissRapidCbsBanner}
-                            title={language.close}
-                            aria-label={language.close}
-                            class="p-1 rounded-md text-textcolor2 hover:text-textcolor hover:bg-darkbg cursor-pointer transition-colors"
-                        >
-                            <XIcon size={14} />
-                        </button>
-                    {/if}
+                    <button
+                        type="button"
+                        onclick={dismissRapidCbsBanner}
+                        title={language.close}
+                        aria-label={language.close}
+                        class="p-1 rounded-md text-textcolor2 hover:text-textcolor hover:bg-darkbg cursor-pointer transition-colors"
+                    >
+                        <XIcon size={14} />
+                    </button>
                 </div>
             </div>
         </div>

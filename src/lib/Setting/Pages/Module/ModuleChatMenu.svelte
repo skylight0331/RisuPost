@@ -9,7 +9,6 @@
     import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte';
     import { selectedCharID } from "src/ts/stores.svelte";
     import { openSettings, SettingsRoute } from "src/ts/routing";
-    import { devDebugMode } from "src/ts/devDebugMode.svelte";
     interface Props {
         close?: any;
         alertMode?: boolean;
@@ -30,7 +29,6 @@
     const groups = $derived(groupByFolder(DBState.db.modules.map(m => m.folderId), DBState.db.moduleFolders ?? []))
 
     const activeCounts = $derived.by(() => {
-        if (!devDebugMode.enabled) return { global: 0, char: 0, chat: 0 }
         const chatMods = new Set(currentChat()?.modules ?? [])
         const charMods = new Set(DBState.db.characters[$selectedCharID]?.modules ?? [])
         const globalMods = new Set(DBState.db.enabledModules ?? [])
@@ -55,7 +53,7 @@
 
     function matches(index: number) {
         const rmodule = DBState.db.modules[index]
-        if (devDebugMode.enabled && activeOnly && !isActiveModule(index)) return false
+        if (activeOnly && !isActiveModule(index)) return false
         return !query || `${rmodule?.name ?? ''}\n${rmodule?.description ?? ''}`.toLocaleLowerCase().includes(query)
     }
 
@@ -94,7 +92,7 @@
 {#snippet picker()}
         <span class="text-sm text-textcolor2">{language.chatModulesInfo}</span>
 
-        {#if devDebugMode.enabled && !alertMode}
+        {#if !alertMode}
             <div class="flex flex-wrap items-center justify-between gap-2 mt-3 px-2 py-1.5 rounded-md border border-darkborderc bg-bgcolor/60 text-xs">
                 <div class="flex items-center gap-2 text-textcolor2">
                     <span class="inline-flex items-center gap-1 text-emerald-500"><GlobeIcon size={12} />{activeCounts.global}</span>
@@ -125,7 +123,7 @@
             {@const visible = group.indexes.filter(matches)}
             {@const key = group.folder?.id ?? ''}
             {@const hasHeader = true}
-            {@const open = !!query || (devDebugMode.enabled && activeOnly) || (key === '' ? !expanded.has(key) : expanded.has(key))}
+            {@const open = !!query || activeOnly || (key === '' ? !expanded.has(key) : expanded.has(key))}
             {#if visible.length > 0}
                 {#if hasHeader}
                     <button class="flex items-center gap-2 w-full rounded-md px-2 py-2 mt-1 border-t border-darkborderc text-textcolor cursor-pointer hover:bg-selected/30 select-none" onclick={() => toggle(key)}>

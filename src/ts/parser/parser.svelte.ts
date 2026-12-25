@@ -218,7 +218,6 @@ function renderMarkdown(md:markdownit, data:string, inline = false){
 // so a hit is the same string. Bounded by the characters it holds.
 import { isLowSpecDevice } from '../gui/lowSpec.svelte'
 import { registerMemoryTrimHook } from '../memoryTrim'
-import { isDevDebugMode } from '../devDebugMode.svelte'
 
 const mdRenderCache = new Map<string, string>()
 let mdRenderCacheKey = ''
@@ -519,13 +518,11 @@ registerMemoryTrimHook(() => {
     mdRenderCache.clear()
     mdRenderCacheChars = 0
     fileSrcCache.clear()
-    if (isDevDebugMode()) {
-        trimCache.clear()
-        trimCacheChars = 0
-        styleDecodeCache.clear()
-        styleDecodeCacheChars = 0
-        blobUrlCache.clear()
-    }
+    trimCache.clear()
+    trimCacheChars = 0
+    styleDecodeCache.clear()
+    styleDecodeCacheChars = 0
+    blobUrlCache.clear()
 })
 
 async function getFileSrcCached(path:string){
@@ -1213,34 +1210,23 @@ export function trimMarkdown(data:string){
     const cacheKey = (DBState.db?.hideAllImages ? '1|' : '0|') + data
     let cached = trimCache.get(cacheKey)
     if (cached !== undefined) {
-        if (isDevDebugMode()) {
-            trimCache.delete(cacheKey)
-            trimCache.set(cacheKey, cached)
-        }
+        trimCache.delete(cacheKey)
+        trimCache.set(cacheKey, cached)
         return cached
     }
     cached = trimMarkdownUncached(data)
-    if (isDevDebugMode()) {
-        const maxChars = isLowSpecDevice() ? 750_000 : 3_000_000
-        const entryChars = cacheKey.length + cached.length
-        if (entryChars <= maxChars / 2) {
-            while (trimCache.size > 0 && (trimCache.size >= TRIM_CACHE_MAX || trimCacheChars + entryChars > maxChars)) {
-                const firstKey = trimCache.keys().next().value
-                if (firstKey === undefined) break
-                const prev = trimCache.get(firstKey)
-                trimCache.delete(firstKey)
-                if (prev !== undefined) trimCacheChars = Math.max(0, trimCacheChars - (firstKey.length + prev.length))
-            }
-            trimCache.set(cacheKey, cached)
-            trimCacheChars += entryChars
-        }
-    } else {
-        if (trimCache.size >= TRIM_CACHE_MAX) {
-            // evict oldest entry
+    const maxChars = isLowSpecDevice() ? 750_000 : 3_000_000
+    const entryChars = cacheKey.length + cached.length
+    if (entryChars <= maxChars / 2) {
+        while (trimCache.size > 0 && (trimCache.size >= TRIM_CACHE_MAX || trimCacheChars + entryChars > maxChars)) {
             const firstKey = trimCache.keys().next().value
-            if (firstKey !== undefined) trimCache.delete(firstKey)
+            if (firstKey === undefined) break
+            const prev = trimCache.get(firstKey)
+            trimCache.delete(firstKey)
+            if (prev !== undefined) trimCacheChars = Math.max(0, trimCacheChars - (firstKey.length + prev.length))
         }
         trimCache.set(cacheKey, cached)
+        trimCacheChars += entryChars
     }
     return cached
 }
@@ -1413,15 +1399,7 @@ function decodeStyleRule(rule:CssAtRuleAST){
             for(let i=0;i<rule.selectors.length;i++){
                 let slt:string = rule.selectors[i]
                 if(slt){
-                    const parser = isDevDebugMode() ? sharedRisuSelectorParser : cssSelectorParser((root) => {
-                        root.walkClasses((classes) => {
-                            if(classes.type === 'class' && !classes.value.startsWith('x-risu-')){
-                                classes.value = 'x-risu-' + classes.value
-                            }
-                        })
-                    })
-
-                    slt = parser.processSync(slt)
+                    slt = sharedRisuSelectorParser.processSync(slt)
 
                     rule.selectors[i] = ".chattext " + slt
                 }
@@ -1452,13 +1430,11 @@ function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
         let text = Buffer.from(hexText, 'hex').toString('utf-8')
         // Styles are drawn for the screen.
         text = withShownScope(() => risuChatParser(text))
-        if (isDevDebugMode()) {
-            const cached = styleDecodeCache.get(text)
-            if (cached) {
-                styleDecodeCache.delete(text)
-                styleDecodeCache.set(text, cached)
-                return cached
-            }
+        const cached = styleDecodeCache.get(text)
+        if (cached) {
+            styleDecodeCache.delete(text)
+            styleDecodeCache.set(text, cached)
+            return cached
         }
         const ast = css.parse(text)
         const rules = ast?.stylesheet?.rules
@@ -1474,20 +1450,18 @@ function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
                 compress: true,
             })
         }
-        if (isDevDebugMode()) {
-            const entryChars = text.length + (out.css?.length ?? 0)
-            const maxChars = isLowSpecDevice() ? 500_000 : 2_000_000
-            if (entryChars <= maxChars / 2) {
-                while (styleDecodeCache.size > 0 && (styleDecodeCache.size >= STYLE_DECODE_CACHE_MAX || styleDecodeCacheChars + entryChars > maxChars)) {
-                    const firstKey = styleDecodeCache.keys().next().value
-                    if (firstKey === undefined) break
-                    const prev = styleDecodeCache.get(firstKey)
-                    styleDecodeCache.delete(firstKey)
-                    styleDecodeCacheChars = Math.max(0, styleDecodeCacheChars - (firstKey.length + (prev?.css?.length ?? 0)))
-                }
-                styleDecodeCache.set(text, out)
-                styleDecodeCacheChars += entryChars
+        const entryChars = text.length + (out.css?.length ?? 0)
+        const maxChars = isLowSpecDevice() ? 500_000 : 2_000_000
+        if (entryChars <= maxChars / 2) {
+            while (styleDecodeCache.size > 0 && (styleDecodeCache.size >= STYLE_DECODE_CACHE_MAX || styleDecodeCacheChars + entryChars > maxChars)) {
+                const firstKey = styleDecodeCache.keys().next().value
+                if (firstKey === undefined) break
+                const prev = styleDecodeCache.get(firstKey)
+                styleDecodeCache.delete(firstKey)
+                styleDecodeCacheChars = Math.max(0, styleDecodeCacheChars - (firstKey.length + (prev?.css?.length ?? 0)))
             }
+            styleDecodeCache.set(text, out)
+            styleDecodeCacheChars += entryChars
         }
         return out
     } catch (error) {
@@ -2095,6 +2069,19 @@ export function risuChatParser(da:string, arg:RisuChatParserArg = {}):string{
     return risuChatParserInner(da, arg)
 }
 
+/**
+ * Fast O(N) check for whether `da` can contain any CBS syntax (`{{...}}`,
+ * legacy `{#...#}`, or `<user>`/`<bot>`/`<char>`).
+ * Requiring `#}` alongside `{#` avoids sending minified CSS (`@media(...){#id{...}}`)
+ * through CBS/RapidCBS, which both wastes WASM copies and can rewrite `{#id` into `{{id`.
+ */
+export function hasPotentialCbs(da: string): boolean {
+    if (!da) return false
+    if (da.indexOf('{{') !== -1) return true
+    if (da.indexOf('{#') !== -1 && da.indexOf('#}') !== -1) return true
+    return /<(?:user|bot|char)>/i.test(da)
+}
+
 function risuChatParserInner(da:string, arg:{
     chatID?:number
     db?:Database
@@ -2111,12 +2098,11 @@ function risuChatParserInner(da:string, arg:{
     cbsConditions?:CbsConditions
 } = {}):string{
     if (da == null) return ''
-    // Most history has no CBS. Do not build stacks or copy every UTF-16
-    // code unit for plain text, even when hundreds of regexes reparse it.
-    // Keep the recursion guard and the legacy <user>/<bot>/<char> spelling.
+    // Most history and CSS has no CBS. Do not build stacks or cross the WASM
+    // boundary for plain text/CSS, even when dozens of regexes inspect it.
     arg.callStack = (arg.callStack ?? 0) + 1
     if (arg.callStack > 20) return 'ERROR: Call stack limit reached'
-    if (!/\{[{#]|<(?:user|bot|char)>/i.test(da)) return da
+    if (!hasPotentialCbs(da)) return da
     const chatID = arg.chatID ?? -1
     const db = arg.db ?? DBState.db
     const aChara = arg.chara

@@ -1,7 +1,6 @@
 <script lang="ts">
     import { SearchIcon, ChevronUpIcon, ChevronDownIcon, XIcon, BookmarkIcon, GitBranchIcon, ImageIcon, AlertTriangleIcon } from '@lucide/svelte'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import { tick } from 'svelte'
 
     type FilterKind = 'all' | 'bookmark' | 'branch' | 'art' | 'truncated'
@@ -57,7 +56,7 @@
     })
 
     const matches = $derived.by(() => {
-        if (!open || !devDebugMode.enabled) return [] as { idx: number; snippet: string }[]
+        if (!open) return [] as { idx: number; snippet: string }[]
         const q = query.trim().toLocaleLowerCase()
         const out: { idx: number; snippet: string }[] = []
 
@@ -140,7 +139,7 @@
     }
 </script>
 
-{#if devDebugMode.enabled && open}
+{#if open}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="absolute top-2 left-1/2 -translate-x-1/2 z-50 w-[min(94%,34rem)] rounded-2xl border border-darkborderc bg-bgcolor/95 backdrop-blur shadow-2xl p-2.5 flex flex-col gap-2 text-xs"

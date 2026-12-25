@@ -409,15 +409,11 @@ impl Kv {
     }
 
     pub fn del_prefix(&self, prefix: &str) -> KvResult<usize> {
-        let conn = self.lock();
-        match prefix_range(prefix) {
-            Some((lo, hi)) => conn
-                .prepare_cached("DELETE FROM kv WHERE key >= ? AND key < ?")?
-                .execute(params![lo, hi]),
-            None => conn
-                .prepare_cached("DELETE FROM kv WHERE key LIKE ? ESCAPE '\\'")?
-                .execute([like_prefix(prefix)]),
-        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let deleted = raw::del_prefix(&tx, prefix)?;
+        tx.commit()?;
+        Ok(deleted)
     }
 
     /// Keys, optionally by prefix (empty/None = all keys).
@@ -978,8 +974,19 @@ pub mod raw {
     }
     pub fn del_prefix(c: &Connection, prefix: &str) -> KvResult<usize> {
         match prefix_range(prefix) {
-            Some((lo, hi)) => c.prepare_cached("DELETE FROM kv WHERE key >= ? AND key < ?")?.execute(params![lo, hi]),
-            None => c.prepare_cached("DELETE FROM kv WHERE key LIKE ? ESCAPE '\\'")?.execute([like_prefix(prefix)]),
+            Some((lo, hi)) => {
+                c.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key >= ? AND manifest_key < ?")?
+                    .execute(params![lo.as_str(), hi.as_str()])?;
+                c.prepare_cached("DELETE FROM kv WHERE key >= ? AND key < ?")?
+                    .execute(params![lo, hi])
+            }
+            None => {
+                let pat = like_prefix(prefix);
+                c.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key LIKE ? ESCAPE '\\'")?
+                    .execute([pat.as_str()])?;
+                c.prepare_cached("DELETE FROM kv WHERE key LIKE ? ESCAPE '\\'")?
+                    .execute([pat])
+            }
         }
     }
     pub fn list(c: &Connection, prefix: &str) -> KvResult<Vec<String>> {

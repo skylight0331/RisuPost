@@ -459,7 +459,7 @@ export class NodeStorage{
             ?? new DOMException('The operation was aborted.', 'AbortError')
     }
 
-    private async authFetch(input: RequestInfo | URL, init: RequestInit = {}, retry = true) {
+    async authFetch(input: RequestInfo | URL, init: RequestInit = {}, retry = true, transientRetry = true) {
         const retryOptions = this.getAuthFetchRetryOptions()
         let transientRetries = 0
 
@@ -470,7 +470,7 @@ export class NodeStorage{
 
             try {
                 const response = await this.authFetchOnce(input, init, retry)
-                if (!this.isTransientStatus(response.status) || transientRetries >= retryOptions.maxRetries) {
+                if (!transientRetry || !this.isTransientStatus(response.status) || transientRetries >= retryOptions.maxRetries) {
                     return response
                 }
 
@@ -483,7 +483,7 @@ export class NodeStorage{
                 }
                 // Only genuine network failures retry — fetch rejects those as
                 // TypeError. Auth/login errors and bugs must surface at once.
-                if (!(error instanceof TypeError)) {
+                if (!transientRetry || !(error instanceof TypeError)) {
                     throw error
                 }
                 if (transientRetries >= retryOptions.maxRetries) {
@@ -1153,7 +1153,7 @@ export class NodeStorage{
             method: 'POST',
             headers,
             body: JSON.stringify({ token }),
-        })
+        }, true, false)
         if (da.status === 409) {
             const body = await da.json().catch(() => ({}))
             throw new BackupImportError(
@@ -1176,29 +1176,32 @@ export class NodeStorage{
         let buffer = ''
         let result: {ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number} | null = null
 
+        const processLine = (line: string) => {
+            if (!line) return
+            let msg: any
+            try { msg = JSON.parse(line) } catch { return }
+            if (msg.type === 'progress') {
+                const tot = msg.totalBytes || totalSize
+                onProgress?.(msg.bytes, tot, msg.bytes >= tot && tot > 0 ? 'apply' : 'upload')
+            } else if (msg.type === 'done') {
+                result = msg
+            } else if (msg.type === 'error') {
+                throw new BackupImportError(
+                    typeof msg.message === 'string' ? msg.message : 'backup import failed',
+                    typeof msg.code === 'string' ? msg.code : null,
+                )
+            }
+        }
         while (true) {
             const { done, value } = await reader.read()
             if (done) break
             buffer += decoder.decode(value, { stream: true })
             const lines = buffer.split('\n')
             buffer = lines.pop()!
-            for (const line of lines) {
-                if (!line) continue
-                let msg: any
-                try { msg = JSON.parse(line) } catch { continue }
-                if (msg.type === 'progress') {
-                    const tot = msg.totalBytes || totalSize
-                    onProgress?.(msg.bytes, tot, msg.bytes >= tot && tot > 0 ? 'apply' : 'upload')
-                } else if (msg.type === 'done') {
-                    result = msg
-                } else if (msg.type === 'error') {
-                    throw new BackupImportError(
-                        typeof msg.message === 'string' ? msg.message : 'backup import failed',
-                        typeof msg.code === 'string' ? msg.code : null,
-                    )
-                }
-            }
+            for (const line of lines) processLine(line)
         }
+        buffer += decoder.decode()
+        if (buffer.trim()) processLine(buffer.trim())
         if (!result) throw new Error('local backup import: no result received')
         return result
     }
@@ -1216,7 +1219,7 @@ export class NodeStorage{
             method: 'POST',
             headers,
             body: JSON.stringify({ size: file.size }),
-        })
+        }, true, false)
         if (init.status === 404 || init.status === 405) {
             return null // older server without chunked session API
         }
@@ -1294,7 +1297,7 @@ export class NodeStorage{
             onProgress?.(file.size, file.size, 'apply')
             const commitRes = await this.authFetch(`/api/backup/import/sessions/${encodeURIComponent(sessionId)}/commit`, {
                 method: 'POST',
-            })
+            }, true, false)
             if (commitRes.status < 200 || commitRes.status >= 300) {
                 const body = await commitRes.json().catch(() => ({}))
                 throw new BackupImportError(
@@ -1451,7 +1454,7 @@ export class NodeStorage{
                 'content-type': 'application/json',
                 'x-session-id': NodeStorage.sessionId,
             },
-        })
+        }, true, false)
         if (da.status < 200 || da.status >= 300) {
             const body = await da.json().catch(() => ({}))
             throw new Error(body.error || `server backup save error: ${da.status}`)
@@ -1462,24 +1465,27 @@ export class NodeStorage{
         let buffer = ''
         let result: {ok: boolean, filename: string, size: number, dir?: string} | null = null
 
+        const processSaveLine = (line: string) => {
+            if (!line) return
+            const msg = JSON.parse(line)
+            if (msg.type === 'progress') {
+                onProgress?.(msg.current, msg.total, msg.bytes, msg.totalBytes)
+            } else if (msg.type === 'done') {
+                result = msg
+            } else if (msg.type === 'error') {
+                throw new Error(msg.message)
+            }
+        }
         while (true) {
             const { done, value } = await reader.read()
             if (done) break
             buffer += decoder.decode(value, { stream: true })
             const lines = buffer.split('\n')
             buffer = lines.pop()!
-            for (const line of lines) {
-                if (!line) continue
-                const msg = JSON.parse(line)
-                if (msg.type === 'progress') {
-                    onProgress?.(msg.current, msg.total, msg.bytes, msg.totalBytes)
-                } else if (msg.type === 'done') {
-                    result = msg
-                } else if (msg.type === 'error') {
-                    throw new Error(msg.message)
-                }
-            }
+            for (const line of lines) processSaveLine(line)
         }
+        buffer += decoder.decode()
+        if (buffer.trim()) processSaveLine(buffer.trim())
         if (!result) throw new Error('Server backup: no result received')
         return result
     }
@@ -1501,7 +1507,7 @@ export class NodeStorage{
                 'x-session-id': NodeStorage.sessionId,
             },
             body: JSON.stringify({ filename }),
-        })
+        }, true, false)
         if (da.status === 404) throw new Error('Backup file not found')
         if (da.status === 409) {
             const body = await da.json().catch(() => ({}))
@@ -1520,28 +1526,31 @@ export class NodeStorage{
         let buffer = ''
         let result: {ok: boolean, assetsRestored: number, coldStorageFailed?: number, pluginStorageColdFailed?: number} | null = null
 
+        const processRestoreLine = (line: string) => {
+            if (!line) return
+            let msg: any
+            try { msg = JSON.parse(line) } catch { return }
+            if (msg.type === 'progress') {
+                onProgress?.(msg.bytes, msg.totalBytes)
+            } else if (msg.type === 'done') {
+                result = msg
+            } else if (msg.type === 'error') {
+                throw new BackupImportError(
+                    typeof msg.message === 'string' ? msg.message : 'backup restore failed',
+                    typeof msg.code === 'string' ? msg.code : null,
+                )
+            }
+        }
         while (true) {
             const { done, value } = await reader.read()
             if (done) break
             buffer += decoder.decode(value, { stream: true })
             const lines = buffer.split('\n')
             buffer = lines.pop()!
-            for (const line of lines) {
-                if (!line) continue
-                let msg: any
-                try { msg = JSON.parse(line) } catch { continue }
-                if (msg.type === 'progress') {
-                    onProgress?.(msg.bytes, msg.totalBytes)
-                } else if (msg.type === 'done') {
-                    result = msg
-                } else if (msg.type === 'error') {
-                    throw new BackupImportError(
-                        typeof msg.message === 'string' ? msg.message : 'backup restore failed',
-                        typeof msg.code === 'string' ? msg.code : null,
-                    )
-                }
-            }
+            for (const line of lines) processRestoreLine(line)
         }
+        buffer += decoder.decode()
+        if (buffer.trim()) processRestoreLine(buffer.trim())
         if (!result) throw new Error('Server backup restore: no result received')
         return result
     }

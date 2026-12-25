@@ -28,7 +28,6 @@
     import { ParseMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { getShownCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
-    import { devDebugMode, isDevDebugMode } from "../../ts/devDebugMode.svelte"
     import { cloneVars, findSnapshotForTurn } from "src/ts/chatTools/rpgStateSnapshots"
     import { selectedCharID } from "../../ts/stores.svelte"
     import { safeSubscriber } from 'src/ts/safeSubscriber'
@@ -189,7 +188,7 @@
     // Adding the row only makes the box taller, so it cannot flip back.
     let sharedRoot: HTMLElement | null = $state(null)
     let bodyHeight = $state(0)
-    const bottomRowPossible = $derived(uiMode.current === 'new' && (notPhone720.current || devDebugMode.enabled) && themeHasTopButtonRow(DBState.db.theme) && !isComment)
+    const bottomRowPossible = $derived(uiMode.current === 'new' && themeHasTopButtonRow(DBState.db.theme) && !isComment)
     $effect(() => {
         const el = sharedRoot
         if (!bottomRowPossible || !el || typeof ResizeObserver === 'undefined') return
@@ -236,11 +235,9 @@
             msg.splice(idx, 1)
         }
         chat.message = msg
-        if (isDevDebugMode()) {
-            const snap = findSnapshotForTurn(chat.id, msg.length - 1, msg[msg.length - 1]?.chatId)
-            if (snap) {
-                chat.scriptstate = cloneVars(snap.vars)
-            }
+        const snap = findSnapshotForTurn(chat.id, msg.length - 1, msg[msg.length - 1]?.chatId)
+        if (snap) {
+            chat.scriptstate = cloneVars(snap.vars)
         }
     }
 
@@ -736,7 +733,7 @@
 
     let blankMessage = $derived((message === '{{none}}' || message === '{{blank}}' || message === '') && idx === -1 && !altGreeting || isComment)
     const showBottomButtons = $derived(bottomRowPossible && bottomButtonsWanted({
-        newUi: true, desktop: notPhone720.current, allowMobile: devDebugMode.enabled, theme: DBState.db.theme,
+        newUi: true, desktop: notPhone720.current, allowMobile: true, theme: DBState.db.theme,
         blank: blankMessage, comment: isComment,
         bodyHeight, viewportHeight: innerHeight.current ?? 0,
         textLength: (message ?? '').length,
@@ -755,9 +752,7 @@
         updateDisplayedMessage()
     });
 
-    let bodyKey = $derived(devDebugMode.enabled
-        ? `${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`
-        : `${(idx > totalLength - 6) ? totalLength : 0}|${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`)
+    let bodyKey = $derived(`${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`)
 
     // Rebuilding the body ({#key bodyKey}) renders it again asynchronously
     // and leaves the message nearly empty meanwhile; on a ReloadGUIPointer
@@ -784,7 +779,7 @@
             const isInitial = guiPointer === null
             if (!isInitial && v !== guiPointer) holdBodyForReload()
             guiPointer = v
-            if (isInitial && isDevDebugMode()) return
+            if (isInitial) return
             updateDisplayedMessage()
         })))
         let chatPointer: number | null = null
@@ -1189,7 +1184,7 @@
 
 {#snippet majorIconButtonsBody(showNames:boolean)}
     {#if !blankMessage}
-    <button class="flex items-center hover:text-primary transition-colors button-icon-copy" title={devDebugMode.enabled ? language.copy : undefined} aria-label={devDebugMode.enabled ? language.copy : undefined} onclick={copyMessage}>
+    <button class="flex items-center hover:text-primary transition-colors button-icon-copy" title={language.copy} aria-label={language.copy} onclick={copyMessage}>
         <CopyIcon size={20}/>
         {#if showNames}
             <span class="ml-1">{language.copy}</span>
@@ -1198,14 +1193,14 @@
 {/if}
 {#if idx > -1}
     {#if DBState.db.characters[selIdState.selId]?.ttsMode !== 'none' && (DBState.db.characters[selIdState.selId]?.ttsMode)}
-        <button class="flex items-center hover:text-primary transition-colors button-icon-tts" title={devDebugMode.enabled ? 'TTS' : undefined} aria-label={devDebugMode.enabled ? 'TTS' : undefined} onclick={speakMessage}>
+        <button class="flex items-center hover:text-primary transition-colors button-icon-tts" title="TTS" aria-label="TTS" onclick={speakMessage}>
             <Volume2Icon size={20}/>
             {#if showNames}
                 <span class="ml-1">TTS</span>
             {/if}
         </button>
     {/if}
-    <button class="flex items-center hover:text-red-400 transition-colors button-icon-remove" title={devDebugMode.enabled ? language.remove : undefined} aria-label={devDebugMode.enabled ? language.remove : undefined} onclick={async () => {
+    <button class="flex items-center hover:text-red-400 transition-colors button-icon-remove" title={language.remove} aria-label={language.remove} onclick={async () => {
         await sleep(1)
         rm()
     }}>
@@ -1224,8 +1219,8 @@
             class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-primary') + (translated ? ' text-primary' : '')}
             class:translating={translating}
             disabled={translationViewControlsDisabled}
-            title={devDebugMode.enabled ? language.translate : undefined}
-            aria-label={devDebugMode.enabled ? language.translate : undefined}
+            title={language.translate}
+            aria-label={language.translate}
             onclick={async () => {
                 await sleep(1)
                 toggleTranslation()
@@ -1241,8 +1236,8 @@
         <button
             class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-primary hover:text-primary' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')}
             disabled={originalEditControlDisabled}
-            title={devDebugMode.enabled ? language.edit : undefined}
-            aria-label={devDebugMode.enabled ? language.edit : undefined}
+            title={language.edit}
+            aria-label={language.edit}
             onclick={async () => {
                 await sleep(1)
                 toggleOriginalEdit()
@@ -1261,7 +1256,7 @@
     {#if (rerollIcon || altGreeting) && role !== 'user'}
         {#if altGreeting}
             <!-- First message: ← counter → -->
-            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-unreroll" title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '이전 첫 메시지' : 'Previous greeting') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '이전 첫 메시지' : 'Previous greeting') : undefined} onclick={async () => {
+            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-unreroll" title={DBState.db.language === 'ko' ? '이전 첫 메시지' : 'Previous greeting'} aria-label={DBState.db.language === 'ko' ? '이전 첫 메시지' : 'Previous greeting'} onclick={async () => {
                 await sleep(1)
                 unReroll()
             }}>
@@ -1270,7 +1265,7 @@
             {#if !DBState.db.hideMessagePageCount}
                 <span class="flex items-center text-xs text-textcolor2 shrink overflow-hidden whitespace-nowrap min-w-0">{currentPage}/{totalPages}</span>
             {/if}
-            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-reroll" title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '다음 첫 메시지' : 'Next greeting') : undefined} aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '다음 첫 메시지' : 'Next greeting') : undefined} onclick={async () => {
+            <button class="flex items-center shrink-0 hover:text-primary transition-colors button-icon-reroll" title={DBState.db.language === 'ko' ? '다음 첫 메시지' : 'Next greeting'} aria-label={DBState.db.language === 'ko' ? '다음 첫 메시지' : 'Next greeting'} onclick={async () => {
                 await sleep(1)
                 onReroll()
             }}>
@@ -1279,21 +1274,16 @@
         {:else}
             <!-- Normal messages: ← counter → ↻ -->
             <button
-                class={"flex items-center shrink-0 transition-colors button-icon-unreroll " + ((editMode || (devDebugMode.enabled && totalPages <= 1)) ? 'opacity-40 cursor-not-allowed' : 'hover:text-primary')}
+                class={"flex items-center shrink-0 transition-colors button-icon-unreroll " + ((editMode || totalPages <= 1) ? 'opacity-40 cursor-not-allowed' : 'hover:text-primary')}
                 class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'}
                 class:force-show={rerollIcon === 'force'}
-                disabled={editMode || (devDebugMode.enabled && totalPages <= 1)}
-                title={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '이전 스와이프' : 'Previous swipe') : undefined}
-                aria-label={devDebugMode.enabled ? (DBState.db.language === 'ko' ? '이전 스와이프' : 'Previous swipe') : undefined}
+                disabled={editMode || totalPages <= 1}
+                title={DBState.db.language === 'ko' ? '이전 스와이프' : 'Previous swipe'}
+                aria-label={DBState.db.language === 'ko' ? '이전 스와이프' : 'Previous swipe'}
                 onclick={async () => {
-                    if (editMode) return
+                    if (editMode || totalPages <= 1) return
                     await sleep(1)
-                    if (totalPages <= 1) {
-                        if (devDebugMode.enabled) return
-                        if (!DBState.db.confirmReroll || await alertConfirm(language.noSwipesRerollConfirm)) onReroll()
-                    } else {
-                        unReroll()
-                    }
+                    unReroll()
                 }}
             >
                 <ArrowLeft size={22}/>
@@ -1302,12 +1292,12 @@
                 <span class="flex items-center text-xs text-textcolor2 shrink overflow-hidden whitespace-nowrap min-w-0" class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'} class:force-show={rerollIcon === 'force'}>{currentPage}/{totalPages}</span>
             {/if}
             <button
-                class={"flex items-center shrink-0 transition-colors " + (devDebugMode.enabled ? 'button-icon-next-swipe ' : 'button-icon-reroll ') + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')}
+                class={"flex items-center shrink-0 transition-colors button-icon-next-swipe " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-primary')}
                 class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'}
                 class:force-show={rerollIcon === 'force'}
                 disabled={editMode}
-                title={devDebugMode.enabled ? (totalPages <= 1 ? language.reroll : (DBState.db.language === 'ko' ? '다음 스와이프' : 'Next swipe')) : undefined}
-                aria-label={devDebugMode.enabled ? (totalPages <= 1 ? language.reroll : (DBState.db.language === 'ko' ? '다음 스와이프' : 'Next swipe')) : undefined}
+                title={totalPages <= 1 ? language.reroll : (DBState.db.language === 'ko' ? '다음 스와이프' : 'Next swipe')}
+                aria-label={totalPages <= 1 ? language.reroll : (DBState.db.language === 'ko' ? '다음 스와이프' : 'Next swipe')}
                 onclick={async () => {
                     if (editMode) return
                     await sleep(1)
@@ -1325,8 +1315,8 @@
                 class:dyna-icon={rerollIcon === 'dynamic' || rerollIcon === 'force'}
                 class:force-show={rerollIcon === 'force'}
                 disabled={editMode}
-                title={devDebugMode.enabled ? language.reroll : undefined}
-                aria-label={devDebugMode.enabled ? language.reroll : undefined}
+                title={language.reroll}
+                aria-label={language.reroll}
                 onclick={async () => {
                     if (editMode) return
                     await sleep(1)
@@ -1342,7 +1332,7 @@
 {#snippet minorIconButtonsBody(showNames:boolean)}
     {#if idx > -1}
     {#if DBState.db.enableBookmark}
-        <button class="flex items-center hover:text-primary transition-colors button-icon-bookmark {isBookmarked ? 'text-yellow-400' : ''}" title={devDebugMode.enabled ? language.bookmark : undefined} aria-label={devDebugMode.enabled ? language.bookmark : undefined} onclick={async () => {
+        <button class="flex items-center hover:text-primary transition-colors button-icon-bookmark {isBookmarked ? 'text-yellow-400' : ''}" title={language.bookmark} aria-label={language.bookmark} onclick={async () => {
             await sleep(1)
             toggleBookmark()
         }}>
@@ -1354,7 +1344,7 @@
     {/if}
 
     {#if totalPages > 1}
-        <button class={"flex items-center transition-colors " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-red-500')} disabled={editMode} title={devDebugMode.enabled ? language.deleteRerollMessage : undefined} aria-label={devDebugMode.enabled ? language.deleteRerollMessage : undefined} onclick={async () => {
+        <button class={"flex items-center transition-colors " + (editMode ? 'opacity-50 cursor-not-allowed' : 'hover:text-red-500')} disabled={editMode} title={language.deleteRerollMessage} aria-label={language.deleteRerollMessage} onclick={async () => {
             if (editMode) return
             await sleep(1)
             if(await alertConfirm(language.deleteRerollMessageConfirm)){
@@ -1368,21 +1358,21 @@
         </button>
     {/if}
 
-    <button class="flex items-center hover:text-primary transition-colors" title={devDebugMode.enabled ? language.branch : undefined} aria-label={devDebugMode.enabled ? language.branch : undefined} onclick={branchMessage}>
+    <button class="flex items-center hover:text-primary transition-colors" title={language.branch} aria-label={language.branch} onclick={branchMessage}>
         <SplitIcon size={20}/>
         {#if showNames}
             <span class="ml-1">{language.branch}</span>
         {/if}
     </button>
 
-    <button class="flex items-center hover:text-primary transition-colors" title={devDebugMode.enabled ? language.disableMessage : undefined} aria-label={devDebugMode.enabled ? language.disableMessage : undefined} onclick={toggleMessageDisabled}>
+    <button class="flex items-center hover:text-primary transition-colors" title={language.disableMessage} aria-label={language.disableMessage} onclick={toggleMessageDisabled}>
         <PowerOff size={20}/>
         {#if showNames}
             <span class="ml-1">{language.disableMessage}</span>
         {/if}
     </button>
 
-    <button class="flex items-center hover:text-primary transition-colors" title={devDebugMode.enabled ? language.disableAbove : undefined} aria-label={devDebugMode.enabled ? language.disableAbove : undefined} onclick={toggleCutAbove}>
+    <button class="flex items-center hover:text-primary transition-colors" title={language.disableAbove} aria-label={language.disableAbove} onclick={toggleCutAbove}>
         <Scissors size={20}/>
         {#if showNames}
             <span class="ml-1">{language.disableAbove}</span>

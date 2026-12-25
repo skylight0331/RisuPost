@@ -16,7 +16,7 @@
         deviceSyncState, openQuestions, refreshDeviceSync, startDeviceSyncPolling, syncApi, syncPrompt,
         type SyncChoice, type SyncQuestion, type SyncQuestionItem, type SyncQuestionSide,
     } from "src/ts/sync/deviceSyncStatus.svelte";
-    import { screenRest, activateDevice, browseInactive } from "src/ts/sync/screenRest.svelte";
+    import { screenRest, activateDevice, browseInactive, cancelActivation } from "src/ts/sync/screenRest.svelte";
     import { LoaderCircleIcon, MoonIcon, TriangleAlertIcon } from "@lucide/svelte";
     import { makeAgoText } from "src/ts/util";
 
@@ -111,7 +111,7 @@
         // A change to this device's data reaches this page through the usual
         // "changes arrived" handling (globalApi), which keeps unsaved edits safe.
         await refreshDeviceSync();
-        if (screenRest.resting && screenRest.ticket && !data.later) void activateDevice()
+        if (screenRest.resting && screenRest.ticket && !data.later && !data.asked && (!data.waiting || data.waiting === 'peer')) void activateDevice()
     }
 
     // "Recently used: Phone · 3 min ago / this device · 2 h ago", and which one wins.
@@ -233,7 +233,14 @@
                 <p class="text-sm leading-relaxed text-textcolor2">
                     {screenRest.switching ? text.current.handoffDesc : screenRest.issue ? text.current[screenRest.issue] : text.current.screenRestDesc}
                 </p>
-                {#if !screenRest.switching}
+                {#if screenRest.switching}
+                <div class="flex w-full flex-col gap-2">
+                    <ShButton variant="outline" onclick={() => { confirmLocal = false; cancelActivation() }}>{language.cancel}</ShButton>
+                    {#if screenRest.canOpenLocal}
+                        <ShButton variant="ghost" onclick={() => { cancelActivation(); void activateDevice(undefined, true) }}>{text.current.handoffLocal}</ShButton>
+                    {/if}
+                </div>
+            {:else}
                     <p class="text-sm font-medium text-textcolor" role="alert">{text.current.inactiveWarning}</p>
                 {/if}
                 {#if !screenRest.switching && screenRest.draft}
@@ -244,7 +251,14 @@
                     <progress class="w-full accent-primary" value={deviceSyncState.status.progress.percent} max="100"></progress>
                 {/if}
             </div>
-            {#if !screenRest.switching}
+            {#if screenRest.switching}
+                <div class="flex w-full flex-col gap-2">
+                    <ShButton variant="outline" onclick={() => { confirmLocal = false; cancelActivation() }}>{language.cancel}</ShButton>
+                    {#if screenRest.canOpenLocal}
+                        <ShButton variant="ghost" onclick={() => { cancelActivation(); void activateDevice(undefined, true) }}>{text.current.handoffLocal}</ShButton>
+                    {/if}
+                </div>
+            {:else}
                 <div class="flex w-full flex-col gap-2">
                     {#if screenRest.issue === 'handoffQuestion' && openQuestions(deviceSyncState.status).length}
                         <ShButton variant="primary" onclick={() => {syncPrompt.forced = openQuestions(deviceSyncState.status)[0]?.signature ?? null}}>{text.current.handoffReview}</ShButton>

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { setDevDebugMode } from '../devDebugMode.svelte'
 import {
     clearChatSnapshots,
     cloneVars,
@@ -26,12 +25,11 @@ describe('rpgStateSnapshots', () => {
     beforeEach(() => {
         installMockStorage()
         resetRpgSnapshotMemoryCache()
-        setDevDebugMode(true)
     })
 
-    it('is a no-op when developer debug mode is OFF', () => {
-        setDevDebugMode(false)
-        expect(recordTurnScriptState('chat-1', 0, { hp: 100 }, 'm0')).toBeNull()
+    it('ignores invalid chat ids or negative turn indices', () => {
+        expect(recordTurnScriptState(undefined, 0, { hp: 100 }, 'm0')).toBeNull()
+        expect(recordTurnScriptState('chat-1', -1, { hp: 100 }, 'm0')).toBeNull()
         expect(getTurnSnapshots('chat-1')).toEqual([])
     })
 

@@ -1,5 +1,3 @@
-import { isDevDebugMode } from '../devDebugMode.svelte'
-
 export type ScriptStateMap = Record<string, string | number | boolean>
 
 export interface TurnVarSnapshot {
@@ -83,7 +81,7 @@ export function recordTurnScriptState(
     scriptstate: ScriptStateMap | undefined,
     msgId?: string,
 ): TurnVarSnapshot | null {
-    if (!isDevDebugMode() || !chatId || !Number.isFinite(turnIndex) || turnIndex < 0) return null
+    if (!chatId || !Number.isFinite(turnIndex) || turnIndex < 0) return null
     const vars = cloneVars(scriptstate)
     const store = loadStore()
     const list = (store[chatId] ?? []).filter(s => s.turnIndex < turnIndex)

@@ -184,7 +184,8 @@ fn waits_outside(path: &str) -> bool {
             | "/api/app/update/install"
             | "/proxy"
             | "/proxy2"
-    )
+    ) || path.starts_with("/api/sync/events/")
+        || path.starts_with("/api/sync/watch/")
 }
 
 async fn in_flight_layer(

@@ -1228,7 +1228,7 @@ type CardExportArg = {
 
 type CardWriter = {
     init():Promise<void>
-    write(key:string, data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9):Promise<void>
+    write(key:string, data:Uint8Array|string, level?:0|1|2|3|4|5|6|7|8|9):Promise<unknown>
     end():Promise<unknown>
 }
 
@@ -1390,6 +1390,10 @@ async function exportCharacterCardImpl(char:character, type:'png'|'json'|'charx'
                         }
                         else{
                             rData = await readImage(key)
+                            if (!rData) {
+                                console.warn(`[characterCards] Missing asset ${key} during export, skipping`)
+                                continue
+                            }
                         }
                     }
                     assetIndex++

@@ -24,6 +24,7 @@ import { tokenize } from "../tokenizer";
 import { fetchNative, readImage } from "../globalApi.svelte";
 import { loadLoreBookV3Prompt } from './lorebook.svelte';
 import { getPersonaPrompt, getUserName, getUserIcon } from '../util';
+import { registerMemoryTrimHook } from '../memoryTrim';
 let luaFactory:LuaFactory
 let ScriptingSafeIds = new Set<string>()
 let ScriptingEditDisplayIds = new Set<string>()
@@ -34,6 +35,7 @@ let lastRequestsCount = 0
 interface BasicScriptingEngineState {
     code?: string;
     mutex: Mutex;
+    inUse?: number;
     chat?: Chat;
     setVar?: (key:string, value:string) => boolean|void,
     getVar?: (key:string) => string,
@@ -105,9 +107,58 @@ interface PythonScriptingEngineState extends BasicScriptingEngineState {
 
 type ScriptingEngineState = LuaScriptingEngineState | PythonScriptingEngineState;
 
+// Bounded LRU cache of Lua/Py engines keyed by `(type, mode, codeHash)` so
+// characters + multiple enabled modules with Lua triggers no longer destroy
+// and recreate each other's Wasmoon WASM VM on every rendered message.
 let ScriptingEngines = new Map<string, ScriptingEngineState>()
+const MAX_SCRIPTING_ENGINES = 16
+// Tracks `(mode, codeHash)` pairs whose Lua code registered no edit listener
+// for `mode`, so `runLuaEditTrigger` can skip them in O(1) without touching a VM.
+const noEditListenerKeys = new Set<string>()
+const MAX_NO_EDIT_LISTENER_KEYS = 256
 let luaFactoryPromise: Promise<void> | null = null;
 let pendingEngineCreations = new Map<string, Promise<ScriptingEngineState>>();
+
+function fastCodeKey(code: string): string {
+    let h1 = 0x811c9dc5
+    let h2 = 0x9e3779b9
+    for (let i = 0; i < code.length; i++) {
+        const c = code.charCodeAt(i)
+        h1 = Math.imul(h1 ^ c, 0x01000193)
+        h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
+    }
+    return `${code.length}:${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`
+}
+
+function closeEngineState(state: ScriptingEngineState) {
+    try {
+        if (state.type === 'lua') {
+            state.engine?.global.close()
+            state.engine = undefined
+            state.editListeners = undefined
+        } else {
+            state.pyodide?.close()
+            state.pyodide = undefined
+        }
+        state.code = undefined
+    } catch { /* ignore teardown errors */ }
+}
+
+function evictIdleEngines(targetMax: number) {
+    for (const [k, state] of ScriptingEngines) {
+        if (ScriptingEngines.size <= targetMax) break
+        if ((state.inUse ?? 0) > 0) continue
+        ScriptingEngines.delete(k)
+        closeEngineState(state)
+    }
+}
+
+registerMemoryTrimHook(() => {
+    evictIdleEngines(2)
+    if (noEditListenerKeys.size > MAX_NO_EDIT_LISTENER_KEYS) {
+        noEditListenerKeys.clear()
+    }
+})
 
 export async function runScripted(code:string, arg:{
     char?:character|simpleCharacterArgument,
@@ -149,11 +200,13 @@ export async function runScripted(code:string, arg:{
         await ensureLuaFactory()
         stillOwner()
     }
-    let ScriptingEngineState = await getOrCreateEngineState(mode, type);
+    let ScriptingEngineState = await getOrCreateEngineState(mode, type, code);
     stillOwner()
 
     // Counted while it runs: a send must not let the send lock go meanwhile
     // (generationPin.yieldLane; the engine of this mode is shared).
+    ScriptingEngineState.inUse = (ScriptingEngineState.inUse ?? 0) + 1
+    try {
     return await ScriptingEngineState.mutex.runExclusive(() => countScriptRun(async (lane) => {
         // Waited for the engine: the send may have been force-released meanwhile.
         stillOwner()
@@ -1146,6 +1199,15 @@ export async function runScripted(code:string, arg:{
             console.log('Running Lua code:', code)
             if(ScriptingEngineState.type === 'lua'){
                 await ScriptingEngineState.engine?.doString(luaCodeWrapper(code))
+                if (
+                    (mode === 'editDisplay' || mode === 'editInput' || mode === 'editOutput' || mode === 'editRequest')
+                    && !ScriptingEngineState.editListeners?.has(mode)
+                ) {
+                    if (noEditListenerKeys.size >= MAX_NO_EDIT_LISTENER_KEYS) {
+                        noEditListenerKeys.clear()
+                    }
+                    noEditListenerKeys.add(`${mode}:${fastCodeKey(code)}`)
+                }
             }
             if(ScriptingEngineState.type === 'py'){
                 await ScriptingEngineState.pyodide?.init(code)
@@ -1279,6 +1341,9 @@ export async function runScripted(code:string, arg:{
             stopSending, chat, res
         }
     }, owner))
+    } finally {
+        ScriptingEngineState.inUse = Math.max(0, (ScriptingEngineState.inUse ?? 1) - 1)
+    }
 }
 
 async function countScriptRun<T>(fn: (lane: Lane | null) => Promise<T>, owner?: LaneHold): Promise<T> {
@@ -1342,33 +1407,42 @@ async function ensureLuaFactory() {
 }
 
 async function getOrCreateEngineState(
-    mode: string, 
-    type: 'lua'|'py'
+    mode: string,
+    type: 'lua'|'py',
+    code: string,
 ): Promise<ScriptingEngineState> {
-    let engineState = ScriptingEngines.get(mode);
+    const cacheKey = `${type}:${mode}:${fastCodeKey(code)}`
+    let engineState = ScriptingEngines.get(cacheKey);
     if (engineState) {
+        // Refresh LRU position
+        ScriptingEngines.delete(cacheKey)
+        ScriptingEngines.set(cacheKey, engineState)
         return engineState;
     }
-    
-    let pendingCreation = pendingEngineCreations.get(mode);
+
+    let pendingCreation = pendingEngineCreations.get(cacheKey);
     if (pendingCreation) {
         return pendingCreation;
     }
-    
+
     const creationPromise = (() => {
+        if (ScriptingEngines.size >= MAX_SCRIPTING_ENGINES) {
+            evictIdleEngines(MAX_SCRIPTING_ENGINES - 1)
+        }
         const engineState: ScriptingEngineState = {
             mutex: new Mutex(),
+            inUse: 0,
             type: type,
         };
-        ScriptingEngines.set(mode, engineState);
+        ScriptingEngines.set(cacheKey, engineState);
 
-        pendingEngineCreations.delete(mode);
+        pendingEngineCreations.delete(cacheKey);
 
         return Promise.resolve(engineState);
     })();
-    
-    pendingEngineCreations.set(mode, creationPromise);
-    
+
+    pendingEngineCreations.set(cacheKey, creationPromise);
+
     return creationPromise;
 }
 
@@ -1590,7 +1664,11 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
     
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
-                const runResult = await runScripted(trigger.effect[0].code, {
+                const luaCode = trigger.effect[0].code
+                if (!luaCode || noEditListenerKeys.has(`${mode}:${fastCodeKey(luaCode)}`)) {
+                    continue
+                }
+                const runResult = await runScripted(luaCode, {
                     char: char,
                     lowLevelAccess: false,
                     mode: mode,

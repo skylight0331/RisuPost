@@ -7,7 +7,7 @@
 use crate::backup;
 use crate::body::{self, JsBody};
 use crate::express::{self, Resp};
-use crate::kv::raw;
+use crate::kv::{raw, Kv};
 use crate::state::{ActiveOpts, AppState};
 use crate::thumbs;
 use crate::value::Value;
@@ -288,7 +288,36 @@ pub fn rewrite_db_asset_refs(db: &mut Value, renames: &HashMap<String, String>) 
         if let Some(order) = root.get_mut("characterOrder").and_then(|v| v.arr_mut()) {
             for it in order.iter_mut() {
                 if let Some(io) = it.obj_mut() {
-                    if let Some(v) = io.get_mut("imgFile") {
+                    for k in ["imgFile", "img"] {
+                        if let Some(v) = io.get_mut(k) {
+                            changed |= rewrite_field(v, renames);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(themes) = root.get_mut("themePresets").and_then(|v| v.arr_mut()) {
+            for t in themes.iter_mut() {
+                if let Some(to) = t.obj_mut() {
+                    if let Some(v) = to.get_mut("customBackground") {
+                        changed |= rewrite_field(v, renames);
+                    }
+                }
+            }
+        }
+        if let Some(presets) = root.get_mut("botPresets").and_then(|v| v.arr_mut()) {
+            for p in presets.iter_mut() {
+                if let Some(po) = p.obj_mut() {
+                    if let Some(v) = po.get_mut("image") {
+                        changed |= rewrite_field(v, renames);
+                    }
+                }
+            }
+        }
+        if let Some(archived) = root.get_mut("nodeOnlyArchivedCharacters").and_then(|v| v.arr_mut()) {
+            for a in archived.iter_mut() {
+                if let Some(ao) = a.obj_mut() {
+                    if let Some(v) = ao.get_mut("image") {
                         changed |= rewrite_field(v, renames);
                     }
                 }
@@ -296,25 +325,70 @@ pub fn rewrite_db_asset_refs(db: &mut Value, renames: &HashMap<String, String>) 
         }
         if let Some(ps) = root.get_mut("pluginCustomStorage").and_then(|v| v.obj_mut()) {
             for (_, v) in ps.iter_mut() {
-                if let Value::Str(s) = v {
-                    let mut text = s.to_string();
-                    let mut local = false;
-                    for (old_b, new_b) in renames {
-                        if text.contains(old_b.as_str()) {
-                            text = text.replace(&format!("assets/{old_b}"), &format!("assets/{new_b}"));
-                            text = text.replace(&format!("assets\\{old_b}"), &format!("assets\\{new_b}"));
-                            local = true;
-                        }
-                    }
-                    if local {
-                        *v = Value::from(text);
-                        changed = true;
-                    }
-                }
+                changed |= rewrite_plugin_storage_value(v, renames);
             }
         }
     }
     changed
+}
+
+fn rewrite_plugin_storage_value(v: &mut Value, renames: &HashMap<String, String>) -> bool {
+    match v {
+        Value::Str(s) => {
+            if let Some(next) = rewrite_asset_ref(s.as_str(), renames) {
+                *v = Value::from(next);
+                return true;
+            }
+            let mut text = s.to_string();
+            let mut local = false;
+            for (old_b, new_b) in renames {
+                if text.contains(old_b.as_str()) {
+                    let replaced = text
+                        .replace(&format!("assets/{old_b}"), &format!("assets/{new_b}"))
+                        .replace(&format!("assets\\{old_b}"), &format!("assets\\{new_b}"));
+                    if replaced != text {
+                        text = replaced;
+                        local = true;
+                    }
+                }
+            }
+            if local {
+                *v = Value::from(text);
+            }
+            local
+        }
+        Value::Arr(a) => {
+            let mut ch = false;
+            for item in Arc::make_mut(a).iter_mut() {
+                ch |= rewrite_plugin_storage_value(item, renames);
+            }
+            ch
+        }
+        Value::Obj(o) => {
+            let mut ch = false;
+            for (_, item) in Arc::make_mut(o).iter_mut() {
+                ch |= rewrite_plugin_storage_value(item, renames);
+            }
+            ch
+        }
+        _ => false,
+    }
+}
+
+fn plugin_storage_protected_assets(kv: &Kv) -> HashSet<String> {
+    let mut keep = HashSet::new();
+    let Ok(rows) = kv.tx(|c| crate::plugin_storage::entries_raw(c)) else {
+        return keep;
+    };
+    for (_, text) in rows {
+        for r in backup::asset_refs_in_text(&text) {
+            let s = r.replace('\\', "/");
+            if let Some(b) = s.rsplit('/').next().filter(|b| !b.is_empty()) {
+                keep.insert(b.to_string());
+            }
+        }
+    }
+    keep
 }
 
 fn rewrite_manifest_value(v: &mut Value, renames: &HashMap<String, String>) -> bool {
@@ -400,6 +474,7 @@ async fn preview(State(s): State<AppState>, req: Request) -> Resp {
             let mut keep = backup::uncleanable_set(&db, true);
             let archived_protected = archived_protected_assets(&ctx.kv);
             keep.extend(manifest_protected_assets(&ctx.kv));
+            keep.extend(plugin_storage_protected_assets(&ctx.kv));
             keep.extend(archived_protected.iter().cloned());
             let rows = ctx.kv.list_with_sizes("assets/").map_err(|e| e.to_string())?;
             let mut total_count = 0u64;
@@ -430,14 +505,18 @@ async fn preview(State(s): State<AppState>, req: Request) -> Resp {
             // Conservative estimate: ~65% size reduction for PNG/JPEG -> WebP q85
             let estimated_savings = (compressible_bytes as f64 * 0.65) as u64;
             Ok(json!({
+                "totalFiles": total_count,
                 "totalCount": total_count,
                 "totalBytes": total_bytes,
+                "candidateCount": compressible_count,
                 "compressibleCount": compressible_count,
+                "candidateBytes": compressible_bytes,
                 "compressibleBytes": compressible_bytes,
                 "webpCount": webp_count,
                 "webpBytes": webp_bytes,
                 "orphanCount": orphan_count,
                 "orphanBytes": orphan_bytes,
+                "estimatedSavedBytes": estimated_savings,
                 "estimatedSavingsBytes": estimated_savings,
                 "running": RUNNING.load(Ordering::SeqCst),
             }))
@@ -480,6 +559,7 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
             let mut keep = backup::uncleanable_set(&db, true);
             let archived_protected = archived_protected_assets(&ctx.kv);
             keep.extend(manifest_protected_assets(&ctx.kv));
+            keep.extend(plugin_storage_protected_assets(&ctx.kv));
             keep.extend(archived_protected.iter().cloned());
             let rows = ctx.kv.list_with_sizes("assets/").map_err(|e| e.to_string())?;
             let mut occupied: HashSet<String> = rows
@@ -519,6 +599,44 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
         let mut bytes_before = 0u64;
         let mut bytes_after = 0u64;
         let th = kv.threshold();
+        let mut pending_writes: Vec<(String, Vec<u8>, String, String, u64)> = Vec::new();
+        let mut pending_bytes = 0usize;
+        let mut since_checkpoint = 0usize;
+        let flush_batch = |batch: &mut Vec<(String, Vec<u8>, String, String, u64)>,
+                           renames: &mut HashMap<String, String>,
+                           converted: &mut u64,
+                           errors: &mut u64,
+                           bytes_before: &mut u64,
+                           bytes_after: &mut u64,
+                           since_checkpoint: &mut usize| {
+            if batch.is_empty() {
+                return;
+            }
+            let items = std::mem::take(batch);
+            let mut batch_bytes = 0usize;
+            let res = kv.tx(|c| {
+                for (new_key, webp, _, _, _) in &items {
+                    raw::set(c, new_key, webp, th)?;
+                }
+                Ok(())
+            });
+            if res.is_ok() {
+                for (_, webp, old_base, new_base, orig_len) in items {
+                    batch_bytes += webp.len();
+                    *bytes_before += orig_len;
+                    *bytes_after += webp.len() as u64;
+                    *converted += 1;
+                    renames.insert(old_base, new_base);
+                }
+                *since_checkpoint += batch_bytes;
+                if *since_checkpoint >= 16 * 1024 * 1024 {
+                    *since_checkpoint = 0;
+                    let _ = kv.checkpoint("PASSIVE");
+                }
+            } else {
+                *errors += items.len() as u64;
+            }
+        };
         for (old_base, new_base) in targets {
             let old_key = format!("assets/{old_base}");
             let Ok(Some(orig)) = kv.get(&old_key) else {
@@ -528,14 +646,11 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
             let orig_len = orig.len() as u64;
             match encode_webp_resized(&orig, quality, max_dim) {
                 Ok(webp) if (webp.len() as u64) < orig_len => {
-                    let new_key = format!("assets/{new_base}");
-                    if kv.tx(|c| raw::set(c, &new_key, &webp, th)).is_ok() {
-                        bytes_before += orig_len;
-                        bytes_after += webp.len() as u64;
-                        converted += 1;
-                        renames.insert(old_base, new_base);
-                    } else {
-                        errors += 1;
+                    pending_bytes += webp.len();
+                    pending_writes.push((format!("assets/{new_base}"), webp, old_base, new_base, orig_len));
+                    if pending_writes.len() >= 20 || pending_bytes >= 8 * 1024 * 1024 {
+                        pending_bytes = 0;
+                        flush_batch(&mut pending_writes, &mut renames, &mut converted, &mut errors, &mut bytes_before, &mut bytes_after, &mut since_checkpoint);
                     }
                 }
                 Ok(_) => {
@@ -546,6 +661,7 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
                 }
             }
         }
+        flush_batch(&mut pending_writes, &mut renames, &mut converted, &mut errors, &mut bytes_before, &mut bytes_after, &mut since_checkpoint);
         (renames, converted, skipped, errors, bytes_before, bytes_after)
     })
     .await;
@@ -581,6 +697,25 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
                         }
                     }
                 }
+                // Also rewrite asset references stored inside plugin-storage/* KV rows
+                if let Ok(ps_rows) = ctx.kv.tx(|c| crate::plugin_storage::entries_raw(c)) {
+                    let mut updates: Vec<(String, Vec<u8>)> = Vec::new();
+                    for (pk, raw_text) in ps_rows {
+                        if let Ok(mut pv) = crate::jsjson::parse(raw_text.as_bytes()) {
+                            if rewrite_plugin_storage_value(&mut pv, &renames) {
+                                updates.push((format!("{}{pk}", crate::plugin_storage::PREFIX), crate::jsjson::to_vec(&pv)));
+                            }
+                        }
+                    }
+                    if !updates.is_empty() {
+                        let _ = ctx.kv.tx(|c| {
+                            for (k, v) in &updates {
+                                raw::set(c, k, v, th)?;
+                            }
+                            Ok(())
+                        });
+                    }
+                }
                 let old_keys: Vec<String> = renames.keys().map(|b| format!("assets/{b}")).collect();
                 let _ = ctx.kv.tx(|c| {
                     for k in &old_keys {
@@ -614,13 +749,14 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
 
     match commit {
         Ok((orphans_removed, orphan_freed)) => {
-            let saved_bytes = bytes_before.saturating_sub(bytes_after) + orphan_freed;
+            let compressed_saved = bytes_before.saturating_sub(bytes_after);
+            let total_saved = compressed_saved + orphan_freed;
             log::info!(
                 "[AssetCompress] Converted {} asset(s), skipped {}, removed {} orphan(s), saved {:.1} MB",
                 converted,
                 skipped,
                 orphans_removed,
-                saved_bytes as f64 / 1048576.0
+                total_saved as f64 / 1048576.0
             );
             express::json(
                 200,
@@ -628,12 +764,16 @@ async fn run(State(s): State<AppState>, req: Request) -> Resp {
                     "ok": true,
                     "converted": converted,
                     "skipped": skipped,
+                    "failed": errors,
                     "errors": errors,
                     "bytesBefore": bytes_before,
                     "bytesAfter": bytes_after,
+                    "orphansDeleted": orphans_removed,
                     "orphansRemoved": orphans_removed,
                     "orphanBytesFreed": orphan_freed,
-                    "savedBytes": saved_bytes,
+                    "savedBytes": compressed_saved,
+                    "totalSavedBytes": total_saved,
+                    "snapshotKey": serde_json::Value::Null,
                 }),
             )
         }

@@ -1136,7 +1136,7 @@ impl PngOut {
                 }
                 let is_card = key == "ccv3".encode_utf16().collect::<Vec<_>>() || key == "chara".encode_utf16().collect::<Vec<_>>();
                 if !is_card {
-                    let s = slice(q, end_pos).to_vec();
+                    let s = slice(p, end_pos).to_vec();
                     self.put(&s)?;
                 }
                 pos = end_pos;
@@ -1643,7 +1643,7 @@ mod tests {
 
     #[test]
     fn png_writer_init_quirk_and_text() {
-        // base with a "Software" tEXt (kept, minus the 7 bytes read as key) and a chara chunk (dropped)
+        // base with a "Software" tEXt (kept intact as a valid PNG chunk) and a chara chunk (dropped)
         let base = card_png(&[(b"Software", b"canvas"), (b"chara", b"old")]);
         let (p, f) = tmpfile("png");
         let mut w = PngOut::new(f);
@@ -1654,7 +1654,7 @@ mod tests {
         let soft = png_chunk(b"tEXt", b"Software\0canvas");
         let mut expect = base[..8].to_vec();
         expect.extend(png_chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]));
-        expect.extend_from_slice(&soft[7..]);
+        expect.extend_from_slice(&soft);
         expect.extend(png_chunk(b"IDAT", &[1, 2, 3]));
         expect.extend(png_chunk(b"tEXt", b"chara\0eyJhIjoxfQ=="));
         expect.extend(png_chunk(b"IEND", &[]));

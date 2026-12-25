@@ -1,7 +1,6 @@
 <script lang="ts">
     import { FlaskConicalIcon, ChevronDownIcon, ChevronRightIcon } from '@lucide/svelte'
     import { DBState, selectedCharID } from 'src/ts/stores.svelte'
-    import { devDebugMode } from 'src/ts/devDebugMode.svelte'
     import type { customscript } from 'src/ts/storage/databaseTypes'
 
     interface Props {
@@ -22,7 +21,7 @@
     }
 
     const trace = $derived.by(() => {
-        if (!open || !devDebugMode.enabled) return { steps: [] as { idx: number; name: string; status: 'hit' | 'miss' | 'error'; before: string; after: string; error?: string }[], output: inputText }
+        if (!open) return { steps: [] as { idx: number; name: string; status: 'hit' | 'miss' | 'error'; before: string; after: string; error?: string }[], output: inputText }
         let current = inputText
         const steps: { idx: number; name: string; status: 'hit' | 'miss' | 'error'; before: string; after: string; error?: string }[] = []
         for (let i = 0; i < (scripts?.length ?? 0); i++) {
@@ -57,8 +56,7 @@
     })
 </script>
 
-{#if devDebugMode.enabled}
-    <div class="mt-3 rounded-xl border border-darkborderc bg-darkbg/50 overflow-hidden text-xs">
+<div class="mt-3 rounded-xl border border-darkborderc bg-darkbg/50 overflow-hidden text-xs">
         <button
             type="button"
             class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-darkbg cursor-pointer"
@@ -126,4 +124,3 @@
             </div>
         {/if}
     </div>
-{/if}

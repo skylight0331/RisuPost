@@ -1,5 +1,3 @@
-import { isDevDebugMode } from '../devDebugMode.svelte'
-
 export interface GreetingPickerState {
     open: boolean
     charIndex: number
@@ -13,7 +11,7 @@ export const greetingPickerState = $state<GreetingPickerState>({
 })
 
 export function openGreetingPicker(charIndex: number, onCreated?: () => void): boolean {
-    if (!isDevDebugMode() || charIndex < 0) return false
+    if (charIndex < 0) return false
     greetingPickerState.charIndex = charIndex
     greetingPickerState.onCreated = onCreated ?? null
     greetingPickerState.open = true
