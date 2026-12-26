@@ -50,6 +50,11 @@ impl From<String> for SyncError {
 
 pub trait SyncSide: Sync {
     fn index(&self) -> impl Future<Output = Result<IndexResult, SyncError>> + Send;
+    /// Recheck an automatic exchange after reading the entities. An earlier
+    /// version probe can predate a switch to asking before each sync.
+    fn check_automatic(&self) -> impl Future<Output = Result<(), SyncError>> + Send {
+        std::future::ready(Ok(()))
+    }
     fn entities(&self, ids: Vec<String>) -> impl Future<Output = Result<IndexMap<String, Value>, SyncError>> + Send;
     fn apply(&self, change: Change) -> impl Future<Output = Result<ApplyResult, SyncError>> + Send;
     fn set_base(&self, peer: &str, base: Base) -> impl Future<Output = Result<(), SyncError>> + Send;
@@ -415,11 +420,6 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
         e
     };
     stop_if_resting()?;
-    if let Some(ready) = &opts.ready {
-        if !ready() {
-            return Err(not_ready("local"));
-        }
-    }
     let remove_remote: Vec<String> = plan.to_remote.remove.iter().cloned().collect();
     let remove_local: Vec<String> = plan.to_local.remove.iter().cloned().collect();
     let pushed = to_remote.len();
@@ -427,6 +427,14 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     let rows_pulled = to_local.keys().filter(|id| id.starts_with("device:")).count();
     let remote_wrote = !to_remote.is_empty() || !remove_remote.is_empty();
     let local_wrote = !to_local.is_empty() || !remove_local.is_empty();
+    if opts.auto.is_some() && (local_wrote || remote_wrote) {
+        remote.check_automatic().await?;
+        local.check_automatic().await?;
+        stop_if_resting()?;
+    }
+    if opts.ready.as_ref().is_some_and(|ready| !ready()) {
+        return Err(not_ready("local"));
+    }
     if remote_wrote {
         let remote_change = Change {
             expect: expectation(&ri.entries, &to_remote, &remove_remote),

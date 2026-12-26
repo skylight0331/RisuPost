@@ -400,6 +400,13 @@ impl ServerLocal {
 }
 
 impl SyncSide for ServerLocal {
+    async fn check_automatic(&self) -> Result<(), SyncError> {
+        if self.0.blocking(|s| s.ask_every_time()).await {
+            return Err(SyncError::coded("Sync now requires confirmation.", "SYNC_MODE_CHANGED"));
+        }
+        Ok(())
+    }
+
     async fn index(&self) -> Result<IndexResult, SyncError> {
         self.run(|h| h.index_snapshot()).await
     }

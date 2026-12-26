@@ -230,18 +230,8 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
         e.set("firstSync", first_sync);
         e
     };
-    let sv = saved.clone();
-    s.blocking(move |s| s.save_peer(&sv)).await;
-    {
-        let mut vol = s.vol.lock_or_recover();
-        vol.settled.remove(&pid);
-        vol.files_settled.remove(&pid);
-        vol.status.remove(&pid);
-        vol.verified.remove(&pid);
-    }
-    s.resume_offline_search();
-    s.notify_ui();
     if body.get("asyncFirstSync").as_bool() == Some(true) {
+        s.register_paired_peer(&saved).await;
         // Always wake the pass loop as well so a newly paired peer is never
         // missed when an older background sync_all() pass is already in flight.
         s.pass_wake.notify_one();
@@ -251,7 +241,7 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
             jsobj! {"ok" => true, "started" => true, "peer" => jsobj! {"id" => peer.get("id").clone(), "name" => peer.get("name").clone(), "url" => peer.get("url").clone()}},
         );
     }
-    match s.sync_peer_serialized(saved).await {
+    match s.register_and_sync_peer(saved).await {
         Ok(report) => json_resp(
             200,
             jsobj! {"ok" => true, "peer" => jsobj! {"id" => peer.get("id").clone(), "name" => peer.get("name").clone(), "url" => peer.get("url").clone()}, "report" => report.map(|r| summarize(&r)).unwrap_or(Value::Null)},

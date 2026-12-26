@@ -368,6 +368,27 @@ fn entity_chunks(ids: &[String]) -> Vec<Vec<String>> {
 }
 
 impl SyncSide for Remote {
+    async fn check_automatic(&self) -> Result<(), SyncError> {
+        // Older peers ignore this query and reply with the usual version
+        // object, which contains the same policy fields.
+        let v = self.call("/api/sync/version?automatic=1", reqwest::Method::GET, Body::None, PROBE_TIMEOUT).await?;
+        if v.get("protocol").as_f64() != Some(PROTOCOL as f64) {
+            return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
+        }
+        if v.get("paused").as_bool() == Some(true) {
+            return Err(SyncError::coded("The other device is resting.", "SYNC_PAUSED"));
+        }
+        if v.get("ask").as_bool() != Some(false) {
+            return Err(SyncError::coded("Sync now requires confirmation.", "SYNC_MODE_CHANGED"));
+        }
+        if !v.get("canSync").as_bool().unwrap_or_else(|| v.get("screen").as_str() == Some("ready")) {
+            let mut error = SyncError::coded("The other device is busy.", "SYNC_NOT_READY");
+            error.side = Some("remote".into());
+            return Err(error);
+        }
+        Ok(())
+    }
+
     async fn index(&self) -> Result<IndexResult, SyncError> {
         let v = match self.call("/api/sync/index", reqwest::Method::GET, Body::None, HEAVY_REQUEST_TIMEOUT).await {
             Ok(v) => v,

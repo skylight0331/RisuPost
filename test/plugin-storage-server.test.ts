@@ -139,20 +139,23 @@ const tick = () => new Promise(r => setTimeout(r, 250))
 
 describe('F1: snapshots carry plugin storage', () => {
     test('restore reproduces the snapshot-time set; rotation/delete drop the rows', async () => {
-        const { client } = await boot({ POCKETRISU_BACKUP_INTERVAL_MS: '0' })
-
-        // Import → cold decode → forced PRE-split snapshot S1 (data in blob,
-        // no plugin rows) → migration.
-        expect((await client.importBackup(backupWith({ a: 'A' }))).ok).toBe(true)
+        // Start from a real legacy save. A fresh .bin import already splits
+        // plugin rows in the import transaction, before the first cold decode.
+        const server = await spawnServer({
+            // Let the forced snapshot survive the post-migration save in
+            // the same 100ms tick. Later writes are spaced by tick().
+            env: { POCKETRISU_BACKUP_INTERVAL_MS: '200' },
+            seedSave: dir => writeFile(path.join(dir, DB_KEY_HEX), dbBlob({ a: 'A' })),
+        })
+        servers.push(server)
+        const client = await createClient(server.port, server.password)
+        expect((await readDb(client)).pluginCustomStorage).toEqual({})
         expect(await indexKeys(client)).toEqual({ keys: ['a'], migrated: true })
         const s1 = (await snapshots(client))[0]
         expect(s1).toBeDefined()
         const s1Id = s1.key.slice('database/dbbackup-'.length, -4)
-        // Pre-split: an empty map (no entries, no marker) and no blobs. The
-        // import may also take a pre-import snapshot of the boot database; it
-        // lands under a different key only when the two calls straddle a
-        // 100ms tick, so assert the invariant (one map row per snapshot)
-        // rather than an exact count.
+        // The forced pre-split snapshot contains the value inside the DB,
+        // so its corresponding plugin map has no marker or external blobs.
         expect(await listKv(client, SNAPSHOT_PREFIX)).toEqual(await snapshotMapKeys(client))
         expect(await listKv(client, SNAPSHOT_PREFIX)).toContain(`${SNAPSHOT_PREFIX}${s1Id}`)
         expect(await readKvJson(client, `${SNAPSHOT_PREFIX}${s1Id}`)).toMatchObject({ entries: [], marker: null })

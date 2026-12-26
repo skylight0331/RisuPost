@@ -88,6 +88,15 @@ async fn peer_gate(s: &Arc<Sync>, h: &axum::http::HeaderMap, refuse_paused: bool
         locked_refusal(s)?;
         if refuse_paused {
             paused_refusal(s)?;
+            // 1.5.1 announces a pause but omits the resume signal. An
+            // authenticated data exchange also proves the peer resumed.
+            // Watch, status and question traffic can continue while paused.
+            if let Some(id) = d.get("deviceId").as_str() {
+                let resumed = s.vol.lock_or_recover().inbound_paused.remove(id);
+                if resumed {
+                    s.notify_ui();
+                }
+            }
         }
         Ok(d)
     })
@@ -167,6 +176,16 @@ pub(super) async fn version(Extension(r): Extension<SyncRef>, req: Request) -> R
     // the normal version URL. No DB scan or conversation data in this reply.
     if req.uri().query() == Some("revision=1") {
         let mut response = json_resp(200, jsobj! {"protocol" => PROTOCOL as f64, "watchRevision" => revision as f64});
+        response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        return response;
+    }
+    // Only a pass that is about to write calls this. No DB snapshot,
+    // file listing or conversation metadata is needed for this check.
+    if req.uri().query() == Some("automatic=1") {
+        let (paused, ask) = s.blocking(|s| (s.updating() || s.paused_since().is_some(), s.ask_every_time())).await;
+        let mut response = json_resp(200, jsobj! {
+            "protocol" => PROTOCOL as f64, "paused" => paused, "ask" => ask, "canSync" => s.can_exchange(),
+        });
         response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
         return response;
     }
@@ -404,7 +423,7 @@ async fn apply_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
     // on the home or sync screen, checked with no save in between.
     if change.require_ready {
         let me = s.clone();
-        change.guard = Some(Box::new(move || me.can_exchange()));
+        change.guard = Some(Box::new(move || me.can_exchange() && !me.ask_every_time()));
     }
     let (n_up, n_rm) = (change.upserts.len(), change.removes.len());
     // Only other devices' open-chat rows: nothing on screen changed here.

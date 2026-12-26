@@ -198,10 +198,20 @@ describe('chunking lifecycle (real server, low threshold)', () => {
     expect((await getStats(client)).chunks.liveChunked).toBe(true)
   })
 
-  test('optimize reclaims orphan chunks left by re-imports', async () => {
-    const { client } = await boot() // default cooldown → 2nd import takes no snapshot
-    await uploadZip(client, bigDbBlob('AAA')) // v1 chunked
-    await uploadZip(client, bigDbBlob('BBB')) // v2 chunked; v1's chunks now unreferenced
+  test('imports collect orphan chunks immediately and optimize reclaims leftovers from normal saves', async () => {
+    const { client } = await boot()
+    expect((await uploadZip(client, bigDbBlob('AAA'))).ok).toBe(true)
+    expect((await uploadZip(client, bigDbBlob('BBB'))).ok).toBe(true)
+    expect((await getStats(client)).chunks.orphanBytes).toBe(0)
+
+    // A normal save within the backup cooldown leaves the previous chunks
+    // unreferenced until the explicit optimization below.
+    const written = await client.fetch('/api/write', {
+      method: 'POST',
+      headers: { 'file-path': DB_BLOB_HEX, 'content-type': 'application/octet-stream' },
+      body: new Uint8Array(bigDbBlob('CCC')),
+    })
+    expect(written.status).toBe(200)
 
     const before = await getStats(client)
     expect(before.chunks.orphanBytes).toBeGreaterThan(0)
@@ -212,6 +222,7 @@ describe('chunking lifecycle (real server, low threshold)', () => {
 
     const after = await getStats(client)
     expect(after.chunks.orphanBytes).toBeLessThan(before.chunks.orphanBytes)
+    expect(dbBlobFromExport(await client.exportBackup()).includes(Buffer.from('CCC'))).toBe(true)
   })
 
   test('pre-SQLite hex save folder migrates and chunks the DB blob (migrateFromSaveDir)', async () => {

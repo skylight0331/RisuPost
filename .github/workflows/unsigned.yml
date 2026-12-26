@@ -184,8 +184,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           corepack.cmd pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $f = 'src/ts/plugins/bundled/provider-manager.plugin.txt'
-          if (!(Test-Path -LiteralPath $f)) { New-Item -ItemType File -Path $f | Out-Null }
           npm.cmd install --prefix "$env:RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
       - name: Build and test the Rust server
         shell: pwsh
@@ -209,6 +207,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
+          $env:RISUPOST_TEST_SERVER_BIN = (Resolve-Path server/rust/target/debug/risupost-server.exe).Path
           node node_modules/vitest/vitest.mjs run --maxWorkers=2 --testTimeout=90000 --hookTimeout=60000 --no-color
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node node_modules/vitest/vitest.mjs run --config vitest.config.compat.ts --maxWorkers=1 --no-color

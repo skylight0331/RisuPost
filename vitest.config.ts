@@ -1,9 +1,25 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte"
+import { existsSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
+
+const providerPresent = existsSync(new URL('./src/ts/plugins/bundled/provider-manager.plugin.txt', import.meta.url))
+const missingProvider = '\0risupost-missing-optional-provider'
 
 export default defineConfig({
   plugins: [
     svelte(),
+    // Vite resolves even disabled dynamic imports during test discovery.
+    // Keep the optional script absent on a clean checkout and fail if it is ever executed.
+    !providerPresent && {
+      name: 'missing-optional-provider',
+      enforce: 'pre',
+      resolveId(id) {
+        if (id === './provider-manager.plugin.txt?raw') return missingProvider
+      },
+      load(id) {
+        if (id === missingProvider) return 'throw new Error("Optional provider is not installed")'
+      },
+    },
   ],
   resolve: {
     alias: {

@@ -394,6 +394,59 @@ it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('transfers on
     }
 }, 120_000)
 
+it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('phone=rust2'))('asks before applying when the other device changes policy during the read', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'risupost-policy-'))
+    const discovery = await freePort()
+    const home = new Device('home', mkdtempSync(path.join(root, 'home-')), await freePort(), discovery)
+    const phone = new Device('phone', mkdtempSync(path.join(root, 'phone-')), await freePort(), discovery)
+    const port = await freePort()
+    let armed = false, changed = false, policyChecks = 0
+    const proxy = createServer((req, res) => {
+        if (req.url === '/api/sync/version?automatic=1') policyChecks++
+        const target = request({ hostname: '127.0.0.1', port: home.port, path: req.url, method: req.method, headers: req.headers }, reply => {
+            const forward = () => { res.writeHead(reply.statusCode!, reply.headers); reply.pipe(res) }
+            if (armed && req.url === '/api/sync/entities') {
+                armed = false
+                // The automatic pass has already observed the old policy.
+                // Hold its entity response until the user asks for confirmation.
+                void home.json('/api/sync/settings', { mode: 'ask' }).then(r => {
+                    changed = r.status === 200 && r.body.ask === true
+                    forward()
+                }).catch(() => res.destroy())
+            } else forward()
+        })
+        req.on('error', () => target.destroy())
+        res.on('close', () => target.destroy())
+        target.on('error', () => res.destroy())
+        req.pipe(target)
+    })
+    try {
+        await new Promise<void>((ok, fail) => proxy.once('error', fail).listen(port, '127.0.0.1', ok))
+        await Promise.all([home.start(), phone.start()])
+        await Promise.all([home.login(), phone.login()])
+        await home.writeDb(seedDb())
+        const pair = await phone.json('/api/sync/peers', { url: 'http://127.0.0.1:' + port, password: PASSWORD, firstSync: 'adopt-remote' })
+        expect(pair.status).toBe(200)
+        await phone.run()
+        expect(policyChecks).toBe(0)
+        const db = await home.readDb()
+        db.temperature = 68
+        armed = true
+        await home.writeDb(db)
+        await phone.run()
+        expect(changed).toBe(true)
+        expect(policyChecks).toBe(1)
+        expect((await phone.readDb()).temperature).toBe(80)
+        expect((await home.readDb()).temperature).toBe(68)
+        expect((await phone.json('/api/sync/status')).body.questions[0]).toMatchObject({ role: 'outgoing', counts: {remote: 1} })
+    } finally {
+        proxy.close()
+        proxy.closeAllConnections()
+        await Promise.all([home.stop(), phone.stop()])
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+}, 60_000)
+
 describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('handoff with a blocked watch', () => {
     for (const mode of ['rejected', 'buffered']) it('falls back from a ' + mode + ' long poll with unchanged data', async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'risupost-watch-'))
@@ -762,8 +815,13 @@ describe('two servers', () => {
     })
 
     it('fills a new device from the one it pairs with', async () => {
-        const result = await phone.json('/api/sync/peers', { url: home.url, password: PASSWORD, firstSync: 'adopt-remote' })
+        // An overlapping pass must not consume firstSync or the transfer
+        // counts that belong to the synchronous pairing response.
+        const pairing = phone.json('/api/sync/peers', { url: home.url, password: PASSWORD, firstSync: 'adopt-remote' })
+        const competing = process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2') ? undefined : phone.run()
+        const [result] = await Promise.all([pairing, competing])
         expect(result.status).toBe(200)
+        expect(result.body.report).toBeTruthy()
         expect(result.body.report.diverged).toBe(0)
 
         const db = await phone.readDb()

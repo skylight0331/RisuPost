@@ -148,9 +148,25 @@ impl Sync {
         self.sync_connected(peer, relocated, None).await
     }
 
-    /// Runs `sync_peer` serialized with `self.running` so synchronous callers
-    /// (such as legacy `POST /api/sync/peers`) never race a concurrent `sync_all()`.
-    pub(super) async fn sync_peer_serialized(&self, peer: Value) -> Result<Option<Value>, SyncError> {
+    pub(super) async fn register_paired_peer(&self, peer: &Value) {
+        let pid = peer.get("id").as_str().unwrap_or("");
+        let saved = peer.clone();
+        self.blocking(move |s| s.save_peer(&saved)).await;
+        {
+            let mut vol = self.vol.lock_or_recover();
+            vol.settled.remove(pid);
+            vol.files_settled.remove(pid);
+            vol.status.remove(pid);
+            vol.verified.remove(pid);
+        }
+        self.resume_offline_search();
+        self.notify_ui();
+    }
+
+    /// Reserve the pass before publishing the new peer. Otherwise a background
+    /// pass can consume firstSync and its file counts between save and lock,
+    /// leaving a successful synchronous POST /api/sync/peers with a null report.
+    pub(super) async fn register_and_sync_peer(&self, peer: Value) -> Result<Option<Value>, SyncError> {
         struct RunningGuard<'a> {
             sync: &'a Sync,
             tx: Option<tokio::sync::oneshot::Sender<Value>>,
@@ -181,6 +197,7 @@ impl Sync {
             match acquired {
                 Ok(tx) => {
                     let mut guard = RunningGuard { sync: self, tx: Some(tx), payload: Value::Null };
+                    self.register_paired_peer(&peer).await;
                     let res = self.sync_peer(peer, false).await;
                     let summary = res.as_ref().ok().and_then(|v| v.clone()).unwrap_or(Value::Null);
                     let mut reports = Obj::new();
@@ -202,7 +219,13 @@ impl Sync {
         let started = now_ms();
         let mut reached = peer.clone();
         if self.updating() { return Ok(None); }
-        let result = self.sync_peer_inner(&id, &before, started, &mut reached, probe).await;
+        let mut result = self.sync_peer_inner(&id, &before, started, &mut reached, probe).await;
+        if matches!(&result, Err(e) if e.code.as_deref() == Some("SYNC_MODE_CHANGED")) {
+            // No writes were dispatched. Re-evaluate once with a fresh
+            // version so the user gets the question for the current data.
+            self.vol.lock_or_recover().settled.remove(&id);
+            result = self.sync_peer_inner(&id, &before, started, &mut reached, None).await;
+        }
         let out = match result {
             Ok(r) => Ok(r),
             Err(error) => {
@@ -465,7 +488,7 @@ impl Sync {
             auto: if auto { Some(self.change_margin()) } else { None },
             ready: if auto {
                 let me4 = self.me();
-                Some(Arc::new(move || me4.can_exchange()))
+                Some(Arc::new(move || me4.can_exchange() && !me4.ask_every_time()))
             } else {
                 None
             },
