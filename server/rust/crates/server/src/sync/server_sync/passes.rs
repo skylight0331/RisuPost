@@ -289,6 +289,14 @@ impl Sync {
         if answer.blocks { remote.local = Some(Arc::downgrade(&self.me())); }
         *reached_out = reached.clone();
         self.watch_peer(id, &remote, answer.revision);
+        // The version probe tells us the peer's state, not vice versa.
+        // Use the verified connection and retry a missed signal next time.
+        let resuming = self.vol.lock_or_recover().resume_pending.remove(id);
+        if resuming && self.blocking(|s| s.paused_since().is_none()).await {
+            if remote.question(jsobj! {"paused" => false}).await.is_err() {
+                self.vol.lock_or_recover().resume_pending.insert(id.to_string());
+            }
+        }
         if answer.revision.is_some() && !answer.paused {
             let other = answer.active.clone();
             let owner = self.blocking(move |s| s.activation(&other, None)).await;

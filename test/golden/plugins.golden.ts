@@ -111,11 +111,11 @@ describe('G6 plugins (v3, sandboxed iframe)', () => {
   const api = globalThis.risuai || globalThis.Risuai
   const mark = step => api.setArgument('golden_log', JSON.stringify([{step}]))
   await api.addRisuScriptHandler('display', async text => {
-    if (text === 'reload-pending') {
+    if (text === 'reload-pending ⟨lua 표시⟩') {
       await mark('entered')
       return new Promise(() => {})
     }
-    return text === 'reload-next' ? text + '!' : text
+    return text === 'reload-next ⟨lua 표시⟩' ? text + '!' : text
   })
   await mark('ready')
 })()`
@@ -131,13 +131,15 @@ describe('G6 plugins (v3, sandboxed iframe)', () => {
         }).catch((e: Error) => String(e))
         await waitStep('entered')
         await app.G((G: any) => G.T.reloadV3Plugin('golden-v3-reload'))
-        expect(await pending).toBe('reload-pending')
+        // assembly.json runs its Lua display transformation before the
+        // plugin. A terminated handler must preserve that work as well.
+        expect(await pending).toBe('reload-pending ⟨lua 표시⟩')
         await waitStep('ready')
         const next = await app.G(async (G: any) => {
             const character = G.db().characters[G.T.selectedChar()]
             const rendered = await G.g.scripts.processScriptFull(character, 'reload-next', 'editdisplay', 0)
             return { text: rendered.data, handlers: G.T.pluginV2.editdisplay.size }
         })
-        expect(next).toEqual({ text: 'reload-next!', handlers: before + 1 })
+        expect(next).toEqual({ text: 'reload-next ⟨lua 표시⟩!', handlers: before + 1 })
     })
 })

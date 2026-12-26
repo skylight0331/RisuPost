@@ -1672,6 +1672,24 @@ async function persistTrackedChanges(run: SaveLoopRun,
     }
     timing.chatsMs = lap()
 
+    // set() advances its comparison caches before either request is sent.
+    // If the patch and its full-write fallback both fail, a retry must
+    // still diff against the last confirmed server view. A successful
+    // conflict rebase installs its own patcher and must stay in place.
+    const patcher = run.patcher
+    const baseline = supportsPatchSync && !options?.forceFullWrite ? patcher.baselineDb() : null
+    try {
+        return await persistDatabaseChanges(run, db, toSave, timing, lap, options?.forceFullWrite)
+    } catch (error) {
+        if (baseline && run.patcher === patcher) await patcher.init(baseline)
+        throw error
+    }
+}
+
+async function persistDatabaseChanges(
+    run: SaveLoopRun, db: Database, toSave: toSaveType, timing: SaveTiming,
+    lap: () => number, forceFullWrite = false,
+): Promise<'saved' | 'retry'> {
     let saved = false
     let newEtag: string | undefined
     // Characters the patcher saw change by hash in this attempt, so a
@@ -1689,7 +1707,7 @@ async function persistTrackedChanges(run: SaveLoopRun,
     // when it differs from this. null (non-patch mode) = local wins.
     let syncedBaselineDb: Database | null = null
 
-    if (supportsPatchSync && !options?.forceFullWrite) {
+    if (supportsPatchSync && !forceFullWrite) {
         syncedArchivedIds = run.patcher.baselineArchivedCharacterIds()
         syncedBaselineDb = run.patcher.baselineDb()
         lap()
@@ -1955,10 +1973,10 @@ async function persistTrackedChanges(run: SaveLoopRun,
         }
     }
     if (!saved) {
-        if (supportsPatchSync && !options?.forceFullWrite) {
+        if (supportsPatchSync && !forceFullWrite) {
             console.warn('[Save] Patch conflict, falling through to full write...')
         }
-        timing.fullWriteReason ??= options?.forceFullWrite ? 'forced' : 'no-patch-sync'
+        timing.fullWriteReason ??= forceFullWrite ? 'forced' : 'no-patch-sync'
         // ── database.bin: exclude chat payload (stubs only via encoder) ──
         // Encoded only here, from a fresh encoder: a patch save never
         // needs the whole payload, and a fresh init (then set, which adds

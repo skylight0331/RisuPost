@@ -224,6 +224,16 @@ class Device {
     }
 }
 
+// A manual /run bypasses the settled caches (including file lists).
+// Verify the result of that real check, including deletions and conflicts.
+function expectUnchangedPass(report: any) {
+    expect(report).toMatchObject({
+        pulled: 0, pushed: 0, removedHere: 0, removedThere: 0, rowsPulled: 0,
+        conflictCount: 0, conflicts: [], diverged: 0, uncertain: 0, skipped: [],
+        files: { pulled: 0, pushed: 0 },
+    })
+}
+
 function seedDb() {
     return {
         temperature: 80,
@@ -493,6 +503,9 @@ describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('handof
                 await until(home, s => s.handoffReady && s.activeDevice.counter === relayed.counter)
                 const done = await until(phone, s => s.handoffReady && s.activeDevice.counter === relayed.counter)
                 expect(done.devices[owned.id]?.at).toBe(at)
+                // Handoff can finish before the buffered watch's 3 s
+                // probe times out. Still require the fallback response.
+                await until(phone, () => polls > 0 && replyKeys.length > 0)
                 expect(polls).toBeGreaterThan(0)
                 expect(polls).toBeLessThan(12)
                 expect(replyKeys.length).toBeGreaterThan(0)
@@ -761,6 +774,24 @@ describe('two servers', () => {
         expect((await phone.readKey('assets/portrait.png')).toString()).toBe('not really a png')
     }, 60_000)
 
+    it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('repairs empty assets in both directions without replacing valid copies', async () => {
+        const a = 'assets/repair-on-phone.png'
+        const b = 'assets/repair-on-home.png'
+        const c = 'assets/valid-on-both.png'
+        await home.writeKey(a, Buffer.from('from home'))
+        await phone.writeKey(a, Buffer.alloc(0))
+        await home.writeKey(b, Buffer.alloc(0))
+        await phone.writeKey(b, Buffer.from('from phone'))
+        await home.writeKey(c, Buffer.from('home copy'))
+        await phone.writeKey(c, Buffer.from('phone copy'))
+        expect((await phone.run()).files).toEqual({ pulled: 1, pushed: 1 })
+        expect((await phone.readKey(a)).toString()).toBe('from home')
+        expect((await home.readKey(b)).toString()).toBe('from phone')
+        expect((await home.readKey(c)).toString()).toBe('home copy')
+        expect((await phone.readKey(c)).toString()).toBe('phone copy')
+        expectUnchangedPass(await phone.run())
+    }, 60_000)
+
     it('merges what both sides changed while the other was switched off', async () => {
         await home.stop()
 
@@ -879,7 +910,7 @@ describe('two servers', () => {
         const [alice] = await phone.archivedInline()
         expect(alice.chats.find((c: any) => c.id === 'a1').message.at(-1).data).toBe('written while home was off')
         // Nothing left to do afterwards: both sides' data is as the pass left it.
-        expect(await phone.run()).toBeNull()
+        expectUnchangedPass(await phone.run())
     }, 60_000)
 
     it('brings the character back on both devices when the other one activates it', async () => {
@@ -950,7 +981,7 @@ describe('two servers', () => {
         await phone.writeDb(phoneDb)
 
         expect((await phone.run()).diverged).toBe(0)
-        expect(await phone.run()).toBeNull()
+        expectUnchangedPass(await phone.run())
         const [h, p] = [await home.readDb(), await phone.readDb()]
         expect([h.language, h.zoomsize, h.temperature]).toEqual(['ko', 130, 44])
         expect([p.language, p.zoomsize, p.temperature]).toEqual(['en', 90, 44])
@@ -976,7 +1007,8 @@ describe('two servers', () => {
         expect([await epoch(home), await epoch(phone)]).toEqual([home0 + 1, phone0 + 1])
 
         // Nothing new: nothing counted.
-        expect(await phone.run()).toBeNull()
+        expectUnchangedPass(await phone.run())
+        expect([await epoch(home), await epoch(phone)]).toEqual([home0 + 1, phone0 + 1])
         await phone.stop()
         await phone.start()
         await phone.login()
@@ -1204,7 +1236,10 @@ describe('two servers that ask before applying', () => {
         expect(onHome).toMatchObject({ role: 'incoming', peerName: 'phone', signature: onPhone.signature, counts: { local: 1, remote: 0, both: 0 } })
         expect((await status(phone)).peers[0].state).toBe('waiting')
         // Nothing new: the next pass asks the same and still changes nothing.
-        expect(await phone.run()).toBeNull()
+        expect(await phone.run()).toMatchObject({ question: true, stale: false, files: { pulled: 0, pushed: 0 } })
+        expect((await question(phone)).signature).toBe(onPhone.signature)
+        expect((await question(home)).signature).toBe(onHome.signature)
+        expect(await temperature(home)).toBe(70)
         expect(await temperature(phone)).toBe(80)
     }, 60_000)
 
@@ -1295,7 +1330,7 @@ describe('two servers that ask before applying', () => {
             // (3): the losing answer is gone; answering again finds nothing open.
             expect((await answer(phone, onPhone, 'merge-local')).body.code).toBe('QUESTION_GONE')
             expect((await answer(home, onHome, 'merge-local')).body.code).toBe('QUESTION_GONE')
-            expect(await phone.run()).toBeNull()
+            expectUnchangedPass(await phone.run())
             expect(await facts(home)).toEqual(h)
         }
     }, 120_000)
@@ -1376,6 +1411,15 @@ describe('two servers that ask before applying', () => {
         await answer(phone, q, 'merge-local')
         expect(await temperature(home)).toBe(77)
     }, 120_000)
+
+    it('clears the peer resting badge on resume without a pending answer or edits', async () => {
+        expect((await phone.json('/api/sync/pause', { paused: true })).status).toBe(200)
+        await until(async () => (await status(home)).inbound.some((d: any) => d.paused), 'a pause marker')
+        expect((await phone.json('/api/sync/pause', { paused: false })).status).toBe(200)
+        await until(async () => (await status(home)).inbound.some((d: any) => !d.paused), 'an active peer')
+        expect(await question(home)).toBeNull()
+        expect(await question(phone)).toBeNull()
+    }, 60_000)
 
     it('holds an answer while the device that asked rests, and shows it resting on the other', async () => {
         const { onHome } = await oneSidedChange(78)

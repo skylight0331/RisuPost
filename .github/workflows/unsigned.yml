@@ -1,0 +1,221 @@
+# Manual build on clean hosts for machines without enough memory for local LTO.
+# Nothing here signs, tags or publishes. Check the run's head SHA and verify
+# the packages locally before using the existing updater and APK signing keys.
+name: Windows and Android release candidates
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unsigned-packages-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  NODE_OPTIONS: --max-old-space-size=6144
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  RISUPOST_BUNDLE_YUMI: "0"
+  VITE_RISUPOST_TEST_HOOKS: "0"
+jobs:
+  screens:
+    name: Shared app screen and offline web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build the production screens
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          f=src/ts/plugins/bundled/provider-manager.plugin.txt
+          [ -f "$f" ] || : > "$f"
+          pnpm build
+          node src-tauri/scripts/prepare-bundle.mjs
+          pnpm build:web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-screen
+          path: src-tauri/bundle-root/app/dist.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-web
+          path: dist-web/
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    needs: screens
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-screen
+          path: src-tauri/bundle-root/app
+      - name: Build the NSIS installer for local signing
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup default stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $config = Get-Content -LiteralPath tauri.bundle.conf.json -Raw | ConvertFrom-Json
+          $config.bundle.createUpdaterArtifacts = $false
+          $config | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath unsigned.conf.json -Encoding utf8NoBOM
+          npx.cmd --yes @tauri-apps/cli@2.13.1 build --ci --config unsigned.conf.json --bundles nsis '--' --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- Cargo.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-unsigned
+          path: src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  web-windows:
+    needs: screens
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-screen
+          path: src-tauri/bundle-root/app
+      - name: Package and exercise the private web server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup default stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path server/rust/Cargo.toml -p risupost-server-bin --features personal-web --bin risupost-web
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/release/package_web.py --exe server/rust/target/release/risupost-web.exe --out artifacts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem -LiteralPath artifacts -Filter '*_web_windows_x64.zip'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath smoke-web
+          $exe = Get-ChildItem -LiteralPath smoke-web -Recurse -Filter RisuPost-Web.exe
+          python -B scripts/release/smoke_web.py $exe.FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-web
+          path: artifacts/*_web_windows_x64.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  android:
+    needs: screens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-screen
+          path: src-tauri/bundle-root/app
+      - name: Set up the build host
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install --locked cargo-ndk --version 4.1.2
+      - name: Build and inspect both unsigned APKs
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          unzip -q src-tauri/bundle-root/app/dist.zip -d dist
+          python3 android/scripts/stage.py
+          git diff --exit-code -- server/rust/Cargo.lock
+          bash android/gradlew -p android --no-daemon --max-workers=2 :app:testReleaseUnitTest :app:assembleRelease
+          version=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          apk=android/app/build/outputs/apk/release
+          python3 scripts/release/verify_web.py "$version" "$apk/app-arm64-v8a-release-unsigned.apk" "$apk/app-x86_64-release-unsigned.apk" --desktop-zip src-tauri/bundle-root/app/dist.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/*-release-unsigned.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  verification:
+    name: Windows server, sync and browser regressions
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RISUPOST_TEST_DISCOVERY_PORT: "16237"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Prepare development tools
+        shell: pwsh
+        run: |
+          rustup default stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          corepack.cmd pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $f = 'src/ts/plugins/bundled/provider-manager.plugin.txt'
+          if (!(Test-Path -LiteralPath $f)) { New-Item -ItemType File -Path $f | Out-Null }
+          npm.cmd install --prefix "$env:RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+      - name: Build and test the Rust server
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path server/rust/Cargo.toml -p risupost-server-bin --bin risupost-server
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path server/rust/Cargo.toml -p risupost-server -- --test-threads=2
+      - name: Run HTTP and two-device tests
+        run: node server/rust/conformance/run-server-tests.mjs --bin server/rust/target/debug/risupost-server.exe --tmp tmp/server-tests -- --maxWorkers=1 --no-color
+      - name: Exercise the app in an isolated browser profile
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:GOLDEN_APPROOT = Join-Path $env:RUNNER_TEMP 'golden-approot'
+          $env:GOLDEN_SERVER_BIN = (Resolve-Path server/rust/target/debug/risupost-server.exe).Path
+          $env:PLAYWRIGHT_DIR = Join-Path $env:RUNNER_TEMP 'pw'
+          node test/golden/harness/build-approot.mjs --ref worktree --out $env:GOLDEN_APPROOT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/vitest/vitest.mjs run --config vitest.config.golden.ts --no-color
+      - name: Run UI and compatibility tests
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          node node_modules/vitest/vitest.mjs run --maxWorkers=2 --testTimeout=90000 --hookTimeout=60000 --no-color
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/vitest/vitest.mjs run --config vitest.config.compat.ts --maxWorkers=1 --no-color
+      - name: Check TypeScript, Svelte and help keys
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          corepack.cmd pnpm check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-help-keys.mjs

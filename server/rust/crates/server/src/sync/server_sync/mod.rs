@@ -151,6 +151,9 @@ struct Vol {
     inbound_questions: IndexMap<String, Value>,
     inbound_decisions: HashMap<String, Value>,
     inbound_paused: HashSet<String>,
+    // A peer that saw us pause needs an explicit resume on the next
+    // reachable pass, even when no entities or questions changed.
+    resume_pending: HashSet<String>,
     inbound_seen: HashMap<String, f64>,
     inbound_files: HashMap<String, f64>,
     snoozed: HashMap<String, String>,

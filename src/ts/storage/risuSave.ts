@@ -1252,6 +1252,12 @@ export class RisuSavePatcher {
             ...lastRoot
         } = this.lastSyncedDb
 
+        // A caller may need the pre-attempt baseline for a retry or a
+        // three-way rebase. Copy array slots only on the first edited item.
+        let nextCharacters = lastCharacters
+        let nextBotPresets = lastBotPresets
+        let nextModules = lastModules
+
         const {
             characters: curCharacters = [],
             botPresets: curBotPresets,
@@ -1364,7 +1370,7 @@ export class RisuSavePatcher {
             const ops = diffArrayWithIdGuard(compare, '/botPresets', lastBotPresets, normBotPresets, 'id')
             for (const op of ops) patch.push(op)
             this.hashBlocks['botPresets'] = calculateHash(normBotPresets);
-            this.lastSyncedDb.botPresets = normBotPresets;
+            nextBotPresets = normBotPresets;
             this.presetBytes = utf8ByteLength(JSON.stringify(normBotPresets));
         }
 
@@ -1393,7 +1399,7 @@ export class RisuSavePatcher {
                 const normModules = normalizeJSON(curModulesArr) ?? []
                 patch.push({ op: 'replace', path: '/modules', value: normModules })
                 this.hashBlocks['modules'] = calculateHash(normModules);
-                this.lastSyncedDb.modules = normModules;
+                nextModules = normModules;
                 this.lastModuleJsons = new JsonSizeMap();
                 this.moduleItemHashes = new Map();
                 for (const m of normModules) {
@@ -1417,14 +1423,15 @@ export class RisuSavePatcher {
                     }
                     this.moduleItemHashes.set(id, calculateHash(normModule))
                     this.lastModuleJsons.set(id, JSON.stringify(normModule))
-                    this.lastSyncedDb.modules[i] = normModule
+                    if (nextModules === lastModules) nextModules = lastModulesArr.slice()
+                    nextModules[i] = normModule
                 }
                 // The protocol hash of the whole array is the documented fold of
                 // calculateHash over items (see calculateHash's array branch) —
                 // recompose it from the cached per-item hashes so the value is
                 // bit-identical to calculateHash(normalizeJSON(modules)).
                 let modulesHash = SEED_ARRAY
-                for (const m of (Array.isArray(this.lastSyncedDb.modules) ? this.lastSyncedDb.modules : [])) {
+                for (const m of (Array.isArray(nextModules) ? nextModules : [])) {
                     const cached = (typeof m?.id === 'string') ? this.moduleItemHashes.get(m.id) : undefined
                     const itemHash = cached !== undefined ? cached : calculateHash(m)
                     modulesHash = (Math.imul(modulesHash, PRIME_MULTIPLIER) + itemHash) >>> 0
@@ -1464,7 +1471,7 @@ export class RisuSavePatcher {
                     this.hashBlocks[char.chaId] = charHash;
                 }
             }
-            this.lastSyncedDb.characters = normChars;
+            nextCharacters = normChars;
             // Rebuild the cheap baselines from the NORMALIZED chars (the server's
             // state), not the raw input — see init().
             this.lastCharJsons = new JsonSizeMap();
@@ -1503,7 +1510,8 @@ export class RisuSavePatcher {
                         patch.push(v);
                     }
                     this.hashBlocks[normChar.chaId] = curCharHash ?? calculateHash(normChar);
-                    this.lastSyncedDb.characters[i] = normChar;
+                    if (nextCharacters === lastCharacters) nextCharacters = lastCharacters.slice()
+                    nextCharacters[i] = normChar;
                 }
                 // Refresh the cheap baseline from the NORMALIZED form (the
                 // server's actual state), not curJson — a raw baseline could
@@ -1518,9 +1526,9 @@ export class RisuSavePatcher {
         }
 
         this.lastSyncedDb = {
-            characters: this.lastSyncedDb.characters,
-            botPresets: this.lastSyncedDb.botPresets,
-            modules: this.lastSyncedDb.modules,
+            characters: nextCharacters,
+            botPresets: nextBotPresets,
+            modules: nextModules,
             ...nextRoot
         }
 

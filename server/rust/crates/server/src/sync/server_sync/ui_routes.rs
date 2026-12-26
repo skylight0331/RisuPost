@@ -345,6 +345,7 @@ pub(super) async fn peers_delete(Extension(r): Extension<SyncRef>, Path(id): Pat
     vol.settled.remove(&id);
     vol.relocated_at.remove(&id);
     vol.told_standby.remove(&id);
+    vol.resume_pending.remove(&id);
     vol.snoozed.remove(&format!("out:{id}"));
     vol.questions.shift_remove(&id);
     vol.decisions.remove(&id);
@@ -645,17 +646,23 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
     // clients still resume their peers with paused:false as before.
     let keep_paused = !paused && body.get("keepPaused").as_bool() == Some(true)
         && body.get("activate").as_str().is_some_and(|v| !v.is_empty() && v.len() <= 128);
-    let (since, peers) = s
+    let (was_paused, since, peers) = s
         .blocking(move |s| {
-            if paused && s.paused_since().is_none() {
+            let was_paused = s.paused_since().is_some();
+            if paused && !was_paused {
                 s.set_meta("paused", &jsobj! {"at" => now_ms()});
             }
             if !paused && !keep_paused {
                 s.set_meta("paused", &Value::Null);
             }
-            (s.paused_since(), s.get_peers())
+            (was_paused, s.paused_since(), s.get_peers())
         })
         .await;
+    if was_paused && since.is_none() {
+        if let Some(o) = peers.as_obj() {
+            s.vol.lock_or_recover().resume_pending.extend(o.keys().map(|id| id.to_string()));
+        }
+    }
     let mut active = Value::Null;
     if !paused && !keep_paused {
         // Clear offline halt BEFORE activation() fires pass_wake so the wakeup is never dropped.
@@ -689,6 +696,14 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
                 let s2 = s.clone();
                 tokio::spawn(async move {
                     let _ = s2.signal_peer(&peer, jsobj! {"paused" => true}).await;
+                    // A slow pause notification can land after a fast
+                    // resume. Correct the remote marker on the next pass.
+                    if s2.blocking(|s| s.paused_since().is_none()).await {
+                        if let Some(id) = peer.get("id").as_str() {
+                            s2.vol.lock_or_recover().resume_pending.insert(id.to_string());
+                            s2.pass_wake.notify_one();
+                        }
+                    }
                 });
             }
         }
@@ -698,8 +713,11 @@ pub(super) async fn pause(Extension(r): Extension<SyncRef>, req: Request) -> Res
             vol.snoozed.clear();
             vol.settled.clear();
         }
-        // sync_all() carries our activation & unpaused state directly to every
-        // peer without a redundant triple burst of probe_activation + signal_peer.
+        // A pass may have started before this resume. Queue a follow-up
+        // only on a real transition, not on every screen activation.
+        if was_paused {
+            s.pass_wake.notify_one();
+        }
         let _ = s.sync_all();
     }
     json_resp(200, jsobj! {"ok" => true, "activeDevice" => active, "paused" => match since { Some(at) => jsobj! {"at" => at}, None => Value::Null }})

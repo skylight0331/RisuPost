@@ -258,6 +258,34 @@ const emptyToSave = () => ({
     pluginCustomStorage: false,
 })
 
+describe('RisuSavePatcher save attempts', () => {
+    test.each([false, true])('a rejected attempt leaves its baseline intact (structural edit %s)', async structural => {
+        const confirmed = {
+            username: 'before',
+            characters: [{ chaId: 'a', name: 'Alice', chats: [] }],
+            modules: [makeMod('a')],
+            botPresets: [{ id: 'a', name: 'before' }],
+        }
+        const id = structural ? 'new' : 'a'
+        const next = {
+            username: 'after',
+            characters: [{ chaId: id, name: 'Bob', chats: [] }],
+            modules: [makeMod(id, { description: 'after' })],
+            botPresets: [{ id, name: 'after' }],
+        }
+        const tracked = { ...emptyToSave(), root: true, modules: true, botPreset: true, character: [id] }
+        const patcher = new RisuSavePatcher()
+        await patcher.init(confirmed)
+        const baseline = patcher.baselineDb()
+        const first = await patcher.set(next, tracked)
+        expect(baseline).toEqual(confirmed)
+        expect(first.patch.length).toBeGreaterThanOrEqual(4)
+        await patcher.init(baseline)
+        expect(await patcher.set(next, tracked)).toEqual(first)
+        expect((await patcher.set(next, tracked)).patch).toEqual([])
+    })
+})
+
 describe('RisuSavePatcher.set — modules path', () => {
     test('deleting a front-loaded module emits a single replace op, no RangeError', async () => {
         const patcher = new RisuSavePatcher()

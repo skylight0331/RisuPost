@@ -130,19 +130,19 @@
     ],
     "iframes": [
       {
-        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "sandbox": "allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox",
         "display": "none",
         "position": "fixed",
         "inBody": true
       },
       {
-        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "sandbox": "allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox",
         "display": "none",
         "position": "",
         "inBody": true
       },
       {
-        "sandbox": "allow-scripts allow-modals allow-downloads",
+        "sandbox": "allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox",
         "display": "none",
         "position": "",
         "inBody": true

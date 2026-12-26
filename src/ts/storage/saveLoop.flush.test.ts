@@ -43,6 +43,8 @@ const { tick } = await import('svelte')
 const server = {
     etagN: 1,
     etag: 'e1',
+    failOnce: new Set<string>(),
+    attempts: [] as any[],
     requests: [] as { method: string; path: string; patchLen?: number }[],
 }
 
@@ -58,6 +60,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (url.pathname === '/api/patch') {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : { patch: [] }
         server.requests.push({ method, path: url.pathname, patchLen: Array.isArray(body.patch) ? body.patch.length : 0 })
+        server.attempts.push(body)
+        if (server.failOnce.delete(url.pathname)) return json(500, { error: 'patch failed' })
         server.etag = `e${++server.etagN}`
         return json(200, { success: true, appliedOperations: body.patch?.length ?? 0, etag: server.etag })
     }
@@ -67,6 +71,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     }
     if (url.pathname === '/api/write') {
         server.requests.push({ method, path: url.pathname })
+        if (server.failOnce.delete(url.pathname)) return json(500, { error: 'write failed' })
         server.etag = `e${++server.etagN}`
         return json(200, { success: true, etag: server.etag })
     }
@@ -196,6 +201,29 @@ describe('flushSaves concurrency and character deletion', () => {
         await tick()
         expect(await globalApi.flushSaves()).toBe(true)
         expect(server.requests.some(r => r.path === '/api/chat-content/char-c/0')).toBe(true)
+    })
+
+    test('a rejected patch and failed full write retry against the confirmed revision', async () => {
+        // Leave the current chat so this exercises only the database writes.
+        selectedCharID.set(-1)
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        server.requests = []
+        server.attempts = []
+        server.failOnce = new Set(['/api/patch', '/api/write'])
+        DBState.db.username = 'retry this user'
+        DBState.db.characters[1].desc = 'retry this character'
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        expect(server.requests.map(r => r.path)).toEqual(['/api/patch', '/api/write', '/api/patch'])
+        expect(server.attempts[1]).toEqual(server.attempts[0])
+        expect(server.attempts[1].patch).toEqual(expect.arrayContaining([
+            expect.objectContaining({ path: '/username', value: 'retry this user' }),
+            expect.objectContaining({ path: '/characters/1/desc', value: 'retry this character' }),
+        ]))
+        server.requests = []
+        expect(await globalApi.flushSaves()).toBe(true)
+        expect(server.requests).toEqual([])
     })
 
     test('requestImmediateSave with forceFullWrite sends /api/write instead of racing saveLoopForever', async () => {

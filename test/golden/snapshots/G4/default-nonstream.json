@@ -92,7 +92,9 @@
           "inputTokens": 491,
           "outputTokens": 500,
           "maxContext": 4000,
-          "stageTiming": "<ms>"
+          "stageTiming": "<ms>",
+          "stopReason": "stop",
+          "truncated": false
         },
         "promptInfo": {},
         "chatId": "<uuid:5>"

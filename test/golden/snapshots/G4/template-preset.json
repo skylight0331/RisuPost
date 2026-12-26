@@ -170,10 +170,12 @@
         "generationInfo": {
           "model": "custom-golden-model",
           "generationId": "<uuid:5>",
-          "inputTokens": 317,
-          "outputTokens": 300,
+          "inputTokens": 1,
+          "outputTokens": 1,
           "maxContext": 8000,
-          "stageTiming": "<ms>"
+          "stageTiming": "<ms>",
+          "stopReason": "stop",
+          "truncated": false
         },
         "promptInfo": {},
         "chatId": "<uuid:5>"
@@ -196,7 +198,9 @@
           "inputTokens": 375,
           "outputTokens": 300,
           "maxContext": 8000,
-          "stageTiming": "<ms>"
+          "stageTiming": "<ms>",
+          "stopReason": "stop",
+          "truncated": false
         },
         "promptInfo": {},
         "chatId": "<uuid:7>"

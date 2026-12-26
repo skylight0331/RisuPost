@@ -125,10 +125,8 @@ describe('G8 changes made before the save loop starts', () => {
     })
 
     test('a save that failed once (patch refused, then the full write failed) still reaches the server', async () => {
-        // The patcher moves its baseline forward when it builds a patch, before
-        // the request. After a failed attempt the retry's patch is therefore
-        // empty; it must still go out (its hash no longer matches the server:
-        // 409, then a full write), not be taken as "nothing to save".
+        // A failed attempt must leave the last confirmed baseline intact.
+        // Otherwise the retry looks empty and the next boot loses the edit.
         // Runs before the boot-counting plugin is installed: that plugin's
         // own save at the next start would carry the lost value along.
         const failed: string[] = []
