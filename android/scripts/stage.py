@@ -58,7 +58,19 @@ def build_native(abis):
     for abi in abis:
         cmd += ["-t", abi]
     cmd += ["--platform", str(MIN_API), "build", "--profile", "release-small", "-p", "risupost-android"]
-    env = {**os.environ, "CARGO_TARGET_DIR": CARGO_TARGET, "ANDROID_NDK_HOME": find_ndk()}
+    # libsqlite3-sys hardcodes -DSQLITE_TEMP_STORE=3 on Android, which silently
+    # ignores PRAGMA temp_store = FILE and forces VACUUM + sorters into RAM (OOM).
+    # Override to TEMP_STORE=1 (file by default, runtime-configurable) so temp DBs
+    # spill to SQLITE_TMPDIR on flash instead of killing the process.
+    extra_sqlite = "-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1"
+    existing_sqlite = os.environ.get("LIBSQLITE3_FLAGS", "").strip()
+    sqlite_flags = f"{existing_sqlite} {extra_sqlite}".strip() if existing_sqlite else extra_sqlite
+    env = {
+        **os.environ,
+        "CARGO_TARGET_DIR": CARGO_TARGET,
+        "ANDROID_NDK_HOME": find_ndk(),
+        "LIBSQLITE3_FLAGS": sqlite_flags,
+    }
     print("$ " + " ".join(cmd))
     started = time.time()
     subprocess.run(cmd, cwd=RUST, env=env, check=True)

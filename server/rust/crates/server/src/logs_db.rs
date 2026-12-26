@@ -131,11 +131,16 @@ impl LogsDb {
             CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON logs(timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_logs_level ON logs(level);",
         )?;
-        let platform = server_platform();
-        let _ = conn.execute(
-            "UPDATE logs SET platform = ?1 WHERE platform LIKE 'Node · %' AND platform != ?1",
-            [&platform],
-        );
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+        if user_ver < 1 {
+            let platform = server_platform();
+            if conn.execute(
+                "UPDATE logs SET platform = ?1 WHERE platform LIKE 'Node · %' AND platform != ?1",
+                [&platform],
+            ).is_ok() {
+                let _ = conn.pragma_update(None, "user_version", 1i64);
+            }
+        }
         Ok(LogsDb { conn: Mutex::new(conn), inserted_since_rotate: Mutex::new(0) })
     }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { openPostPanel } from 'src/ts/postTools/panel'
-    import { reissueMessageIds } from "src/ts/chatClone";
+    import { branchChat } from "src/ts/chatClone";
     import { recordBranchLink } from "src/ts/chatManage/branchTree";
     import { pushChatUndo } from "src/ts/chatManage/undoStack.svelte";
     import { inlineIllustration } from "src/ts/postTools/illustrations"
@@ -28,7 +28,7 @@
     import { ParseMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { getShownCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
-    import { cloneVars, findSnapshotForTurn } from "src/ts/chatTools/rpgStateSnapshots"
+    import { cloneVars, getTurnSnapshots, replaceTurnSnapshots, snapshotsForMessages } from "src/ts/chatTools/rpgStateSnapshots"
     import { selectedCharID } from "../../ts/stores.svelte"
     import { safeSubscriber } from 'src/ts/safeSubscriber'
     import { HideIconStore, ReloadGUIPointer, selIdState } from "../../ts/stores.svelte"
@@ -235,10 +235,10 @@
             msg.splice(idx, 1)
         }
         chat.message = msg
-        const snap = findSnapshotForTurn(chat.id, msg.length - 1, msg[msg.length - 1]?.chatId)
-        if (snap) {
-            chat.scriptstate = cloneVars(snap.vars)
-        }
+        const history = snapshotsForMessages(chat.id, msg)
+        replaceTurnSnapshots(chat.id, history)
+        const snap = history.at(-1)
+        if (snap && (sel === 1 || cascadeCount === 1)) chat.scriptstate = cloneVars(snap.vars)
     }
 
     async function copyMessage(){
@@ -492,12 +492,9 @@
         }
         
         const currentMessage = currentChat.message[idx]
-        const newChat = $state.snapshot(currentChat)
+        if (!currentMessage) return
+        const newChat = branchChat($state.snapshot(currentChat), idx)
         newChat.name = createChatCopyName(newChat.name, 'Branch')
-        newChat.id = v4()
-        newChat.message = newChat.message.slice(0, idx + 1)
-        // Own message ids for the branch; drops summaries/bookmarks that point past the cut
-        reissueMessageIds(newChat, currentChat.message.map(m => m.chatId))
         newChat.message.push({
             role: 'char',
             data: '{{specialcomment::branchedfrom::' + currentChat.id + '::' + currentChat.name + '::' + currentMessage.chatId + '::}}',
@@ -584,6 +581,7 @@
         const msg = chat.message[idx]
         if (msg && msg.data !== message) {
             pushChatUndo(chara.chaId, chat.id, chat.message, DBState.db.language === 'ko' ? '메시지 수정' : 'Message edited')
+            replaceTurnSnapshots(chat.id, getTurnSnapshots(chat.id).filter(s => s.turnIndex < idx))
         }
         msg.data = message
         if (msg.swipes && msg.swipeId !== undefined) {
@@ -632,6 +630,7 @@
         const msg = chat.message[idx]
         if (msg && msg.data !== e.detail.newData) {
             pushChatUndo(chara.chaId, chat.id, chat.message, DBState.db.language === 'ko' ? '메시지 부분 수정' : 'Message edited')
+            replaceTurnSnapshots(chat.id, getTurnSnapshots(chat.id).filter(s => s.turnIndex < idx))
         }
         message = e.detail.newData
         msg.data = e.detail.newData

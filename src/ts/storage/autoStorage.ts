@@ -16,8 +16,11 @@ export class AutoStorage{
         await this.realStorage.setItem(key, value, etag)
         return null
     }
-    async getItem(key:string):Promise<Buffer> {
-        return await this.realStorage.getItem(key)
+    async getItem(key:string, boot = false):Promise<Buffer> {
+        return await this.realStorage.getItem(key, boot)
+    }
+    confirmBootRead(bytes: Uint8Array, valid: boolean): boolean {
+        return this.realStorage.confirmBootRead?.(bytes, valid) ?? false
     }
     async keys(prefix: string = ''):Promise<string[]>{
         await this.Init()
@@ -91,6 +94,11 @@ export class AutoStorage{
     async claimWriterLock() {
         await this.Init()
         return this.realStorage.claimWriterLock()
+    }
+
+    /** Get cached boot flags returned by combined native shell login, if any. */
+    getBootFlags() {
+        return this.realStorage?.getBootFlags?.() ?? null
     }
 
     /** Get the last known ETag for database.bin */

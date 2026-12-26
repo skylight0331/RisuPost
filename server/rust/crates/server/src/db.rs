@@ -66,6 +66,10 @@ pub struct DbState {
     view_bytes: Option<(Value, Bytes)>,
     pub pending_activations: HashMap<String, f64>,
     unlisted_posts: HashMap<(String, String), i64>,
+    /// Chat bodies that exist only in memory (from `pending_activations` or
+    /// `unlisted_posts`), retained when `release_all_caches` drops `chat_store`
+    /// and merged back on the next `init_chat_store`.
+    retained_chats: ChatStore,
     pub last_failure: Option<Value>,
     pub last_persist_ms: Option<u64>,
     pub last_backup: Option<i64>,
@@ -394,6 +398,13 @@ impl From<risusave::DecodeError> for DbError {
 pub type DbResult<T> = Result<T, DbError>;
 
 impl DbState {
+    pub(crate) fn has_uncommitted_chats(&self) -> bool {
+        let now = crate::auth::now_ms();
+        !self.pending_activations.is_empty()
+            || self.unlisted_posts.values().any(|at| now - *at <= UNLISTED_POST_TTL_MS)
+            || self.lazy_rows.as_ref().is_some_and(|rows| !rows.writes.is_empty())
+    }
+
     pub fn revision(&self) -> Option<&String> {
         self.cache.as_ref()?;
         self.patch_revision.as_ref()
@@ -563,6 +574,10 @@ impl DbCtx {
         let losses = find_stub_flag_loss(&full);
         if !losses.is_empty() {
             st.cache = None;
+            st.hashes = None;
+            st.view_bytes = None;
+            st.patch_revision = None;
+            st.etag = None;
             return Err(format!(
                 "persist aborted: {} chat(s) lost _stub flag without upgrade — would silently strip messages on disk. sample=[{}]",
                 losses.len(),
@@ -579,6 +594,10 @@ impl DbCtx {
                 }
                 Err(e) => {
                     st.cache = None;
+                    st.hashes = None;
+                    st.view_bytes = None;
+                    st.patch_revision = None;
+                    st.etag = None;
                     return Err(format!("persist aborted: a deactivated character's archive row is unreadable — {e}").into());
                 }
             }
@@ -795,6 +814,7 @@ impl DbCtx {
         let view_only = st.chat_store.is_none()
             && st.pending_activations.is_empty()
             && st.unlisted_posts.is_empty()
+            && st.retained_chats.is_empty()
             && self.kv.get(REMOTE_MIGRATION_MARKER)?.map(|v| !v.is_empty()).unwrap_or(false);
         if self.doc.kind() != DocKind::Legacy {
             return self.load_rows(st, view_only, create_backup);
@@ -1014,11 +1034,13 @@ impl DbCtx {
         st.view_bytes = None;
         st.chat_store = None;
         st.deferred_blob = None;
+        st.warm_started = false;
         st.warm_slot = None;
         st.rows_base = None;
         st.lazy_rows = None;
         st.pending_activations.clear();
         st.unlisted_posts.clear();
+        st.retained_chats.clear();
         st.etag = None;
         st.patch_revision = None;
         self.cancel_persist();
@@ -1033,6 +1055,65 @@ impl DbCtx {
         st.view_bytes = None;
         st.hashes = None;
         any as usize
+    }
+
+    /// Release reloadable in-memory DB caches (used right before VACUUM on
+    /// mobile so SQLite has maximum RAM headroom). Flushes any pending writes
+    /// first and aborts without dropping caches if flushing fails, preserves
+    /// `chat_store`-only `pending_activations` and `unlisted_posts` bodies in
+    /// `retained_chats`, and clears `patch_revision` on cache eviction so
+    /// opaque revisions are never kept without their view.
+    pub fn release_all_caches(&self, st: &mut DbState) -> DbResult<()> {
+        self.refuse_if_locked()?;
+        self.flush_pending(st)?;
+        if st.lazy_rows.as_ref().is_some_and(|l| !l.writes.is_empty()) {
+            if st.cache.is_some() {
+                self.persist_cache_with_chats(st)?;
+            }
+            if st.lazy_rows.as_ref().is_some_and(|l| !l.writes.is_empty()) {
+                return Err("cannot release caches with unflushed lazy chat writes".into());
+            }
+        }
+        if self.persist_pending() {
+            return Err("cannot release caches while a database persist is still pending".into());
+        }
+        let now = crate::auth::now_ms();
+        st.unlisted_posts.retain(|_, at| now - *at <= UNLISTED_POST_TTL_MS);
+        if let Some(store) = st.chat_store.take() {
+            for cha in st.pending_activations.keys() {
+                if let Some(chats) = store.get(cha) {
+                    st.retained_chats
+                        .entry(cha.clone())
+                        .or_default()
+                        .extend(chats.iter().map(|(id, ch)| (id.clone(), ch.clone())));
+                }
+            }
+            for (cha, chat_id) in st.unlisted_posts.keys() {
+                if let Some(body) = store.get(cha).and_then(|m| m.get(chat_id)) {
+                    st.retained_chats
+                        .entry(cha.clone())
+                        .or_default()
+                        .insert(chat_id.clone(), body.clone());
+                }
+            }
+        }
+        st.retained_chats.retain(|cha, chats| {
+            if st.pending_activations.contains_key(cha) {
+                return true;
+            }
+            chats.retain(|chat_id, _| st.unlisted_posts.contains_key(&(cha.clone(), chat_id.clone())));
+            !chats.is_empty()
+        });
+        st.cache = None;
+        st.hashes = None;
+        st.view_bytes = None;
+        st.deferred_blob = None;
+        st.warm_started = false;
+        st.warm_slot = None;
+        st.rows_base = None;
+        st.lazy_rows = None;
+        st.patch_revision = None;
+        Ok(())
     }
 
     /// Encoded client view (cached per cache identity).
@@ -1127,7 +1208,10 @@ impl DbCtx {
                     self.init_chat_store_from_disk(st, db);
                     self.finish_rows_base(st);
                 }
-                None => st.chat_store = Some(HashMap::new()),
+                None => {
+                    let mut empty = Value::new_obj();
+                    self.init_chat_store(st, &mut empty);
+                }
             }
             // A structural edit, archive, export or sweep needs every chat.
             // Preserve writes already accepted by /api/chat-content.
@@ -1145,7 +1229,8 @@ impl DbCtx {
             _ => match self.doc.read_encoded()? {
                 Some(raw) => Bytes::from(raw),
                 None => {
-                    st.chat_store = Some(HashMap::new());
+                    let mut empty = Value::new_obj();
+                    self.init_chat_store(st, &mut empty);
                     return Ok(());
                 }
             },
@@ -1497,7 +1582,18 @@ impl DbCtx {
     /// initChatStore: rebuild the store from a full database (mutates `db`
     /// like Node: hybrid `_stub` dropped, missing chat ids assigned).
     pub fn init_chat_store(&self, st: &mut DbState, db: &mut Value) {
-        let previous = st.chat_store.take();
+        let mut previous = st.chat_store.take();
+        if !st.retained_chats.is_empty() {
+            let retained = std::mem::take(&mut st.retained_chats);
+            match previous.as_mut() {
+                Some(prev) => {
+                    for (cha, chats) in retained {
+                        prev.entry(cha).or_default().extend(chats);
+                    }
+                }
+                None => previous = Some(retained),
+            }
+        }
         let mut store: ChatStore = HashMap::new();
         self.carry_pending_activations(st, previous.as_ref(), db, &mut store);
         let n = db.get("characters").as_arr().map(|a| a.len()).unwrap_or(0);
@@ -2224,5 +2320,255 @@ mod view_only_tests {
         release.send(()).unwrap();
         rt.block_on(held).unwrap();
         rt.block_on(probe).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod release_cache_tests {
+    use super::*;
+    use crate::jsobj;
+
+    fn arr(v: Vec<Value>) -> Value {
+        Value::from(v)
+    }
+
+    fn msg(text: &str) -> Value {
+        jsobj! {"role" => "user", "data" => text, "chatId" => format!("m-{text}"), "time" => 1_700_000_000_000.0}
+    }
+
+    fn chat(id: &str, text: &str) -> Value {
+        jsobj! {"id" => id, "name" => format!("Chat {id}"), "message" => arr(vec![msg(text)]), "note" => "", "localLore" => Value::new_arr(), "lastDate" => 1_700_000_000_000.0}
+    }
+
+    fn character(cha: &str, chats: Vec<Value>) -> Value {
+        jsobj! {"chaId" => cha, "name" => format!("Char {cha}"), "desc" => "desc", "chats" => arr(chats)}
+    }
+
+    fn base_db(chars: Vec<Value>) -> Value {
+        jsobj! {"characters" => arr(chars), "botPresets" => arr(vec![jsobj! {"id" => "p1", "name" => "Default"}]), "pluginCustomStorage" => Value::new_obj(), "language" => "ko"}
+    }
+
+    fn make_ctx(rows: bool) -> DbCtx {
+        let kv = Arc::new(Kv::open_in_memory(64 * 1024).unwrap());
+        kv.set(REMOTE_MIGRATION_MARKER, b"done").unwrap();
+        let opts = DocOptions { want_rows: rows, ..Default::default() };
+        DbCtx::with_options(kv, None, 300_000, 30_000, opts).unwrap()
+    }
+
+    #[test]
+    fn release_all_caches_preserves_pending_activations_legacy_and_rows() {
+        for rows in [false, true] {
+            let ctx = make_ctx(rows);
+            let archived_at = 1_700_000_123_000.0;
+            let mut db = base_db(vec![character("live-1", vec![chat("c-live", "hello-live")])]);
+            db.set(
+                "nodeOnlyArchivedCharacters",
+                arr(vec![
+                    jsobj! {"chaId" => "arch-1", "name" => "Archived 1", "archivedAt" => archived_at},
+                    jsobj! {"chaId" => "arch-empty", "name" => "Archived Empty", "archivedAt" => archived_at},
+                ]),
+            );
+            ctx.doc.write(&ctx.doc.prepare(&db)).unwrap();
+
+            let mut st = DbState::default();
+            assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+            ctx.ensure_chat_store(&mut st).unwrap();
+
+            // Simulate /api/characters/:cha/activate registering chat_store-only
+            // pending activations (including a renamed chat id and a 0-chat char).
+            let mut renamed_chats = HashMap::new();
+            renamed_chats.insert("renamed-chat-id".to_string(), chat("renamed-chat-id", "secret-archived-msg"));
+            st.chat_store.as_mut().unwrap().insert("arch-1".to_string(), renamed_chats);
+            st.pending_activations.insert("arch-1".to_string(), archived_at);
+            st.chat_store.as_mut().unwrap().insert("arch-empty".to_string(), HashMap::new());
+            st.pending_activations.insert("arch-empty".to_string(), archived_at);
+
+            ctx.release_all_caches(&mut st).unwrap();
+            assert!(st.cache.is_none(), "rows={rows}: cache released");
+            assert!(st.chat_store.is_none(), "rows={rows}: chat_store released");
+            assert!(!st.retained_chats.contains_key("live-1"), "rows={rows}: disk-backed chats dropped");
+            assert!(st.retained_chats.contains_key("arch-1"), "rows={rows}: pending activation retained");
+            assert!(st.retained_chats.contains_key("arch-empty"), "rows={rows}: 0-chat pending activation retained");
+
+            // Reload and simulate the follow-up client PATCH that adds arch-1 + arch-empty
+            // with chat stubs and removes their archived stubs.
+            assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+            assert!(st.retained_chats.is_empty(), "rows={rows}: retained_chats drained into chat_store");
+            let store = st.chat_store.as_ref().expect("chat_store loaded");
+            assert_eq!(
+                store["arch-1"]["renamed-chat-id"].get("message").at(0).get("data").as_str(),
+                Some("secret-archived-msg")
+            );
+            assert!(store.contains_key("arch-empty"), "rows={rows}: 0-chat pending activation preserved in chat_store");
+
+            let prev = st.cache.clone().unwrap();
+            let mut next = prev.clone();
+            let mut chars = next.get("characters").as_arr().cloned().unwrap();
+            chars.push(jsobj! {
+                "chaId" => "arch-1",
+                "name" => "Archived 1",
+                "chats" => arr(vec![jsobj! {"id" => "renamed-chat-id", "name" => "Chat renamed-chat-id", "_stub" => true}])
+            });
+            chars.push(jsobj! {"chaId" => "arch-empty", "name" => "Archived Empty", "chats" => Value::new_arr()});
+            next.set("characters", arr(chars));
+            next.set("nodeOnlyArchivedCharacters", Value::new_arr());
+            assert_eq!(ctx.archive_conflicts(&mut st, Some(&prev), &next, None), None);
+
+            ctx.set_cache(&mut st, next, None);
+            ctx.persist_cache_with_chats(&mut st).unwrap();
+
+            let on_disk = risusave::decode(&Bytes::from(ctx.doc.read_encoded().unwrap().unwrap()), &DecodeOptions::default()).unwrap();
+            let arch1 = on_disk.get("characters").as_arr().unwrap().iter().find(|c| c.get("chaId").as_str() == Some("arch-1")).unwrap();
+            assert_eq!(
+                arch1.get("chats").at(0).get("message").at(0).get("data").as_str(),
+                Some("secret-archived-msg"),
+                "rows={rows}: activated chat body persisted intact"
+            );
+        }
+    }
+
+    #[test]
+    fn release_all_caches_preserves_unlisted_posts_and_repeated_calls() {
+        for rows in [false, true] {
+            let ctx = make_ctx(rows);
+            let db = base_db(vec![character("c1", vec![chat("existing", "old")])]);
+            ctx.doc.write(&ctx.doc.prepare(&db)).unwrap();
+
+            let mut st = DbState::default();
+            assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+            ctx.ensure_chat_store(&mut st).unwrap();
+
+            // Simulate POST /api/chat-content for a new unlisted chat before PATCH lists it.
+            ctx.stage_chat(&mut st, "c1".into(), "unlisted-1".into(), chat("unlisted-1", "brand-new-message"));
+            ctx.record_chat_post(&mut st, "c1", "unlisted-1");
+            ctx.schedule_persist(Duration::from_secs(5));
+
+            // Call release_all_caches twice in a row (e.g. repeated optimize).
+            ctx.release_all_caches(&mut st).unwrap();
+            ctx.release_all_caches(&mut st).unwrap();
+            assert!(st.cache.is_none());
+            assert!(st.chat_store.is_none());
+            assert!(st.retained_chats.get("c1").and_then(|m| m.get("unlisted-1")).is_some());
+            assert!(st.retained_chats.get("c1").and_then(|m| m.get("existing")).is_none());
+
+            // ensure_chat_store restores the unlisted post alongside disk chats.
+            ctx.ensure_chat_store(&mut st).unwrap();
+            let store = st.chat_store.as_ref().unwrap();
+            assert_eq!(store["c1"]["unlisted-1"].get("message").at(0).get("data").as_str(), Some("brand-new-message"));
+            assert_eq!(store["c1"]["existing"].get("message").at(0).get("data").as_str(), Some("old"));
+
+            // Now client PATCH adds the stub for unlisted-1 and persists.
+            assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+            let mut next = st.cache.clone().unwrap();
+            let mut chars = next.get("characters").as_arr().cloned().unwrap();
+            let mut c1 = chars[0].clone();
+            let mut chats = c1.get("chats").as_arr().cloned().unwrap();
+            chats.push(jsobj! {"id" => "unlisted-1", "name" => "New", "_stub" => true});
+            c1.set("chats", arr(chats));
+            chars[0] = c1;
+            next.set("characters", arr(chars));
+            ctx.commit_patch(&mut st, next, &["characters".into()], false);
+            ctx.persist_cache_with_chats(&mut st).unwrap();
+
+            let on_disk = risusave::decode(&Bytes::from(ctx.doc.read_encoded().unwrap().unwrap()), &DecodeOptions::default()).unwrap();
+            let c1_chats = on_disk.get("characters").at(0).get("chats").as_arr().unwrap();
+            let saved = c1_chats.iter().find(|ch| ch.get("id").as_str() == Some("unlisted-1")).unwrap();
+            assert_eq!(saved.get("message").at(0).get("data").as_str(), Some("brand-new-message"));
+        }
+
+        // Empty-DB case: unlisted post survives release_all_caches + ensure_chat_store.
+        let ctx = make_ctx(true);
+        let mut st = DbState::default();
+        ctx.ensure_chat_store(&mut st).unwrap();
+        ctx.stage_chat(&mut st, "c0".into(), "u0".into(), chat("u0", "empty-db-msg"));
+        ctx.record_chat_post(&mut st, "c0", "u0");
+        ctx.release_all_caches(&mut st).unwrap();
+        assert!(st.chat_store.is_none());
+        ctx.ensure_chat_store(&mut st).unwrap();
+        assert_eq!(st.chat_store.as_ref().unwrap()["c0"]["u0"].get("message").at(0).get("data").as_str(), Some("empty-db-msg"));
+    }
+
+    #[test]
+    fn release_all_caches_preserves_cache_and_patch_revision_invariants() {
+        let ctx = make_ctx(true);
+        let db = base_db(vec![character("c1", vec![chat("h1", "hello")])]);
+        ctx.doc.write(&ctx.doc.prepare(&db)).unwrap();
+
+        let mut st = DbState::default();
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        let md5 = ctx.refresh_etag(&mut st).unwrap();
+        ctx.release_all_caches(&mut st).unwrap();
+        assert!(st.cache.is_none());
+        assert!(st.patch_revision.is_none());
+        assert_eq!(st.etag.as_deref(), Some(md5.as_str()));
+        assert_eq!(st.current_etag().as_deref(), Some(md5.as_str()));
+
+        // Fast patch issues an opaque patch_revision; evicting cache must clear it
+        // so it can never be reused after cache eviction or reload.
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        let mut next = st.cache.clone().unwrap();
+        next.set("language", Value::from("en"));
+        ctx.commit_patch(&mut st, next, &["language".into()], true);
+        st.etag = None;
+        ctx.issue_patch_revision(&mut st);
+        ctx.schedule_persist(Duration::from_secs(5));
+        let rev = st.revision().cloned().expect("patch_revision issued");
+        assert!(rev.starts_with("rev-"));
+
+        ctx.release_all_caches(&mut st).unwrap();
+        assert!(st.cache.is_none());
+        assert!(st.patch_revision.is_none(), "patch_revision must be cleared on cache eviction");
+        assert!(st.revision().is_none());
+        assert!(st.current_etag().is_none());
+        assert!(!ctx.persist_pending(), "pending patch was flushed before releasing caches");
+
+        // Reloading cache verifies the patched edit persisted and old revision is gone.
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        assert_eq!(st.cache.as_ref().unwrap().get("language").as_str(), Some("en"));
+        assert!(st.patch_revision.is_none());
+        assert!(st.revision().is_none());
+    }
+
+    #[test]
+    fn release_all_caches_handles_locked_and_flush_errors_safely() {
+        // Locked (future format) folder: refuses without touching state.
+        let kv = Arc::new(Kv::open_in_memory(64 * 1024).unwrap());
+        kv.set(crate::storage_format::DOC_META_KEY, br#"{"format":3,"state":"active","doc":true}"#).unwrap();
+        let locked_ctx = DbCtx::new(kv, None, 300_000, 30_000).unwrap();
+        assert!(locked_ctx.locked());
+        let mut locked_st = DbState::default();
+        locked_st.cache = Some(Value::new_obj());
+        locked_st.etag = Some("keep-etag".into());
+        assert!(locked_ctx.release_all_caches(&mut locked_st).is_err());
+        assert!(locked_st.cache.is_some());
+        assert_eq!(locked_st.etag.as_deref(), Some("keep-etag"));
+
+        // Flush error (e.g. stub-flag loss on scheduled persist): returns Err and
+        // does not wipe chat_store or pending_activations / unlisted_posts.
+        let ctx = make_ctx(false);
+        let db = base_db(vec![character("c1", vec![chat("h1", "hello")])]);
+        ctx.doc.write(&ctx.doc.prepare(&db)).unwrap();
+
+        let mut st = DbState::default();
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        ctx.ensure_chat_store(&mut st).unwrap();
+        ctx.stage_chat(&mut st, "c1".into(), "unlisted-x".into(), chat("unlisted-x", "must-not-lose"));
+        ctx.record_chat_post(&mut st, "c1", "unlisted-x");
+
+        // Corrupt view with a bodiless non-stub chat so persist_cache_with_chats aborts.
+        let mut bad_view = st.cache.clone().unwrap();
+        bad_view.set(
+            "characters",
+            arr(vec![jsobj! {"chaId" => "c1", "name" => "C1", "chats" => arr(vec![jsobj! {"id" => "broken", "name" => "Broken"}])}]),
+        );
+        ctx.set_cache(&mut st, bad_view, None);
+        ctx.issue_patch_revision(&mut st);
+        ctx.schedule_persist(Duration::from_secs(5));
+
+        let err = ctx.release_all_caches(&mut st).expect_err("flush failure must propagate");
+        assert!(err.message.contains("lost _stub flag"), "unexpected error: {err}");
+        assert!(st.patch_revision.is_none(), "aborted cache eviction clears patch_revision");
+        assert!(st.chat_store.as_ref().and_then(|m| m.get("c1")).and_then(|m| m.get("unlisted-x")).is_some(), "chat_store preserved on flush error");
+        assert!(st.unlisted_posts.contains_key(&("c1".into(), "unlisted-x".into())));
     }
 }

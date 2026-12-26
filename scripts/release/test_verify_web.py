@@ -37,6 +37,24 @@ class WebPackageTest(unittest.TestCase):
             with self.assertRaises(ValueError), ZipFile(io.BytesIO(raw)) as ui:
                 check_web(ui, "1.0.0")
 
+    def test_only_app_locations_can_be_shipped_with_their_bundle(self):
+        index = {"files": ["src/ts/process/scripts.ts"], "lines": {"660": [41, 0, 199]}}
+        def check(payload, bundle="app"):
+            raw = archive({
+                "dist/index.html": '<meta name="risupost-version" content="1.5.2">',
+                f"dist/assets/{bundle}.js": "void 0",
+                "dist/assets/app.js.frames.json": json.dumps(payload),
+            })
+            with ZipFile(io.BytesIO(raw)) as ui:
+                return check_web(ui, "1.5.2")
+        self.assertIn("assets/app.js.frames.json", check(index))
+        for extra in ({"sourcesContent": ["source"]}, {"files": ["C:/home/app.ts"]},
+                      {"files": ["src/../secret.ts"]}, {"lines": {"2": [1, 0, "body"]}}):
+            with self.assertRaisesRegex(ValueError, "line index"):
+                check({**index, **extra})
+        with self.assertRaisesRegex(ValueError, "orphan"):
+            check(index, "other")
+
     def test_rejects_bad_payload_id(self):
         apk = archive({"assets/payload.zip": screen(), "assets/payload.json": '{"id":"bad","files":2}'})
         with self.assertRaisesRegex(ValueError, "payload id"):

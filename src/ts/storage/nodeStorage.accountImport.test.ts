@@ -185,6 +185,37 @@ describe('NodeStorage authentication with no answer', () => {
         expect(requests.calls('/api/token/refresh')).toHaveLength(0)
     })
 
+    test.each([true, false])('shell re-authentication cannot refresh a writer boot time (stale=%s)', async stale => {
+        vi.stubGlobal('__RISUPOST_SHELL__', { token: 'startup' })
+        const calls: RequestInit[] = []
+        vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+            expect(url).toBe('/api/shell-login')
+            calls.push(init)
+            const body = calls.length === 1 ? { token: 'boot', stale, sessionRegistered: !stale } : { token: 'renewed' }
+            return new Response(JSON.stringify(body))
+        }))
+        const storage = freshStorage()
+        expect(await storage.createAuth()).toBe('boot')
+        await storage.getRisuAccountImportStatus()
+        expect(await storage.createAuth(true)).toBe('renewed')
+        expect(calls).toHaveLength(2)
+        expect(JSON.parse(String(calls[0].body)).sessionId).toBe(storage.getSessionId())
+        expect(JSON.parse(String(calls[1].body))).toEqual({ token: 'startup' })
+        expect(new Headers(calls[1].headers).has('x-session-id')).toBe(false)
+    })
+
+    test('a successful but stale browser registration cannot be renewed by a read', async () => {
+        const requests = stubAuthFetch({
+            '/api/test_auth': () => new Response(JSON.stringify({ status: 'success', token: 'token' })),
+            '/api/session': () => new Response(JSON.stringify({ ok: true, stale: true })),
+        })
+        const storage = freshStorage()
+        await storage.createAuth()
+        await storage.getRisuAccountImportStatus()
+        await storage.getRisuAccountImportStatus()
+        expect(requests.calls('/api/session')).toHaveLength(1)
+    })
+
     test('a session request with no answer at boot is dropped, and the read sends a new one', async () => {
         let sessionAnswers = false
         const requests = stubAuthFetch({

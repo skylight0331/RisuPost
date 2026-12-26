@@ -22,6 +22,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Response, StatusCode};
 use axum::routing::{get, post};
 use axum::Router;
 use bytes::Bytes;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -432,7 +433,9 @@ pub async fn remove_inlay_key(s: &AppState, key: &str) -> Option<Resp> {
         }
         if let Some(id) = key.strip_prefix("inlay_info/") {
             let p = store.sidecar_path(id).map_err(|e| e.to_string())?;
-            let _ = std::fs::remove_file(p);
+            if std::fs::remove_file(p).is_ok() {
+                crate::inlays::InlayStore::bump_generation();
+            }
         }
         Ok(false)
     })
@@ -670,14 +673,184 @@ impl Drop for InlayCompressGuard {
     }
 }
 
+fn session_blocked_message(s: &AppState) -> &'static str {
+    if s.account_import_blocking.load(std::sync::atomic::Ordering::SeqCst) {
+        "A RisuAI account import is in progress"
+    } else {
+        "Session deactivated"
+    }
+}
+
+fn commit_compressed_inlay(
+    st: &InlayStore,
+    kv: &Kv,
+    entry: &crate::inlays::InlayEntry,
+    webp: &[u8],
+    orig_len: u64,
+    orig_digest: [u8; 32],
+) -> Result<Option<f64>, String> {
+    let md = match std::fs::symlink_metadata(&entry.path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.to_string()),
+    };
+    if !md.is_file() || md.len() != orig_len || orig_len <= webp.len() as u64 {
+        return Ok(None);
+    }
+    if st.resolve(&entry.id).as_deref() != Some(entry.path.as_path()) {
+        return Ok(None);
+    }
+    // Metadata alone is insufficient on filesystems with coarse timestamps.
+    // Compare against the bytes actually encoded, without a second image-sized allocation.
+    let mut digest = Sha256::new();
+    let mut current = std::fs::File::open(&entry.path).map_err(|e| e.to_string())?;
+    std::io::copy(&mut current, &mut digest).map_err(|e| e.to_string())?;
+    drop(current);
+    if <[u8; 32]>::from(digest.finalize()) != orig_digest {
+        return Ok(None);
+    }
+    let sidecar = st.read_sidecar(&entry.id);
+    if sidecar.is_none() && st.sidecar_path(&entry.id).and_then(|p| p.try_exists()).map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let mut info = sidecar.unwrap_or(Sidecar {
+        ext: "webp".into(),
+        name: entry.id.clone(),
+        kind: "image".into(),
+        height: None,
+        width: None,
+    });
+    if info.kind != "image" {
+        return Ok(None);
+    }
+    info.ext = "webp".into();
+    let webp_len = webp.len() as u64;
+    if !st.publish_compressed(entry, webp, &info).map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let _ = kv.del(&format!("inlay_thumb/{}", entry.id));
+    Ok(Some((orig_len - webp_len) as f64))
+}
+
+async fn run_inlay_compress_sse(
+    s_bg: AppState,
+    headers: HeaderMap,
+    store: InlayStore,
+    kv: Arc<Kv>,
+    quality: f64,
+    tx: tokio::sync::mpsc::Sender<Bytes>,
+) {
+    let send = |v: Value| {
+        let tx = tx.clone();
+        async move {
+            let mut line = b"data: ".to_vec();
+            line.extend_from_slice(&crate::jsjson::to_vec(&v));
+            line.extend_from_slice(b"\n\n");
+            tx.send(Bytes::from(line)).await.is_ok()
+        }
+    };
+    let st = store.clone();
+    let listed = blocking(move || -> Result<Vec<crate::inlays::InlayEntry>, String> {
+        let mut out = Vec::new();
+        for e in st.list().map_err(|e| e.to_string())? {
+            if !COMPRESS_EXTS.contains(&e.ext.as_str()) {
+                continue;
+            }
+            if let Some(sc) = st.read_sidecar(&e.id) {
+                if sc.kind != "image" {
+                    continue;
+                }
+            }
+            out.push(e);
+        }
+        Ok(out)
+    })
+    .await;
+    let files = match listed {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = send(crate::jsobj! {"type" => "error", "message" => e.as_str()}).await;
+            return;
+        }
+    };
+    let total = files.len() as f64;
+    let (mut compressed, mut skipped, mut saved) = (0.0, 0.0, 0.0);
+    for (i, e) in files.into_iter().enumerate() {
+        if tx.is_closed() {
+            return;
+        }
+        // Fail fast before encoding if session became deactivated (no WriteGuard yet).
+        if s_bg.check_active_session(&headers, ActiveOpts { changes_data: false, ..Default::default() }).is_err() {
+            let _ = send(crate::jsobj! {"type" => "error", "message" => session_blocked_message(&s_bg)}).await;
+            return;
+        }
+        // Encode outside WriteGuard and storage_queue so slow image encoding neither
+        // holds the 5-minute write lock nor blocks concurrent storage requests.
+        let encoded = {
+            let _permit = THUMB_PERMITS.acquire().await;
+            let path = e.path.clone();
+            blocking(move || -> Result<Option<(Vec<u8>, u64, [u8; 32])>, String> {
+                if !quality.is_finite() || !(0.0..=100.0).contains(&quality) {
+                    return Err("quality out of range".into());
+                }
+                let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                let md = f.metadata().map_err(|e| e.to_string())?;
+                let mut original = Vec::with_capacity(md.len().min(64 * 1024 * 1024) as usize);
+                std::io::Read::read_to_end(&mut f, &mut original).map_err(|e| e.to_string())?;
+                let orig_len = original.len() as u64;
+                let webp = thumbs::reencode_webp(&original, quality as f32)?;
+                if (webp.len() as u64) >= orig_len {
+                    return Ok(None);
+                }
+                Ok(Some((webp, orig_len, Sha256::digest(&original).into())))
+            })
+            .await
+        };
+        let r = match encoded {
+            Ok(Some((webp, orig_len, orig_digest))) => {
+                if tx.is_closed() {
+                    return;
+                }
+                let _q = s_bg.storage_queue.lock().await;
+                let item_guard = match s_bg.check_active_session(&headers, ActiveOpts::default()) {
+                    Ok(g) => g,
+                    Err(_) => {
+                        let _ = send(crate::jsobj! {"type" => "error", "message" => session_blocked_message(&s_bg)}).await;
+                        return;
+                    }
+                };
+                let st = store.clone();
+                let kv = kv.clone();
+                let _item_guard = item_guard;
+                blocking(move || commit_compressed_inlay(&st, &kv, &e, &webp, orig_len, orig_digest)).await
+            }
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
+        match r {
+            Ok(Some(n)) => {
+                saved += n;
+                compressed += 1.0;
+            }
+            _ => skipped += 1.0,
+        }
+        if !send(crate::jsobj! {"type" => "progress", "current" => (i + 1) as f64, "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await {
+            return;
+        }
+    }
+    let _ = send(crate::jsobj! {"type" => "done", "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await;
+}
+
 async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_session_cookie(req.headers()) {
         return r;
     }
-    let guard = match s.check_active_session(req.headers(), ActiveOpts::default()) {
-        Ok(g) => g,
-        Err(r) => return r,
-    };
+    let headers = req.headers().clone();
+    // Session check at entry without holding a 5-min WriteGuard across the whole
+    // SSE compression loop; take a short per-item guard when writing each file.
+    if let Err(r) = s.check_active_session(&headers, ActiveOpts { changes_data: false, ..Default::default() }) {
+        return r;
+    }
     if INLAY_COMPRESS_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return express::error(409, "Inlay compression is already running");
     }
@@ -691,81 +864,10 @@ async fn inlay_compress(State(s): State<AppState>, req: Request) -> Resp {
     let (tx, rx) = tokio::sync::mpsc::channel::<Bytes>(16);
     let store = store_of(&s);
     let kv = s.kv.clone();
+    let s_bg = s.clone();
     tokio::spawn(async move {
-        let _guard = guard;
         let _running_guard = running_guard;
-        let send = |v: Value| {
-            let tx = tx.clone();
-            async move {
-                let mut line = b"data: ".to_vec();
-                line.extend_from_slice(&crate::jsjson::to_vec(&v));
-                line.extend_from_slice(b"\n\n");
-                tx.send(Bytes::from(line)).await.is_ok()
-            }
-        };
-        let st = store.clone();
-        let listed = blocking(move || -> Result<Vec<crate::inlays::InlayEntry>, String> {
-            let mut out = Vec::new();
-            for e in st.list().map_err(|e| e.to_string())? {
-                if !COMPRESS_EXTS.contains(&e.ext.as_str()) {
-                    continue;
-                }
-                if let Some(sc) = st.read_sidecar(&e.id) {
-                    if sc.kind != "image" {
-                        continue;
-                    }
-                }
-                out.push(e);
-            }
-            Ok(out)
-        })
-        .await;
-        let files = match listed {
-            Ok(f) => f,
-            Err(e) => {
-                let _ = send(crate::jsobj! {"type" => "error", "message" => e.as_str()}).await;
-                return;
-            }
-        };
-        let total = files.len() as f64;
-        let (mut compressed, mut skipped, mut saved) = (0.0, 0.0, 0.0);
-        for (i, e) in files.into_iter().enumerate() {
-            if tx.is_closed() {
-                break;
-            }
-            let st = store.clone();
-            let kv = kv.clone();
-            let r = {
-                let _permit = THUMB_PERMITS.acquire().await;
-                blocking(move || -> Result<Option<f64>, String> {
-                    let original = std::fs::read(&e.path).map_err(|e| e.to_string())?;
-                    if !(0.0..=100.0).contains(&quality) {
-                        return Err("quality out of range".into());
-                    }
-                    let webp = thumbs::reencode_webp(&original, quality as f32)?;
-                    if webp.len() >= original.len() {
-                        return Ok(None);
-                    }
-                    let mut info = st.read_sidecar(&e.id).unwrap_or(Sidecar { ext: "webp".into(), name: e.id.clone(), kind: "image".into(), height: None, width: None });
-                    info.ext = "webp".into();
-                    st.write(&e.id, "webp", &webp, &info).map_err(|e| e.to_string())?;
-                    let _ = kv.del(&format!("inlay_thumb/{}", e.id));
-                    Ok(Some((original.len() - webp.len()) as f64))
-                })
-                .await
-            };
-            match r {
-                Ok(Some(n)) => {
-                    saved += n;
-                    compressed += 1.0;
-                }
-                _ => skipped += 1.0,
-            }
-            if !send(crate::jsobj! {"type" => "progress", "current" => (i + 1) as f64, "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await {
-                break;
-            }
-        }
-        let _ = send(crate::jsobj! {"type" => "done", "total" => total, "compressed" => compressed, "skipped" => skipped, "totalSaved" => saved}).await;
+        run_inlay_compress_sse(s_bg, headers, store, kv, quality, tx).await;
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<Bytes, std::io::Error>(b), rx)) });
     let mut r = Response::new(Body::from_stream(stream));
@@ -970,5 +1072,236 @@ async fn search_chats(State(s): State<AppState>, req: Request) -> Resp {
             log::warn!("[Search] failed: {m}");
             express::error(500, m)
         }
+    }
+}
+
+#[cfg(all(test, feature = "images"))]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tower::ServiceExt;
+
+    static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("risupost_inlay_{tag}_{}_{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_state(tag: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(tag);
+        let cfg = crate::config::Config::from_map(HashMap::new(), dir.0.clone());
+        let state = crate::server::init_state(cfg).unwrap();
+        (dir, state)
+    }
+
+    #[cfg(feature = "images")]
+    fn make_compressible_png(seed: u32) -> Vec<u8> {
+        use image::{ImageFormat, Rgb, RgbImage};
+        use std::io::Cursor;
+        let mut img = RgbImage::new(256, 256);
+        for y in 0..256u32 {
+            for x in 0..256u32 {
+                let r = ((x.wrapping_mul(3).wrapping_add(y.wrapping_mul(5)).wrapping_add(seed)) & 0xff) as u8;
+                let g = ((x.wrapping_mul(7).wrapping_add(y.wrapping_mul(2)).wrapping_add(seed * 3)) & 0xff) as u8;
+                let b = ((x.wrapping_mul(x).wrapping_add(y.wrapping_mul(y)).wrapping_add(seed * 5)) & 0xff) as u8;
+                img.put_pixel(x, y, Rgb([r, g, b]));
+            }
+        }
+        let mut out = Cursor::new(Vec::new());
+        img.write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn parse_sse_events(chunks: &[Bytes]) -> Vec<serde_json::Value> {
+        let mut text = String::new();
+        for c in chunks {
+            text.push_str(&String::from_utf8_lossy(c));
+        }
+        text.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect()
+    }
+
+    #[cfg(feature = "images")]
+    #[tokio::test]
+    async fn inlay_compress_423_sends_error_without_done_and_preserves_file() {
+        let (_dir, state) = make_state("sse_423");
+        let store = store_of(&state);
+        let png = make_compressible_png(7);
+        let sc = Sidecar { ext: "png".into(), name: "pic1".into(), kind: "image".into(), height: Some(256.0), width: Some(256.0) };
+        store.write("pic1", "png", &png, &sc).unwrap();
+
+        // Session becomes deactivated before SSE loop writes.
+        state.session_lock.register("sess-old", false);
+        state.session_lock.revoke_all();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-session-id", HeaderValue::from_static("sess-old"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Bytes>(16);
+        run_inlay_compress_sse(state.clone(), headers, store.clone(), state.kv.clone(), 75.0, tx).await;
+
+        let mut chunks = Vec::new();
+        while let Some(b) = rx.recv().await {
+            chunks.push(b);
+        }
+        let events = parse_sse_events(&chunks);
+        assert_eq!(events.len(), 1, "expected only error event, got {events:?}");
+        assert_eq!(events[0]["type"], "error");
+        assert_eq!(events[0]["message"], "Session deactivated");
+        assert!(!events.iter().any(|e| e["type"] == "done"), "must never emit done after 423 error");
+
+        // Original PNG file and sidecar must be untouched.
+        assert_eq!(store.read("pic1").unwrap().unwrap().ext, "png");
+        assert!(state.session_lock.is_idle());
+    }
+
+    #[cfg(feature = "images")]
+    #[tokio::test]
+    async fn inlay_compress_account_import_423_sends_error_without_done() {
+        let (_dir, state) = make_state("sse_import_423");
+        let store = store_of(&state);
+        let png = make_compressible_png(9);
+        let sc = Sidecar { ext: "png".into(), name: "pic2".into(), kind: "image".into(), height: Some(256.0), width: Some(256.0) };
+        store.write("pic2", "png", &png, &sc).unwrap();
+
+        state.account_import_blocking.store(true, Ordering::SeqCst);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Bytes>(16);
+        run_inlay_compress_sse(state.clone(), HeaderMap::new(), store.clone(), state.kv.clone(), 75.0, tx).await;
+
+        let mut chunks = Vec::new();
+        while let Some(b) = rx.recv().await {
+            chunks.push(b);
+        }
+        let events = parse_sse_events(&chunks);
+        assert_eq!(events.len(), 1, "expected only error event, got {events:?}");
+        assert_eq!(events[0]["type"], "error");
+        assert_eq!(events[0]["message"], "A RisuAI account import is in progress");
+        assert!(!events.iter().any(|e| e["type"] == "done"));
+        assert_eq!(store.read("pic2").unwrap().unwrap().ext, "png");
+    }
+
+    #[cfg(feature = "images")]
+    #[test]
+    fn commit_compressed_inlay_skips_concurrent_delete_and_modify() {
+        let (_dir, state) = make_state("inlay_race");
+        let store = store_of(&state);
+        let png = make_compressible_png(11);
+        let sc = Sidecar { ext: "png".into(), name: "race".into(), kind: "image".into(), height: Some(256.0), width: Some(256.0) };
+        store.write("race", "png", &png, &sc).unwrap();
+        let entry = store.list().unwrap().into_iter().find(|e| e.id == "race").unwrap();
+        let md = std::fs::metadata(&entry.path).unwrap();
+        let webp = thumbs::reencode_webp(&png, 75.0).unwrap();
+        assert!(webp.len() < png.len());
+
+        // Case 1: concurrent overwrite (different size) must not be clobbered.
+        let newer = make_compressible_png(99);
+        let mut newer_extended = newer.clone();
+        newer_extended.extend_from_slice(&[0u8; 32]);
+        std::fs::write(&entry.path, &newer_extended).unwrap();
+        let res = commit_compressed_inlay(&store, &state.kv, &entry, &webp, md.len(), Sha256::digest(&png).into()).unwrap();
+        assert!(res.is_none(), "concurrently modified inlay must be skipped");
+        assert_eq!(std::fs::read(&entry.path).unwrap(), newer_extended);
+
+        // Simulate a same-size overwrite in the same filesystem timestamp tick.
+        let mut same_size = png.clone();
+        same_size[7] ^= 1;
+        std::fs::write(&entry.path, &same_size).unwrap();
+        let res = commit_compressed_inlay(&store, &state.kv, &entry, &webp, md.len(), Sha256::digest(&png).into()).unwrap();
+        assert!(res.is_none());
+        assert_eq!(std::fs::read(&entry.path).unwrap(), same_size);
+
+        // Case 2: concurrent deletion must not resurrect the inlay.
+        store.delete("race").unwrap();
+        let res = commit_compressed_inlay(&store, &state.kv, &entry, &webp, md.len(), Sha256::digest(&png).into()).unwrap();
+        assert!(res.is_none(), "concurrently deleted inlay must not be resurrected");
+        assert!(store.resolve("race").is_none());
+
+        // Case 3: unchanged file commits cleanly and bumps InlayStore generation.
+        store.write("race", "png", &png, &sc).unwrap();
+        let entry2 = store.list().unwrap().into_iter().find(|e| e.id == "race").unwrap();
+        let md2 = std::fs::metadata(&entry2.path).unwrap();
+        let conflict = store.file_path("race", "webp").unwrap();
+        std::fs::write(&conflict, b"other").unwrap();
+        assert!(!store.publish_compressed(&entry2, &webp, &sc).unwrap());
+        assert_eq!(std::fs::read(&conflict).unwrap(), b"other");
+        assert_eq!(std::fs::read(&entry2.path).unwrap(), png);
+        std::fs::remove_file(&conflict).unwrap();
+
+        // Force sidecar publication to fail after WebP creation.
+        let side = store.sidecar_path("race").unwrap();
+        std::fs::remove_file(&side).unwrap();
+        std::fs::create_dir(&side).unwrap();
+        assert!(store.publish_compressed(&entry2, &webp, &sc).is_err());
+        assert_eq!(std::fs::read(&entry2.path).unwrap(), png);
+        assert!(!conflict.exists());
+        std::fs::remove_dir(side).unwrap();
+        store.write_sidecar("race", &sc).unwrap();
+
+        let gen_before = InlayStore::generation();
+        let saved = commit_compressed_inlay(&store, &state.kv, &entry2, &webp, md2.len(), Sha256::digest(&png).into()).unwrap();
+        assert!(saved.unwrap_or(0.0) > 0.0);
+        assert!(InlayStore::generation() > gen_before);
+        assert_eq!(store.read("race").unwrap().unwrap().ext, "webp");
+    }
+
+    #[cfg(feature = "images")]
+    #[tokio::test]
+    async fn inlay_compress_route_rejects_stale_session_and_completes_active_session() {
+        let (_dir, state) = make_state("route_inlay");
+        let app = router(&state).with_state(state.clone());
+        let cookie = format!("risu-session={}", state.auth.new_session());
+        let store = store_of(&state);
+        let png = make_compressible_png(15);
+        let sc = Sidecar { ext: "png".into(), name: "ok1".into(), kind: "image".into(), height: Some(256.0), width: Some(256.0) };
+        store.write("ok1", "png", &png, &sc).unwrap();
+
+        // Stale session fails at entry with HTTP 423.
+        state.session_lock.register("stale", false);
+        state.session_lock.revoke_all();
+        let req_423 = Request::builder()
+            .method("POST")
+            .uri("/api/inlays/compress")
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-session-id", "stale")
+            .body(Body::from(r#"{"quality":75}"#))
+            .unwrap();
+        let resp_423 = app.clone().oneshot(req_423).await.unwrap();
+        assert_eq!(resp_423.status(), StatusCode::LOCKED);
+
+        // Active session succeeds with progress + done and converts PNG -> WebP.
+        assert!(state.session_lock.claim("fresh"));
+        let req_ok = Request::builder()
+            .method("POST")
+            .uri("/api/inlays/compress")
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-session-id", "fresh")
+            .header("x-user-active", "1")
+            .body(Body::from(r#"{"quality":75}"#))
+            .unwrap();
+        let resp_ok = app.oneshot(req_ok).await.unwrap();
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+        let body = resp_ok.into_body().collect().await.unwrap().to_bytes();
+        let events = parse_sse_events(&[body]);
+        assert!(events.iter().any(|e| e["type"] == "progress"));
+        assert!(events.iter().any(|e| e["type"] == "done" && e["compressed"] == 1.0));
+        assert!(!events.iter().any(|e| e["type"] == "error"));
+        assert_eq!(store.read("ok1").unwrap().unwrap().ext, "webp");
+        assert!(state.session_lock.is_idle());
     }
 }

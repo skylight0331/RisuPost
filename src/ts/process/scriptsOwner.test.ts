@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const selectedCharID = writable(0)
 const DBState = { db: { characters: [] as any[] } as any }
 let hydrateGate: Promise<void> | null = null
+let variable = ''
 const pluginV2 = { editprocess: new Set<(d: string) => any>(), editoutput: new Set(), editinput: new Set(), editdisplay: new Set() }
 
 vi.mock('../stores.svelte', () => ({ DBState, selectedCharID, CharEmotion: writable({}) }))
@@ -24,7 +25,8 @@ vi.mock('src/lang', () => ({ language: {} }))
 vi.mock('../util', () => ({ selectSingleFile: vi.fn() }))
 vi.mock('../parser/parser.svelte', () => ({
     assetRegex: /{{(raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source)::(.+?)}}/gms,
-    risuChatParser: (text: string) => text,
+    risuChatParser: (text: string) => text.replace('{{value}}', variable),
+    hasPotentialCbs: (text: string) => text.includes('{{'),
 }))
 vi.mock('../parser/assetListHydration', () => ({ hydrateAssetListsForCbs: vi.fn(async () => { if (hydrateGate) await hydrateGate }) }))
 vi.mock('./modules', () => ({ getModuleAssets: () => [], getModuleRegexScripts: () => [], getModules: () => [] }))
@@ -56,6 +58,7 @@ beforeEach(() => {
     resetScriptCache()
     hydrateGate = null
     pluginV2.editprocess.clear()
+    pluginV2.editdisplay.clear()
     DBState.db = {
         presetRegex: [],
         characters: [
@@ -67,6 +70,106 @@ beforeEach(() => {
 afterEach(() => {
     gs.endAllGenerations()
     pin.resetGenerationPins()
+})
+
+vi.mock('../storage/fileIO', () => ({ downloadFile: vi.fn() }))
+vi.mock('../plugins/profiler.svelte', () => ({ recordPluginCall: vi.fn() }))
+const { SandboxHost } = await import('../plugins/apiV3/factory')
+const { SandboxLifetime, SandboxTerminatedError } = await import('../plugins/apiV3/sandboxLifetime')
+
+describe('plugin reload while rendering a message', () => {
+    function guest() {
+        const host = new SandboxHost({})
+        const posted = deferred()
+        const postMessage = vi.fn(() => posted.resolve())
+        ;(host as any).iframe = { contentWindow: { postMessage }, remove: vi.fn() }
+        const [handler] = (host as any).deserializeArgs([{ __type: 'CALLBACK_REF', id: 'cb1' }])
+        return { host, handler, posted, postMessage }
+    }
+    const render = () => processScriptFull(DBState.db.characters[0], 'body', 'editdisplay', 0)
+
+    test('a callback retained after termination does not break display or get retried', async () => {
+        const { host, handler, postMessage } = guest()
+        pluginV2.editdisplay.add((data: string) => data + '-first')
+        pluginV2.editdisplay.add(handler)
+        pluginV2.editdisplay.add((data: string) => data + '-last')
+        host.terminate()
+        expect((await render()).data).toBe('body-first-last')
+        expect(pluginV2.editdisplay.has(handler)).toBe(false)
+        expect(postMessage).not.toHaveBeenCalled()
+    })
+
+    test('a host closed mid-call defers the new instance until the next render', async () => {
+        if (typeof ImageBitmap === 'undefined') vi.stubGlobal('ImageBitmap', class {})
+        const { host, handler, posted } = guest()
+        const old = new SandboxLifetime()
+        const next = new SandboxLifetime()
+        pluginV2.editdisplay.add(handler)
+        old.add(() => pluginV2.editdisplay.delete(handler))
+        const current = render()
+        await posted.promise
+        for (const cleanup of old.close()) cleanup()
+        const replacement = (data: string) => data + '!'
+        pluginV2.editdisplay.add(replacement)
+        next.add(() => pluginV2.editdisplay.delete(replacement))
+        pluginV2.editdisplay.add(handler)
+        old.add(() => pluginV2.editdisplay.delete(handler))
+        expect(old.close()).toHaveLength(0)
+        host.terminate()
+        expect((await current).data).toBe('body')
+        expect((await render()).data).toBe('body!')
+        expect(pluginV2.editdisplay.size).toBe(1)
+        vi.unstubAllGlobals()
+    })
+
+    test('an ordinary plugin exception with the same message is still reported', async () => {
+        const ordinary = new Error('Sandbox terminated')
+        pluginV2.editdisplay.add(() => { throw ordinary })
+        await expect(render()).rejects.toBe(ordinary)
+        expect(pluginV2.editdisplay.size).toBe(1)
+    })
+
+    test('a send cannot silently skip an interrupted edit hook', async () => {
+        const { host, handler } = guest()
+        pluginV2.editprocess.add(handler)
+        host.terminate()
+        await expect(processScriptFull(DBState.db.characters[0], 'body', 'editprocess', 0))
+            .rejects.toBeInstanceOf(SandboxTerminatedError)
+    })
+})
+
+describe('script cache across renders', () => {
+    test('unchanged input still performs @@inject after a chat edit', async () => {
+        const char = DBState.db.characters[0]
+        await processScriptFull(char, 'A0 secret', 'editprocess', 0)
+        char.chats[0].message[0].data = 'edited'
+        await processScriptFull(char, 'A0 secret', 'editprocess', 0)
+        expect(char.chats[0].message[0].data).toBe('A0 secret')
+    })
+
+    test('cache keys distinguish templates even when the old delimiter moves', async () => {
+        const char = DBState.db.characters[0]
+        const script = { ...injectScript, in: 'a', out: 'b|||c' }
+        char.customscript = [script]
+        const edit = async () => (await processScriptFull(char, 'a', 'editprocess', 0)).data
+        expect(await edit()).toBe('b|||c')
+        script.in = 'a|||b'
+        script.out = 'c'
+        expect(await edit()).toBe('cc')
+        script.in = 'a'
+        script.out = ''
+        expect(await edit()).toBe('')
+        expect(await edit()).toBe('')
+    })
+
+    test('CBS created inside a replacement is evaluated again on identical input', async () => {
+        const char = DBState.db.characters[0]
+        char.customscript = [{ ...injectScript, in: 'secret', out: '{{value}}' }]
+        variable = 'one'
+        expect((await processScriptFull(char, 'secret', 'editprocess', 0)).data).toBe('one')
+        variable = 'two'
+        expect((await processScriptFull(char, 'secret', 'editprocess', 0)).data).toBe('two')
+    })
 })
 
 describe('processScriptFull for a send (owner)', () => {

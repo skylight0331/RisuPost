@@ -313,10 +313,10 @@ export function setPatchSyncBaseline(data: Database | null) {
     patchSyncBaseline = data ? safeStructuredClone(data) as Database : null
 }
 
-export async function saveDb() {
+export async function saveDb(painted?: Promise<void>) {
     saveDbStarted = true
     try {
-        await runSaveDb()
+        await runSaveDb(painted)
     } catch (error) {
         // Ended before its loop ran (patcher.init and the like): nothing
         // will save, so drop the queued calls and answer flushSaves false at
@@ -389,6 +389,7 @@ interface SaveLoopRun {
     // unsaved edits downloadable first. Cancel keeps the tab open with saving
     // paused.
     handoffDialogOpen: boolean
+    lastHandoffClosedAt: number
     // "Rest this screen" (sync/screenRest): another screen on this server is
     // in use. This one saves nothing and never reloads, asks or takes the
     // lock back on its own; "use again" claims and reloads.
@@ -488,6 +489,7 @@ function createSaveLoopRun(): SaveLoopRun {
         knownChatIdsByCharacter,
         channel: undefined,
         handoffDialogOpen: false,
+        lastHandoffClosedAt: 0,
         screenResting,
         lastLockReturnCheck: 0,
         returnReloadAt: 0,
@@ -514,7 +516,7 @@ export async function downloadInactiveEdits() {
     return true
 }
 
-async function runSaveDb() {
+async function runSaveDb(painted?: Promise<void>) {
     const run = createSaveLoopRun()
 
     watchWriterRole(run)
@@ -524,8 +526,10 @@ async function runSaveDb() {
         const translation = document.querySelector<HTMLTextAreaElement>('#messageInputTranslate')?.value
         return buildUnsavedEditsJson(run, { composer, translation })
     }
-    // The patch baseline the server sent at boot. Inline: the old body awaited
-    // init here directly, and only on the patch-sync path.
+    // Establish the live baseline before yielding to a frame or hashing
+    // the server baseline, otherwise early edits become invisible.
+    startChangeTracking(run)
+    if (painted && patchSyncBaseline) await painted
     if (supportsPatchSync) {
         await run.patcher.init(patchSyncBaseline ?? getDatabase())
         activeSavePatcher = run.patcher
@@ -534,7 +538,6 @@ async function runSaveDb() {
         activeSavePatcher = null
         if (standaloneWeb) patchSyncBaseline = null
     }
-    startChangeTracking(run)
     installSaveEntryPoints(run)
     startBootChecks(run)
     if (!standaloneWeb) {
@@ -657,14 +660,16 @@ function startChangeTracking(run: SaveLoopRun) {
         let didInitPluginsEffect = false
         let didInitGeneralEffect = false
         let trackedActiveChatKey = ''
-        const touchActive = chatTouch(() => {
-            const char = DBState?.db?.characters?.[selIdState]
-            return char?.chats?.[char.chatPage]
-        })
+        // A splice before the selection changes the index, but can leave
+        // the exact same objects selected. Track the stable references so
+        // metadata and message edits in that same tick are still observed.
+        const activeChar = $derived(DBState?.db?.characters?.[selIdState])
+        const activeChat = $derived(activeChar?.chats?.[activeChar.chatPage])
+        const touchActive = chatTouch(() => activeChat)
         const touchModules = chunkedTouch(() => DBState.db.modules, 4)
         const touchPlugins = chunkedTouch(() => DBState.db.plugins, 4)
         const touchPresets = chunkedTouch(() => DBState.db.botPresets, 4)
-        const activeCharacter = () => DBState?.db?.characters?.[selIdState]
+        const activeCharacter = () => activeChar
         // reloadKeys, lastInteraction and chat metadata can change each
         // frame. Keep the large, independently editable card fields apart.
         const cardLists = {
@@ -834,8 +839,6 @@ function startChangeTracking(run: SaveLoopRun) {
             saveTimeoutExecute()
         })
         $effect(() => {
-            const activeChar = DBState?.db?.characters?.[selIdState]
-            const activeChat = activeChar?.chats?.[activeChar?.chatPage]
             if (activeChat) activeMessageRevision.value = touchActive()
 
             const activeChaId = activeChar?.chaId ?? ''
@@ -1086,6 +1089,7 @@ async function claimAndReload(run: SaveLoopRun): Promise<boolean> {
         alertClear()
         return false
     }
+    try { sessionStorage.setItem('risu-sync-reload', '1') } catch { /* unavailable */ }
     location.reload()
     return true
 }
@@ -1155,6 +1159,7 @@ async function resolveSessionHandoff(run: SaveLoopRun, kind: 'tab' | 'return', r
         }
     } finally {
         run.handoffDialogOpen = false
+        run.lastHandoffClosedAt = Date.now()
     }
 }
 
@@ -1184,9 +1189,17 @@ function buildUnsavedEditsJson(run: SaveLoopRun, draft?: {composer?: string, tra
 }
 
 function handOffSession(run: SaveLoopRun, event?: Event) {
-if (run.gotChannel) return
-run.gotChannel = true
-void resolveSessionHandoff(run, 'tab', (event as CustomEvent<{ code?: string | null }> | undefined)?.detail?.code ?? null)
+    const reason = (event as CustomEvent<{ code?: string | null }> | undefined)?.detail?.code ?? null
+    if (run.gotChannel) {
+        // Explicit user writes hitting 423 after a prior sync handoff/toast still need
+        // a visible reload prompt rather than silently failing with opaque errors.
+        if (event && !run.handoffDialogOpen && !run.screenResting && Date.now() - run.lastHandoffClosedAt > 2000) {
+            void resolveSessionHandoff(run, 'tab', reason)
+        }
+        return
+    }
+    run.gotChannel = true
+    void resolveSessionHandoff(run, 'tab', reason)
 }
 
 function checkWriterLockOnReturn(run: SaveLoopRun) {
@@ -1238,6 +1251,7 @@ const resting = restingScreen()
 if (resting && !generating && !run.saveInFlight && run.editSeq <= run.savedEditSeq && !doingAlert() && !isTyping()) {
     run.gotChannel = true
     markSilentReload(resting)
+    try { sessionStorage.setItem('risu-sync-reload', '1') } catch { /* unavailable */ }
     suppressUnloadPrompt()
     location.reload()
     return
@@ -2015,6 +2029,11 @@ async function triggerSave(run: SaveLoopRun, options?: {
     run.changed = false
     const toSave = takeTrackedChanges(run)
     if (!hasTrackedChanges(toSave) && !options?.forceFullWrite) {
+        // No-op effects (e.g. deselecting a character without edits) increment editSeq;
+        // advance savedEditSeq so hasUnsavedChanges() doesn't stay permanently true.
+        if (run.editSeq > run.savedEditSeq) {
+            run.savedEditSeq = run.editSeq
+        }
         return
     }
     const editSeqAtStart = run.editSeq

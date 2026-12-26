@@ -62,8 +62,9 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
     // other live tab or active writer session holds this device, so the user
     // never gets trapped on the "resting" screen on their own active device
     // (including when sync is locally paused).
-    let other_writer_active = s.state.session_lock.active_id().is_some_and(|a| !a.is_empty() && a != screen)
-        || !s.state.session_lock.is_idle();
+    let active_writer = s.state.session_lock.active_id();
+    let other_writer_active = active_writer.as_deref().is_some_and(|a| !a.is_empty() && a != screen)
+        || (!s.state.session_lock.is_idle() && active_writer.as_deref() != Some(screen.as_str()));
     if !activation_screen.is_empty()
         && !has_other_live
         && !other_writer_active
@@ -241,6 +242,9 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
     s.resume_offline_search();
     s.notify_ui();
     if body.get("asyncFirstSync").as_bool() == Some(true) {
+        // Always wake the pass loop as well so a newly paired peer is never
+        // missed when an older background sync_all() pass is already in flight.
+        s.pass_wake.notify_one();
         let _ = s.sync_all();
         return json_resp(
             200,
@@ -315,6 +319,7 @@ pub(super) async fn peers_first_sync(Extension(r): Extension<SyncRef>, Path(id):
     }
     s.resume_offline_search();
     s.notify_ui();
+    s.pass_wake.notify_one();
     let _ = s.sync_all();
     json_resp(200, jsobj! {"ok" => true, "started" => true})
 }

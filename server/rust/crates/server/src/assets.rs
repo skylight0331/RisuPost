@@ -178,26 +178,70 @@ pub fn write(kv: &Kv, key: &str, value: &[u8]) -> KvResult<()> {
     kv.set(key, value)
 }
 
-/// Store only when the key is absent (sync union: never replace). True = written.
+const LOGICAL_SIZE_SQL: &str =
+    "SELECT CASE WHEN typeof(value) = 'blob' AND LENGTH(value) = 13 AND value = ? \
+     THEN COALESCE((SELECT SUM(LENGTH(c.data)) FROM manifest_chunks m JOIN chunks c ON c.hash = m.hash WHERE m.manifest_key = kv.key), LENGTH(value)) \
+     ELSE LENGTH(value) END FROM kv WHERE key = ?";
+
+/// Store only when the key is absent, or when the existing row has 0 logical
+/// bytes and the incoming payload is non-empty (sync union: never replace valid
+/// non-empty data, including CDC-chunked rows). True = written.
 pub fn write_if_missing(kv: &Kv, key: &str, value: &[u8]) -> KvResult<bool> {
-    let n = {
-        let c = kv.lock();
-        let rows = c
-            .prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
-            .execute(params![key, value, crate::auth::now_ms()])?;
-        rows
+    let th = kv.threshold();
+    let written = {
+        let mut c = kv.lock();
+        let now = crate::auth::now_ms();
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let did_write = {
+            let mut size_stmt = tx.prepare_cached(LOGICAL_SIZE_SQL)?;
+            let existing_size: Option<i64> = size_stmt
+                .query_row(params![crate::kv::CHUNK_MARKER, key], |r| r.get::<_, Option<i64>>(0))
+                .optional()?
+                .map(|o| o.unwrap_or(0));
+            match existing_size {
+                Some(sz) if sz > 0 => false,
+                Some(_) if value.is_empty() => false,
+                None => {
+                    if value.len() >= crate::backup::LARGE_ASSET_CHUNK_BYTES {
+                        crate::kv::raw::set_chunked(&tx, key, value, th)?;
+                    } else {
+                        tx.prepare_cached("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                            .execute(params![key, value, now])?;
+                    }
+                    true
+                }
+                Some(_) => {
+                    if value.len() >= crate::backup::LARGE_ASSET_CHUNK_BYTES {
+                        crate::kv::raw::set_chunked(&tx, key, value, th)?;
+                    } else {
+                        tx.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?.execute([key])?;
+                        tx.prepare_cached("UPDATE kv SET value = ?, updated_at = ? WHERE key = ?")?
+                            .execute(params![value, now, key])?;
+                    }
+                    true
+                }
+            }
+        };
+        tx.commit()?;
+        did_write
     };
-    if n > 0 && is_sync_key(key) {
+    if written && is_sync_key(key) {
         kv.bump_blob_gen();
     }
-    Ok(n > 0)
+    Ok(written)
 }
 
 /// Store a batch of missing asset keys inside a single SQLite transaction so
-/// syncing dozens/hundreds of character assets doesn't fsync per file. Large
-/// assets (`>= LARGE_ASSET_CHUNK_BYTES`) are CDC-chunked to keep SQLite rows
-/// lean, and multi-megabyte batches trigger a passive WAL checkpoint.
+/// syncing dozens/hundreds of character assets doesn't fsync per file. Existing
+/// 0-byte rows (by logical size, including CDC-chunked rows) are repaired when
+/// the incoming payload is non-empty; valid non-empty rows are never replaced.
+/// Large assets (`>= LARGE_ASSET_CHUNK_BYTES`) are CDC-chunked to keep SQLite
+/// rows lean, and multi-megabyte batches trigger a passive WAL checkpoint.
 pub fn write_many_if_missing(kv: &Kv, items: &[(String, bytes::Bytes)]) -> KvResult<u64> {
+    write_many_if_missing_with_chunk_min(kv, items, crate::backup::LARGE_ASSET_CHUNK_BYTES)
+}
+
+fn write_many_if_missing_with_chunk_min(kv: &Kv, items: &[(String, bytes::Bytes)], chunk_min: usize) -> KvResult<u64> {
     if items.is_empty() {
         return Ok(0);
     }
@@ -205,41 +249,48 @@ pub fn write_many_if_missing(kv: &Kv, items: &[(String, bytes::Bytes)]) -> KvRes
     let mut written = 0u64;
     let mut written_bytes = 0usize;
     {
-        let c = kv.lock();
+        let mut c = kv.lock();
         let now = crate::auth::now_ms();
-        c.execute_batch("BEGIN IMMEDIATE")?;
-        let res: KvResult<()> = (|| {
-            let mut exists_stmt = c.prepare_cached("SELECT 1 FROM kv WHERE key = ?")?;
-            let mut ins_stmt = c.prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        {
+            let mut size_stmt = tx.prepare_cached(LOGICAL_SIZE_SQL)?;
+            let mut ins_stmt = tx.prepare_cached("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?;
+            let mut del_manifest_stmt = tx.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?;
+            let mut upd_stmt = tx.prepare_cached("UPDATE kv SET value = ?, updated_at = ? WHERE key = ?")?;
             for (key, value) in items {
                 if !is_sync_key(key) {
                     continue;
                 }
-                if value.len() >= crate::backup::LARGE_ASSET_CHUNK_BYTES {
-                    if !exists_stmt.exists([key.as_str()])? {
-                        crate::kv::raw::set_chunked(&c, key.as_str(), value.as_ref(), th)?;
+                let existing_size: Option<i64> = size_stmt
+                    .query_row(params![crate::kv::CHUNK_MARKER, key.as_str()], |r| r.get::<_, Option<i64>>(0))
+                    .optional()?
+                    .map(|o| o.unwrap_or(0));
+                match existing_size {
+                    Some(sz) if sz > 0 => continue,
+                    Some(_) if value.is_empty() => continue,
+                    None => {
+                        if value.len() >= chunk_min {
+                            crate::kv::raw::set_chunked(&tx, key.as_str(), value.as_ref(), th)?;
+                        } else {
+                            ins_stmt.execute(params![key.as_str(), value.as_ref(), now])?;
+                        }
                         written += 1;
                         written_bytes += value.len();
                     }
-                } else {
-                    let n = ins_stmt.execute(params![key.as_str(), value.as_ref(), now])?;
-                    if n > 0 {
+                    Some(_) => {
+                        if value.len() >= chunk_min {
+                            crate::kv::raw::set_chunked(&tx, key.as_str(), value.as_ref(), th)?;
+                        } else {
+                            del_manifest_stmt.execute([key.as_str()])?;
+                            upd_stmt.execute(params![value.as_ref(), now, key.as_str()])?;
+                        }
                         written += 1;
                         written_bytes += value.len();
                     }
                 }
             }
-            Ok(())
-        })();
-        match res {
-            Ok(()) => {
-                c.execute_batch("COMMIT")?;
-            }
-            Err(e) => {
-                let _ = c.execute_batch("ROLLBACK");
-                return Err(e);
-            }
         }
+        tx.commit()?;
     }
     if written > 0 {
         kv.bump_blob_gen();
@@ -596,5 +647,81 @@ mod tests {
         let n = data.len() as u64;
         assert_eq!(all(Some((n - 1, n))).await, data[data.len() - 1..].to_vec());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_if_missing_repairs_zero_byte_and_preserves_nonempty_and_chunked() {
+        let kv = Kv::open_in_memory(64).unwrap();
+        // Absent key with empty payload is inserted once; second empty payload is skipped.
+        assert_eq!(write_many_if_missing(&kv, &[("assets/empty.png".into(), Bytes::new())]).unwrap(), 1);
+        assert_eq!(write_many_if_missing(&kv, &[("assets/empty.png".into(), Bytes::new())]).unwrap(), 0);
+
+        // Existing 0-byte plain row is repaired by a non-empty plain payload.
+        assert_eq!(write_many_if_missing(&kv, &[("assets/empty.png".into(), Bytes::from_static(b"repaired"))]).unwrap(), 1);
+        assert_eq!(read(&kv, "assets/empty.png").unwrap().as_deref(), Some(&b"repaired"[..]));
+        // Valid non-empty plain row is never overwritten.
+        assert_eq!(write_many_if_missing(&kv, &[("assets/empty.png".into(), Bytes::from_static(b"clobber"))]).unwrap(), 0);
+        assert_eq!(read(&kv, "assets/empty.png").unwrap().as_deref(), Some(&b"repaired"[..]));
+
+        // Single-key write_if_missing also repairs 0-byte rows and preserves non-empty rows.
+        kv.set("assets/single.png", b"").unwrap();
+        assert!(!write_if_missing(&kv, "assets/single.png", b"").unwrap());
+        assert!(write_if_missing(&kv, "assets/single.png", b"ok").unwrap());
+        assert!(!write_if_missing(&kv, "assets/single.png", b"nope").unwrap());
+        assert_eq!(read(&kv, "assets/single.png").unwrap().as_deref(), Some(&b"ok"[..]));
+
+        // Existing 0-byte plain row is repaired by a chunked payload; existing non-empty chunked row is never overwritten.
+        kv.set("assets/big.bin", b"").unwrap();
+        let big: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+        assert_eq!(
+            write_many_if_missing_with_chunk_min(&kv, &[("assets/big.bin".into(), Bytes::from(big.clone()))], 1024).unwrap(),
+            1
+        );
+        assert!(kv.is_chunked_key("assets/big.bin").unwrap());
+        assert_eq!(read(&kv, "assets/big.bin").unwrap().as_deref(), Some(big.as_slice()));
+        let other_big = vec![0xAAu8; 2048];
+        assert_eq!(
+            write_many_if_missing_with_chunk_min(
+                &kv,
+                &[
+                    ("assets/big.bin".into(), Bytes::from_static(b"plain-clobber")),
+                    ("assets/big.bin".into(), Bytes::from(other_big)),
+                    ("assets/empty.png".into(), Bytes::from(vec![0xBBu8; 2048])),
+                ],
+                1024
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(read(&kv, "assets/big.bin").unwrap().as_deref(), Some(big.as_slice()));
+        assert_eq!(read(&kv, "assets/empty.png").unwrap().as_deref(), Some(&b"repaired"[..]));
+
+        // Existing 0-byte chunked row (manifest pointing to a 0-byte chunk) is repaired and its manifest cleaned up.
+        kv.tx(|c| {
+            c.execute("INSERT OR IGNORE INTO chunks (hash, data) VALUES ('zero-chunk', ?)", [b"".as_slice()])?;
+            c.execute("INSERT INTO manifest_chunks (manifest_key, seq, hash) VALUES ('assets/zero_chunked.bin', 0, 'zero-chunk')", [])?;
+            c.execute("INSERT INTO kv (key, value, updated_at) VALUES ('assets/zero_chunked.bin', ?, 1)", [crate::kv::CHUNK_MARKER])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            write_many_if_missing(&kv, &[("assets/zero_chunked.bin".into(), Bytes::from_static(b"fixed-plain"))]).unwrap(),
+            1
+        );
+        assert!(!kv.is_chunked_key("assets/zero_chunked.bin").unwrap());
+        assert_eq!(read(&kv, "assets/zero_chunked.bin").unwrap().as_deref(), Some(&b"fixed-plain"[..]));
+        let leftover_manifest: i64 = kv
+            .lock()
+            .query_row("SELECT COUNT(*) FROM manifest_chunks WHERE manifest_key = 'assets/zero_chunked.bin'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(leftover_manifest, 0);
+
+        // Literal CHUNK_MARKER value without a manifest has logical size 13 > 0 and must not be overwritten.
+        kv.set("assets/literal_marker.bin", crate::kv::CHUNK_MARKER).unwrap();
+        assert_eq!(
+            write_many_if_missing(&kv, &[("assets/literal_marker.bin".into(), Bytes::from_static(b"overwrite"))]).unwrap(),
+            0
+        );
+        assert_eq!(read(&kv, "assets/literal_marker.bin").unwrap().as_deref(), Some(crate::kv::CHUNK_MARKER));
     }
 }

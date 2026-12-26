@@ -1186,12 +1186,13 @@ pub async fn server_save(State(s): State<AppState>, req: Request) -> Resp {
             let mut written = 0usize;
             let mut bytes = 0u64;
             for e in &plan.entries {
-                if let Some(v) = backup::read_entry(&kv, e) {
-                    let hdr = backup::try_entry_header(&e.name, v.len() as u64).map_err(std::io::Error::other)?;
-                    f.write_all(&hdr)?;
-                    f.write_all(&v)?;
-                    bytes += v.len() as u64;
-                }
+                let Some(v) = backup::read_entry(&kv, e).or_else(|| backup::read_entry(&kv, e)) else {
+                    return Err(std::io::Error::other(format!("Backup entry disappeared while saving: {}", e.name)));
+                };
+                let hdr = backup::try_entry_header(&e.name, v.len() as u64).map_err(std::io::Error::other)?;
+                f.write_all(&hdr)?;
+                f.write_all(&v)?;
+                bytes += v.len() as u64;
                 written += 1;
                 if written % 50 == 0 || written == plan.entries.len() {
                     if otx.blocking_send(line(&jsobj! {"type" => "progress", "current" => written as f64, "total" => total_entries as f64, "bytes" => bytes as f64, "totalBytes" => total_bytes as f64})).is_err() {
@@ -1762,11 +1763,13 @@ async fn import_hex(s: &AppState, entries: Vec<(String, Vec<u8>)>) -> Result<usi
         ctx.invalidate(st);
         let n = entries.len();
         ctx.kv.tx(move |c| apply_hex_entries(&*ctx.doc, c, entries)).map_err(|e| e.to_string())?;
+        ctx.kv.bump_blob_gen();
         // Clear stale filesystem inlays so migrated hex data starts clean.
         let inlays_dir = save_dir.join("inlays");
         if inlays_dir.exists() {
             let _ = std::fs::remove_dir_all(&inlays_dir);
         }
+        crate::inlays::InlayStore::bump_generation();
         let _ = ctx.kv.gc_chunks();
         let _ = ctx.kv.checkpoint("TRUNCATE");
         let _ = std::fs::write(&marker, crate::kv::httpdate_iso(std::time::SystemTime::now()));

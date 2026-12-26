@@ -19,6 +19,7 @@ import { promptCbsSources } from "./helpers.svelte";
 import { ChatTokenizer } from "../../tokenizer";
 import { resolveModelPresetContextBudget } from "../request/contextBudget";
 import type { SendContext } from "./context";
+import { captureInitialTurn } from "../../chatTools/rpgStateSnapshots";
 import { activeRotationModels, takeRotationTurn } from "../request/modelRotation.svelte";
 import { getGenerationModelString } from "../models/modelString";
 import { attachChatWriters, characterAt, retargetAfterRebase, sendStartTarget } from "./writers";
@@ -293,6 +294,9 @@ export async function sendResolveTarget(ctx: SendContext): Promise<boolean | und
 
 export function sendPrepareChat(ctx: SendContext): void {
     let chatAdditonalTokens = ctx.arg.chatAdditonalTokens ?? ctx.caculatedChatTokens
+    if (!ctx.arg.continue && !ctx.arg.preview && !ctx.arg.previewPrompt) {
+        ctx.initialTurn = captureInitialTurn(ctx.target().chat)
+    }
     ctx.currentChat = ctx.runCurrentChatFunction(ctx.target().chat)
     ctx.target().chat = ctx.currentChat
     ctx.maxContextTokens = DBState.db.maxContext

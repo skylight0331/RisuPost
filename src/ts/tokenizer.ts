@@ -12,12 +12,20 @@ import { pinnedMainModel } from "./process/generationPin";
 import type { RegistryTokenizer } from './preset/types'
 import { WeightedCache } from './weightedCache';
 import { isMobile } from './platform';
+import { registerMemoryTrimHook } from './memoryTrim'
 import { makeHashedStorageKey, readPersistentJson, writePersistentJson } from "./storage/persistentKv";
 
 const encodeCache = new WeightedCache<number[] | Uint32Array | Int32Array>(
-    (isMobile ? 8 : 24) * 1024 * 1024, 1500,
+    (isMobile ? 6 : 18) * 1024 * 1024, 1500,
     tokens => Array.isArray(tokens) ? tokens.length * 8 : tokens.byteLength,
 )
+// Most callers need a number, not a retained token array. Exact text keys
+// avoid collisions; WeightedCache also charges the UTF-16 key against RAM.
+const counts = new WeightedCache<number>((isMobile ? 2 : 6) * 1024 * 1024, 6000, () => 8)
+registerMemoryTrimHook(() => {
+    counts.clear()
+    encodeCache.clear()
+})
 
 function getHash(
     data: string,
@@ -28,8 +36,8 @@ function getHash(
     modelInfo: LLMModel,
     pluginTokenizer: string
 ): string {
-    const combined = `${data}::${aiModel}::${customTokenizer}::${currentPluginProvider}::${googleClaudeTokenizing ? '1' : '0'}::${modelInfo.tokenizer}::${pluginTokenizer}`;
-    return combined;
+    return JSON.stringify([aiModel, modelInfo.internalID, customTokenizer, currentPluginProvider,
+        !!googleClaudeTokenizing, modelInfo.tokenizer, pluginTokenizer]) + data
 }
 
 
@@ -85,13 +93,24 @@ export async function encodeWithTokenizer(data: string, tokenizerType: string): 
 // `modelId`: the classic model to tokenize for — the chat's main model when
 // it differs from the global db.aiModel (a legacy model bound to the slot).
 export async function encode(data:string, modelId?:string):Promise<(number[]|Uint32Array|Int32Array)>{
+    return encodeOrCount(data, modelId, false)
+}
+
+function encodeOrCount(data: string, modelId: string | undefined, onlyCount: true): Promise<number>
+function encodeOrCount(data: string, modelId: string | undefined, onlyCount: false): Promise<number[] | Uint32Array | Int32Array>
+async function encodeOrCount(data: string, modelId: string | undefined, onlyCount: boolean) {
     const db = getDatabase();
     const aiModel = modelId || pinnedMainModel() || db.aiModel;
     const modelInfo = getModelInfo(aiModel);
     const pluginTokenizer = pluginV2.providerOptions.get(db.currentPluginProvider)?.tokenizer ?? "none";
 
     let cacheKey = ''
-    if(db.useTokenizerCaching){
+    // A loaded local model or custom plugin can change without a new id.
+    // The remote counter has a separate success-only cache below, so its
+    // temporary offline fallback is not memoized as a real provider count.
+    if (db.useTokenizerCaching && modelInfo.tokenizer !== LLMTokenizer.Local &&
+        !(aiModel === 'custom' && pluginTokenizer === 'custom') &&
+        !(modelInfo.tokenizer === LLMTokenizer.GoogleCloud && db.googleClaudeTokenizing)) {
         cacheKey = getHash(
             data,
             aiModel,
@@ -101,9 +120,13 @@ export async function encode(data:string, modelId?:string):Promise<(number[]|Uin
             modelInfo,
             pluginTokenizer
         );
+        if (onlyCount) {
+            const count = counts.get(cacheKey)
+            if (count !== undefined) return count
+        }
         const cachedResult = encodeCache.get(cacheKey);
         if (cachedResult !== undefined) {
-            return cachedResult;
+            return onlyCount ? cachedResult.length : cachedResult;
         }
     }
 
@@ -187,12 +210,20 @@ export async function encode(data:string, modelId?:string):Promise<(number[]|Uin
             result = await tokenizeWebTokenizers(data, 'mistral');
         } else if(modelInfo.tokenizer === LLMTokenizer.Llama){
             result = await tokenizeWebTokenizers(data, 'llama');
+        } else if(modelInfo.tokenizer === LLMTokenizer.Llama3){
+            result = await tokenizeWebTokenizers(data, 'llama3');
         } else if(modelInfo.tokenizer === LLMTokenizer.Local){
             result = await tokenizeGGUFModel(data);
         } else if(modelInfo.tokenizer === LLMTokenizer.tiktokenO200Base){
             result = await tikJS(data, 'o200k_base');
         } else if(modelInfo.tokenizer === LLMTokenizer.GoogleCloud && db.googleClaudeTokenizing){
-            result = await tokenizeGoogleCloud(data, aiModel);
+            const remote = await tokenizeGoogleCloud(data, aiModel);
+            if (typeof remote === 'number') {
+                // This API reports only a length. Keep placeholder ids for
+                // legacy encode() callers without allocating them for counts.
+                return onlyCount ? remote : new Uint32Array(remote)
+            }
+            result = remote;
         } else if(modelInfo.tokenizer === LLMTokenizer.Gemma || modelInfo.tokenizer === LLMTokenizer.GoogleCloud){
             result = await gemmaTokenize(data);
         } else if(modelInfo.tokenizer === LLMTokenizer.DeepSeek){
@@ -210,10 +241,11 @@ export async function encode(data:string, modelId?:string):Promise<(number[]|Uin
         }
     }
     if(cacheKey && db.useTokenizerCaching){
-        encodeCache.set(cacheKey, result);
+        if (onlyCount) counts.set(cacheKey, result.length)
+        else encodeCache.set(cacheKey, result);
     }
 
-    return result;
+    return onlyCount ? result.length : result;
 }
 
 type tokenizerType = 'novellist'|'claude'|'novelai'|'llama'|'mistral'|'llama3'|'gemma'|'cohere'|'googleCloud'|'DeepSeek'|'DeepSeekV4'|'GLM4'|'GLM5'
@@ -226,17 +258,12 @@ type tokenizerType = 'novellist'|'claude'|'novelai'|'llama'|'mistral'|'llama3'|'
 const tikParsers = new Map<string, Promise<Tiktoken>>()
 const tokenizersByType = new Map<tokenizerType, Promise<Tokenizer>>()
 
-let googleCloudTokenizedCache = new Map<string, number>()
-
 async function tokenizeGoogleCloud(text:string, modelId?:string) {
     const db = getDatabase()
     const model = getModelInfo(modelId || pinnedMainModel() || db.aiModel)
-    const cacheKey = text + model.internalID
-
-    if(googleCloudTokenizedCache.has(cacheKey)){
-        const count = googleCloudTokenizedCache.get(cacheKey) ?? 0
-        return new Uint32Array(count)
-    }
+    const cacheKey = db.useTokenizerCaching ? 'google:' + JSON.stringify([model.internalID]) + text : ''
+    const cached = cacheKey ? counts.get(cacheKey) : undefined
+    if (cached !== undefined) return cached
 
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.internalID}:countTokens?key=${db.google?.accessToken}`, {
         method: 'POST',
@@ -257,10 +284,10 @@ async function tokenizeGoogleCloud(text:string, modelId?:string) {
     }
 
     const json = await res.json()
-    googleCloudTokenizedCache.set(cacheKey, json.totalTokens as number)
     const count = json.totalTokens as number
-
-    return new Uint32Array(count)
+    if (!Number.isSafeInteger(count) || count < 0) return tokenizeWebTokenizers(text, 'gemma')
+    if (cacheKey && db.useTokenizerCaching) counts.set(cacheKey, count)
+    return count
 }
 
 async function gemmaTokenize(text:string) {
@@ -389,13 +416,11 @@ async function tokenizeWebTokenizers(text:string, type:tokenizerType) {
 }
 
 export async function tokenizerChar(char:character) {
-    const encoded = await encode(char.name + '\n' + char.firstMessage + '\n' + char.desc)
-    return encoded.length
+    return tokenize(char.name + '\n' + char.firstMessage + '\n' + char.desc)
 }
 
 export async function tokenize(data:string) {
-    const encoded = await encode(data)
-    return encoded.length
+    return encodeOrCount(data, undefined, true)
 }
 
 export async function tokenizeAccurate(data:string | null | undefined, consistantChar?:boolean) {
@@ -403,14 +428,8 @@ export async function tokenizeAccurate(data:string | null | undefined, consistan
         tokenizeAccurate: true,
         consistantChar: consistantChar,
     })
-    const encoded = await encode(data)
-    return encoded.length
+    return tokenize(data)
 }
-
-
-// Bound presets only need the count, not the full token array. Keep this
-// cache separate from classic model ids, including model rotation.
-const presetCounts = new WeightedCache<number>(2 * 1024 * 1024, 1500, () => 8)
 
 export class ChatTokenizer {
 
@@ -427,12 +446,12 @@ export class ChatTokenizer {
         this.modelId = modelId
     }
     private async count(text: string) {
-        if (!this.presetTokenizer) return (await encode(text, this.modelId)).length
-        const key = getDatabase().useTokenizerCaching ? this.presetTokenizer + ':' + text : ''
-        const cached = key ? presetCounts.get(key) : undefined
+        if (!this.presetTokenizer) return encodeOrCount(text, this.modelId, true)
+        const key = getDatabase().useTokenizerCaching ? 'preset:' + this.presetTokenizer + ':' + text : ''
+        const cached = key ? counts.get(key) : undefined
         if (cached !== undefined) return cached
         const count = (await encodeWithTokenizer(text, this.presetTokenizer)).length
-        if (key && getDatabase().useTokenizerCaching) presetCounts.set(key, count)
+        if (key && getDatabase().useTokenizerCaching) counts.set(key, count)
         return count
     }
 

@@ -272,7 +272,22 @@ it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('expires writ
         const bytes = Buffer.from(await legacy.arrayBuffer())
         expect(legacy.headers.get('x-db-etag')).toBe(createHash('md5').update(bytes).digest('hex'))
         expect((await decodeRisuSave(bytes)).temperature).toBe(81)
+        const etag = legacy.headers.get('x-db-etag')!
+        const revalidate = () => d.call('/api/read', {
+            headers: { ...headers, 'x-risu-sync-epoch': '1', 'if-none-match': `"${etag}"` },
+        })
+        expect(legacy.headers.get('etag')).toBe(`W/"${etag}"`)
+        const unchanged = await revalidate()
+        expect(unchanged.status).toBe(304)
+        expect(unchanged.headers.get('x-db-etag')).toBe(etag)
+        expect(unchanged.headers.get('x-risu-sync-epoch')).toMatch(/^\d+$/)
+        expect(unchanged.headers.get('cache-control')).toBe('private, no-store')
+        expect((await unchanged.arrayBuffer()).byteLength).toBe(0)
         expect(await write(first.etag, 82)).toBe(200)
+        const changed = await revalidate()
+        expect(changed.status).toBe(200)
+        expect(changed.headers.get('x-db-etag')).not.toBe(etag)
+        expect((await decodeRisuSave(Buffer.from(await changed.arrayBuffer()))).temperature).toBe(82)
         expect(await write(first.etag, 72)).toBe(409)
         const second = await patch(await d.readDb(), 83)
         const third = await patch(await d.readDb(), 84)

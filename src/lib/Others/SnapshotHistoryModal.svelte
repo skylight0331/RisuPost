@@ -2,6 +2,7 @@
     import { HistoryIcon, SaveIcon, RotateCcwIcon, Trash2Icon, XIcon, ChevronDownIcon, ChevronRightIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { notifySuccess, notifyWarning } from 'src/ts/alert'
+    import Portal from 'src/lib/UI/GUI/Portal.svelte'
     import {
         computeObjectDiffSummary,
         deleteSnapshot,
@@ -63,6 +64,7 @@
 <svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.preventDefault(); open = false } }} />
 
 {#if open}
+    <Portal>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="fixed inset-0 z-[125] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
@@ -159,4 +161,5 @@
             </div>
         </div>
     </div>
+    </Portal>
 {/if}

@@ -198,8 +198,19 @@ impl risupost_server::app_shell::ShellHooks for Hooks {
         Some(crate::updater::check(&self.0, force))
     }
     #[cfg(windows)]
-    fn update_install(&self) -> Option<serde_json::Value> {
-        Some(crate::updater::install(&self.0))
+    fn update_install_guarded(
+        &self,
+        version: Option<&str>,
+        permit: risupost_server::app_shell::InstallPermit,
+    ) -> Option<serde_json::Value> {
+        Some(match version {
+            Some(v) => crate::updater::install_version(&self.0, v, permit),
+            None => crate::updater::install(&self.0, permit),
+        })
+    }
+    #[cfg(windows)]
+    fn supports_version_switch(&self) -> bool {
+        true
     }
     fn desktop_prefs_get(&self) -> Option<serde_json::Value> {
         let prefs = self.0.try_state::<crate::desktop_prefs::PrefsState>()?.current();

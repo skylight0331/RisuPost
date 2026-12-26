@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { reissueMessageIds } from './chatClone'
+import { branchChat, reissueMessageIds } from './chatClone'
+import { getTurnSnapshots, recordTurnScriptState } from './chatTools/rpgStateSnapshots'
 import type { Chat } from './storage/database.svelte'
 
 function makeChat(): Chat {
@@ -26,6 +27,19 @@ function makeChat(): Chat {
 }
 
 describe('reissueMessageIds', () => {
+    it('restores and re-keys only the history through a branch cut, preserving the source', () => {
+        const source = makeChat()
+        source.id = 'branch-parent'
+        source.scriptstate = { place: 'future', promise: true }
+        recordTurnScriptState(source.id, 1, { place: 'bookstore' }, 'm2')
+        recordTurnScriptState(source.id, 2, source.scriptstate, 'm3')
+        const branch = branchChat(structuredClone(source), 1)
+        expect(branch.scriptstate).toEqual({ place: 'bookstore' })
+        expect(branch.id).not.toBe(source.id)
+        expect(getTurnSnapshots(branch.id)).toMatchObject([{ turnIndex: 1, msgId: branch.message[1].chatId }])
+        expect(getTurnSnapshots(source.id)).toHaveLength(2)
+        expect(source.scriptstate.promise).toBe(true)
+    })
     it('re-keys every message and remaps references (plain copy)', () => {
         const source = makeChat()
         const sourceIds = source.message.map(m => m.chatId)

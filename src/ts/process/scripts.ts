@@ -14,6 +14,7 @@ import { getModuleAssets, getModules } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
 import { runLuaEditTrigger } from "./scriptings";
 import { pluginV2 } from "../plugins/pluginRegistry";
+import { SandboxTerminatedError } from "../plugins/apiV3/sandboxLifetime";
 import { runTrigger } from "./triggers";
 import { WeightedCache } from "../weightedCache";
 import { registerMemoryTrimHook } from "../memoryTrim";
@@ -73,9 +74,11 @@ export async function importRegex(o?:customscript[]):Promise<customscript[]>{
 }
 
 let bestMatchCache = new Map<string, string>()
-// Keys contain the original message and regex templates. An entry limit
-// alone can retain hundreds of megabytes for cards with large HTML output.
-const processScriptCache = new WeightedCache<string>(8 * 1024 * 1024, 300, text => text.length * 2)
+// Share each large literal template across messages. Evicted ids are never
+// reused, so eviction (even mid-key) can only turn a hit into a miss.
+const templateIds = new WeightedCache<number>(2 * 1024 * 1024, 1024, () => 8)
+let nextTemplateId = 0
+const processScriptCache = new WeightedCache<string>(6 * 1024 * 1024, 300, text => text.length * 2)
 const compiledRegexCache = new Map<string, RegExp>()
 const COMPILED_REGEX_CACHE_MAX = 512
 
@@ -97,37 +100,34 @@ function getCachedRegExp(input: string, flag: string): RegExp {
     return reg
 }
 
-function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID = -1, cbsConditions: CbsConditions = {}) {
-    let hash = data + '|||' + mode + '|||';
+function templateId(text: string) {
+    const existing = templateIds.get(text)
+    if (existing !== undefined) return existing
+    const id = ++nextTemplateId
+    templateIds.set(text, id)
+    return id
+}
+
+function generateScriptCacheKey(scripts: customscript[], data: string, mode: ScriptMode, chatID: number, chaId: string) {
+    const fields: (string | number | boolean)[] = [chaId, mode, chatID]
     for (const script of scripts) {
-        if(script.type !== mode){
-            continue
-        }
-        hash += `${script.flag?.includes('<cbs>') ? risuChatParser(script.in, { chatID: chatID, cbsConditions }) : script.in}|||${script.out}${chatID}|||${script.flag ?? ''}|||${script.ableFlag ? 1 : 0}`;
+        // These read live chat state or have effects even on an equal input.
+        if (typeof script.in !== 'string' || typeof script.out !== 'string' || script.out.startsWith('@@')) return
+        if (script.ableFlag && /<[^>]*\b(?:inject|repeat_back|cbs)\b/.test(script.flag ?? '')) return
+        fields.push(templateId(script.in), templateId(script.out), script.flag ?? '', !!script.ableFlag)
     }
-    return hash;
-}
-
-function cacheScript(hash:string, result:string){
-    processScriptCache.set(hash, result)
-}
-
-function getScriptCache(hash:string){
-    return processScriptCache.get(hash)
+    return JSON.stringify(fields) + data
 }
 
 export function resetScriptCache(){
+    templateIds.clear()
     processScriptCache.clear()
     bestMatchCache = new Map()
     compiledRegexCache.clear()
 }
 // stores.svelte.ts runs it (storeHooks.ts) when the GUI reloads (ReloadGUIPointer).
 setScriptCacheResetHandler(resetScriptCache)
-registerMemoryTrimHook(() => {
-    processScriptCache.clear()
-    bestMatchCache.clear()
-    compiledRegexCache.clear()
-})
+registerMemoryTrimHook(resetScriptCache)
 
 const MAX_SCRIPT_CBS_PASSES = 5
 
@@ -153,8 +153,10 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // Parse as this character, so its own chat variables are read even when
     // another chat is generating (see risuChatParser).
     const ownerChara = (char as character)?.chaId && (char as any).type !== 'group' ? { chara: char as character } : {}
+    let parsedDynamicText = false
     const parseScriptCBS = (text: string): string => {
         if (!hasPotentialCbs(text)) return text
+        parsedDynamicText = true
         let current = text
         for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES; pass++) {
             const next = parse(current, { chatID, cbsConditions, ...ownerChara })
@@ -193,10 +195,25 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         }
     }
 
-    if(pluginV2[mode].size > 0){
-        for(const plugin of pluginV2[mode]){
+    const handlers = pluginV2[mode]
+    if(handlers.size > 0){
+        // A reload during an await can replace the registry. Do not apply
+        // both versions to the same message or keep chasing new handlers.
+        for(const plugin of [...handlers]){
+            if (!handlers.has(plugin)) continue
             // Awaited plugin code: a chat write it makes must not wait for the reply (generationState).
-            const res = await runAwaitedPluginHook(() => plugin(data))
+            let res: string | null | undefined
+            try {
+                res = await runAwaitedPluginHook(() => plugin(data))
+            } catch (error) {
+                stillOwner()
+                if (!(error instanceof SandboxTerminatedError)) throw error
+                handlers.delete(plugin)
+                // Only display may continue with the previous text. A send
+                // must not silently skip a required transformation.
+                if (!display) throw error
+                continue
+            }
             stillOwner()
             if(res !== null && res !== undefined){
                 data = res
@@ -231,9 +248,13 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         return { data, emoChanged }
     }
     const tracingRegex = isPromptRegexTraceActive()
-    const hash = (char.chaId ?? '') + '|' + inScope(() => generateScriptCacheKey(scripts, data, mode, chatID, cbsConditions))
-    const cached = tracingRegex ? undefined : getScriptCache(hash)
-    if(cached){
+    // Initial CBS is already reflected in data. Do not cache CBS introduced
+    // by a replacement (including joined captures and intermediate text).
+    parsedDynamicText = false
+    const dynamicAssets = db.dynamicAssets && (mode === 'editoutput' || (mode === 'editdisplay' && db.dynamicAssetsEditDisplay))
+    const hash = tracingRegex || dynamicAssets ? undefined : generateScriptCacheKey(scripts, data, mode, chatID, char.chaId ?? '')
+    const cached = hash === undefined ? undefined : processScriptCache.get(hash)
+    if(cached !== undefined){
         return {data: cached, emoChanged: false}
     }
     
@@ -359,7 +380,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                         const beforeRepeat = data
                         const v = outScript.split(' ', 2)[1]
                         const { char: selchar, chat } = processedChat()
-                        if(!selchar || !chat) return
+                        if(!selchar || !chat?.message?.[chatID]) return
                         let lastChat = chat.fmIndex === -1 ? selchar.firstMessage : selchar.alternateGreetings[chat.fmIndex]
                         let pointer = chatID - 1
                         while(pointer >= 0){
@@ -370,7 +391,8 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                             pointer--
                         }
 
-                        const r = lastChat.match(reg)
+                        const r = lastChat?.match(reg)
+                        if (!r) return
                         if(!v){
                             data = data + r[0]
                         }
@@ -473,7 +495,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         && ((char.additionalAssets?.length ?? 0) > 0 || !!char.additionalAssetManifest)){
         if((!db.dynamicAssetsEditDisplay && mode === 'editdisplay')
             || mode === 'editinput' || mode === 'editprocess'){
-            cacheScript(hash, data)
+            if (hash !== undefined && !parsedDynamicText) processScriptCache.set(hash, data)
             return {data, emoChanged}
         }
         const assetNames = (char.additionalAssets ?? []).map((v) => v[0])
@@ -501,6 +523,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         // actually needs a fuzzy match — building it for each reply (asset
         // tags or not) stalled replies on phones over a remote link.
         let processer: HypaProcesser | null = null
+        const knownNames = new Set(assetNames)
         const matches = data.matchAll(assetRegex)
 
         for(const match of matches){
@@ -508,10 +531,12 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
             const assetName = match[2]
             const cacheKey = char.chaId + '::' + assetName
             if(type !== 'emotion' && type !== 'source'){
-                if(bestMatchCache.has(cacheKey)){
-                    data = data.replaceAll(match[0], `{{${type}::${bestMatchCache.get(cacheKey)}}}`)
+                if (knownNames.has(assetName)) continue
+                const previous = bestMatchCache.get(cacheKey)
+                if(previous && knownNames.has(previous)){
+                    data = data.replaceAll(match[0], `{{${type}::${previous}}}`)
                 }
-                else if(!assetNames.includes(assetName)){
+                else {
                     let bestMatch: string | undefined
                     try {
                         if(!processer){
@@ -539,7 +564,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         }
     }
 
-    cacheScript(hash, data)
+    if (hash !== undefined && !parsedDynamicText) processScriptCache.set(hash, data)
 
     return {data, emoChanged}
 }

@@ -497,7 +497,6 @@ export class RisuSaveDecoder {
                 continue
             }
         }
-        console.log('blocks',this.blocks)
         let directory: string[] = []
         for(let i = 0; i < this.blocks.length; i++){
             const key = i;
@@ -624,7 +623,6 @@ export class RisuSaveDecoder {
             db.botPresets = [createBotPresetTemplate()]
             db.botPresetsId = 0
         }
-        console.log('Decoded RisuSave data', db);
         return db;
     }
 }
@@ -634,14 +632,14 @@ export async function decodeRisuSave(data:Uint8Array){
         const header = checkHeader(data)
         switch(header){
             case "compressed":
-                data = data.slice(magicCompressedHeader.length)
+                data = data.subarray(magicCompressedHeader.length)
                 return decode(fflate.decompressSync(data))
             case "raw":
-                data = data.slice(magicHeader.length)
+                data = data.subarray(magicHeader.length)
                 return unpackr.decode(data)
             case "stream":{
                 await checkCompressionStreams()
-                data = data.slice(magicStreamCompressedHeader.length)
+                data = data.subarray(magicStreamCompressedHeader.length)
                 const cs = new DecompressionStream('gzip');
                 const writer = cs.writable.getWriter();
                 writer.write(data as any);

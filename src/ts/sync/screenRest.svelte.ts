@@ -151,7 +151,10 @@ async function openHere(status: SyncStatus, useLocal = false) {
     const last = source ? status.devices?.[source] : null
     if (dest) rememberDestination(dest)
     else if (!useLocal && last?.chaId && last.chatId) rememberDestination({ chaId: last.chaId, chatId: last.chatId })
-    try { sessionStorage.removeItem(KEY) } catch { /* unavailable */ }
+    try {
+        sessionStorage.removeItem(KEY)
+        sessionStorage.setItem('risu-sync-reload', '1')
+    } catch { /* unavailable */ }
     suppressUnloadPrompt()
     location.reload()
 }
@@ -247,10 +250,12 @@ export async function activateDevice(target?: Destination, localOnly = false) {
         }
     } finally {
         clearTimeout(localOfferTimer)
-        if (activationAbort === ctrl) activationAbort = null
-        if (!opening) {
-            screenRest.switching = false
-            screenRest.canOpenLocal = false
+        if (activationAbort === ctrl) {
+            activationAbort = null
+            if (!opening) {
+                screenRest.switching = false
+                screenRest.canOpenLocal = false
+            }
         }
     }
 }

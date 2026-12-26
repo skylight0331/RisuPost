@@ -36,6 +36,19 @@ export class ContainerServerError extends Error {
     }
 }
 
+/**
+ * A server-side container import failed for a reason the page path cannot fix
+ * (session revoked 423, disk full 507, storage/IO error 500, auth error).
+ * Surfacing this immediately avoids silently falling back to CharXImporter and
+ * hammering hundreds of doomed /api/write requests.
+ */
+export class ContainerImportFatalError extends Error {
+    constructor(message: string, public status: number, public code = '') {
+        super(message)
+        this.name = 'ContainerImportFatalError'
+    }
+}
+
 export function noteContainerFallback(what: string, reason: unknown) {
     containerStats.fallbacks += 1
     containerStats.lastFallback = `${what}: ${reason instanceof Error ? reason.message : String(reason)}`.slice(0, 300)
@@ -127,8 +140,33 @@ export async function serverImport(kind: 'charx' | 'png' | 'risum', data: Blob |
         return null
     }
     const j = res.body
-    // anything but a result (handed back as unusual or over a server limit, 423, 5xx, ...):
-    // the page's own code runs on the original file, as before 0.8.0
+    if (res.status === 423) {
+        const code = typeof j?.code === 'string' ? j.code : null
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('risu-session-deactivated', { detail: { code } }))
+        }
+        const detail = typeof j?.error === 'string' ? j.error : 'Session deactivated'
+        throw new ContainerImportFatalError(`Server import blocked (HTTP 423): ${detail}`, 423, code ?? 'LOCKED')
+    }
+    if (res.status === 507) {
+        const detail = typeof j?.error === 'string' ? j.error : 'Not enough free disk space'
+        throw new ContainerImportFatalError(`Disk full (HTTP 507): ${detail}`, 507, typeof j?.code === 'string' ? j.code : 'DISK')
+    }
+    if (res.status === 409 && j?.code === 'NEW_STORAGE_FORMAT') {
+        const detail = typeof j?.error === 'string' ? j.error : 'Storage format requires a newer app version'
+        throw new ContainerImportFatalError(detail, 409, 'NEW_STORAGE_FORMAT')
+    }
+    if (res.status === 401 || res.status === 403) {
+        const detail = typeof j?.error === 'string' ? j.error : `HTTP ${res.status}`
+        throw new ContainerImportFatalError(`Import authentication failed (HTTP ${res.status}): ${detail}`, res.status, typeof j?.code === 'string' ? j.code : 'AUTH')
+    }
+    if (res.status >= 500 && !j?.fallback) {
+        const code = typeof j?.code === 'string' ? j.code : 'SERVER_ERROR'
+        const detail = typeof j?.error === 'string' ? j.error : `HTTP ${res.status}`
+        throw new ContainerImportFatalError(`Server import failed (HTTP ${res.status} ${code}): ${detail}`, res.status, code)
+    }
+    // Genuine fallback (422 {fallback: true}, 404/405 unsupported route, cut NDJSON stream):
+    // the page's own code runs on the original file, as before 0.8.0.
     if (res.status !== 200 || !j?.ok) {
         noteContainerFallback(`import ${kind}`, j?.reason ?? j?.error ?? `HTTP ${res.status}`)
         return null

@@ -82,10 +82,58 @@ pub async fn shell_login(State(s): State<AppState>, ConnectInfo(addr): ConnectIn
         return r;
     }
     let given = body.str_field("token").unwrap_or("");
-    let r = if !is_loopback(addr, &parts.headers) || !s.auth.shell_token_matches(given) {
-        express::json(403, &json!({"error": "Shell login refused"}))
+    if !is_loopback(addr, &parts.headers) || !s.auth.shell_token_matches(given) {
+        return with_headers(express::json(403, &json!({"error": "Shell login refused"})), &hdrs);
+    }
+    let jwt = s.auth.create_jwt();
+    let session_id = body
+        .str_field("sessionId")
+        .or_else(|| header_str(&parts.headers, "x-session-id"))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let r = if let Some(id) = session_id {
+        // Combine native shell auth + session lock registration + boot flags
+        // into a single boot round trip.
+        let mut stale = false;
+        let lock = s.session_lock.clone();
+        let id2 = id.clone();
+        if !s.when_session_writes_idle(move || lock.register(&id2, false)).await {
+            s.session_lock.register(&id, true);
+            stale = true;
+            log::warn!("[Session] Shell login registration timed out waiting for idle writes (marked stale)");
+        } else {
+            log::info!("[Session] Session boot registered via shell-login");
+        }
+        let s_bg = s.clone();
+        let (cookie_token, boot_reminder) = tokio::task::spawn_blocking(move || {
+            let tok = s_bg.auth.new_session();
+            let reminder = s_bg
+                .kv
+                .get("config/boot-backup-reminder")
+                .ok()
+                .flatten()
+                .map(|v| String::from_utf8_lossy(&v).trim() == "1")
+                .unwrap_or(false);
+            (tok, reminder)
+        })
+        .await
+        .unwrap_or_default();
+        let account_import_blocking = s.account_import_blocking.load(std::sync::atomic::Ordering::SeqCst);
+        let mut resp = express::ok_json(json!({
+            "status": "success",
+            "token": jwt,
+            "sessionRegistered": !stale,
+            "stale": stale,
+            "accountImportBlocking": account_import_blocking,
+            "bootBackupReminder": boot_reminder,
+        }));
+        let cookie = format!("risu-session={cookie_token}; HttpOnly; SameSite=Strict; Max-Age={}; Path=/", 7 * 24 * 60 * 60);
+        if let Ok(hv) = HeaderValue::from_str(&cookie) {
+            resp.headers_mut().insert("set-cookie", hv);
+        }
+        resp
     } else {
-        express::ok_json(json!({"status": "success", "token": s.auth.create_jwt()}))
+        express::ok_json(json!({"status": "success", "token": jwt}))
     };
     with_headers(r, &hdrs)
 }
@@ -133,17 +181,22 @@ pub async fn session(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
     }
+    let mut stale = false;
     if let Some(id) = header_str(req.headers(), "x-session-id").map(str::to_string) {
         let lock = s.session_lock.clone();
         let id2 = id.clone();
         if !s.when_session_writes_idle(move || lock.register(&id2, false)).await {
             s.session_lock.register(&id, true);
+            stale = true;
+            log::warn!("[Session] Session boot registration timed out waiting for idle writes (marked stale)");
+        } else {
+            log::info!("[Session] Session boot registered");
         }
-        log::info!("[Session] Session boot registered");
     }
     let auth = s.clone();
     let token = tokio::task::spawn_blocking(move || auth.auth.new_session()).await.unwrap_or_default();
-    let mut r = express::ok_json(json!({"ok": true}));
+    let body = if stale { json!({"ok": true, "stale": true}) } else { json!({"ok": true}) };
+    let mut r = express::ok_json(body);
     let cookie = format!("risu-session={token}; HttpOnly; SameSite=Strict; Max-Age={}; Path=/", 7 * 24 * 60 * 60);
     r.headers_mut().insert("set-cookie", HeaderValue::from_str(&cookie).unwrap());
     r

@@ -132,7 +132,7 @@
                     {/if}
                 </div>
             {:else}
-                <PhoneConnection desktop={shell === 'windows' || shell === 'linux'} />
+                <PhoneConnection desktop={shell === 'windows' || shell === 'linux' || shell === 'macos'} />
                 {#if shell}
                     <details>
                         <summary>{ko ? 'PC를 서버로 두고 iPhone·다른 브라우저에서 열기' : 'Host on this PC for iPhone or another browser'}</summary>

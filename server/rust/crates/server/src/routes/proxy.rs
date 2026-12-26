@@ -75,6 +75,18 @@ pub fn router(state: &AppState) -> Router<AppState> {
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         let w: Weak<G4> = Arc::downgrade(&g);
         rt.spawn(async move {
+            // Defer cold-boot log rotation and terminal job pruning past initial page load.
+            let w_init = w.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                let Some(g) = w_init.upgrade() else { return };
+                if let Some(rl) = g.request_logs.clone() {
+                    let _ = tokio::task::spawn_blocking(move || rl.rotate_now()).await;
+                }
+                if let Some(m) = g.model_jobs.clone() {
+                    let _ = tokio::task::spawn_blocking(move || m.cleanup_terminal()).await;
+                }
+            });
             let mut gc = tokio::time::interval(crate::proxy_stream::GC_INTERVAL);
             let mut cleanup = tokio::time::interval(crate::model_jobs::CLEANUP_INTERVAL);
             gc.tick().await;

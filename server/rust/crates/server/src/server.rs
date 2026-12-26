@@ -65,7 +65,6 @@ pub(crate) fn init_state(cfg: Config) -> Result<AppState, StartError> {
         default_backups
     };
     let _ = std::fs::write(save.join("__backup_path"), backups.to_string_lossy().as_bytes());
-    crate::routes::backup::sweep_stale_tmp(&backups);
 
     let auth = Auth::load(&save, &cfg.shell_token).map_err(err("auth files in save/"))?;
     let manifest_cache = cfg.env.get("POCKETRISU_ASSET_MANIFEST_CACHE_BYTES").and_then(|v| v.parse::<usize>().ok());
@@ -182,6 +181,8 @@ fn waits_outside(path: &str) -> bool {
             | "/api/app/phone-window"
             | "/api/app/update/check"
             | "/api/app/update/install"
+            | "/api/app/update/releases"
+            | "/api/app/update/install-version"
             | "/proxy"
             | "/proxy2"
     ) || path.starts_with("/api/sync/events/")
@@ -365,10 +366,42 @@ where
         .map_err(|e| StartError(format!("init: {e}")))??;
     let listener = bind(&cfg_for_bind).await?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg_for_bind.port);
+    let in_flight = Arc::new(InFlight::default());
+    let app = build_app_counted(state.clone(), in_flight.clone());
+    let (app, browser) = if cfg_for_bind.host.as_deref() == Some("127.0.0.1")
+        && state.auth.shell_enabled() && cfg_for_bind.env.contains_key("RISUPOST_MOBILE_BROWSER") {
+        let (router, control) = crate::browser_server::attach(state.clone(), app);
+        (router, Some(control))
+    } else { (app, None) };
+    #[cfg(feature = "personal-web")]
+    let app = if let Some(origin) = cfg_for_bind.web_origin.as_deref() {
+        crate::web_host::protect(app, state.clone(), port, origin)
+    } else { app };
+
+    // Notify callers only once the router and all sub-databases are built so
+    // immediate GET / healthchecks (and Android pageServes) never stall on boot.
     log::info!("[Server] HTTP server is running.");
     log::info!("[Server] http://localhost:{port}/");
     log::debug!("[Server] ready in {:?}", t0.elapsed());
     on_listening(port);
+
+    let (sig_tx, mut sig_rx) = watch::channel(false);
+
+    // Defer non-critical cold-boot maintenance (temp backup sweep + row GC) so
+    // it never blocks initial page load or /api/read.
+    let maint_state = state.clone();
+    let mut maint_stop = sig_rx.clone();
+    let boot_maint_task = tokio::spawn(async move {
+        if !maint_state.stopping.load(std::sync::atomic::Ordering::SeqCst) && !*maint_stop.borrow() {
+            let backups = maint_state.backups_dir.lock_or_recover().clone();
+            let _ = tokio::task::spawn_blocking(move || crate::routes::backup::sweep_stale_tmp(&backups)).await;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(45)) => {},
+            _ = maint_stop.wait_for(|v| *v) => return,
+        }
+        let _ = run_deferred_doc_gc(&maint_state).await;
+    });
 
     // Periodic non-blocking WAL checkpoint so low-end flash storage does not
     // stall active readers or resume healthchecks every 5 minutes. TRUNCATE
@@ -385,18 +418,6 @@ where
     });
 
     let persist_task = tokio::spawn(persist_loop(state.clone()));
-    let in_flight = Arc::new(InFlight::default());
-    let app = build_app_counted(state.clone(), in_flight.clone());
-    let (app, browser) = if cfg_for_bind.host.as_deref() == Some("127.0.0.1")
-        && state.auth.shell_enabled() && cfg_for_bind.env.contains_key("RISUPOST_MOBILE_BROWSER") {
-        let (router, control) = crate::browser_server::attach(state.clone(), app);
-        (router, Some(control))
-    } else { (app, None) };
-    #[cfg(feature = "personal-web")]
-    let app = if let Some(origin) = cfg_for_bind.web_origin.as_deref() {
-        crate::web_host::protect(app, state.clone(), port, origin)
-    } else { app };
-    let (sig_tx, mut sig_rx) = watch::channel(false);
     let serve = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move {
         shutdown.await;
         let _ = sig_tx.send(true);
@@ -414,6 +435,7 @@ where
         _ = drain_cap => Ok(()),
     };
     if let Some(control) = browser { control.stop().await; }
+    boot_maint_task.abort();
     checkpoint_task.abort();
     persist_task.abort();
     // Card imports run on threads of their own (not the blocking pool, which
@@ -428,6 +450,69 @@ where
     log::info!("[Server] flushing pending data...");
     flush_and_checkpoint(&state).await;
     result.map_err(err("serve"))
+}
+
+fn deferred_gc_blocked(state: &AppState) -> bool {
+    use std::sync::atomic::Ordering;
+    state.stopping.load(Ordering::SeqCst)
+        || state.import_in_progress.load(Ordering::SeqCst)
+        || state.account_import_blocking.load(Ordering::SeqCst)
+        || state.import_threads.load(Ordering::SeqCst) > 0
+}
+
+/// Deferred cold-boot row GC (`boot_maint_task` after 45 s).
+///
+/// Serializes through `storage_queue` (`with_db`), skips while stopping or
+/// while any import is active, never touches locked/future-format or legacy
+/// folders, and verifies inside the write transaction that `doc/meta` is still
+/// an active, usable supported row format so unreferenced blobs are never
+/// collected during an in-flight import or migration.
+pub(crate) async fn run_deferred_doc_gc(state: &AppState) -> bool {
+    if deferred_gc_blocked(state) {
+        return false;
+    }
+    if state.db.locked() || state.db.doc.kind() == crate::doc_store::DocKind::Legacy {
+        return false;
+    }
+    let s = state.clone();
+    state
+        .with_db(move |ctx, _st| -> bool {
+            if deferred_gc_blocked(&s) || ctx.locked() {
+                return false;
+            }
+            let crate::doc_store::DocKind::Rows(expected_format) = ctx.doc.kind() else {
+                return false;
+            };
+            if !crate::storage_format::ROW_FORMATS.contains(&expected_format) {
+                return false;
+            }
+            match ctx.kv.tx(|c| -> rusqlite::Result<bool> {
+                let Some(meta) = crate::doc_rows::read_meta(c)? else {
+                    return Ok(false);
+                };
+                let format = meta
+                    .get("format")
+                    .and_then(|f| f.as_f64())
+                    .filter(|f| f.fract() == 0.0 && *f >= 2.0 && *f <= u32::MAX as f64)
+                    .map(|f| f as u32);
+                let state_str = meta.get("state").and_then(|v| v.as_str());
+                if state_str != Some("active") || format != Some(expected_format) {
+                    return Ok(false);
+                }
+                if !crate::doc_rows::rows_usable(c)? {
+                    return Ok(false);
+                }
+                crate::doc_rows::gc_all(c)?;
+                Ok(true)
+            }) {
+                Ok(ran) => ran,
+                Err(e) => {
+                    log::warn!("[BootMaint] Deferred row GC failed: {e}");
+                    false
+                }
+            }
+        })
+        .await
 }
 
 /// flushPendingDb + wal_checkpoint(TRUNCATE).
@@ -463,11 +548,14 @@ async fn persist_loop(state: AppState) {
                         if fire {
                             *ctx.persist_due.lock_or_recover() = None;
                             let _ = ctx.write_pending(st, "database");
-                            // On Android/iOS, drop the temporary serialized DB view & shrink SQLite
-                            // right after persisting a turn so peak RAM returns to the OS before LMK triggers.
+                            // On Android/iOS, drop the temporary serialized DB view, manifest cache,
+                            // and auxiliary caches right after persisting a turn so peak RAM returns
+                            // to the OS before LMK triggers.
                             #[cfg(any(target_os = "android", target_os = "ios"))]
                             {
                                 let _ = ctx.release_derived(st);
+                                let _ = ctx.manifests.clear_cache();
+                                let _ = crate::memory::run_releasers();
                                 let _ = ctx.kv.try_shrink_memory();
                                 let _ = crate::memory::purge_os_allocator();
                             }
@@ -557,5 +645,219 @@ mod poison_tests {
         let (st, got) = call(&app, "GET", "/api/backup/server/path", Some(&token), serde_json::Value::Null).await;
         assert_eq!(st, 200);
         assert_eq!(got["path"].as_str().map(std::path::PathBuf::from), Some(std::path::absolute(&next).unwrap()));
+    }
+}
+
+#[cfg(test)]
+mod boot_maint_gc_tests {
+    use super::*;
+    use crate::jsobj;
+    use crate::value::Value;
+    use std::sync::atomic::Ordering;
+
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_cfg(dir: &std::path::Path, format: &str) -> Config {
+        let env = [
+            ("PORT", "0"),
+            ("POCKETRISU_HOST", "127.0.0.1"),
+            ("RISU_UPDATE_CHECK", "false"),
+            ("RISU_TUNNEL_DISABLED", "true"),
+            ("RISUPOST_DOC_FORMAT", format),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        Config::from_map(env, dir.to_path_buf())
+    }
+
+    fn insert_orphan_blob(kv: &Kv, hash: &str, data: &[u8]) {
+        kv.tx(|c| {
+            crate::doc_rows::ensure_tables(c)?;
+            c.execute("INSERT OR REPLACE INTO doc_blobs (hash, size, data) VALUES (?, ?, ?)", rusqlite::params![hash, data.len() as i64, data])?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn blob_exists(kv: &Kv, hash: &str) -> bool {
+        let c = kv.lock();
+        c.query_row("SELECT 1 FROM doc_blobs WHERE hash = ?", [hash], |_| Ok(())).is_ok()
+    }
+
+    fn sample_doc() -> Value {
+        jsobj! {
+            "characters" => Value::from(vec![jsobj! {
+                "chaId" => "c1",
+                "name" => "Char 1",
+                "chats" => Value::from(vec![jsobj! {
+                    "id" => "h1",
+                    "name" => "Chat 1",
+                    "message" => Value::from(vec![jsobj! {"role" => "user", "data" => "hi", "chatId" => "m1", "time" => 1.0}])
+                }])
+            }]),
+            "botPresets" => Value::from(vec![jsobj! {"id" => "p1", "name" => "Default"}]),
+            "pluginCustomStorage" => Value::new_obj(),
+            "language" => "ko"
+        }
+    }
+
+    #[test]
+    fn deferred_gc_collects_unreferenced_blobs_in_active_rows() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-rows-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0, "rows")).unwrap();
+            assert!(matches!(state.db.doc.kind(), crate::doc_store::DocKind::Rows(2)));
+            state.db.doc.write(&state.db.doc.prepare(&sample_doc())).unwrap();
+            insert_orphan_blob(&state.kv, "orphan-blob-1", b"stale");
+            assert!(blob_exists(&state.kv, "orphan-blob-1"));
+
+            assert!(run_deferred_doc_gc(&state).await, "active rows folder runs deferred GC");
+            assert!(!blob_exists(&state.kv, "orphan-blob-1"), "orphan blob collected");
+            let rebuilt = state.db.doc.load_full_value(true).unwrap().expect("live doc intact");
+            assert_eq!(rebuilt.get("characters").at(0).get("chaId").as_str(), Some("c1"));
+        });
+        drop(rt);
+    }
+
+    #[test]
+    fn deferred_gc_skips_legacy_and_reverted_folders() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-legacy-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            // Pure legacy folder: never collects doc_blobs.
+            let state = init_state(test_cfg(&folder.0, "legacy")).unwrap();
+            assert_eq!(state.db.doc.kind(), crate::doc_store::DocKind::Legacy);
+            insert_orphan_blob(&state.kv, "legacy-orphan", b"keep");
+            assert!(!run_deferred_doc_gc(&state).await, "legacy folder skips deferred GC");
+            assert!(blob_exists(&state.kv, "legacy-orphan"), "legacy folder untouched");
+        });
+        drop(rt);
+
+        // Rows folder reverted to legacy while running: DocSwitch flips to Legacy.
+        let folder2 = Folder(std::env::temp_dir().join(format!("risupost-gc-revert-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder2.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder2.0, "rows")).unwrap();
+            state.db.doc.write(&state.db.doc.prepare(&sample_doc())).unwrap();
+            state.with_db(|ctx, st| ctx.revert_to_legacy(st).unwrap()).await;
+            assert_eq!(state.db.doc.kind(), crate::doc_store::DocKind::Legacy);
+            insert_orphan_blob(&state.kv, "after-revert", b"keep");
+            assert!(!run_deferred_doc_gc(&state).await, "reverted folder skips deferred GC");
+            assert!(blob_exists(&state.kv, "after-revert"));
+        });
+        drop(rt);
+    }
+
+    #[test]
+    fn deferred_gc_skips_locked_and_future_format_folders() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-locked-{}", uuid::Uuid::new_v4())));
+        let save = folder.0.join("save");
+        std::fs::create_dir_all(&save).unwrap();
+        {
+            let kv = Kv::open(&save, 64 * 1024).unwrap();
+            kv.set(crate::storage_format::DOC_META_KEY, br#"{"format":3,"state":"active","doc":true}"#).unwrap();
+            insert_orphan_blob(&kv, "future-format-blob", b"format-3-data");
+        }
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0, "rows")).unwrap();
+            assert!(state.db.locked(), "future format folder must be locked");
+            assert!(!run_deferred_doc_gc(&state).await, "locked folder skips deferred GC");
+            assert!(blob_exists(&state.kv, "future-format-blob"), "future format blob must not be deleted");
+        });
+        drop(rt);
+    }
+
+    #[test]
+    fn deferred_gc_skips_during_inflight_migration_meta() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-migrating-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0, "rows")).unwrap();
+            assert!(matches!(state.db.doc.kind(), crate::doc_store::DocKind::Rows(2)));
+            insert_orphan_blob(&state.kv, "migrating-blob", b"staged-during-migration");
+            state
+                .kv
+                .set(crate::storage_format::DOC_META_KEY, br#"{"format":2,"state":"migrating","rev":0,"doc":false}"#)
+                .unwrap();
+
+            assert!(!run_deferred_doc_gc(&state).await, "migrating state skips deferred GC");
+            assert!(blob_exists(&state.kv, "migrating-blob"), "unreferenced blob preserved during migration");
+        });
+        drop(rt);
+    }
+
+    #[test]
+    fn deferred_gc_respects_stopping_and_import_flags() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-flags-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0, "rows")).unwrap();
+            state.db.doc.write(&state.db.doc.prepare(&sample_doc())).unwrap();
+            insert_orphan_blob(&state.kv, "flag-blob", b"staged");
+
+            state.import_in_progress.store(true, Ordering::SeqCst);
+            assert!(!run_deferred_doc_gc(&state).await, "import_in_progress blocks GC");
+            assert!(blob_exists(&state.kv, "flag-blob"));
+            state.import_in_progress.store(false, Ordering::SeqCst);
+
+            state.account_import_blocking.store(true, Ordering::SeqCst);
+            assert!(!run_deferred_doc_gc(&state).await, "account_import_blocking blocks GC");
+            assert!(blob_exists(&state.kv, "flag-blob"));
+            state.account_import_blocking.store(false, Ordering::SeqCst);
+
+            state.import_threads.store(1, Ordering::SeqCst);
+            assert!(!run_deferred_doc_gc(&state).await, "import_threads > 0 blocks GC");
+            assert!(blob_exists(&state.kv, "flag-blob"));
+            state.import_threads.store(0, Ordering::SeqCst);
+
+            state.stopping.store(true, Ordering::SeqCst);
+            assert!(!run_deferred_doc_gc(&state).await, "stopping blocks GC");
+            assert!(blob_exists(&state.kv, "flag-blob"));
+            state.stopping.store(false, Ordering::SeqCst);
+
+            assert!(run_deferred_doc_gc(&state).await, "GC runs once all blockers clear");
+            assert!(!blob_exists(&state.kv, "flag-blob"));
+        });
+        drop(rt);
+    }
+
+    #[test]
+    fn deferred_gc_waits_for_storage_queue_and_rechecks_flags() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-gc-queue-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0, "rows")).unwrap();
+            state.db.doc.write(&state.db.doc.prepare(&sample_doc())).unwrap();
+            insert_orphan_blob(&state.kv, "queued-blob", b"in-flight");
+
+            // Hold storage_queue so deferred GC must wait rather than racing on SQLite.
+            let q = state.storage_queue.clone().lock_owned().await;
+            let s2 = state.clone();
+            let gc_task = tokio::spawn(async move { run_deferred_doc_gc(&s2).await });
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            assert!(!gc_task.is_finished(), "deferred GC must wait on storage_queue");
+            assert!(blob_exists(&state.kv, "queued-blob"), "blob not collected while queue held");
+
+            // An import starts before the queue is released: deferred GC must recheck under the queue and skip.
+            state.import_in_progress.store(true, Ordering::SeqCst);
+            drop(q);
+            assert!(!gc_task.await.unwrap(), "deferred GC skips after rechecking import_in_progress under storage_queue");
+            assert!(blob_exists(&state.kv, "queued-blob"), "blob preserved when import started before queue acquired");
+        });
+        drop(rt);
     }
 }

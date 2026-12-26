@@ -140,8 +140,8 @@
                 {/if}
             {:else}
                 <p>{ko
-                    ? 'PC의 RisuPost에서 설정 → 기기 연결 → 원클릭 연결 마법사에서 PC 서버를 켜고 표시된 QR 코드를 이 기기로 스캔하세요. iOS Safari에서는 "홈 화면에 추가" 후 Web Push 백그라운드 알림도 받을 수 있습니다.'
-                    : 'Open Settings → Device Connection on your PC, start the PC server in this wizard, and scan the QR code from this device.'}</p>
+                    ? 'PC의 RisuPost에서 설정 → 기기 동기화 → 원클릭 기기 연결 마법사에서 PC 서버를 켜고 표시된 QR 코드를 이 기기로 스캔하세요. iOS Safari에서는 "홈 화면에 추가" 후 Web Push 백그라운드 알림도 받을 수 있습니다.'
+                    : 'Open Settings → Device Sync on your PC, start the PC server in this wizard, and scan the QR code from this device.'}</p>
             {/if}
         </div>
     {:else if selectedGoal === 'phone-to-pc'}

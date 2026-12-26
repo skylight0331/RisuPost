@@ -3,7 +3,7 @@ import { get } from 'svelte/store'
 import { DBState } from 'src/ts/stores.svelte'
 import type { Message } from 'src/ts/storage/databaseTypes'
 import { chatGenKey, generationStates } from 'src/ts/process/generationState'
-import { cloneVars, type ScriptStateMap } from 'src/ts/chatTools/rpgStateSnapshots'
+import { cloneVars, getTurnSnapshots, replaceTurnSnapshots, type ScriptStateMap, type TurnVarSnapshot } from 'src/ts/chatTools/rpgStateSnapshots'
 
 export interface ChatUndoEntry {
     id: string
@@ -12,6 +12,7 @@ export interface ChatUndoEntry {
     label: string
     messages: Message[]
     scriptstate?: ScriptStateMap
+    snapshots: TurnVarSnapshot[]
     at: number
 }
 
@@ -60,6 +61,7 @@ export function pushChatUndo(
         label,
         messages: cloneMessages(messages),
         scriptstate: savedScriptstate,
+        snapshots: getTurnSnapshots(chatId),
         at: Date.now(),
     }
     stack.push(entry)
@@ -94,9 +96,8 @@ function applyEntry(entry: ChatUndoEntry): boolean {
         return false
     }
     chat.message = cloneMessages(entry.messages)
-    if (entry.scriptstate !== undefined) {
-        chat.scriptstate = cloneVars(entry.scriptstate)
-    }
+    chat.scriptstate = entry.scriptstate && cloneVars(entry.scriptstate)
+    replaceTurnSnapshots(entry.chatId, entry.snapshots)
     chara.reloadKeys = (chara.reloadKeys ?? 0) + 1
     return true
 }

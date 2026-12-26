@@ -24,7 +24,7 @@ import { themePresetTemplate } from './presets';
 import { setDatabaseLite } from './databaseAccess.svelte';
 import type { character, Database, folder, StreamingDisplayOptimizationMode } from './databaseTypes';
 
-export function setDatabase(data:Database){
+export function prepareDatabase(data:Database): Database {
     fillBasicDefaults(data)
     fillPresetLists(data)
     fillImageGenerationDefaults(data)
@@ -39,6 +39,11 @@ export function setDatabase(data:Database){
     resetChatStreamingFlags(data)
     applyModelPresetDefaults(data)
     changeLanguage(data.language)
+    return data
+}
+
+export function setDatabase(data:Database){
+    prepareDatabase(data)
     setDatabaseLite(data)
 }
 
@@ -859,6 +864,7 @@ function fillLateDefaults(data:Database){
     data.moveInsteadOfCopyOnCMPConvert ??= false
     data.chatLoadInitialPages = normalizeChatLoadPages(data.chatLoadInitialPages, DEFAULT_CHAT_LOAD_INITIAL_PAGES)
     data.chatLoadAdditionalPages = normalizeChatLoadPages(data.chatLoadAdditionalPages, DEFAULT_CHAT_LOAD_ADDITIONAL_PAGES)
+    data.useTokenizerCaching ??= true
     // NodeOnly default: 'balanced' (upstream defaults to 'off') — remote/mobile
     // usage benefits from coalesced streaming updates out of the box.
     data.streamingDisplayOptimizationMode ??= (data as {largeChatPerformanceMode?: StreamingDisplayOptimizationMode}).largeChatPerformanceMode ?? 'balanced'

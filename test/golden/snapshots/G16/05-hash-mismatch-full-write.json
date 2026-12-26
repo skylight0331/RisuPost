@@ -25,7 +25,7 @@
         "content-type": "application/json"
       },
       "body": {
-        "expectedHash": "85a9c349",
+        "expectedHash": "d2af6d3a",
         "patch": [
           {
             "op": "replace",
@@ -41,15 +41,15 @@
       "path": "/api/write",
       "headers": {
         "file-path": "database/database.bin",
-        "x-if-match": "e4",
+        "x-if-match": "e2",
         "content-type": "application/octet-stream"
       },
       "body": {
-        "bytes": 21796,
-        "sha": "9093d3026c0428f9",
-        "dbSha": "75a8ec763d26e250",
+        "bytes": 21851,
+        "sha": "32fed891847815d6",
+        "dbSha": "d20e8c68a1dfc4bf",
         "db": {
-          "rootKeys": 298,
+          "rootKeys": 300,
           "username": "Carol",
           "characters": [
             {

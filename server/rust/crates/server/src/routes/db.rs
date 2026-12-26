@@ -105,17 +105,32 @@ pub async fn read_db(s: AppState, h: HeaderMap) -> Resp {
             if let Some((raw, filler)) = warm {
                 tokio::spawn(warm_chat_store(s.clone(), raw, filler));
             }
-            if header_str(&h, "if-none-match") == Some(etag.as_str()) {
-                return express::end(304);
+            let inm = header_str(&h, "if-none-match").map(|v| {
+                let v = v.trim();
+                let v = v.strip_prefix("W/").unwrap_or(v);
+                v.trim_matches('"')
+            });
+            let mut resp = if !etag.is_empty() && inm == Some(etag.as_str()) {
+                express::end(304)
+            } else {
+                express::bytes(200, "application/octet-stream", b)
+            };
+            if let Ok(hv) = HeaderValue::from_str(&etag) {
+                resp.headers_mut().insert("x-db-etag", hv);
             }
-            let mut resp = express::bytes(200, "application/octet-stream", b);
-            resp.headers_mut().insert("x-db-etag", HeaderValue::from_str(&etag).unwrap());
+            // Supply a standard ETag so express_layer skips hashing the multi-MB
+            // database.bin body with SHA-1 on every boot and reload.
+            if let Ok(hv) = HeaderValue::from_str(&format!("W/\"{etag}\"")) {
+                resp.headers_mut().insert(axum::http::header::ETAG, hv);
+            }
             resp
         }
     };
     if let Some(n) = epoch {
         response.headers_mut().insert("x-risu-sync-epoch", HeaderValue::from(n));
     }
+    // Authentication and the sync epoch must be checked on each read.
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     response
 }
 

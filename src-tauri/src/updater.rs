@@ -22,7 +22,8 @@
 //    then starts the app again (installer-hooks.nsh notes why that is safe).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use risupost_server::app_shell::{InstallHold, InstallPermit};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -59,6 +60,8 @@ const AUTO_RECHECK: Duration = Duration::from_secs(10 * 60);
 /// "Check now": at most this often.
 const FORCED_RECHECK: Duration = Duration::from_secs(15);
 const MAX_NOTES_CHARS: usize = 20_000;
+/// Versions older than 0.9.0 cannot open the current row-format database (`doc/meta`).
+const MIN_SWITCH_VERSION: (u64, u64, u64) = (0, 9, 0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
@@ -98,6 +101,8 @@ struct Inner {
     error: Option<(&'static str, String)>,
     received: u64,
     total: Option<u64>,
+    target_version: Option<String>,
+    target_is_downgrade: bool,
 }
 
 pub struct State {
@@ -118,6 +123,8 @@ impl Default for State {
                 error: None,
                 received: 0,
                 total: None,
+                target_version: None,
+                target_is_downgrade: false,
             }),
             server_stopped: AtomicBool::new(false),
         }
@@ -171,6 +178,42 @@ pub fn is_newer(current: &semver::Version, offered: &semver::Version) -> bool {
     offered > current
 }
 
+/// Validates a user-selected target release for manual version switch / downgrade.
+/// Only plain `major.minor.patch` releases `>= 0.9.0` (compatible with row-format storage)
+/// and different from the running version are accepted.
+pub fn validate_switch_target(current: &semver::Version, raw: &str) -> Result<semver::Version, (&'static str, String)> {
+    let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+    let target = semver::Version::parse(trimmed)
+        .map_err(|_| ("INVALID_VERSION", "Invalid release version format.".to_string()))?;
+    if !target.pre.is_empty() || !target.build.is_empty() {
+        return Err(("INVALID_VERSION", "Only stable release versions can be installed.".into()));
+    }
+    let min = semver::Version::new(MIN_SWITCH_VERSION.0, MIN_SWITCH_VERSION.1, MIN_SWITCH_VERSION.2);
+    if target < min {
+        return Err((
+            "UNSUPPORTED_VERSION",
+            format!("Versions older than {min} cannot open the current database format."),
+        ));
+    }
+    if &target == current {
+        return Err(("SAME_VERSION", "You are already running this version.".into()));
+    }
+    Ok(target)
+}
+
+/// Builds the compile-time fixed GitHub manifest URL for an explicit release tag `vX.Y.Z`.
+pub fn version_manifest_url(target: &semver::Version) -> Result<Url, String> {
+    let raw = format!(
+        "https://github.com/{}/releases/download/v{target}/latest.json",
+        env!("RISUPOST_RELEASE_REPO")
+    );
+    let url: Url = raw.parse().map_err(|e| format!("bad manifest address: {e}"))?;
+    if !url_allowed(&url, TEST_BUILD) {
+        return Err("the manifest address is not allowed".into());
+    }
+    Ok(url)
+}
+
 fn status_locked(app: &AppHandle, inner: &Inner) -> Value {
     let available = inner.update.as_ref().map(|u| {
         let notes: String = u.body.clone().unwrap_or_default().chars().take(MAX_NOTES_CHARS).collect();
@@ -191,6 +234,8 @@ fn status_locked(app: &AppHandle, inner: &Inner) -> Value {
         "checkedAt": inner.checked_at,
         "error": inner.error.as_ref().map(|(code, message)| json!({ "code": code, "message": message })),
         "progress": progress,
+        "targetVersion": inner.target_version,
+        "targetIsDowngrade": inner.target_is_downgrade,
         "releasePage": RELEASES_PAGE,
         "testBuild": TEST_BUILD,
     })
@@ -211,8 +256,10 @@ fn run_blocking<T: Send + 'static>(future: impl std::future::Future<Output = T> 
     rx.recv().ok()
 }
 
-fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
-    let endpoint: Url = MANIFEST_URL.parse().map_err(|e| format!("bad manifest address: {e}"))?;
+fn updater_for<F>(app: &AppHandle, endpoint: Url, comparator: F) -> Result<tauri_plugin_updater::Updater, String>
+where
+    F: Fn(semver::Version, tauri_plugin_updater::RemoteRelease) -> bool + Send + Sync + 'static,
+{
     if !url_allowed(&endpoint, TEST_BUILD) {
         return Err("the manifest address is not allowed".into());
     }
@@ -222,7 +269,7 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         .map_err(|e| e.to_string())?
         .timeout(CHECK_TIMEOUT)
         .configure_client(client)
-        .version_comparator(|current, release| is_newer(&current, &release.version))
+        .version_comparator(comparator)
         // Runs right before the installer starts and this process exits:
         // the server writes what it holds and stops (the Exit event does not
         // run on this path).
@@ -238,6 +285,11 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         .map_err(|e| e.to_string())
 }
 
+fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    let endpoint: Url = MANIFEST_URL.parse().map_err(|e| format!("bad manifest address: {e}"))?;
+    updater_for(app, endpoint, |current, release| is_newer(&current, &release.version))
+}
+
 /// Checks the release manifest (blocking; called on the server's blocking
 /// pool). `force` = the user pressed "check now".
 pub fn check(app: &AppHandle, force: bool) -> Value {
@@ -251,6 +303,8 @@ pub fn check(app: &AppHandle, force: bool) -> Value {
         inner.phase = Phase::Checking;
         inner.last_attempt = Some(Instant::now());
         inner.error = None;
+        inner.target_version = None;
+        inner.target_is_downgrade = false;
     }
     let result = match updater(app) {
         Ok(updater) => run_blocking(async move { updater.check().await.map_err(|e| e.to_string()) })
@@ -299,6 +353,8 @@ fn fail(app: &AppHandle, code: &'static str, message: String) {
     inner.error = Some((code, message));
     inner.received = 0;
     inner.total = None;
+    inner.target_version = None;
+    inner.target_is_downgrade = false;
 }
 
 fn error_code(error: &tauri_plugin_updater::Error) -> &'static str {
@@ -312,7 +368,7 @@ fn error_code(error: &tauri_plugin_updater::Error) -> &'static str {
 /// Asks the user (native dialog), then downloads, verifies and runs the
 /// installer. Blocking until the user answered; the download goes on in the
 /// background and the page follows it through `status`.
-pub fn install(app: &AppHandle) -> Value {
+pub fn install(app: &AppHandle, permit: InstallPermit) -> Value {
     let state = app.state::<State>();
     let update = {
         let mut inner = state.inner.lock().unwrap();
@@ -345,14 +401,27 @@ pub fn install(app: &AppHandle) -> Value {
         inner.phase = Phase::Available;
         return json!({ "status": "cancelled" });
     }
+    let Some(hold) = permit.accept() else { return expired_confirmation(app) };
     {
         let mut inner = state.inner.lock().unwrap();
         inner.phase = Phase::Downloading;
         inner.received = 0;
         inner.total = None;
+        inner.target_version = Some(update.version.clone());
+        inner.target_is_downgrade = false;
     }
+    spawn_download_and_install(app.clone(), update, hold);
+    json!({ "status": "started" })
+}
+
+fn expired_confirmation(app: &AppHandle) -> Value {
+    let message = "설치 확인 시간이 지났습니다. 다시 시도해 주세요.";
+    fail(app, "CONFIRM_EXPIRED", message.to_string());
+    json!({ "status": "error", "code": "CONFIRM_EXPIRED", "message": message })
+}
+
+fn spawn_download_and_install(app: AppHandle, update: Update, hold: Arc<InstallHold>) {
     log::info!("[Update] Downloading {} from {}", update.version, update.download_url);
-    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let progress_app = app.clone();
         let downloaded = update
@@ -375,6 +444,7 @@ pub fn install(app: &AppHandle) -> Value {
         // install() blocks (it stops the server) and, when the installer
         // started, ends this process; keep it off the async runtime.
         std::thread::spawn(move || {
+            let _hold = hold;
             let result = update.install(&bytes);
             // Only reached when the installer could not be started.
             let message = match result {
@@ -390,7 +460,118 @@ pub fn install(app: &AppHandle) -> Value {
             }
         });
     });
-    json!({ "status": "started" })
+}
+
+/// Fetches the signed manifest for a specific official release (`vX.Y.Z`, >= 0.9.0),
+/// asks the user in a native confirmation dialog, verifies its minisign signature,
+/// and runs the passive NSIS installer (preserving all user data).
+pub fn install_version(app: &AppHandle, raw_version: &str, permit: InstallPermit) -> Value {
+    let current = app.package_info().version.clone();
+    let target = match validate_switch_target(&current, raw_version) {
+        Ok(v) => v,
+        Err((code, message)) => return json!({ "status": "error", "code": code, "message": message }),
+    };
+    let is_downgrade = target < current;
+    let endpoint = match version_manifest_url(&target) {
+        Ok(u) => u,
+        Err(message) => return json!({ "status": "error", "code": "BAD_URL", "message": message }),
+    };
+    let state = app.state::<State>();
+    let prev_phase = {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.phase.busy() {
+            return json!({ "status": "busy", "phase": inner.phase.name() });
+        }
+        let prev = inner.phase;
+        inner.phase = Phase::Checking;
+        inner.error = None;
+        inner.received = 0;
+        inner.total = None;
+        inner.target_version = Some(target.to_string());
+        inner.target_is_downgrade = is_downgrade;
+        prev
+    };
+    let expected = target.clone();
+    let check_res = match updater_for(app, endpoint, move |_cur, release| release.version == expected) {
+        Ok(up) => run_blocking(async move { up.check().await.map_err(|e| e.to_string()) })
+            .unwrap_or_else(|| Err("the manifest check was cut off".into())),
+        Err(e) => Err(e),
+    };
+    let update = match check_res {
+        Ok(Some(u)) => {
+            let parsed = semver::Version::parse(u.version.trim_start_matches('v')).ok();
+            if parsed.as_ref() != Some(&target) {
+                let msg = format!("Manifest version mismatch (expected {target}, got {})", u.version);
+                fail(app, "BAD_PACKAGE", msg.clone());
+                return json!({ "status": "error", "code": "BAD_PACKAGE", "message": msg });
+            }
+            if !url_allowed(&u.download_url, TEST_BUILD) {
+                let msg = "The release download address is not a GitHub release.".to_string();
+                fail(app, "BAD_URL", msg.clone());
+                return json!({ "status": "error", "code": "BAD_URL", "message": msg });
+            }
+            u
+        }
+        Ok(None) => {
+            let msg = format!("Release v{target} does not include a signed Windows updater package.");
+            fail(app, "NO_PACKAGE", msg.clone());
+            return json!({ "status": "error", "code": "NO_PACKAGE", "message": msg });
+        }
+        Err(message) => {
+            let code = if message.contains("404") || message.contains("Not Found") { "NO_PACKAGE" } else { "CHECK_FAILED" };
+            fail(app, code, message.clone());
+            return json!({ "status": "error", "code": code, "message": message });
+        }
+    };
+
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.phase = Phase::Confirming;
+    }
+    let (title, body, ok_label, kind) = if is_downgrade {
+        (
+            "RisuPost 다운그레이드",
+            format!(
+                "RisuPost v{target}(으)로 다운그레이드할까요? (현재 v{current})\n\n대화·캐릭터 같은 데이터는 그대로 유지됩니다. 단, 최신 버전에서 추가된 일부 설정이나 기능은 이전 버전에서 표시되지 않을 수 있습니다.\n\n서명된 공식 설치 파일을 내려받은 뒤 앱이 잠시 닫혔다가 v{target}(으)로 다시 켜집니다."
+            ),
+            "다운그레이드 진행",
+            MessageDialogKind::Warning,
+        )
+    } else {
+        (
+            "RisuPost 버전 변경",
+            format!(
+                "RisuPost v{target}(으)로 설치할까요? (현재 v{current})\n\n대화·캐릭터 같은 데이터는 그대로 유지됩니다. 서명된 공식 설치 파일을 내려받은 뒤 앱이 잠시 닫혔다가 v{target}(으)로 다시 켜집니다."
+            ),
+            "설치 진행",
+            MessageDialogKind::Info,
+        )
+    };
+    let mut dialog = app
+        .dialog()
+        .message(body)
+        .title(title)
+        .kind(kind)
+        .buttons(MessageDialogButtons::OkCancelCustom(ok_label.into(), "취소".into()));
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.parent(&window);
+    }
+    if !dialog.blocking_show() {
+        let mut inner = state.inner.lock().unwrap();
+        inner.phase = if inner.update.is_some() { Phase::Available } else { prev_phase };
+        inner.target_version = None;
+        inner.target_is_downgrade = false;
+        return json!({ "status": "cancelled" });
+    }
+    let Some(hold) = permit.accept() else { return expired_confirmation(app) };
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.phase = Phase::Downloading;
+        inner.received = 0;
+        inner.total = None;
+    }
+    spawn_download_and_install(app.clone(), update, hold);
+    json!({ "status": "started", "version": target.to_string(), "downgrade": is_downgrade })
 }
 
 #[cfg(test)]
@@ -454,5 +635,20 @@ mod tests {
             assert!(url_allowed(&url(MANIFEST_URL), false));
             assert!(MANIFEST_URL.ends_with("/releases/latest/download/latest.json"));
         }
+    }
+
+    #[test]
+    fn switch_target_validation_and_manifest_url() {
+        let cur = semver::Version::parse("1.5.2").unwrap();
+        assert_eq!(validate_switch_target(&cur, "1.5.1").unwrap(), semver::Version::new(1, 5, 1));
+        assert_eq!(validate_switch_target(&cur, "v0.9.5").unwrap(), semver::Version::new(0, 9, 5));
+        assert_eq!(validate_switch_target(&cur, "1.5.2").unwrap_err().0, "SAME_VERSION");
+        assert_eq!(validate_switch_target(&cur, "0.8.9").unwrap_err().0, "UNSUPPORTED_VERSION");
+        assert_eq!(validate_switch_target(&cur, "1.5.1-beta.1").unwrap_err().0, "INVALID_VERSION");
+        assert_eq!(validate_switch_target(&cur, "../evil").unwrap_err().0, "INVALID_VERSION");
+
+        let manifest = version_manifest_url(&semver::Version::new(1, 5, 0)).unwrap();
+        assert!(url_allowed(&manifest, false));
+        assert!(manifest.as_str().ends_with("/releases/download/v1.5.0/latest.json"));
     }
 }

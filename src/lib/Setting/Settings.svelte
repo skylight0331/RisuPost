@@ -396,7 +396,7 @@
                     }}>
                         {#if standaloneWeb}
                             <HardDriveIcon />
-                            <span>{DBState.db.language === 'ko' ? '이 기기 저장 및 백업' : 'Local storage & backup'}</span>
+                            <span>{DBState.db.language === 'ko' ? '저장 · 백업 · 동기화' : 'Storage · Backup · Sync'}</span>
                         {:else}
                             <RefreshCwIcon />
                             <span>{language.deviceSync.title}</span>

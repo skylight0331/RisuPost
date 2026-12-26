@@ -16,7 +16,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .tcp_keepalive(Duration::from_secs(15))
         .pool_max_idle_per_host(6)
         .pool_idle_timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(12))
         .build()
         .expect("sync HTTP client");
     let lan = Arc::new(Lan::new(APP_TAG, device_id.clone(), device_name.clone(), lan::discovery_port(&state.cfg.env)));
@@ -221,6 +221,9 @@ pub(super) fn start(sync: &Arc<Sync>) {
                 log::warn!("[Sync] Cannot accept devices on the local network: {e}");
             }
         }
+        // Let the initial cold-boot /api/read claim the storage queue first
+        // before starting background peer synchronization.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
         let f = s.sync_all();
         drop(s);
         f.await;

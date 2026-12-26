@@ -547,7 +547,11 @@ export async function loadPlugins() {
 
     const enabledPlugins = db.plugins.filter((p: RisuPlugin) => p.enabled && (
         p.version === '3.0' || p.version === '2.1' || (p.version === 2 && db.allowV2Plugin)
-    )).map(p => safeStructuredClone(p))
+    )).map(p => ({
+        ...p,
+        arguments: p.arguments ? { ...p.arguments } : p.arguments,
+        realArg: p.realArg ? { ...p.realArg } : p.realArg,
+    }))
     const pluginV2 = enabledPlugins.filter((a: RisuPlugin) => a.version === 2 || a.version === '2.1')
     const pluginV3 = enabledPlugins.filter((a: RisuPlugin) => a.version === '3.0')
 

@@ -98,4 +98,46 @@ describe('G6 plugins (v3, sandboxed iframe)', () => {
         const l = await waitLogs((x) => x['golden-v3-b']?.some((e: any) => e.step === 'provider-called'))
         await expect(pretty({ upstreamRequests: bodies.length, chat: await chatState(app, idx), logs: l })).toMatchFileSnapshot(snapPath('G6', 'provider'))
     })
+
+    test('reload during a pending display hook keeps the text and replaces the handler exactly once', async () => {
+        await openFreshCharacter(app, card, [])
+        const before = await app.G((G: any) => G.T.pluginV2.editdisplay.size)
+        const source = `//@name golden-v3-reload
+//@display-name Golden V3 Reload
+//@api 3.0
+//@version 1.0.0
+//@arg golden_log string
+(async () => {
+  const api = globalThis.risuai || globalThis.Risuai
+  const mark = step => api.setArgument('golden_log', JSON.stringify([{step}]))
+  await api.addRisuScriptHandler('display', async text => {
+    if (text === 'reload-pending') {
+      await mark('entered')
+      return new Promise(() => {})
+    }
+    return text === 'reload-next' ? text + '!' : text
+  })
+  await mark('ready')
+})()`
+        await app.page.evaluate((code: string) => (globalThis as any).__risupostTest.importPlugin(code), source)
+        const waitStep = async (step: string) => {
+            const result = await waitLogs(x => x['golden-v3-reload']?.[0]?.step === step)
+            expect(result['golden-v3-reload']?.[0]?.step).toBe(step)
+        }
+        await waitStep('ready')
+        const pending = app.G(async (G: any) => {
+            const character = G.db().characters[G.T.selectedChar()]
+            return (await G.g.scripts.processScriptFull(character, 'reload-pending', 'editdisplay', 0)).data
+        }).catch((e: Error) => String(e))
+        await waitStep('entered')
+        await app.G((G: any) => G.T.reloadV3Plugin('golden-v3-reload'))
+        expect(await pending).toBe('reload-pending')
+        await waitStep('ready')
+        const next = await app.G(async (G: any) => {
+            const character = G.db().characters[G.T.selectedChar()]
+            const rendered = await G.g.scripts.processScriptFull(character, 'reload-next', 'editdisplay', 0)
+            return { text: rendered.data, handlers: G.T.pluginV2.editdisplay.size }
+        })
+        expect(next).toEqual({ text: 'reload-next!', handlers: before + 1 })
+    })
 })

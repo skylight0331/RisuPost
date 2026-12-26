@@ -20,12 +20,12 @@
     },
     {
       "luaEdit": "editRequest",
-      "messages": 10
+      "messages": 11
     }
   ],
   "tokens": {
-    "calls": 21,
-    "total": 2639
+    "calls": 36,
+    "total": 4087
   },
   "chatA": {
     "messages": [

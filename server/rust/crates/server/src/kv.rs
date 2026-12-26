@@ -234,6 +234,17 @@ impl Kv {
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "mmap_size", mmap_bytes)?;
         conn.pragma_update(None, "journal_size_limit", journal_limit)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Ok(mut st) = conn.prepare("PRAGMA compile_options") {
+            let forced_mem = st
+                .query_map([], |r| r.get::<_, String>(0))
+                .ok()
+                .map(|rows| rows.flatten().any(|o| o.eq_ignore_ascii_case("TEMP_STORE=3")))
+                .unwrap_or(false);
+            if forced_mem {
+                log::warn!("[Kv] SQLite built with TEMP_STORE=3 on mobile; PRAGMA temp_store = FILE will be ignored during VACUUM");
+            }
+        }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS kv (
     key        TEXT    PRIMARY KEY,

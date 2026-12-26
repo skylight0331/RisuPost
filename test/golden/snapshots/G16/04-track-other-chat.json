@@ -34,19 +34,6 @@
         ]
       },
       "reply": 200
-    },
-    {
-      "method": "POST",
-      "path": "/api/patch",
-      "headers": {
-        "file-path": "database/database.bin",
-        "content-type": "application/json"
-      },
-      "body": {
-        "expectedHash": "85a9c349",
-        "patch": []
-      },
-      "reply": 200
     }
   ],
   "alerts": []

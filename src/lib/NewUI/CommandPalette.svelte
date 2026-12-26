@@ -44,7 +44,7 @@
         [language.language, SettingsRoute.Language],
         [language.accessibility, SettingsRoute.Accessibility],
         [language.hotkey, SettingsRoute.Hotkey],
-        [standaloneWeb ? (getCurrentLocale().startsWith('ko') ? '이 기기 저장 및 백업' : 'Local storage & backup') : language.deviceSync.title, SettingsRoute.DeviceSync],
+        [standaloneWeb ? (getCurrentLocale().startsWith('ko') ? '저장 · 백업 · 동기화' : 'Storage · Backup · Sync') : language.deviceSync.title, SettingsRoute.DeviceSync],
         ...(!standaloneWeb ? [[language.migration, SettingsRoute.Migration],
             [language.remoteAccess, SettingsRoute.RemoteAccess]] as [string, SettingsRouteValue][] : []),
         [language.advancedSettings, SettingsRoute.Advanced],

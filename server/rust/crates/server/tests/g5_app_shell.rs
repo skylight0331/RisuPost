@@ -127,6 +127,7 @@ async fn in_process_hooks_replace_the_http_channel() {
 struct UpdatingShell {
     checks: Mutex<Vec<bool>>,
     installs: Mutex<u32>,
+    version_installs: Mutex<Vec<String>>,
 }
 impl ShellHooks for UpdatingShell {
     fn notify(&self, _: &str, _: &str) {}
@@ -144,6 +145,13 @@ impl ShellHooks for UpdatingShell {
         *self.installs.lock().unwrap() += 1;
         Some(json!({"status": "started"}))
     }
+    fn supports_version_switch(&self) -> bool {
+        true
+    }
+    fn update_install_version(&self, version: &str) -> Option<Value> {
+        self.version_installs.lock().unwrap().push(version.to_string());
+        Some(json!({"status": "started", "version": version}))
+    }
 }
 
 /// The update routes reach the shell only with the page session, from
@@ -158,7 +166,7 @@ async fn update_routes_need_the_shell_token() {
     let auth = [("risu-auth", s.token.as_str())];
     let both = [("risu-auth", s.token.as_str()), ("x-risupost-shell", SHELL)];
     let wrong = [("risu-auth", s.token.as_str()), ("x-risupost-shell", "not-the-token")];
-    for path in ["/api/app/update/check", "/api/app/update/install"] {
+    for path in ["/api/app/update/check", "/api/app/update/install", "/api/app/update/install-version"] {
         let url = format!("{}{path}", s.base);
         let (st, _) = post(&c, &url, &[], json!({})).await;
         assert!(st == 400 || st == 401, "{path} without a session: {st}");
@@ -184,6 +192,11 @@ async fn update_routes_need_the_shell_token() {
     let (st, v) = post(&c, &format!("{}/api/app/update/install", s.base), &both, json!({})).await;
     assert_eq!((st, v), (200, json!({"status": "started"})));
     assert_eq!(*fake.installs.lock().unwrap(), 1);
+    let (st, v) = post(&c, &format!("{}/api/app/update/install-version", s.base), &both, json!({"version": "1.5.0"})).await;
+    assert_eq!((st, v), (200, json!({"status": "started", "version": "1.5.0"})));
+    assert_eq!(fake.version_installs.lock().unwrap().as_slice(), &["1.5.0".to_string()]);
+    let (st, _) = post(&c, &format!("{}/api/app/update/install-version", s.base), &both, json!({"version": "../evil"})).await;
+    assert_eq!(st, 400);
 
     // Hooks without update support (the trait defaults) and no hooks at all.
     app_shell::bridge(&dir).set_hooks(Arc::new(FakeShell::default()));

@@ -5,7 +5,7 @@
     import SyncAddress from "./SyncAddress.svelte";
     import SyncRoutes from "./SyncRoutes.svelte";
     import { language } from "src/lang";
-    import { requestImmediateSave, trackCharacterForSave } from "src/ts/globalApi.svelte";
+    import { flushSaves, requestImmediateSave, trackCharacterForSave } from "src/ts/globalApi.svelte";
     import { alertConfirm, notifyError, notifyWarning } from "src/ts/alert";
     import { isChatIdGenerating } from "src/ts/process/generationState";
     import { changeChar } from "src/ts/characters";
@@ -533,8 +533,16 @@
         const chosenMode = firstSync;
         const initialEpoch = typeof deviceSyncState.status?.dataEpoch === "number" ? deviceSyncState.status.dataEpoch : 0;
         try {
-            // Flush any unsaved local edits before starting initial sync so nothing is missed.
-            await Promise.resolve(requestImmediateSave()).catch(() => {});
+            // Flush all pending local edits to the server before initial sync so nothing is missed.
+            if (!(await flushSaves())) {
+                message = {
+                    kind: "error",
+                    title: ko
+                        ? "최근 변경사항 저장을 마치지 못해 동기화를 시작하지 않았어요. 잠시 후 다시 시도해 주세요."
+                        : "Could not finish saving recent edits before syncing. Please try again in a moment.",
+                };
+                return;
+            }
             const result = await api("/api/sync/peers", {
                 url: norm.url,
                 password,
@@ -592,7 +600,12 @@
         retryingFirstSyncFor = peer.id;
         const initialEpoch = typeof deviceSyncState.status?.dataEpoch === "number" ? deviceSyncState.status.dataEpoch : 0;
         try {
-            await Promise.resolve(requestImmediateSave()).catch(() => {});
+            if (!(await flushSaves())) {
+                notifyWarning(ko
+                    ? "최근 변경사항 저장을 마치지 못해 첫 동기화를 시작하지 않았어요. 잠시 후 다시 시도해 주세요."
+                    : "Could not finish saving recent edits before starting initial sync.");
+                return;
+            }
             const result = await api(`/api/sync/peers/${encodeURIComponent(peer.id)}/first-sync`, { firstSync: mode });
             if (!result.ok) {
                 const diag = describeSyncSetupError(result.data?.code, result.data?.error, ko);
@@ -612,7 +625,12 @@
     async function syncNow() {
         syncing = true;
         try {
-            await Promise.resolve(requestImmediateSave()).catch(() => {});
+            if (!(await flushSaves())) {
+                notifyWarning(ko
+                    ? "최근 변경사항 저장을 마치지 못해 동기화를 시작하지 않았어요. 잠시 후 다시 시도해 주세요."
+                    : "Could not finish saving recent edits before syncing.");
+                return;
+            }
             const result = await api("/api/sync/run", {});
             await refresh();
             if (result.data?.code === "SYNC_PAUSED") notifyError(text.syncPausedNow);

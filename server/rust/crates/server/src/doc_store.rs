@@ -417,7 +417,6 @@ pub fn open_with(kv: Arc<Kv>, opts: &DocOptions) -> KvResult<Opened> {
                 return Ok(Opened { store: Arc::new(LegacyDoc::new(kv)), lock: Some(lock), note: Some(StartNote::new("row format without its rows", code::ROWS_MISSING)) });
             }
             let store = r::RowsDoc::new(kv.clone(), format, opts.verify);
-            let _ = kv.tx(|c| r::gc_all(c));
             if kv.size(DB_BLOB_KEY)?.is_some() {
                 log::warn!("[DocRows] database/database.bin exists next to the row format (a revert that stopped, or an older version wrote it): it is not the data and is left as it is.");
             }

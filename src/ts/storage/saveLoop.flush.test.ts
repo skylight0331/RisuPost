@@ -116,8 +116,14 @@ beforeAll(async () => {
     setDatabase(makeDb() as any)
     selectedCharID.set(0)
     globalApi.setPatchSyncBaseline(getDatabase())
-    void globalApi.saveDb()
+    let paint!: () => void
+    void globalApi.saveDb(new Promise<void>(resolve => { paint = resolve }))
+    await tick()
+    DBState.db.characters[0].chats[0].message[0].data = 'edited before paint'
+    await tick()
+    paint()
     expect(await globalApi.flushSaves()).toBe(true)
+    expect(server.requests.some(r => r.path.startsWith('/api/chat-content/'))).toBe(true)
 }, 60_000)
 
 afterAll(() => {
@@ -165,6 +171,31 @@ describe('flushSaves concurrency and character deletion', () => {
         expect(secondPostFlush).toEqual([true, true])
         expect(server.requests.filter((r) => r.path === '/api/patch').length).toBe(1)
         expect(server.requests.filter((r) => r.path.startsWith('/api/chat-content/'))).toEqual([])
+    })
+
+    test('moving the selected character does not write an unchanged chat or lose a simultaneous note edit', async () => {
+        selectedCharID.set(0)
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        const other = makeChar('char-d', 'Dan', 'chat-d1')
+        DBState.db.characters.unshift(other as any)
+        selectedCharID.set(1)
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        server.requests = []
+        DBState.db.characters.splice(0, 1)
+        selectedCharID.set(0)
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        expect(server.requests.filter(r => r.path.startsWith('/api/chat-content/'))).toEqual([])
+
+        server.requests = []
+        DBState.db.characters.unshift(other as any)
+        selectedCharID.set(1)
+        DBState.db.characters[1].chats[0].note = 'new note'
+        await tick()
+        expect(await globalApi.flushSaves()).toBe(true)
+        expect(server.requests.some(r => r.path === '/api/chat-content/char-c/0')).toBe(true)
     })
 
     test('requestImmediateSave with forceFullWrite sends /api/write instead of racing saveLoopForever', async () => {

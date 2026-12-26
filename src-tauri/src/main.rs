@@ -164,6 +164,37 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // password (/api/shell-login). It reaches only the server's environment
     // and this window's pages on the server origin; never a URL.
     let shell_token = app.state::<shell_events::Channel>().token.clone();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    shell_events::queue_files(app, shell_events::openable_files(std::env::args(), &cwd));
+
+    // When there is no pending data-folder move (the common case), start the
+    // embedded Rust server in parallel with WebView2 window creation so the
+    // server is already listening by the time the window finishes initializing.
+    let early_server = if config.can_start_early() {
+        let data_dir = config.current.clone().unwrap_or_else(|| default_dir.clone());
+        let app_srv = app.clone();
+        let default_srv = default_dir.clone();
+        let token_srv = shell_token.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<PathBuf, (PathBuf, String)>>(1);
+        thread::spawn(move || {
+            let _ = fs::remove_file(data_dir.join(data_location::MOVING_MARKER));
+            let _ = fs::write(data_dir.join("desktop-port"), port.to_string());
+            let launch = server_host::Launch {
+                data_dir: &data_dir,
+                default_dir: &default_srv,
+                port,
+                shell_token: &token_srv,
+            };
+            match server_host::start(&app_srv, launch) {
+                Ok(()) => { let _ = tx.send(Ok(data_dir)); }
+                Err(message) => { let _ = tx.send(Err((data_dir, message))); }
+            }
+        });
+        Some(rx)
+    } else {
+        None
+    };
+
     let shell_script = format!(
         "if (location.origin === {origin}) window.__RISUPOST_SHELL__ = Object.freeze({{ token: {token}, platform: {platform} }});",
         platform = serde_json::to_string(std::env::consts::OS)?,
@@ -253,14 +284,29 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let cwd = std::env::current_dir().unwrap_or_default();
-    shell_events::queue_files(app, shell_events::openable_files(std::env::args(), &cwd));
-
     let app = app.clone();
     thread::spawn(move || {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
+        if let Some(rx) = early_server {
+            match rx.recv() {
+                Ok(Ok(_data_dir)) => {
+                    let url: Url = format!("{origin}/").parse().expect("valid server url");
+                    #[cfg(windows)]
+                    webview_watch::set_page_url(url.clone());
+                    let _ = window.navigate(url);
+                }
+                Ok(Err((data_dir, message))) => {
+                    let log = data_dir.join("logs").join("server.log");
+                    show_error(&window, &format!("{message}\n\n{}", log.display()));
+                }
+                Err(_) => {
+                    show_error(&window, "The server startup thread ended unexpectedly.");
+                }
+            }
+            return;
+        }
         let data_dir = match resolve_data_dir(&app, &window, &default_dir, config) {
             Ok(dir) => dir,
             Err(message) => {

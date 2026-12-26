@@ -245,11 +245,12 @@ pub async fn run_scheduled_backup(s: &AppState, keep_count: usize) -> AutoBackup
         let res = (|| -> std::io::Result<u64> {
             let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
             for e in &plan.entries {
-                if let Some(v) = backup::read_entry(&kv, e) {
-                    let hdr = backup::try_entry_header(&e.name, v.len() as u64).map_err(std::io::Error::other)?;
-                    f.write_all(&hdr)?;
-                    f.write_all(&v)?;
-                }
+                let Some(v) = backup::read_entry(&kv, e).or_else(|| backup::read_entry(&kv, e)) else {
+                    return Err(std::io::Error::other(format!("Backup entry disappeared while saving: {}", e.name)));
+                };
+                let hdr = backup::try_entry_header(&e.name, v.len() as u64).map_err(std::io::Error::other)?;
+                f.write_all(&hdr)?;
+                f.write_all(&v)?;
             }
             if let Some(db) = plan.db.as_ref().filter(|d| !d.is_empty()) {
                 let hdr = backup::try_entry_header("database.risudat", db.len() as u64).map_err(std::io::Error::other)?;
@@ -347,10 +348,15 @@ pub fn router(state: &AppState) -> Router<AppState> {
                     let last_at = read_last(&app).map(|l| l.last_run_at).unwrap_or(0);
                     let now = crate::auth::now_ms();
                     if now.saturating_sub(last_at) >= interval_ms {
-                        // On mobile shells, defer scheduled full-DB backups while the screen is
-                        // active (e.g. mid-generation) to avoid peak RAM spikes and LMK kills.
+                        // Never run a scheduled full-DB backup during or right after
+                        // an LLM generation (avoids end-of-reply RAM spikes / LMK kills).
+                        if crate::model_jobs::busy_or_recent(60_000) {
+                            continue;
+                        }
+                        // On mobile shells, never start heavy full-DB backups while
+                        // backgrounded under strict OS LMK limits.
                         #[cfg(any(target_os = "android", target_os = "ios"))]
-                        if crate::app_shell::screen_visible() {
+                        if !crate::app_shell::screen_visible() {
                             continue;
                         }
                         let _ = run_scheduled_backup(&app, cfg.keep_count).await;

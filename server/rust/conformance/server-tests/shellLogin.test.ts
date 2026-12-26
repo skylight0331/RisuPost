@@ -69,6 +69,28 @@ function shellLogin(token: unknown, headers: Record<string, string> = {}) {
 }
 
 describe('/api/shell-login', () => {
+    it('registers a native boot and returns the cookie and boot flags in the same response', async () => {
+        await startServer(SHELL_TOKEN)
+        const login = (token: string) => fetch(`${base}/api/shell-login`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ token, sessionId: 'native-boot' }),
+        })
+        const refused = await login('wrong')
+        expect(refused.status).toBe(403)
+        expect(refused.headers.has('set-cookie')).toBe(false)
+        const res = await login(SHELL_TOKEN)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('set-cookie')).toMatch(/^risu-session=[^;]+; HttpOnly; SameSite=Strict;/)
+        expect(await res.json()).toMatchObject({
+            token: expect.any(String), sessionRegistered: true, stale: false,
+            accountImportBlocking: false, bootBackupReminder: false,
+        })
+        const refresh = await shellLogin(SHELL_TOKEN)
+        expect(refresh.headers.has('set-cookie')).toBe(false)
+        expect(await refresh.json()).not.toHaveProperty('sessionRegistered')
+    })
+
     it('gives a working JWT for the matching token while no password is set', async () => {
         await startServer(SHELL_TOKEN)
         expect(await (await fetch(`${base}/api/test_auth`)).json()).toEqual({ status: 'unset' })

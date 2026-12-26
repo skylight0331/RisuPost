@@ -24,6 +24,10 @@
           },
           {
             "role": "system",
+            "content": "Dragons sleep under the library."
+          },
+          {
+            "role": "system",
             "content": "<memory>MEMORY SUMMARY</memory>",
             "memo": "hypaMemory"
           },
@@ -72,7 +76,7 @@
         "generationInfo": {
           "model": "gemini-3-flash-preview",
           "generationId": "<uuid:1>",
-          "inputTokens": 365,
+          "inputTokens": 398,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {
@@ -109,7 +113,7 @@
     {
       "hypaMemoryV3": {
         "chats": 5,
-        "currentTokens": 749,
+        "currentTokens": 782,
         "maxContextTokens": 4000,
         "room": "chat-a",
         "char": "A",
@@ -118,7 +122,7 @@
     },
     {
       "luaEdit": "editRequest",
-      "messages": 9
+      "messages": 10
     },
     {
       "tracker": "start"
@@ -144,8 +148,8 @@
     }
   ],
   "tokens": {
-    "calls": 21,
-    "total": 807
+    "calls": 23,
+    "total": 887
   },
   "chatA": {
     "messages": [
@@ -181,7 +185,7 @@
         "generationInfo": {
           "model": "gemini-3-flash-preview",
           "generationId": "<uuid:1>",
-          "inputTokens": 365,
+          "inputTokens": 398,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {

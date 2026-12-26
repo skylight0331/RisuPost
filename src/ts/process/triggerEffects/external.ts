@@ -131,6 +131,7 @@ export async function effectRunImgGen(run: TriggerRun, ctx: TriggerEffectCtx, ef
 // case 'triggerlua'
 export async function effectTriggerlua(run: TriggerRun, ctx: TriggerEffectCtx, effect: EffectOf<'triggerlua'>) {
     const triggerCodeResult = await runScripted(effect.code,{
+        owner: run.arg.owner,
         lowLevelAccess: ctx.trigger.lowLevelAccess,
         mode: run.mode === 'manual' ? run.arg.manualName : run.mode,
         setVar: run.setVar,

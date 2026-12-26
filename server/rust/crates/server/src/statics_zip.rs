@@ -18,7 +18,7 @@ use bytes::Bytes;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 pub struct Entry {
@@ -36,6 +36,7 @@ pub struct Entry {
 
 pub struct ZipIndex {
     path: PathBuf,
+    file: Arc<std::fs::File>,
     base: u64,
     region_len: u64,
     pub prefer_gzip: bool,
@@ -76,6 +77,34 @@ fn dos_to_ms(date: u16, time: u16) -> i64 {
 fn read_exact_at(f: &mut std::fs::File, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
     f.seek(SeekFrom::Start(pos))?;
     f.read_exact(buf)
+}
+
+/// Positional read from a shared read-only file handle without mutating any
+/// seek cursor (eliminates per-request `File::open` syscalls).
+fn read_exact_shared(f: &std::fs::File, mut pos: u64, mut buf: &mut [u8]) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        #[cfg(windows)]
+        let n = {
+            use std::os::windows::fs::FileExt;
+            f.seek_read(buf, pos)?
+        };
+        #[cfg(unix)]
+        let n = {
+            use std::os::unix::fs::FileExt;
+            f.read_at(buf, pos)?
+        };
+        #[cfg(not(any(windows, unix)))]
+        let n = {
+            let _ = pos;
+            return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "positional read unsupported"));
+        };
+        if n == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "unexpected EOF reading zip"));
+        }
+        pos += n as u64;
+        buf = &mut buf[n..];
+    }
+    Ok(())
 }
 
 impl ZipIndex {
@@ -210,7 +239,7 @@ impl ZipIndex {
             }
             files.insert(rel.to_string(), e);
         }
-        let idx = ZipIndex { path: z.path.clone(), base, region_len, prefer_gzip: z.prefer_gzip, files, dirs };
+        let idx = ZipIndex { path: z.path.clone(), file: Arc::new(f), base, region_len, prefer_gzip: z.prefer_gzip, files, dirs };
         // The entry data must really be where the directory says (local header `PK`).
         let index = idx.files.get("index.html").ok_or_else(|| err("no index.html"))?;
         idx.data_pos(index).map_err(|e| err(&format!("index.html: {e}")))?;
@@ -238,9 +267,8 @@ impl ZipIndex {
         if let Some(p) = e.data_start.get() {
             return Ok(self.base + p);
         }
-        let mut f = std::fs::File::open(&self.path)?;
         let mut h = [0u8; 30];
-        read_exact_at(&mut f, self.base + e.local_header, &mut h)?;
+        read_exact_shared(&self.file, self.base + e.local_header, &mut h)?;
         if u32le(&h, 0) != 0x0403_4b50 {
             return Err(std::io::Error::other("bad zip local header"));
         }
@@ -255,10 +283,8 @@ impl ZipIndex {
     /// Whole entry, inflated (index.html).
     pub fn read_all(&self, e: &Entry) -> std::io::Result<Vec<u8>> {
         let pos = self.data_pos(e)?;
-        let mut f = std::fs::File::open(&self.path)?;
-        f.seek(SeekFrom::Start(pos))?;
-        let mut comp = Vec::with_capacity(e.comp_size as usize);
-        (&mut f).take(e.comp_size).read_to_end(&mut comp)?;
+        let mut comp = vec![0u8; e.comp_size as usize];
+        read_exact_shared(&self.file, pos, &mut comp)?;
         if e.method == 0 {
             return Ok(comp);
         }
@@ -274,21 +300,52 @@ impl ZipIndex {
         Ok(f)
     }
 
+    async fn read_range_shared(&self, pos: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        let file = self.file.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; len];
+            read_exact_shared(&file, pos, &mut buf)?;
+            Ok(buf)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))?
+    }
+
     async fn data_pos_async(&self, e: &Entry) -> std::io::Result<u64> {
         if let Some(p) = e.data_start.get() {
             return Ok(self.base + p);
         }
-        // First use of this entry: one 30-byte read of its local header.
+        // First use of this entry: one 30-byte positional read of its local header.
         self.data_pos(e)
     }
 
     /// `[start, start + len)` of the entry's content.
     pub async fn stream_range(&self, e: &Entry, start: u64, len: u64) -> std::io::Result<axum::body::Body> {
         use tokio::io::AsyncReadExt;
+        const INLINE_LIMIT: u64 = 4 * 1024 * 1024;
         let pos = self.data_pos_async(e).await?;
         if e.method == 0 {
+            if len <= INLINE_LIMIT {
+                let buf = self.read_range_shared(pos + start, len as usize).await?;
+                return Ok(axum::body::Body::from(buf));
+            }
             let f = self.open_at(pos + start).await?;
             return Ok(axum::body::Body::from_stream(crate::statics::read_stream(f.take(len))));
+        }
+        if e.comp_size <= INLINE_LIMIT && start == 0 && len == e.size && e.size <= INLINE_LIMIT {
+            let file = self.file.clone();
+            let comp_len = e.comp_size as usize;
+            let size = e.size as usize;
+            let out = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+                let mut comp = vec![0u8; comp_len];
+                read_exact_shared(&file, pos, &mut comp)?;
+                let mut out = Vec::with_capacity(size);
+                flate2::read::DeflateDecoder::new(&comp[..]).read_to_end(&mut out)?;
+                Ok(out)
+            })
+            .await
+            .map_err(|err| std::io::Error::other(err.to_string()))??;
+            return Ok(axum::body::Body::from(out));
         }
         let f = self.open_at(pos).await?;
         Ok(axum::body::Body::from_stream(inflate_stream(f, e.comp_size, start, len)))
@@ -299,12 +356,30 @@ impl ZipIndex {
     pub async fn gzip_passthrough(&self, e: &Entry) -> std::io::Result<Option<(u64, axum::body::Body)>> {
         use futures_util::StreamExt;
         use tokio::io::AsyncReadExt;
+        const INLINE_LIMIT: u64 = 4 * 1024 * 1024;
         if e.method != 8 {
             return Ok(None);
         }
         let pos = self.data_pos_async(e).await?;
-        let f = self.open_at(pos).await?;
         const HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+        if e.comp_size <= INLINE_LIMIT {
+            let file = self.file.clone();
+            let comp_len = e.comp_size as usize;
+            let crc32 = e.crc32;
+            let size = (e.size & 0xFFFF_FFFF) as u32;
+            let out = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+                let mut out = vec![0u8; 10 + comp_len + 8];
+                out[..10].copy_from_slice(&HEADER);
+                read_exact_shared(&file, pos, &mut out[10..10 + comp_len])?;
+                out[10 + comp_len..10 + comp_len + 4].copy_from_slice(&crc32.to_le_bytes());
+                out[10 + comp_len + 4..].copy_from_slice(&size.to_le_bytes());
+                Ok(out)
+            })
+            .await
+            .map_err(|err| std::io::Error::other(err.to_string()))??;
+            return Ok(Some((out.len() as u64, axum::body::Body::from(out))));
+        }
+        let f = self.open_at(pos).await?;
         let mut trailer = Vec::with_capacity(8);
         trailer.extend_from_slice(&e.crc32.to_le_bytes());
         trailer.extend_from_slice(&((e.size & 0xFFFF_FFFF) as u32).to_le_bytes());

@@ -67,7 +67,7 @@
 
 | 기기 | 고를 파일 |
 | --- | --- |
-| Windows x64 | `windows_x64-setup.exe`로 끝나는 설치 파일 |
+| Windows x64 | `windows_x64-setup.exe`로 끝나는 설치 파일 *(설치·실행 시 WebView2 오류가 나면 Microsoft Edge WebView2 Evergreen Standalone Installer x64를 설치하거나 아래 `RisuPost-Web`을 사용하세요. Chrome 재설치나 기본 브라우저 변경은 영향을 주지 않습니다.)* |
 | Mac, macOS 15 이상 | Apple Silicon과 Intel 공용 `macos_universal.dmg` |
 | Android 7.0 이상, 64비트 ARM 폰, 최신 System WebView | `android_arm64.apk`로 끝나는 파일 |
 | Android x86_64 에뮬레이터 | `android_x86_64-emulator.apk`로 끝나는 파일 |

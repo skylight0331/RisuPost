@@ -5,7 +5,7 @@
 // out of the zip (src/server_host.rs, risupost_server::AppZip). (The 0.3 Node
 // sidecar layout, RISUPOST_BUNDLE_NODE=1, was removed in 0.9.0.)
 //
-// Source maps (*.map) are left out: nothing in the app reads them.
+// Leave full source maps out. The error dialog uses app-only line indexes.
 //
 // Usage: pnpm build && node src-tauri/scripts/prepare-bundle.mjs
 

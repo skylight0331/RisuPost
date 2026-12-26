@@ -51,6 +51,10 @@
   },
   {
     "role": "system",
+    "content": "Dragons sleep under the library."
+  },
+  {
+    "role": "system",
     "content": "Author note for Alice"
   }
 ]

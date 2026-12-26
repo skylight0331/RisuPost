@@ -14,6 +14,10 @@ export function findMessageIndexByChatId(chat: Chat, chatId?: string){
         return -1
     }
 
+    // The reply is almost always last. Avoid materializing every older
+    // message proxy on every phase of output processing.
+    const last = chat.message.length - 1
+    if (chat.message[last]?.chatId === chatId) return last
     return chat.message.findIndex((message) => message.chatId === chatId)
 }
 

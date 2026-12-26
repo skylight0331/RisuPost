@@ -86,35 +86,22 @@ export function matchableSelector(selector: string): string {
     return parts.join(', ')
 }
 
-interface PositionRules { pinned: string[], absolute: string[] }
-let rules: PositionRules = { pinned: [], absolute: [] }
-let rulesSignature = ''
-
-function sheetSignature(sheets: CSSStyleSheet[]): string {
-    let sig = String(sheets.length)
-    for (const s of sheets) {
-        try {
-            sig += ':' + (s.cssRules?.length ?? 0)
-            const owner = s.ownerNode as HTMLElement | null
-            if (owner?.tagName === 'STYLE') sig += '.' + (owner.textContent?.length ?? 0)
-        } catch {
-            sig += ':x'
-        }
-    }
-    return sig
-}
-
+interface PositionRules { pinned: Set<string>, absolute: Set<string> }
+let rules: PositionRules = { pinned: new Set(), absolute: new Set() }
+let cachedSheets: WeakRef<CSSStyleSheet>[] | undefined
 let rulesCheckedAt = 0
 
 function collectPositionRules(): PositionRules {
     if (typeof document === 'undefined') return rules
     const t = performance.now()
-    if (rulesSignature && t - rulesCheckedAt < 500) return rules
+    const sheets = document.styleSheets
+    // Even within the short TTL a newly mounted HUD can add a sticky rule.
+    // Counts and text lengths alone miss replacements of the same size.
+    if (cachedSheets && t - rulesCheckedAt < 500 && cachedSheets.length === sheets.length &&
+        cachedSheets.every((s, i) => s.deref() === sheets[i])) return rules
     rulesCheckedAt = t
-    const sheets = Array.from(document.styleSheets)
-    const signature = sheetSignature(sheets)
-    if (signature === rulesSignature) return rules
-    const next: PositionRules = { pinned: [], absolute: [] }
+    cachedSheets = typeof WeakRef === 'undefined' ? undefined : Array.from(sheets, s => new WeakRef(s))
+    const next: PositionRules = { pinned: new Set(), absolute: new Set() }
     const seen = new Set<CSSStyleSheet>()
     const walkSheet = (sheet: CSSStyleSheet | null) => {
         if (!sheet || seen.has(sheet)) return
@@ -129,16 +116,15 @@ function collectPositionRules(): PositionRules {
             const selector = (rule as CSSStyleRule).selectorText
             if (style && selector) {
                 const pos = style.getPropertyValue('position').trim().toLowerCase()
-                if (pos === 'fixed' || pos === 'sticky' || pos === '-webkit-sticky') next.pinned.push(matchableSelector(selector))
-                else if (pos === 'absolute') next.absolute.push(matchableSelector(selector))
+                if (pos === 'fixed' || pos === 'sticky' || pos === '-webkit-sticky') next.pinned.add(matchableSelector(selector))
+                else if (pos === 'absolute') next.absolute.add(matchableSelector(selector))
             }
             const nested = (rule as CSSGroupingRule).cssRules
             if (nested && nested.length) walk(nested)
         }
     }
-    for (const s of sheets) walkSheet(s)
+    for (const s of Array.from(sheets)) walkSheet(s)
     rules = next
-    rulesSignature = signature
     return rules
 }
 

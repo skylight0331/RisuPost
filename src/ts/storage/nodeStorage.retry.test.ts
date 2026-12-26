@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('../alert', () => ({
     alertInput: vi.fn(),
@@ -14,6 +14,12 @@ vi.mock('./risuSave', () => ({
 vi.mock('./database.svelte', () => ({
     normalizeChat: (chat: any) => chat,
 }))
+
+const bootKey = 'database/database.bin'
+const cached = { data: new Uint8Array([9, 1, 2, 3, 8]).subarray(1, 4), etag: 'db-1', epoch: '7' }
+const readBootView = vi.fn(async () => cached)
+const saveBootView = vi.fn(async () => {})
+vi.mock('./bootView', () => ({ readBootView, saveBootView }))
 
 const { NodeStorage, StorageRequestError } = await import('./nodeStorage')
 
@@ -39,6 +45,65 @@ function setUpStorage(fetchMock: ReturnType<typeof vi.fn>) {
 
     return { storage, delay }
 }
+
+describe('authenticated startup reads', () => {
+    const response = (status: number, etag = cached.etag, epoch = cached.epoch) =>
+        new Response(status === 304 ? null : new Uint8Array([4, 5]), {
+            status, headers: { 'x-db-etag': etag, 'x-risu-sync-epoch': epoch },
+        })
+    beforeEach(() => {
+        vi.clearAllMocks()
+        vi.stubGlobal('__RISUPOST_SHELL__', { token: 'shell' })
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    test('only a matching ETag and epoch reuse a native startup view', async () => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(response(304))
+        const { storage } = setUpStorage(fetchMock)
+        ;(storage as any)._bootFlags = { accountImportBlocking: false }
+        const bytes = await storage.getItem(bootKey, true)
+        expect([...bytes]).toEqual([1, 2, 3])
+        expect(bytes.buffer).toBe(cached.data.buffer)
+        const options = fetchMock.mock.calls[0][1]
+        expect(new Headers(options.headers).get('if-none-match')).toBe('"db-1"')
+        expect(options.cache).toBe('no-store')
+        expect(storage.confirmBootRead(bytes, false)).toBe(true)
+        expect(saveBootView).toHaveBeenCalledWith(null, 'shell')
+    })
+
+    test.each([['db-2', '7'], ['db-1', '8']])('retries inconsistent 304 %s / %s without a condition', async (etag, epoch) => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(response(304, etag, epoch)).mockResolvedValueOnce(response(200, 'db-3', '9'))
+        const { storage } = setUpStorage(fetchMock)
+        ;(storage as any)._bootFlags = { accountImportBlocking: false }
+        const bytes = await storage.getItem(bootKey, true)
+        expect([...bytes]).toEqual([4, 5])
+        expect(new Headers(fetchMock.mock.calls[1][1].headers).has('if-none-match')).toBe(false)
+        expect(saveBootView).not.toHaveBeenCalled()
+        storage.confirmBootRead(bytes, true)
+        expect(saveBootView).toHaveBeenCalledWith({ data: bytes, etag: 'db-3', epoch: '9' }, 'shell')
+    })
+
+    test('browser reads, rebase and backup reads never access the view cache or steal the DB etag', async () => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(response(200)).mockResolvedValueOnce(response(200)).mockResolvedValueOnce(response(200, 'other'))
+        const { storage } = setUpStorage(fetchMock)
+        await storage.getItem(bootKey, true)
+        ;(storage as any)._bootFlags = { accountImportBlocking: false }
+        await storage.getItem(bootKey)
+        await storage.getItem('database/backup', true)
+        expect(storage._lastDbEtag).toBe('db-1')
+        expect(readBootView).not.toHaveBeenCalled()
+        expect(saveBootView).not.toHaveBeenCalled()
+    })
+
+    test('an empty server view invalidates cached bytes and the previous etag', async () => {
+        const { storage } = setUpStorage(vi.fn().mockResolvedValueOnce(new Response(null)))
+        ;(storage as any)._bootFlags = { accountImportBlocking: false }
+        storage.setDbEtag('obsolete')
+        expect(await storage.getItem(bootKey, true)).toBeNull()
+        expect(storage._lastDbEtag).toBeNull()
+        expect(saveBootView).toHaveBeenCalledWith(null, 'shell')
+    })
+})
 
 describe('NodeStorage authFetch transient retry', () => {
     beforeEach(() => {

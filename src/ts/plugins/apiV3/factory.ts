@@ -1,6 +1,7 @@
 import { v4 } from "uuid";
 import { hideFullscreenPluginFrame } from "./pluginOverlays";
 import { guestHandleBack } from "./guestBack";
+import { SandboxTerminatedError } from "./sandboxLifetime";
 import { downloadFile } from "../../storage/fileIO";
 import { recordPluginCall } from "../profiler.svelte";
 
@@ -744,7 +745,7 @@ export function buildSandboxDocument(csp: string, nonce: string, userCode: strin
 // A callback called after terminate() fails at once instead of waiting
 // forever, marked handled like the ones terminate() rejects.
 function quietSandboxTerminated(): Promise<never> {
-    const failed = Promise.reject(new Error('Sandbox terminated'));
+    const failed = Promise.reject(new SandboxTerminatedError());
     failed.catch(() => {});
     return failed;
 }
@@ -1092,7 +1093,7 @@ export class SandboxHost {
                         }
                     };
                     cleanup = () => {
-                        controller.error(new Error('Sandbox terminated'));
+                        controller.error(new SandboxTerminatedError());
                         port.onmessage = null;
                         port.close();
                     };
@@ -1336,7 +1337,7 @@ export class SandboxHost {
         // rejection alert for it, so each call is marked handled first.
         for (const pending of this.pendingCallbacks.values()) {
             pending.call?.catch(() => {});
-            pending.reject(new Error('Sandbox terminated'));
+            pending.reject(new SandboxTerminatedError());
         }
         this.pendingCallbacks.clear();
         this.abortControllers.clear();

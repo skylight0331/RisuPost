@@ -68,6 +68,57 @@ beforeAll(async () => {
   runLuaEditTrigger = scriptings.runLuaEditTrigger
 })
 
+test('passes detached chat tables to Lua with normal one-based indexing, ranges and legacy JSON helpers', async () => {
+  const chat = { message: [
+    { role: 'user', data: '첫 줄', chatId: 'not public' },
+    { role: 'char', data: 'two', time: 12 },
+    { role: 'user', data: 'three' },
+  ] }
+  const { res } = await runScripted(`
+    function onOutput(id)
+      local a = getFullChat(id)
+      local b = getRecentChats(id, 2)
+      local c = getChatRange(id, 1, 1)
+      local d = getChatRange(id, -1, 3)
+      local old = json.decode(getFullChatMain(id))
+      a[2].data = 'edited'
+      return table.concat({#a, a[1].data, a[1].time, tostring(a[1].chatId), b[1].role,
+        c[1].data, #c, d[1].data, #d, #getRecentChats(id, 0), #getChatRange(id, 99, 1),
+        #getRecentChats(id, 9), old[2].time, getFullChat(id)[2].data}, '|')
+    end
+  `, { mode: 'output', chat: chat as never })
+  expect(res).toBe('3|첫 줄|0|nil|char|two|1|three|1|0|0|3|12|two')
+  expect(chat.message[1].data).toBe('two')
+})
+
+test('retains embedded NUL bytes in Lua history', async () => {
+  const { res } = await runScripted('function onOutput(id) return #getFullChat(id)[1].data end', {
+    mode: 'output', chat: { message: [{ role: 'char', data: 'a\0b' }] } as never,
+  })
+  expect(res).toBe(3)
+})
+
+test('expires display write ids even on an exception in a cached Lua listener', async () => {
+  const code = `
+    local old
+    listenEdit('editDisplay', function(id, value, meta)
+      if old then setChatVar(old, 'stale', 'bad') end
+      old = id
+      setChatVar(id, 'current', value)
+      if value == 'error' then error('expected') end
+      return value
+    end)
+  `
+  const setVar = vi.fn()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    for (const data of ['ok', 'error', 'done']) {
+      await runScripted(code, { mode: 'editDisplay', data, setVar, chat: { message: [] } as never })
+    }
+    expect(setVar.mock.calls).toEqual([['current', 'ok'], ['current', 'error'], ['current', 'done']])
+  } finally { log.mockRestore() }
+})
+
 test('does not stop generation when setStateChanged is a no-op', async () => {
   const result = await runScripted(
     `

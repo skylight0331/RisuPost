@@ -21,10 +21,26 @@ enum Body {
     Json(Value),
 }
 
+const MAX_CONSECUTIVE_TIMEOUT_SPLITS: usize = 3;
+const MAX_CONSECUTIVE_SIZE_SPLITS: usize = 6;
+const MAX_TOTAL_TIMEOUT_SPLITS: usize = 16;
+
 pub(super) fn transport_error(path: &str, e: reqwest::Error) -> SyncError {
     let _ = path;
-    let msg = if e.is_timeout() { "The operation was aborted due to timeout".to_string() } else { "fetch failed".to_string() };
+    let msg = if e.is_timeout() && !e.is_connect() {
+        "The operation was aborted due to timeout".to_string()
+    } else {
+        "fetch failed".to_string()
+    };
     SyncError::offline(msg)
+}
+
+fn is_timeout_error(e: &SyncError) -> bool {
+    (e.offline && e.message == "The operation was aborted due to timeout") || matches!(e.status, Some(408 | 504))
+}
+
+fn is_size_error(e: &SyncError) -> bool {
+    e.status == Some(413)
 }
 
 pub(super) struct VersionAnswer {
@@ -53,7 +69,7 @@ impl Remote {
     async fn call(&self, path: &str, method: reqwest::Method, body: Body, timeout: Duration) -> Result<Value, SyncError> {
         let mut hold = self.hold.clone();
         let paused = || SyncError::coded("Sync paused for update", "SYNC_PAUSED");
-        if hold.borrow_and_update().is_some_and(|until| until > Instant::now()) {
+        if crate::app_shell::installing() || hold.borrow_and_update().is_some_and(|until| until > Instant::now()) {
             return Err(paused());
         }
         // Cancel pending reads, including a probe of an offline device.
@@ -233,7 +249,7 @@ impl Remote {
 }
 
 impl Remote {
-    async fn fetch_entity_chunk(&self, chunk: &[String]) -> Result<IndexMap<String, Value>, SyncError> {
+    async fn fetch_entity_chunk_with_timeout(&self, chunk: &[String], timeout: Duration, retry_delays_ms: &[u64]) -> Result<IndexMap<String, Value>, SyncError> {
         let mut request = jsobj! {"ids" => Value::from(str_vals(chunk))};
         let mut bases = IndexMap::new();
         if let Some(sync) = self.local.as_ref().and_then(Weak::upgrade).filter(|_| chunk.iter().any(|s| s.starts_with("chat:"))) {
@@ -244,13 +260,14 @@ impl Remote {
                 request.set("blockBases", sync.blocking(move |_| chat_blocks::signatures(&shared)).await);
             }
         }
-        let delays_ms = [350u64, 1_000];
         let mut attempt = 0usize;
         let v = loop {
-            match self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(request.clone()), REQUEST_TIMEOUT).await {
+            match self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(request.clone()), timeout).await {
                 Ok(v) => break v,
-                Err(e) if e.offline && attempt < delays_ms.len() => {
-                    tokio::time::sleep(Duration::from_millis(delays_ms[attempt])).await;
+                // Do not retry timed-out chunks multiple times before halving them;
+                // let `entities_with_timeout` split immediately (or fail if size 1).
+                Err(e) if e.offline && !is_timeout_error(&e) && attempt < retry_delays_ms.len() => {
+                    tokio::time::sleep(Duration::from_millis(retry_delays_ms[attempt])).await;
                     attempt += 1;
                 }
                 Err(e) => return Err(e),
@@ -267,12 +284,67 @@ impl Remote {
         }
         Ok(values)
     }
+
+    async fn entities_with_timeout(&self, ids: Vec<String>, timeout: Duration, retry_delays_ms: &[u64]) -> Result<IndexMap<String, Value>, SyncError> {
+        if ids.is_empty() {
+            return Ok(IndexMap::new());
+        }
+        let total = ids.len() as f64;
+        let mut queue: std::collections::VecDeque<Vec<String>> = entity_chunks(&ids).into();
+        let mut all = IndexMap::with_capacity(ids.len());
+        let mut done = 0usize;
+        let mut consecutive_timeout_splits = 0usize;
+        let mut consecutive_size_splits = 0usize;
+        let mut total_timeout_splits = 0usize;
+        while let Some(chunk) = queue.pop_front() {
+            match self.fetch_entity_chunk_with_timeout(&chunk, timeout, retry_delays_ms).await {
+                Ok(part) => {
+                    consecutive_timeout_splits = 0;
+                    consecutive_size_splits = 0;
+                    let chunk_len = chunk.len();
+                    for (k, v) in part {
+                        all.insert(k, v);
+                    }
+                    done += chunk_len;
+                    if let (Some(sync), Some(pid)) = (self.local.as_ref().and_then(Weak::upgrade), self.peer_id.as_deref()) {
+                        sync.set_progress(pid, "transfer", done as f64, total, None);
+                    }
+                }
+                Err(e) if chunk.len() > 1 && is_size_error(&e) && consecutive_size_splits < MAX_CONSECUTIVE_SIZE_SPLITS => {
+                    consecutive_size_splits += 1;
+                    let mid = chunk.len() / 2;
+                    let right = chunk[mid..].to_vec();
+                    let left = chunk[..mid].to_vec();
+                    log::warn!("[Sync] entity chunk ({} items) hit size error ({}); splitting into {} + {}", chunk.len(), e.message, left.len(), right.len());
+                    queue.push_front(right);
+                    queue.push_front(left);
+                }
+                Err(e)
+                    if chunk.len() > 1
+                        && is_timeout_error(&e)
+                        && consecutive_timeout_splits < MAX_CONSECUTIVE_TIMEOUT_SPLITS
+                        && total_timeout_splits < MAX_TOTAL_TIMEOUT_SPLITS =>
+                {
+                    consecutive_timeout_splits += 1;
+                    total_timeout_splits += 1;
+                    let mid = chunk.len() / 2;
+                    let right = chunk[mid..].to_vec();
+                    let left = chunk[..mid].to_vec();
+                    log::warn!("[Sync] entity chunk ({} items) timed out ({}); splitting into {} + {}", chunk.len(), e.message, left.len(), right.len());
+                    queue.push_front(right);
+                    queue.push_front(left);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(all)
+    }
 }
 
 /// Partition entity IDs into right-sized chunks so huge first syncs never
 /// exceed a single HTTP request timeout and report steady transfer progress.
 fn entity_chunks(ids: &[String]) -> Vec<Vec<String>> {
-    const MAX_CHAT_PER_CHUNK: usize = 16;
+    const MAX_CHAT_PER_CHUNK: usize = 8;
     const MAX_OTHER_PER_CHUNK: usize = 64;
     let mut chunks = Vec::new();
     let mut cur: Vec<String> = Vec::new();
@@ -297,33 +369,19 @@ fn entity_chunks(ids: &[String]) -> Vec<Vec<String>> {
 
 impl SyncSide for Remote {
     async fn index(&self) -> Result<IndexResult, SyncError> {
-        let v = self.call("/api/sync/index", reqwest::Method::GET, Body::None, HEAVY_REQUEST_TIMEOUT).await?;
+        let v = match self.call("/api/sync/index", reqwest::Method::GET, Body::None, HEAVY_REQUEST_TIMEOUT).await {
+            Ok(v) => v,
+            Err(e) if e.offline => {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                self.call("/api/sync/index", reqwest::Method::GET, Body::None, HEAVY_REQUEST_TIMEOUT).await?
+            }
+            Err(e) => return Err(e),
+        };
         let entries = index_from_value(v.get("entries")).map_err(SyncError::new)?;
         Ok(IndexResult { snapshot: v.get("snapshot").as_str().map(str::to_owned), device_id: crate::jsjson::to_js_string(v.get("deviceId")), rev: crate::jsjson::to_js_string(v.get("rev")), entries })
     }
     async fn entities(&self, ids: Vec<String>) -> Result<IndexMap<String, Value>, SyncError> {
-        let chunks = entity_chunks(&ids);
-        if chunks.len() <= 1 {
-            return match chunks.first() {
-                Some(c) => self.fetch_entity_chunk(c).await,
-                None => Ok(IndexMap::new()),
-            };
-        }
-        let total = ids.len() as f64;
-        let mut all = IndexMap::with_capacity(ids.len());
-        let mut done = 0usize;
-        for chunk in chunks {
-            let chunk_len = chunk.len();
-            let part = self.fetch_entity_chunk(&chunk).await?;
-            for (k, v) in part {
-                all.insert(k, v);
-            }
-            done += chunk_len;
-            if let (Some(sync), Some(pid)) = (self.local.as_ref().and_then(Weak::upgrade), self.peer_id.as_deref()) {
-                sync.set_progress(pid, "transfer", done as f64, total, None);
-            }
-        }
-        Ok(all)
+        self.entities_with_timeout(ids, REQUEST_TIMEOUT, &[350, 1_000]).await
     }
     async fn apply(&self, change: Change) -> Result<ApplyResult, SyncError> {
         let mut expect = Obj::new();
@@ -371,7 +429,13 @@ impl SyncSide for Remote {
             body.set("chatBlocks", Value::from(deltas));
             "/api/sync/apply-blocks"
         };
-        let v = self.call(path, reqwest::Method::POST, Body::Packed(body), HEAVY_REQUEST_TIMEOUT).await?;
+        // Large initial sync pushes can take >5 min on slow Wi-Fi / Tailscale / Android flash.
+        let apply_timeout = if change.upserts.len() >= 50 {
+            Duration::from_secs(600)
+        } else {
+            HEAVY_REQUEST_TIMEOUT
+        };
+        let v = self.call(path, reqwest::Method::POST, Body::Packed(body), apply_timeout).await?;
         Ok(ApplyResult {
             ok: v.get("ok").truthy(),
             rev: crate::jsjson::to_js_string(v.get("rev")),
@@ -392,17 +456,19 @@ impl BlobSide for Remote {
     async fn read(&self, kind: Kind, names: Vec<String>) -> Result<Payload, SyncError> {
         let mut o = Obj::new();
         o.insert(kind.name(), Value::from(str_vals(&names)));
-        let v = self.call("/api/sync/blobs/read", reqwest::Method::POST, Body::Packed(Value::from(o)), REQUEST_TIMEOUT).await?;
+        let v = self.call("/api/sync/blobs/read", reqwest::Method::POST, Body::Packed(Value::from(o)), HEAVY_REQUEST_TIMEOUT).await?;
         Ok(v.get(kind.name()).as_obj().map(|o| o.iter().filter_map(|(k, b)| blobs::bytes_of(b).map(|b| (k.to_string(), b))).collect()).unwrap_or_default())
     }
     async fn write(&self, kind: Kind, items: Payload) -> Result<u64, SyncError> {
+        let total_bytes: usize = items.iter().map(|(_, b)| b.len()).sum();
+        let timeout = if total_bytes >= 4 * 1024 * 1024 { HEAVY_REQUEST_TIMEOUT } else { REQUEST_TIMEOUT };
         let mut inner = Obj::new();
         for (k, b) in items {
             inner.insert(k, Value::Bin(b));
         }
         let mut o = Obj::new();
         o.insert(kind.name(), Value::from(inner));
-        let v = self.call("/api/sync/blobs/write", reqwest::Method::POST, Body::Packed(Value::from(o)), REQUEST_TIMEOUT).await?;
+        let v = self.call("/api/sync/blobs/write", reqwest::Method::POST, Body::Packed(Value::from(o)), timeout).await?;
         Ok(v.get("written").as_f64().unwrap_or(0.0).max(0.0) as u64)
     }
 }
@@ -450,5 +516,137 @@ mod update_tests {
         }
         let flattened: Vec<String> = chunks.into_iter().flatten().collect();
         assert_eq!(flattened, ids);
+    }
+
+    fn test_remote(url: String) -> (tokio::sync::watch::Sender<Option<Instant>>, Remote) {
+        let (tx, hold) = tokio::sync::watch::channel(None);
+        (
+            tx,
+            Remote {
+                local: None,
+                peer_id: None,
+                client: reqwest::Client::builder().no_proxy().build().unwrap(),
+                url,
+                token: String::new(),
+                hold,
+            },
+        )
+    }
+
+    async fn spawn_entities_mock(
+        mode: &'static str,
+        max_ok_len: usize,
+        seen: Arc<Mutex<Vec<usize>>>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let app = Router::new().route(
+            "/api/sync/entities",
+            post(move |body: bytes::Bytes| {
+                let seen = seen.clone();
+                async move {
+                    let parsed = crate::risusave::unpack(&body, false).unwrap();
+                    let ids: Vec<String> = parsed
+                        .get("ids")
+                        .as_arr()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    seen.lock_or_recover().push(ids.len());
+                    if ids.len() > max_ok_len {
+                        match mode {
+                            "413" => return express::error(413, "request entity too large"),
+                            "timeout" => {
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                            "500" => return express::error(500, "boom"),
+                            _ => {}
+                        }
+                    }
+                    let mut values = Obj::new();
+                    for id in ids {
+                        values.insert(id.as_str(), Value::from(format!("val:{id}")));
+                    }
+                    packed(&jsobj! {"values" => Value::from(values)})
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn entities_does_not_split_on_connection_refused_or_reset() {
+        // 1) Refused connection (closed port): fails quickly without split explosion.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let (_hold_tx, remote) = test_remote(closed_url);
+        let ids: Vec<String> = (0..16).map(|i| format!("char:c{i}")).collect();
+        // Use a timeout longer than Windows' ~2s loopback WSAECONNREFUSED retry
+        // so the real OS connection-refused error surfaces rather than request timeout.
+        let err = remote.entities_with_timeout(ids.clone(), Duration::from_secs(10), &[10, 10]).await.unwrap_err();
+        assert!(err.offline);
+        assert_eq!(err.message, "fetch failed");
+
+        // 2) Immediate TCP close (fetch failed): retries the single chunk at most 3 times, zero splits.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reset_url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let acc_c = accepted.clone();
+        let srv = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                acc_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        let (_hold_tx2, remote2) = test_remote(reset_url);
+        let err2 = remote2.entities_with_timeout(ids, Duration::from_secs(2), &[5, 5]).await.unwrap_err();
+        srv.abort();
+        assert!(err2.offline);
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 3, "must not re-split after 3 transport retries");
+    }
+
+    #[tokio::test]
+    async fn entities_splits_on_size_and_timeout_and_bounds_persistent_timeouts() {
+        let ids8: Vec<String> = (0..8).map(|i| format!("char:c{i}")).collect();
+
+        // 1) HTTP 413 Payload Too Large: halves cleanly until <= 2 and succeeds.
+        let seen_413 = Arc::new(Mutex::new(Vec::new()));
+        let (url, h) = spawn_entities_mock("413", 2, seen_413.clone()).await;
+        let (_t1, r1) = test_remote(url);
+        let got = r1.entities_with_timeout(ids8.clone(), Duration::from_secs(2), &[5, 5]).await.unwrap();
+        h.abort();
+        assert_eq!(got.len(), 8);
+        assert_eq!(*seen_413.lock_or_recover(), vec![8, 4, 2, 2, 4, 2, 2]);
+
+        // 2) True request timeout on oversized chunks: splits immediately without 3x retry per chunk.
+        let seen_to = Arc::new(Mutex::new(Vec::new()));
+        let (url, h) = spawn_entities_mock("timeout", 2, seen_to.clone()).await;
+        let (_t2, r2) = test_remote(url);
+        let got = r2.entities_with_timeout(ids8.clone(), Duration::from_millis(60), &[5, 5]).await.unwrap();
+        h.abort();
+        assert_eq!(got.len(), 8);
+        assert_eq!(*seen_to.lock_or_recover(), vec![8, 4, 2, 2, 4, 2, 2]);
+
+        // 3) Persistent timeout on every size: bounded by MAX_CONSECUTIVE_TIMEOUT_SPLITS (64 -> 32 -> 16 -> 8, then stop).
+        let ids64: Vec<String> = (0..64).map(|i| format!("char:c{i}")).collect();
+        let seen_hang = Arc::new(Mutex::new(Vec::new()));
+        let (url, h) = spawn_entities_mock("timeout", 0, seen_hang.clone()).await;
+        let (_t3, r3) = test_remote(url);
+        let err = r3.entities_with_timeout(ids64, Duration::from_millis(50), &[5, 5]).await.unwrap_err();
+        h.abort();
+        assert!(err.offline);
+        assert_eq!(*seen_hang.lock_or_recover(), vec![64, 32, 16, 8]);
+
+        // 4) Non-splittable HTTP 500: single attempt, no split.
+        let seen_500 = Arc::new(Mutex::new(Vec::new()));
+        let (url, h) = spawn_entities_mock("500", 0, seen_500.clone()).await;
+        let (_t4, r4) = test_remote(url);
+        let err = r4.entities_with_timeout(ids8, Duration::from_secs(2), &[5, 5]).await.unwrap_err();
+        h.abort();
+        assert_eq!(err.status, Some(500));
+        assert_eq!(*seen_500.lock_or_recover(), vec![8]);
     }
 }

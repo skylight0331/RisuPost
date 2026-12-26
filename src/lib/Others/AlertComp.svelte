@@ -176,8 +176,10 @@
     async function loadTranslatedTrace() {
         if (isTranslating || translatedStackTrace || stackTraceTranslationFailed || !$alertStore.stackTrace) return;
         isTranslating = true;
+        const trace = $alertStore.stackTrace;
         try {
-            const result = await translateStackTrace($alertStore.stackTrace);
+            const result = await translateStackTrace(trace);
+            if ($alertStore.stackTrace !== trace) return;
             if (result.didTranslate) {
                 translatedStackTrace = result.stackTrace;
             } else {
@@ -185,9 +187,9 @@
             }
         } catch (e) {
             console.error("Failed to translate stack trace:", e);
-            stackTraceTranslationFailed = true;
+            if ($alertStore.stackTrace === trace) stackTraceTranslationFailed = true;
         } finally {
-            isTranslating = false;
+            if ($alertStore.stackTrace === trace) isTranslating = false;
         }
     }
 

@@ -1,9 +1,10 @@
 import { standaloneWeb } from './web/standalone'
+import { afterFirstPaint } from './gui/firstPaint'
 import { migrateLegacyTrash } from "./characterArchive";
 import { changeFullscreen, checkNullish } from "./util"
 import { v4 as uuidv4 } from 'uuid';
 import { get } from "svelte/store";
-import { setDatabase, defaultSdDataFunc, getDatabase, changeToThemePreset } from "./storage/database.svelte";
+import { prepareDatabase, setDatabase, setDatabaseLite, defaultSdDataFunc, getDatabase, changeToThemePreset } from "./storage/database.svelte";
 import { chatDraftKey, sweepOrphanDrafts } from "./storage/chatDraft";
 import { checkRisuUpdate } from "./update";
 import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, bootBackupPromptStore, accountImportBlocking, newStorageFormatBlocking, SafeModeStore } from "./stores.svelte";
@@ -69,45 +70,86 @@ export async function loadData() {
         bootMeasure('module-to-start', 'module-evaluated', 'start')
         try {
             applyEarlyLanguage()
-            // A started RisuAI account import will replace all data, so the
-            // app shows only its screen until it ends. When the status cannot
-            // be read the boot goes on; the server still refuses every write.
+            let skipBootReminder = false
             try {
-                if (!standaloneWeb && (await forageStorage.getRisuAccountImportStatus()).blocking) {
-                    accountImportBlocking.set(true)
-                    return
+                if (sessionStorage.getItem('risu-sync-reload') === '1') {
+                    skipBootReminder = true
+                    sessionStorage.removeItem('risu-sync-reload')
                 }
-            } catch (error) {
-                console.warn('[bootstrap] account import status failed:', error)
-            }
-            bootMark('import-status')
-            bootMeasure('account-import-status', 'start', 'import-status')
+            } catch { /* sessionStorage unavailable */ }
             let createdFreshDatabase = false
             if (standaloneWeb) {
+                bootMark('import-status')
                 await forageStorage.Init()
                 const { webLibrary } = await import('./web/library')
                 const data = await webLibrary.readDatabase()
                 createdFreshDatabase = data === null
                 setPatchSyncBaseline(data)
-                setDatabase(data ?? {} as ReturnType<typeof getDatabase>)
-                if (data?.didFirstSetup) characterURLImport()
+                const prepared = prepareDatabase((data ?? {}) as ReturnType<typeof getDatabase>)
+                const normalized = await checkNewFormat(prepared)
+                for (const char of normalized.characters) {
+                    char.chats = convertStubsToPlaceholders(char.chats)
+                }
+                setDatabaseLite(normalized)
+                checkCharOrder()
+                if (normalized.didFirstSetup) characterURLImport()
             } else {
                 await forageStorage.Init()
+                await forageStorage.createAuth()
                 bootMark('storage-init')
-                bootMeasure('storage-init', 'import-status', 'storage-init')
+                bootMeasure('storage-init', 'start', 'storage-init')
+
+                const bootFlags = forageStorage.getBootFlags()
+                if (bootFlags?.accountImportBlocking === true) {
+                    accountImportBlocking.set(true)
+                    return
+                }
+                if (bootFlags?.bootBackupReminder === false) {
+                    skipBootReminder = true
+                }
 
                 LoadingStatusState.text = "Loading Local Save File..."
                 let gotStorage: Uint8Array
-                try {
-                    gotStorage = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
-                } catch (error) {
-                    // 0.8.6: data in 0.9.0+'s storage format. Stop here: no
-                    // fresh database, no save loop, no plugins; only the notice.
-                    if (isNewStorageFormatError(error)) {
-                        newStorageFormatBlocking.set(true)
+                if (bootFlags?.accountImportBlocking === false) {
+                    bootMark('import-status')
+                    try {
+                        gotStorage = await forageStorage.getItem('database/database.bin', true) as unknown as Uint8Array
+                    } catch (error) {
+                        if (isNewStorageFormatError(error)) {
+                            newStorageFormatBlocking.set(true)
+                            return
+                        }
+                        throw error
+                    }
+                } else {
+                    // Plain browser / older server: overlap account-import status
+                    // check and database.bin fetch, still blocking before mount if
+                    // an account import is active.
+                    const importPromise = forageStorage.getRisuAccountImportStatus().catch((error) => {
+                        console.warn('[bootstrap] account import status failed:', error)
+                        return { blocking: false }
+                    })
+                    const dbPromise: Promise<{ ok: true; value: Uint8Array } | { ok: false; error: unknown }> =
+                        forageStorage.getItem('database/database.bin', true)
+                            .then((value) => ({ ok: true as const, value: value as unknown as Uint8Array }))
+                            .catch((error) => ({ ok: false as const, error }))
+                    const [importStatus, dbResult] = await Promise.all([importPromise, dbPromise])
+                    bootMark('import-status')
+                    bootMeasure('account-import-status', 'storage-init', 'import-status')
+                    if (importStatus?.blocking) {
+                        accountImportBlocking.set(true)
                         return
                     }
-                    throw error
+                    if ('error' in dbResult) {
+                        // 0.8.6: data in 0.9.0+'s storage format. Stop here: no
+                        // fresh database, no save loop, no plugins; only the notice.
+                        if (isNewStorageFormatError(dbResult.error)) {
+                            newStorageFormatBlocking.set(true)
+                            return
+                        }
+                        throw dbResult.error
+                    }
+                    gotStorage = dbResult.value
                 }
                 bootMark('db-fetched')
                 bootMeasure('db-fetch', 'storage-init', 'db-fetched')
@@ -118,40 +160,64 @@ export async function loadData() {
                     gotStorage = encodeRisuSaveLegacy({})
                     await forageStorage.setItem('database/database.bin', gotStorage)
                 }
-                try {
+                const installView = async (bytes: Uint8Array) => {
                     bootMark('decode-begin')
-                    const decoded = await decodeRisuSave(gotStorage)
+                    const decoded = await decodeRisuSave(bytes)
+                    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) throw new Error('Invalid database root')
                     bootMark('decoded')
                     bootMeasure('decode', 'decode-begin', 'decoded')
-                    // setPatchSyncBaseline owns its defensive clone. Cloning at
-                    // both call sites briefly held two full DB copies at boot.
+                    // setPatchSyncBaseline owns its defensive clone and must see the
+                    // raw decoded shape before format normalization or stub expansion.
                     setPatchSyncBaseline(decoded)
                     bootMark('baseline-set')
                     bootMeasure('patch-baseline', 'decoded', 'baseline-set')
-                    setDatabase(decoded)
+                    // Prepare defaults, normalize format, and convert chat stubs on the plain
+                    // object BEFORE setDatabaseLite() so Svelte 5 proxies are built once.
+                    const prepared = prepareDatabase(decoded)
+                    const normalized = await checkNewFormat(prepared)
+                    for (const char of normalized.characters) {
+                        char.chats = convertStubsToPlaceholders(char.chats)
+                    }
+                    setDatabaseLite(normalized)
+                    checkCharOrder()
                     bootMark('db-set')
                     bootMeasure('set-database', 'baseline-set', 'db-set')
-                    // /api/read serves the chat-stripped blob — the same shape a
-                    // full write sends — so its length is a first estimate of the
-                    // transfer size until the first save measures the real payload.
+                }
+                try {
+                    await installView(gotStorage)
+                    forageStorage.confirmBootRead(gotStorage, true)
                     if (!createdFreshDatabase) recordDbTransferSize(gotStorage.byteLength, 'boot')
                 } catch (error) {
-                    console.error(error)
-                    const backups = await getDbBackups()
-                    let backupLoaded = false
-                    for (const backup of backups) {
+                    if (forageStorage.confirmBootRead(gotStorage, false)) {
+                        // A cache failure cannot authorize a rollback to a backup.
+                        // Ask the server for its current bytes first. If they are
+                        // unavailable, leave the database untouched.
                         try {
-                            LoadingStatusState.text = `Reading Backup File ${backup}...`
-                            const backupData: Uint8Array = await forageStorage.getItem(`database/dbbackup-${backup}.bin`) as unknown as Uint8Array
-                            const backupDecoded = await decodeRisuSave(backupData)
-                            setPatchSyncBaseline(backupDecoded)
-                            setDatabase(backupDecoded)
-                            backupLoaded = true
-                            break
-                        } catch (error) { }
-                    }
-                    if (!backupLoaded) {
-                        throw "Forage: Your save file is corrupted"
+                            gotStorage = await forageStorage.getItem('database/database.bin')
+                        } catch (retryError) {
+                            if (isNewStorageFormatError(retryError)) {
+                                newStorageFormatBlocking.set(true)
+                                return
+                            }
+                            throw retryError
+                        }
+                        if (!gotStorage?.length) throw error
+                        await installView(gotStorage)
+                        recordDbTransferSize(gotStorage.byteLength, 'boot')
+                    } else {
+                        console.error(error)
+                        const backups = await getDbBackups()
+                        let backupLoaded = false
+                        for (const backup of backups) {
+                            try {
+                                LoadingStatusState.text = `Reading Backup File ${backup}...`
+                                const backupData = await forageStorage.getItem(`database/dbbackup-${backup}.bin`)
+                                await installView(backupData)
+                                backupLoaded = true
+                                break
+                            } catch { /* try the next backup */ }
+                        }
+                        if (!backupLoaded) throw new Error('Forage: Your save file is corrupted')
                     }
                 }
 
@@ -237,21 +303,8 @@ export async function loadData() {
             }
             bootMark('persist-checked')
             bootMeasure('storage-persist', 'plugins-loaded', 'persist-checked')
-            LoadingStatusState.text = "Checking For Format Update..."
-            await checkNewFormat()
             bootMark('format-checked')
-            bootMeasure('check-new-format', 'persist-checked', 'format-checked')
-
-            // Convert any ChatStubs (from server-stripped database.bin) to placeholder Chats
-            // so runtime code only sees Chat objects
-            {
-                const dbForConvert = getDatabase()
-                for (const char of dbForConvert.characters) {
-                    char.chats = convertStubsToPlaceholders(char.chats)
-                }
-            }
             bootMark('stubs-converted')
-            bootMeasure('convert-stubs', 'format-checked', 'stubs-converted')
 
             const db = getDatabase();
 
@@ -284,11 +337,10 @@ export async function loadData() {
             bootMark('states-updated')
             bootMeasure('update-states', 'stubs-converted', 'states-updated')
             // Boot-time backup reminder. If the user has enabled it, we block
-            // the load briefly to ask whether to back up now. Errors here are
-            // non-fatal — boot must always proceed even if the reminder fetch
-            // or backup itself fails.
+            // the load briefly to ask whether to back up now. Skipped on
+            // post-sync reloads and when shell-login already reported it off.
             try {
-                if (!standaloneWeb) await maybeRunBootBackupReminder()
+                if (!standaloneWeb && !skipBootReminder) await maybeRunBootBackupReminder()
             } catch (err) {
                 console.warn('[bootstrap] boot backup reminder failed:', err)
             }
@@ -345,37 +397,39 @@ export async function loadData() {
                     : -1
 
                 if (restoreIndex >= 0) {
-                    setTimeout(() => {
+                    requestAnimationFrame(() => {
                         try {
                             changeChar(restoreIndex)
-
                         } catch (error) {
                             console.warn('[MobileResume] restore failed:', error)
                         }
-                    }, 100)
+                    })
                 }
             } catch { /* best effort only */ }
 
             startObserveDom()
             assignIds()
             registerModelDynamic()
-            saveDb()
-            if (!standaloneWeb) moduleUpdate()
-            // Resolve ownership after the first status poll. A second screen may
-            // have loaded the same data to browse or to request a handoff.
-            if (!standaloneWeb) setTimeout(() => { void maintainLibrary().catch(console.error) }, 5_000)
-            if (!standaloneWeb) checkRisuUpdate()
-            // Server-side model-job recovery (jobRecovery.ts): slot journaled
-            // responses from disconnected generations back into their chats.
-            // Installs the return triggers (visibility / online) and runs the
-            // first pass. Fire-and-forget — never throws, no-op without jobs.
-            if (!standaloneWeb) initModelJobRecovery()
+            // Subscribe to edits now, defer the expensive baseline hashing
+            // and housekeeping without depending on a visible window.
+            const painted = afterFirstPaint()
+            void saveDb(painted).catch(alertError)
+            void painted.then(() => {
+                if (!standaloneWeb) moduleUpdate()
+                if (!standaloneWeb) setTimeout(() => { void maintainLibrary().catch(console.error) }, 5_000)
+                if (!standaloneWeb) checkRisuUpdate()
+                // Server-side model-job recovery (jobRecovery.ts): slot journaled
+                // responses from disconnected generations back into their chats.
+                // Installs the return triggers (visibility / online) and runs the
+                // first pass. Fire-and-forget — never throws, no-op without jobs.
+                if (!standaloneWeb) initModelJobRecovery()
+                // A reply this page was generating when it was last closed or
+                // reloaded (a plugin's request, a direct one) cannot be recovered:
+                // say so instead of leaving the user's message unanswered.
+                void import('./process/interruptedSends').then((m) => m.initInterruptedSendCheck()).catch(() => {})
+            }).catch(alertError)
             bootMark('post-boot-sync')
             bootMeasure('post-boot-sync-work', 'loaded', 'post-boot-sync')
-            // A reply this page was generating when it was last closed or
-            // reloaded (a plugin's request, a direct one) cannot be recovered:
-            // say so instead of leaving the user's message unanswered.
-            void import('./process/interruptedSends').then((m) => m.initInterruptedSendCheck()).catch(() => {})
         } catch (error) {
             if (standaloneWeb && !get(loadedStore)) {
                 const { webBootProblem } = await import('./web/offline')
@@ -507,8 +561,9 @@ function updateHeightMode() {
 /**
  * Checks and updates the database format to the latest version.
  */
-async function checkNewFormat(): Promise<void> {
-    let db = getDatabase();
+async function checkNewFormat(targetDb?: ReturnType<typeof getDatabase>): Promise<ReturnType<typeof getDatabase>> {
+    let db = targetDb ?? getDatabase();
+    db.characters ??= [];
 
     // Check data integrity
     db.characters = db.characters.map((v) => {
@@ -678,8 +733,11 @@ async function checkNewFormat(): Promise<void> {
     // server-side) and stay until the user deletes them. Legacy live trash
     // (`trashTime` on a character) is migrated to that shape shortly after
     // boot, best effort — see characterArchive.migrateLegacyTrash.
-    setDatabase(db);
-    checkCharOrder();
+    if (!targetDb) {
+        setDatabase(db);
+        checkCharOrder();
+    }
+    return db;
 }
 
 /** A delayed cleanup must not reclaim a released lock or use an old

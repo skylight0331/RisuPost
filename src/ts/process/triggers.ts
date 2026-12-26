@@ -1040,6 +1040,23 @@ export const requestAllowList = [
     ...safeSubset
 ]
 
+// Trigger effects edit a detached profile and a separate working chat.
+// Most never inspect the profile's conversation list. Clone that list on
+// first access only, keeping the same isolation for effects that do use it.
+function triggerCharacter(char: character): character {
+    const { chats, ...profile } = char
+    const copy = safeStructuredClone(profile) as character
+    Object.defineProperty(copy, 'chats', {
+        enumerable: true, configurable: true,
+        get() {
+            const value = safeStructuredClone(chats)
+            Object.defineProperty(copy, 'chats', { value, writable: true, enumerable: true, configurable: true })
+            return value
+        },
+    })
+    return copy
+}
+
 export async function runTrigger(char:character,mode:triggerMode, arg:{
     chat: Chat,
     recursiveCount?: number
@@ -1072,7 +1089,7 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     // in the old order, writing run.<name> where they declared <name>.
     const run = { char, mode, arg } as TriggerRun
     attachTriggerRunHelpers(run)
-    run.char = arg.displayMode ? char : safeStructuredClone(char)
+    run.char = arg.displayMode ? char : triggerCharacter(char)
     run.varChanged = false
     run.stopSending = arg.stopSending ?? false
     const CharacterlowLevelAccess = run.char.lowLevelAccess ?? false
@@ -1102,8 +1119,9 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     // user opened another bot), and "the current chat" is then not this one.
     // (ownerCharIndex / ownerChatIndex / ownerChat / setOwnerCharacter: run.ts)
     run.ownerChaId = run.char.chaId
-    run.ownerChatId = (arg.chat ?? run.char.chats?.[activeChatIndexOf(run.char)])?.id
-    run.chat = arg.displayMode ? arg.chat : safeStructuredClone(arg.chat ?? run.char.chats[activeChatIndexOf(run.char)])
+    const targetChat = arg.chat ?? char.chats?.[activeChatIndexOf(char)]
+    run.ownerChatId = targetChat?.id
+    run.chat = arg.displayMode ? arg.chat : safeStructuredClone(targetChat)
     run.currentChat = run.ownerChat()
 
     const previousTriggerId = get(CurrentTriggerIdStore)

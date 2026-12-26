@@ -228,19 +228,12 @@
                     <MoonIcon size={28} />
                 {/if}
             </div>
-            <div aria-live="polite" class="space-y-2">
+            <div aria-live="polite" class="space-y-2 w-full">
                 <h2 class="text-lg font-semibold text-textcolor">{screenRest.switching ? text.current.handoffTitle : text.current.screenRestTitle}</h2>
                 <p class="text-sm leading-relaxed text-textcolor2">
                     {screenRest.switching ? text.current.handoffDesc : screenRest.issue ? text.current[screenRest.issue] : text.current.screenRestDesc}
                 </p>
-                {#if screenRest.switching}
-                <div class="flex w-full flex-col gap-2">
-                    <ShButton variant="outline" onclick={() => { confirmLocal = false; cancelActivation() }}>{language.cancel}</ShButton>
-                    {#if screenRest.canOpenLocal}
-                        <ShButton variant="ghost" onclick={() => { cancelActivation(); void activateDevice(undefined, true) }}>{text.current.handoffLocal}</ShButton>
-                    {/if}
-                </div>
-            {:else}
+                {#if !screenRest.switching}
                     <p class="text-sm font-medium text-textcolor" role="alert">{text.current.inactiveWarning}</p>
                 {/if}
                 {#if !screenRest.switching && screenRest.draft}
@@ -248,7 +241,13 @@
                         screenRest.draft === 'offered' ? text.current.draftOffered : text.current.draftFailed}</p>
                 {/if}
                 {#if screenRest.switching && deviceSyncState.status?.progress}
-                    <progress class="w-full accent-primary" value={deviceSyncState.status.progress.percent} max="100"></progress>
+                    {@const pct = Math.max(0, Math.min(100, Math.round(Number(deviceSyncState.status.progress.percent) || 0)))}
+                    <div class="w-full pt-1 space-y-1">
+                        <div class="w-full h-2 rounded-full bg-selected/80 overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}>
+                            <div class="h-full rounded-full bg-primary transition-[width] duration-300" style="width: {pct > 0 ? pct : 6}%"></div>
+                        </div>
+                        <p class="text-xs text-textcolor2 tabular-nums">{pct}%</p>
+                    </div>
                 {/if}
             </div>
             {#if screenRest.switching}

@@ -39,6 +39,16 @@ describe('hasPinnedContent', () => {
         expect(hasPinnedContent(message('<div class="x-risu-deco">a</div>'))).toBe(true)
         expect(hasPinnedContent(message('<div class="x-risu-tip">a</div>'))).toBe(true)
     })
+    it('queries repeated HUD selectors once and notices same-length replacements immediately', () => {
+        const el = message('<div class="b-hud"></div>')
+        for (let i = 0; i < 40; i++) sheet('.a-hud { position: absolute }')
+        const queries = vi.spyOn(el, 'querySelectorAll')
+        expect(hasPinnedContent(el)).toBe(false)
+        expect(queries.mock.calls.filter(([s]) => s === '.a-hud')).toHaveLength(1)
+        document.head.firstElementChild?.remove()
+        sheet('.b-hud { position: absolute }')
+        expect(hasPinnedContent(el)).toBe(true)
+    })
     it('absolute content: fine with a positioned ancestor inside the message, pinned without one', () => {
         expect(hasPinnedContent(message('<div style="position:relative"><span style="position:absolute;top:0">badge</span></div>'))).toBe(false)
         expect(hasPinnedContent(message('<div><span style="position:absolute;top:0">deco</span></div>'))).toBe(true)

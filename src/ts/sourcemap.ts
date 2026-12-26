@@ -1,160 +1,105 @@
-import { SourceMapConsumer } from 'source-map';
-
-// Initialize the source-map library with the wasm file location
-// @ts-expect-error initialize is a static method but typed as instance method
-SourceMapConsumer.initialize({
-    'lib/mappings.wasm': 'https://cdn.jsdelivr.net/npm/source-map@0.7.4/lib/mappings.wasm'
-});
-
-// Timeout for fetch requests (10 seconds)
-const FETCH_TIMEOUT_MS = 10000;
+import { standaloneWeb } from './web/standalone'
 
 export interface StackTraceTranslationResult {
-    stackTrace: string;
-    didTranslate: boolean;
+    stackTrace: string
+    didTranslate: boolean
+}
+
+interface LineIndex {
+    files: string[]
+    lines: Record<string, number[]>
+}
+
+interface Resolver {
+    resolve(line: number, column: number): string | null
+    destroy?(): void
+}
+
+// Generated columns in the index and in source maps are zero-based. Browser
+// stacks use one-based columns. Only the app's own source lines are indexed.
+export function lookupAppLine(index: LineIndex, line: number, column: number): string | null {
+    const row = index?.lines?.[line]
+    if (!Array.isArray(row) || !row.length || row.length % 3 || column < 1 || line < 1) return null
+    let lo = 0, hi = row.length / 3
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (row[mid * 3] < column) lo = mid + 1
+        else hi = mid
+    }
+    if (!lo) return null
+    const offset = (lo - 1) * 3
+    const file = index.files?.[row[offset + 1]]
+    const original = row[offset + 2]
+    if (!file || !file.startsWith('src/') || !Number.isSafeInteger(original) || original < 1) return null
+    return file + ':' + original
+}
+
+function localFrame(line: string) {
+    const match = line.match(/(https?:\/\/[^\s)]+\.js):(\d+):(\d+)/)
+    if (!match) return null
+    try {
+        const url = new URL(match[1])
+        if (url.origin !== location.origin || url.username || url.password || url.hash || url.search ||
+            !/\/assets\/[\w.-]+\.js$/.test(url.pathname)) return null
+        return { url: url.href, line: Number(match[2]), column: Number(match[3]) }
+    } catch { return null }
+}
+
+async function loadResolver(url: string): Promise<Resolver | null> {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 3_000)
+    try {
+        const res = await fetch(url + (import.meta.env.PROD ? '.frames.json' : '.map'), {
+            method: 'GET', signal: controller.signal, mode: 'same-origin', redirect: 'error',
+        })
+        if (!res.ok) return null
+        const data = await res.json()
+        if (import.meta.env.PROD) {
+            return { resolve: (line, column) => lookupAppLine(data, line, column) }
+        }
+        // Dev builds have the full maps. Keep the optional decoder local too.
+        const { SourceMapConsumer } = await import('source-map')
+        const { default: wasm } = await import('source-map/lib/mappings.wasm?url')
+        // @ts-expect-error initialize is a static method but typed as instance method
+        SourceMapConsumer.initialize({ 'lib/mappings.wasm': wasm })
+        const consumer = await new SourceMapConsumer(data)
+        return {
+            resolve(line, column) {
+                const p = consumer.originalPositionFor({ line, column: Math.max(0, column - 1) })
+                if (!p.source) return null
+                const where = p.source + ':' + p.line + ':' + p.column
+                return p.name ? p.name + ' (' + where + ')' : where
+            },
+            destroy: () => consumer.destroy(),
+        }
+    } catch { return null }
+    finally { clearTimeout(timeout) }
 }
 
 export async function translateStackTrace(stackTrace: string): Promise<StackTraceTranslationResult> {
-    if (!stackTrace) {
-        return {
-            stackTrace: '',
-            didTranslate: false
-        };
+    if (!stackTrace || standaloneWeb) return { stackTrace: stackTrace || '', didTranslate: false }
+    const lines = stackTrace.split('\n')
+    const frames = lines.map(localFrame)
+    const urls = new Set<string>()
+    for (const frame of frames) {
+        if (frame) urls.add(frame.url)
+        if (urls.size >= 12) break
     }
-
-    const stackLines = stackTrace.split('\n');
-    const newStackLines: string[] = [];
-    
-    // Cache for SourceMapConsumer instances to avoid fetching/parsing the same map file multiple times
-    const consumerCache = new Map<string, SourceMapConsumer>();
-    // Track failed URLs to avoid duplicate warnings and repeated fetch attempts
-    const failedUrls = new Map<string, string>(); // url -> error message
-
-    // Step 1: Collect all unique mapUrls from stack trace
-    const urlsToFetch = new Set<string>();
-    const linePattern = /(http[s]?:\/\/[^\s)]+\.js):(\d+):(\d+)/;
-    
-    for (const line of stackLines) {
-        const match = line.match(linePattern);
-        if (match) {
-            const mapUrl = match[1] + '.map';
-            urlsToFetch.add(mapUrl);
-        }
-    }
-
-    if (urlsToFetch.size === 0) {
-        return {
-            stackTrace,
-            didTranslate: false
-        };
-    }
-
-    // Step 2: Fetch all sourcemaps in parallel
-    await Promise.all(
-        Array.from(urlsToFetch).map(async (mapUrl) => {
-            try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-                
-                try {
-                    const mapRes = await fetch(mapUrl, { 
-                        method: 'GET',
-                        signal: controller.signal
-                    });
-                    
-                    clearTimeout(timeoutId);
-                    
-                    if (mapRes.ok) {
-                        try {
-                            const mapContent = await mapRes.json();
-                            const consumer = await new SourceMapConsumer(mapContent);
-                            consumerCache.set(mapUrl, consumer);
-                        } catch (parseError) {
-                            const errorMsg = `Failed to parse sourcemap: ${getFileName(mapUrl)}`;
-                            failedUrls.set(mapUrl, errorMsg);
-                            console.error(errorMsg, parseError);
-                        }
-                    } else {
-                        const errorMsg = `Sourcemap not found: ${getFileName(mapUrl)} (${mapRes.status} ${mapRes.statusText})`;
-                        failedUrls.set(mapUrl, errorMsg);
-                        console.error(errorMsg);
-                    }
-                } catch (fetchError) {
-                    clearTimeout(timeoutId);
-                    
-                    if (fetchError instanceof Error && fetchError.name === 'AbortError') {
-                        const errorMsg = `Sourcemap fetch timed out: ${getFileName(mapUrl)}`;
-                        failedUrls.set(mapUrl, errorMsg);
-                        console.error(errorMsg);
-                    } else {
-                        const errorMsg = `Failed to fetch sourcemap: ${getFileName(mapUrl)}`;
-                        failedUrls.set(mapUrl, errorMsg);
-                        console.error(errorMsg, fetchError);
-                    }
-                }
-            } catch (e) {
-                const errorMsg = `Failed to fetch sourcemap: ${getFileName(mapUrl)}`;
-                failedUrls.set(mapUrl, errorMsg);
-                console.error(errorMsg, e);
-            }
-        })
-    );
-
-    // Step 3: Process all stack lines in parallel while maintaining order
-    let translatedFrameCount = 0;
-    try {
-        const processedLines = await Promise.all(
-            stackLines.map((line) => {
-                const match = line.match(linePattern);
-                if (match) {
-                    const [, url, lineNumber, columnNumber] = match;
-                    const mapUrl = url + '.map';
-                    
-                    const consumer = consumerCache.get(mapUrl);
-                    if (consumer) {
-                        const originalPosition = consumer.originalPositionFor({
-                            line: parseInt(lineNumber),
-                            column: parseInt(columnNumber)
-                        });
-                        if (originalPosition.source) {
-                            translatedFrameCount += 1;
-                            if (originalPosition.name) {
-                                return `    at ${originalPosition.name} (${originalPosition.source}:${originalPosition.line}:${originalPosition.column})`;
-                            }
-                            return `    at ${originalPosition.source}:${originalPosition.line}:${originalPosition.column}`;
-                        }
-                    }
-                }
-                return line;
+    let didTranslate = false
+    // Translate all occurrences together and release the index immediately.
+    await Promise.all([...urls].map(async url => {
+        const resolver = await loadResolver(url)
+        if (!resolver) return
+        try {
+            frames.forEach((frame, i) => {
+                if (frame?.url !== url) return
+                const where = resolver.resolve(frame.line, frame.column)
+                if (!where) return
+                lines[i] = '    at ' + where
+                didTranslate = true
             })
-        );
-        newStackLines.push(...processedLines);
-    } finally {
-        // Clean up all cached consumers
-        for (const consumer of consumerCache.values()) {
-            consumer.destroy();
-        }
-    }
-
-    if (translatedFrameCount === 0) {
-        return {
-            stackTrace,
-            didTranslate: false
-        };
-    }
-
-    return {
-        stackTrace: newStackLines.join('\n'),
-        didTranslate: true
-    };
-}
-
-// Helper function to extract filename from URL for cleaner error messages
-function getFileName(url: string): string {
-    try {
-        const urlObj = new URL(url);
-        return urlObj.pathname.split('/').pop() || url;
-    } catch {
-        return url;
-    }
+        } catch { /* retain any already resolved frames */ }
+        finally { resolver.destroy?.() }
+    }))
+    return { stackTrace: lines.join('\n'), didTranslate }
 }

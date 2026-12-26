@@ -28,7 +28,7 @@
         ClockIcon,
         ImageIcon,
     } from '@lucide/svelte'
-    import { alertConfirm, alertError, alertWait, notifyError, notifySuccess } from 'src/ts/alert'
+    import { alertConfirm, alertError, alertNormalWait, alertWait, alertWaitIfTransitional, notifyError, notifySuccess } from 'src/ts/alert'
     import { forageStorage } from 'src/ts/globalApi.svelte'
     import { setDatabase } from 'src/ts/storage/database.svelte'
     import { decodeRisuSave } from 'src/ts/storage/risuSave'
@@ -195,12 +195,20 @@
 
     async function runAssetCompress() {
         if (assetBusy) return
-        const msg = isKo
-            ? 'PNG/JPEG/BMP 에셋을 WebP로 일괄 변환합니다. 실행 전 자동으로 DB 스냅샷을 저장합니다. 계속할까요?'
-            : 'Convert PNG/JPEG/BMP assets to WebP? A database snapshot is saved automatically before modifying references. Continue?'
+        const msg = (isKo
+            ? '에셋을 WebP로 변환한 뒤 화면을 다시 불러옵니다. 자동 DB 스냅샷에는 원본 이미지가 포함되지 않습니다. 원본을 보관하려면 먼저 전체 백업을 저장하세요.'
+            : 'Convert assets to WebP and reload the screen? The automatic database snapshot excludes the original images. Export a full backup first if you want to keep them.')
+            + (assetDeleteOrphans ? (isKo ? '\n미사용 에셋도 삭제합니다.' : '\nUnused assets will also be deleted.') : '')
         if (!(await alertConfirm(msg))) return
         assetBusy = true
         try {
+            const { prepareAssetCompression } = await import('src/ts/storage/assetCompression')
+            const readyToReload = await prepareAssetCompression()
+            if (!readyToReload) {
+                notifyError(isKo ? '진행 중인 작업을 마치고 채팅과 초안이 저장된 뒤 다시 시도하세요.' : 'Finish other tasks and save your chat and draft before retrying.')
+                return
+            }
+            alertWaitIfTransitional(isKo ? '에셋을 압축하고 있습니다…' : 'Compressing assets…')
             const maxDimNum = Number(assetMaxDim)
             const res = await forageStorage.authFetch('/api/assets/compress/run', {
                 method: 'POST',
@@ -214,11 +222,21 @@
             const json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`)
             assetResult = json
-            notifySuccess(
-                isKo
-                    ? `압축 완료! ${json.converted}개 변환 · ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))} 절약`
-                    : `Done! Converted ${json.converted}, saved ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))}`,
-            )
+            const message = isKo
+                ? `압축 완료! ${json.converted}개 변환 · ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))} 절약`
+                : `Done! Converted ${json.converted}, saved ${fmtBytes((json.savedBytes ?? 0) + (json.orphanBytesFreed ?? 0))}`
+            if (json.reloadRequired || json.converted > 0) {
+                if (readyToReload()) {
+                    await alertNormalWait(message + (isKo ? '\n확인하면 새 에셋 경로를 불러옵니다.' : '\nPress OK to reload the new asset paths.'))
+                    if (readyToReload()) {
+                        location.reload()
+                        return
+                    }
+                }
+                notifyError(isKo ? '압축 중 새 작업이 생겨 자동으로 새로고침하지 않았습니다. 변경 사항을 보관한 뒤 화면을 다시 불러오세요.' : 'New changes prevented automatic reload. Keep a copy of your changes and reload to use the new asset paths.')
+                return
+            }
+            notifySuccess(message)
             await Promise.all([loadSnapshots(), loadStats()])
             assetPreview = null
         } catch (err) {

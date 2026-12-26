@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-    autoCheckDue, compareSemver, installBlockReason, isNewerVersion, parseSemver, parseUpdateStatus, progressPercent,
-    type UpdateStatus,
+    autoCheckDue, compareSemver, installBlockReason, isNewerVersion, parseReleaseCatalog, parseSemver,
+    parseUpdateStatus, progressPercent, versionSwitchBlockReason, type UpdateStatus,
 } from './appUpdateModel'
 
 describe('semver order', () => {
@@ -110,5 +110,64 @@ describe('automatic checks', () => {
         expect(autoCheckDue({ enabled: true, lastAutoCheck: 1000, now: 1000 + 3600_000, minGapMs: 3600_000 })).toBe(true)
         expect(autoCheckDue({ enabled: true, lastAutoCheck: 5000, now: 1000, minGapMs: 3600_000 })).toBe(true)
         expect(autoCheckDue({ enabled: false, lastAutoCheck: null, now: 1000, minGapMs: 0 })).toBe(false)
+    })
+})
+
+describe('version switch / downgrade', () => {
+    it('preserves confirming phase when targetVersion is set for a downgrade', () => {
+        const s = parseUpdateStatus({
+            ...base,
+            current: '1.5.2',
+            phase: 'confirming',
+            available: null,
+            targetVersion: '1.5.1',
+            targetIsDowngrade: true,
+        })!
+        expect(s.phase).toBe('confirming')
+        expect(s.targetVersion).toBe('1.5.1')
+        expect(s.targetIsDowngrade).toBe(true)
+    })
+
+    it('parses release catalog with 0.9.0 floor and github-only URLs', () => {
+        const cat = parseReleaseCatalog({
+            current: 'v1.5.2',
+            repo: 'skylight0331/RisuPost',
+            platform: 'windows',
+            canAutoSwitch: true,
+            minVersion: '0.9.0',
+            cachedAt: 1764000000000,
+            releases: [
+                {
+                    version: '1.5.1',
+                    tag: 'v1.5.1',
+                    publishedAt: '2026-12-26T00:00:00Z',
+                    notes: 'Fixes',
+                    url: 'https://github.com/skylight0331/RisuPost/releases/tag/v1.5.1',
+                    hasUpdaterManifest: true,
+                    assets: {
+                        windowsSetup: 'https://github.com/skylight0331/RisuPost/releases/download/v1.5.1/RisuPost_1.5.1_windows_x64-setup.exe',
+                        macosDmg: 'https://evil.example/bad.dmg',
+                    },
+                },
+                { version: '0.8.9', tag: 'v0.8.9', notes: 'too old', assets: {} },
+                { version: '1.6.0-beta.1', tag: 'v1.6.0-beta.1', notes: 'pre', assets: {} },
+            ],
+        })!
+        expect(cat.current).toBe('1.5.2')
+        expect(cat.canAutoSwitch).toBe(true)
+        expect(cat.releases).toHaveLength(1)
+        expect(cat.releases[0].version).toBe('1.5.1')
+        expect(cat.releases[0].assets.windowsSetup).toContain('github.com')
+        expect(cat.releases[0].assets.macosDmg).toBeNull()
+    })
+
+    it('blocks same, unsupported, busy, or generating version switches', () => {
+        const idle = parseUpdateStatus({ ...base, current: '1.5.2', phase: 'upToDate', available: null })!
+        expect(versionSwitchBlockReason({ status: idle, generating: false, current: '1.5.2', target: '1.5.1' })).toBeNull()
+        expect(versionSwitchBlockReason({ status: idle, generating: false, current: '1.5.2', target: '1.5.2' })).toBe('same')
+        expect(versionSwitchBlockReason({ status: idle, generating: false, current: '1.5.2', target: '0.8.9' })).toBe('unsupported')
+        expect(versionSwitchBlockReason({ status: idle, generating: false, current: '1.5.2', target: '1.5.0-rc.1' })).toBe('unsupported')
+        expect(versionSwitchBlockReason({ status: idle, generating: true, current: '1.5.2', target: '1.5.1' })).toBe('generating')
+        expect(versionSwitchBlockReason({ status: { ...idle, phase: 'downloading' }, generating: false, current: '1.5.2', target: '1.5.1' })).toBe('working')
     })
 })

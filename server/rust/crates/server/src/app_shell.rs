@@ -59,6 +59,46 @@ fn not_moved(n: &str) -> bool {
 
 static SCREEN_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+// A throttled or closed WebView cannot keep the JS lease alive. A native
+// confirmation owns its own hold, handed to the installer only on acceptance.
+static INSTALLS: AtomicUsize = AtomicUsize::new(0);
+pub struct InstallHold(());
+impl Drop for InstallHold {
+    fn drop(&mut self) {
+        INSTALLS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn installing() -> bool {
+    INSTALLS.load(Ordering::SeqCst) > 0
+}
+
+/// spawn_blocking cannot cancel an open OS dialog. Only a request still
+/// awaiting its response can hand an accepted install to the downloader.
+pub struct InstallPermit {
+    pending: std::sync::Weak<InstallHold>,
+    deadline: std::time::Instant,
+}
+
+impl InstallPermit {
+    fn begin() -> (Arc<InstallHold>, Self) {
+        INSTALLS.fetch_add(1, Ordering::SeqCst);
+        let hold = Arc::new(InstallHold(()));
+        let permit = Self {
+            pending: Arc::downgrade(&hold),
+            deadline: std::time::Instant::now() + PICK_TIMEOUT - Duration::from_secs(2),
+        };
+        (hold, permit)
+    }
+
+    pub fn accept(self) -> Option<Arc<InstallHold>> {
+        if std::time::Instant::now() >= self.deadline {
+            return None;
+        }
+        self.pending.upgrade()
+    }
+}
+
 /// The shell says whether the app's screen is showing (Android: activity
 /// started/stopped). Heavy optional background work (the scheduled backup
 /// self-test) waits while it is hidden, when the system is most likely to
@@ -106,6 +146,23 @@ pub trait ShellHooks: Send + Sync + 'static {
     /// Asks the user (natively) and, when they agree, starts the update.
     fn update_install(&self) -> Option<J> {
         None
+    }
+    /// Whether this shell can automatically install a specific release version
+    /// (including downgrading to an earlier compatible release).
+    fn supports_version_switch(&self) -> bool {
+        false
+    }
+    /// Asks the user (natively) and installs the requested release version.
+    fn update_install_version(&self, _version: &str) -> Option<J> {
+        None
+    }
+    /// Shells installing a binary keep the accepted hold through installation.
+    /// Notification-only shells may simply open their release page.
+    fn update_install_guarded(&self, version: Option<&str>, _permit: InstallPermit) -> Option<J> {
+        match version {
+            Some(v) => self.update_install_version(v),
+            None => self.update_install(),
+        }
     }
     /// Desktop tray residency & OS autostart preferences (`/api/app/desktop-prefs`).
     /// `None` = not supported on this shell.
@@ -599,6 +656,8 @@ pub fn router(state: &AppState) -> Option<Router<AppState>> {
             .route("/api/app/update", get(update_status))
             .route("/api/app/update/check", post(update_check))
             .route("/api/app/update/install", post(update_install))
+            .route("/api/app/update/releases", get(update_releases))
+            .route("/api/app/update/install-version", post(update_install_version))
             .route("/api/app/desktop-prefs", get(desktop_prefs_get).put(desktop_prefs_set))
             .layer(axum::Extension(ctx)),
     )
@@ -673,7 +732,263 @@ async fn update_install(State(s): State<AppState>, axum::Extension(c): Ext, Conn
     }
     let Some(h) = c.bridge.hooks() else { return update_unsupported() };
     // Waits for the user's answer in the shell's dialog.
-    let job = tokio::task::spawn_blocking(move || h.update_install());
+    let (_hold, permit) = InstallPermit::begin();
+    let job = tokio::task::spawn_blocking(move || h.update_install_guarded(None, permit));
+    match tokio::time::timeout(PICK_TIMEOUT, job).await {
+        Ok(Ok(Some(v))) => express::ok_json(v),
+        Ok(Ok(None)) => update_unsupported(),
+        _ => express::json(504, &json!({"error": "No answer"})),
+    }
+}
+
+const RELEASE_REPO_RAW: &str = include_str!("../../../../../release-repo.txt");
+const MIN_SWITCH_VERSION: (u64, u64, u64) = (0, 9, 0);
+const RELEASES_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const RELEASES_FORCE_COOLDOWN: Duration = Duration::from_secs(15);
+const MAX_RELEASE_NOTES_CHARS: usize = 12_000;
+
+struct ReleasesCache {
+    fetched_at: std::time::Instant,
+    cached_at_ms: i64,
+    releases: Vec<J>,
+}
+
+static RELEASES_CACHE: LazyLock<Mutex<Option<ReleasesCache>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Parses plain `major.minor.patch` (optional leading `v`, no pre-release/build suffix).
+fn parse_core_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+    let mut parts = trimmed.split('.');
+    let parse_part = |part: Option<&str>| -> Option<u64> {
+        let p = part?;
+        if p.is_empty() || (p.len() > 1 && p.starts_with('0')) || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        p.parse::<u64>().ok()
+    };
+    let maj = parse_part(parts.next())?;
+    let min = parse_part(parts.next())?;
+    let pat = parse_part(parts.next())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((maj, min, pat))
+}
+
+fn parse_github_releases(raw: &[J], repo: &str, min_ver: (u64, u64, u64)) -> Vec<J> {
+    let dl_prefix = format!("https://github.com/{repo}/releases/download/");
+    let rel_prefix = format!("https://github.com/{repo}/releases/");
+    let mut parsed: Vec<((u64, u64, u64), J)> = Vec::new();
+    for item in raw {
+        if item.get("draft").and_then(J::as_bool).unwrap_or(false)
+            || item.get("prerelease").and_then(J::as_bool).unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(tag) = item.get("tag_name").and_then(J::as_str).map(str::trim) else {
+            continue;
+        };
+        let Some(ver) = parse_core_semver(tag) else {
+            continue;
+        };
+        if ver < min_ver {
+            continue;
+        }
+        let version = format!("{}.{}.{}", ver.0, ver.1, ver.2);
+        let html_url = item
+            .get("html_url")
+            .and_then(J::as_str)
+            .filter(|u| u.starts_with(&rel_prefix))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("https://github.com/{repo}/releases/tag/{tag}"));
+        let published_at = item
+            .get("published_at")
+            .and_then(J::as_str)
+            .or_else(|| item.get("created_at").and_then(J::as_str))
+            .map(str::to_string);
+        let notes: String = item
+            .get("body")
+            .and_then(J::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(MAX_RELEASE_NOTES_CHARS)
+            .collect();
+
+        let mut has_updater_manifest = false;
+        let mut windows_setup: Option<String> = None;
+        let mut macos_dmg: Option<String> = None;
+        let mut linux_appimage: Option<String> = None;
+        let mut linux_deb: Option<String> = None;
+        let mut android_arm64: Option<String> = None;
+        let mut android_universal: Option<String> = None;
+        let mut android_fallback: Option<String> = None;
+        let mut ios_ipa: Option<String> = None;
+
+        if let Some(assets) = item.get("assets").and_then(J::as_array) {
+            for asset in assets {
+                let Some(name) = asset.get("name").and_then(J::as_str) else { continue };
+                let Some(url) = asset
+                    .get("browser_download_url")
+                    .and_then(J::as_str)
+                    .filter(|u| u.starts_with(&dl_prefix))
+                else {
+                    continue;
+                };
+                let lower = name.to_ascii_lowercase();
+                if lower == "latest.json" {
+                    has_updater_manifest = true;
+                } else if lower.ends_with("-setup.exe") || lower.ends_with("_x64-setup.exe") {
+                    windows_setup.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with(".dmg") {
+                    macos_dmg.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with(".appimage") {
+                    linux_appimage.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with(".deb") {
+                    linux_deb.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with("_arm64.apk") || lower.ends_with("-arm64.apk") {
+                    android_arm64.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with("_universal.apk") || lower.ends_with("-universal.apk") {
+                    android_universal.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with(".apk") {
+                    android_fallback.get_or_insert_with(|| url.to_string());
+                } else if lower.ends_with(".ipa") {
+                    ios_ipa.get_or_insert_with(|| url.to_string());
+                }
+            }
+        }
+        if android_arm64.is_none() {
+            android_arm64 = android_fallback;
+        }
+        parsed.push((
+            ver,
+            json!({
+                "version": version,
+                "tag": tag,
+                "publishedAt": published_at,
+                "notes": notes,
+                "url": html_url,
+                "hasUpdaterManifest": has_updater_manifest,
+                "assets": {
+                    "windowsSetup": windows_setup,
+                    "macosDmg": macos_dmg,
+                    "linuxAppImage": linux_appimage,
+                    "linuxDeb": linux_deb,
+                    "androidArm64": android_arm64,
+                    "androidUniversal": android_universal,
+                    "iosIpa": ios_ipa,
+                }
+            }),
+        ));
+    }
+    parsed.sort_by(|a, b| b.0.cmp(&a.0));
+    parsed.into_iter().map(|(_, v)| v).collect()
+}
+
+async fn update_releases(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = page_guard(&s, addr, &req, true) {
+        return r;
+    }
+    let force = req
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .any(|kv| kv == "force=1" || kv == "force=true");
+    let repo = RELEASE_REPO_RAW.trim();
+    let platform = if c.platform.is_empty() {
+        crate::routes::misc::node_platform().to_string()
+    } else {
+        c.platform.clone()
+    };
+    let can_auto_switch = c.bridge.hooks().map(|h| h.supports_version_switch()).unwrap_or(false);
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let min_version = format!("{}.{}.{}", MIN_SWITCH_VERSION.0, MIN_SWITCH_VERSION.1, MIN_SWITCH_VERSION.2);
+
+    if let Some(cached) = RELEASES_CACHE.lock_or_recover().as_ref() {
+        let ttl = if force { RELEASES_FORCE_COOLDOWN } else { RELEASES_CACHE_TTL };
+        if cached.fetched_at.elapsed() < ttl {
+            return express::ok_json(json!({
+                "current": current,
+                "repo": repo,
+                "platform": platform,
+                "canAutoSwitch": can_auto_switch,
+                "minVersion": min_version,
+                "cachedAt": cached.cached_at_ms,
+                "releases": cached.releases,
+            }));
+        }
+    }
+
+    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+    let client = match reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(25))
+        .user_agent(format!("RisuPost/{current}"))
+        .build()
+    {
+        Ok(cl) => cl,
+        Err(e) => return express::json(500, &json!({"error": format!("HTTP client error: {e}")})),
+    };
+    let resp = match client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return express::json(502, &json!({"error": format!("Failed to fetch GitHub releases: {e}")})),
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let code = if status.as_u16() == 403 || status.as_u16() == 429 { "RATE_LIMITED" } else { "UPSTREAM_ERROR" };
+        return express::json(
+            502,
+            &json!({"code": code, "error": format!("GitHub Releases API returned HTTP {}", status.as_u16())}),
+        );
+    }
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(e) => return express::json(502, &json!({"error": format!("Failed to read GitHub releases: {e}")})),
+    };
+    let raw: Vec<J> = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(e) => return express::json(502, &json!({"error": format!("Invalid GitHub releases response: {e}")})),
+    };
+    let releases = parse_github_releases(&raw, repo, MIN_SWITCH_VERSION);
+    let now = crate::auth::now_ms();
+    *RELEASES_CACHE.lock_or_recover() = Some(ReleasesCache {
+        fetched_at: std::time::Instant::now(),
+        cached_at_ms: now,
+        releases: releases.clone(),
+    });
+    express::ok_json(json!({
+        "current": current,
+        "repo": repo,
+        "platform": platform,
+        "canAutoSwitch": can_auto_switch,
+        "minVersion": min_version,
+        "cachedAt": now,
+        "releases": releases,
+    }))
+}
+
+async fn update_install_version(State(s): State<AppState>, axum::Extension(c): Ext, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Resp {
+    if let Err(r) = desktop_guard(&s, addr, &req) {
+        return r;
+    }
+    let Some(h) = c.bridge.hooks() else { return update_unsupported() };
+    let body = match json_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let version = body.get("version").as_str().unwrap_or("").trim().to_string();
+    if version.is_empty() || version.len() > 32 || parse_core_semver(&version).is_none() {
+        return express::json(400, &json!({"status": "error", "code": "INVALID_VERSION", "message": "Invalid target version"}));
+    }
+    let (_hold, permit) = InstallPermit::begin();
+    let job = tokio::task::spawn_blocking(move || h.update_install_guarded(Some(&version), permit));
     match tokio::time::timeout(PICK_TIMEOUT, job).await {
         Ok(Ok(Some(v))) => express::ok_json(v),
         Ok(Ok(None)) => update_unsupported(),
@@ -1087,6 +1402,27 @@ async fn open_files_post(State(s): State<AppState>, axum::Extension(c): Ext, Con
 mod tests {
     use super::*;
 
+    #[test]
+    fn late_native_confirmation_cannot_start_an_installer() {
+        let (request, permit) = InstallPermit::begin();
+        drop(request);
+        assert!(permit.accept().is_none());
+
+        let (_request, mut permit) = InstallPermit::begin();
+        permit.deadline = std::time::Instant::now();
+        assert!(permit.accept().is_none());
+        drop(_request);
+
+        let (request, permit) = InstallPermit::begin();
+        let weak = Arc::downgrade(&request);
+        let installer = permit.accept().unwrap();
+        drop(request);
+        assert!(installing());
+        assert!(weak.upgrade().is_some());
+        drop(installer);
+        assert!(weak.upgrade().is_none());
+    }
+
     fn tmp() -> PathBuf {
         let d = std::env::temp_dir().join(format!("risupost-appshell-{}", crate::auth::random_hex(6)));
         std::fs::create_dir_all(d.join("current").join("save")).unwrap();
@@ -1189,5 +1525,57 @@ mod tests {
         // The path-based form keeps its own rule: no PNGs.
         assert_eq!(b.open_files(&[root.join("x.png").to_string_lossy().into_owned()]), 0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parses_github_releases_with_version_floor_and_host_allowlist() {
+        let repo = "skylight0331/RisuPost";
+        let raw = vec![
+            json!({
+                "tag_name": "v1.5.1",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-26T00:00:00Z",
+                "html_url": "https://github.com/skylight0331/RisuPost/releases/tag/v1.5.1",
+                "body": "Release 1.5.1",
+                "assets": [
+                    {"name": "latest.json", "browser_download_url": "https://github.com/skylight0331/RisuPost/releases/download/v1.5.1/latest.json"},
+                    {"name": "RisuPost_1.5.1_windows_x64-setup.exe", "browser_download_url": "https://github.com/skylight0331/RisuPost/releases/download/v1.5.1/RisuPost_1.5.1_windows_x64-setup.exe"},
+                    {"name": "RisuPost_1.5.1_android_arm64.apk", "browser_download_url": "https://github.com/skylight0331/RisuPost/releases/download/v1.5.1/RisuPost_1.5.1_android_arm64.apk"},
+                    {"name": "evil.dmg", "browser_download_url": "https://evil.example/evil.dmg"}
+                ]
+            }),
+            json!({
+                "tag_name": "v0.8.9",
+                "draft": false,
+                "prerelease": false,
+                "assets": []
+            }),
+            json!({
+                "tag_name": "v1.6.0-beta.1",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+            }),
+            json!({
+                "tag_name": "v1.5.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://evil.example/phish",
+                "assets": [
+                    {"name": "RisuPost_1.5.0_macos_universal.dmg", "browser_download_url": "https://github.com/skylight0331/RisuPost/releases/download/v1.5.0/RisuPost_1.5.0_macos_universal.dmg"}
+                ]
+            }),
+        ];
+        let list = parse_github_releases(&raw, repo, (0, 9, 0));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["version"], "1.5.1");
+        assert_eq!(list[0]["hasUpdaterManifest"], true);
+        assert!(list[0]["assets"]["windowsSetup"].as_str().unwrap().ends_with("-setup.exe"));
+        assert!(list[0]["assets"]["androidArm64"].as_str().unwrap().ends_with("_arm64.apk"));
+        assert!(list[0]["assets"]["macosDmg"].is_null(), "off-repo download URL must be ignored");
+        assert_eq!(list[1]["version"], "1.5.0");
+        assert_eq!(list[1]["url"], "https://github.com/skylight0331/RisuPost/releases/tag/v1.5.0");
+        assert!(list[1]["assets"]["macosDmg"].as_str().unwrap().ends_with(".dmg"));
     }
 }

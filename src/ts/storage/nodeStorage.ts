@@ -6,6 +6,7 @@
 // Server counterpart: server/node/server.cjs (createServerJwt, checkAuth,
 // /api/login, /api/token/refresh)
 import { dataEpoch } from '../sync/dataEpoch'
+import { readBootView, saveBootView } from './bootView'
 import { language } from "src/lang"
 import { alertInput, waitAlert, notifyError } from "../alert"
 import { decodeRisuSave, encodeRisuSaveLegacy } from "./risuSave"
@@ -280,6 +281,11 @@ export type AssetManifestOperation =
     | { type: 'rename'; index: number; name: string }
     | { type: 'replace'; index: number; item: AssetManifestTuple }
 
+export interface BootFlags {
+    accountImportBlocking?: boolean
+    bootBackupReminder?: boolean
+}
+
 export class NodeStorage{
     private static readonly BULK_WRITE_CLIENT_BATCH = 20
 
@@ -305,6 +311,7 @@ export class NodeStorage{
     _lastDbEtag: string | null = null
 
     private _lastDbWriteDiagnostics: PatchHashDiagnostics | null = null
+    private _bootFlags: BootFlags | null = null
     authChecked = false
     private cachedJwt: { token: string; expiresAt: number } | null = null
     private static sessionInitialized = false
@@ -348,17 +355,19 @@ export class NodeStorage{
 
     private async _doInitSession() {
         try {
-            const ok = await authRequest('/api/session', {
+            const registered = await authRequest('/api/session', {
                 method: 'POST',
                 headers: {
                     'risu-auth': await this.createAuth(),
                     'x-session-id': NodeStorage.sessionId,
                 },
             }, async (res) => res.ok)
-            if (ok) {
+            if (registered) {
+                // A stale registration is still final for this page. Repeating
+                // it on the next read would make an outdated DB look fresh.
                 NodeStorage.sessionInitialized = true
             }
-            // Non-ok (400/401/500): will retry on next checkAuth() call.
+            // Non-ok registration: retry on the next checkAuth() call.
         } catch {
             // Network error or no answer in time: will retry on next checkAuth() call.
         } finally {
@@ -538,7 +547,8 @@ export class NodeStorage{
     private async authFetchOnce(input: RequestInfo | URL, init: RequestInit = {}, retry = true) {
         await this.checkAuth()
         const headers = new Headers(init.headers)
-        headers.set('risu-auth', await this.createAuth())
+        const sentToken = await this.createAuth()
+        headers.set('risu-auth', sentToken)
         headers.set('x-session-id', NodeStorage.sessionId)
         if (isUserActive()) headers.set('x-user-active', '1')
 
@@ -557,8 +567,12 @@ export class NodeStorage{
         }
 
         if(retry && await this.shouldRetryAuth(response)){
-            this.authChecked = false
-            this.cachedJwt = null
+            // Only invalidate if another concurrent request has not already refreshed to a newer token;
+            // otherwise 10 concurrent writes could hit /api/shell-login 10 times and trip the rate limiter.
+            if (!this.cachedJwt || this.cachedJwt.token === sentToken) {
+                this.authChecked = false
+                this.cachedJwt = null
+            }
             await this.checkAuth()
             return this.authFetchOnce(input, init, false)
         }
@@ -634,33 +648,70 @@ export class NodeStorage{
         this._lastDbWriteDiagnostics = null
         return diagnostics
     }
-    async getItem(key:string):Promise<Buffer> {
+    getBootFlags(): BootFlags | null {
+        return this._bootFlags
+    }
+
+    // Confirmation happens only after successful decode and normalization.
+    // A WeakMap lets a failed boot release the untrusted bytes immediately.
+    private bootReads = new WeakMap<Uint8Array, { etag: string, epoch: string, token: string, cached: boolean }>()
+
+    confirmBootRead(bytes: Uint8Array, valid: boolean): boolean {
+        const read = this.bootReads.get(bytes)
+        if (!read) return false
+        this.bootReads.delete(bytes)
+        if (!valid) void saveBootView(null, read.token)
+        else {
+            dataEpoch.database(read.epoch)
+            if (!read.cached) void saveBootView({ etag: read.etag, epoch: read.epoch, data: bytes }, read.token)
+        }
+        return read.cached
+    }
+
+    async getItem(key:string, boot = false):Promise<Buffer> {
         const headers: Record<string, string> = {
             'file-path': Buffer.from(key, 'utf-8').toString('hex')
         }
-
-        if (key === 'database/database.bin') headers['x-risu-sync-epoch'] = '1'
-        const da = await this.authFetch('/api/read', { method: "GET", headers })
+        const isMainDb = key === 'database/database.bin'
+        if (isMainDb) headers['x-risu-sync-epoch'] = '1'
+        const shell = (globalThis as { __RISUPOST_SHELL__?: { token?: string } }).__RISUPOST_SHELL__
+        const token = boot && isMainDb && this._bootFlags && typeof shell?.token === 'string' ? shell.token : ''
+        const cached = token ? await readBootView(token) : null
+        if (cached) headers['if-none-match'] = '"' + cached.etag + '"'
+        const fetchItem = () => this.authFetch('/api/read', {
+            method: 'GET', headers: { ...headers }, ...(isMainDb ? { cache: 'no-store' as const } : {}),
+        })
+        let da = await fetchItem()
+        if (isMainDb && da.status === 304) {
+            if (cached && da.headers.get('x-db-etag') === cached.etag && da.headers.get('x-risu-sync-epoch') === cached.epoch) {
+                this._lastDbEtag = cached.etag
+                const bytes = Buffer.from(cached.data.buffer, cached.data.byteOffset, cached.data.byteLength)
+                this.bootReads.set(bytes, { etag: cached.etag, epoch: cached.epoch, token, cached: true })
+                return bytes
+            }
+            // A proxy, old server, or a changed sync epoch must not select an
+            // unverified value. Retry just once without a conditional header.
+            delete headers['if-none-match']
+            da = await fetchItem()
+        }
         if(da.status < 200 || da.status >= 300){
-            // 0.8.6: a folder in 0.9.0+'s storage format (newStorageFormat.ts).
             const newFormat = await newStorageFormatErrorFrom(da)
             if (newFormat) throw newFormat
             throw await this.storageRequestError('getItem', da)
         }
-
-        if (key === 'database/database.bin') dataEpoch.database(da.headers.get('x-risu-sync-epoch'))
-        // Capture ETag for database.bin
-        const etag = da.headers.get('x-db-etag')
-        if (etag) {
-            this._lastDbEtag = etag
-        }
-
         const data = Buffer.from(await da.arrayBuffer())
-        if (data.length === 0){
-            return null
+        if (isMainDb) {
+            const epoch = da.headers.get('x-risu-sync-epoch')
+            const etag = da.headers.get('x-db-etag')
+            this._lastDbEtag = etag
+            if (token && data.length && etag && epoch) {
+                this.bootReads.set(data, { etag, epoch, token, cached: false })
+            } else {
+                dataEpoch.database(epoch)
+                if (token) void saveBootView(null, token)
+            }
         }
-
-        return data
+        return data.length ? data : null
     }
     async keys(prefix: string = ''):Promise<string[]>{
         const headers: Record<string, string> = {
@@ -718,14 +769,26 @@ export class NodeStorage{
     private async loginWithShellToken(): Promise<boolean> {
         const token = (globalThis as { __RISUPOST_SHELL__?: { token?: unknown } }).__RISUPOST_SHELL__?.token
         if (typeof token !== 'string' || token === '') return false
+        // Token renewal does not reload this tab's DB. Never update the
+        // writer-lock boot time after another device has taken over.
+        const boot = !NodeStorage.sessionInitialized
         const data = await authRequest('/api/shell-login', {
             method: 'POST',
-            body: JSON.stringify({ token }),
+            body: JSON.stringify(boot ? { token, sessionId: NodeStorage.sessionId } : { token }),
             headers: { 'content-type': 'application/json' },
         }, async (res) => res.ok ? await res.json() : null)
         if (!data?.token) return false
         this.cachedJwt = { token: data.token, expiresAt: Date.now() + 5 * 60 * 1000 }
         this.authChecked = true
+        if (data.sessionRegistered === true || data.stale === true) {
+            NodeStorage.sessionInitialized = true
+        }
+        if (typeof data.accountImportBlocking === 'boolean' || typeof data.bootBackupReminder === 'boolean') {
+            this._bootFlags = {
+                accountImportBlocking: typeof data.accountImportBlocking === 'boolean' ? data.accountImportBlocking : undefined,
+                bootBackupReminder: typeof data.bootBackupReminder === 'boolean' ? data.bootBackupReminder : undefined,
+            }
+        }
         return true
     }
 

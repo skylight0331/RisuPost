@@ -32,6 +32,7 @@ describe('translateStackTrace', () => {
     const fetchMock = vi.fn()
 
     beforeEach(() => {
+        vi.stubGlobal('location', new URL('http://localhost:4173/'))
         originalPositionFor.mockReset()
         destroy.mockReset()
         MockSourceMapConsumer.mockClear()
@@ -41,7 +42,32 @@ describe('translateStackTrace', () => {
     })
 
     afterEach(() => {
+        vi.unstubAllEnvs()
         vi.unstubAllGlobals()
+    })
+
+    it('looks up production frames locally, leaves vendor frames alone and fetches each bundle once', async () => {
+        vi.stubEnv('PROD', true)
+        fetchMock.mockResolvedValue({
+            ok: true,
+            json: async () => ({ files: ['src/ts/plugins/apiV3/factory.ts'], lines: { 660: [41, 0, 747, 90, -1, 0, 2553, 0, 905] } }),
+        })
+        const url = 'http://localhost:4173/assets/plugins.svelte-Cv2_vsf4.js'
+        const trace = ['Error: test', ...[41, 42, 91, 2554].map(column => '    at ' + url + ':660:' + column)]
+        const result = await translateStackTrace(trace.join('\n'))
+        expect(result.didTranslate).toBe(true)
+        expect(result.stackTrace.split('\n')).toEqual([
+            trace[0], trace[1], '    at src/ts/plugins/apiV3/factory.ts:747', trace[3], '    at src/ts/plugins/apiV3/factory.ts:905',
+        ])
+        expect(fetchMock).toHaveBeenCalledOnce()
+        expect(fetchMock).toHaveBeenCalledWith(url + '.frames.json', expect.objectContaining({ mode: 'same-origin' }))
+        expect(MockSourceMapConsumer).not.toHaveBeenCalled()
+    })
+
+    it('does not issue requests to foreign hosts or arbitrary local routes from a plugin stack', async () => {
+        const trace = 'at https://other.example/assets/x.js:1:2\nat http://localhost:4173/api/test.js:1:2'
+        expect((await translateStackTrace(trace)).didTranslate).toBe(false)
+        expect(fetchMock).not.toHaveBeenCalled()
     })
 
     it('returns translated stack frames when sourcemaps resolve', async () => {

@@ -23,8 +23,40 @@ export interface UpdateStatus {
     checkedAt: number | null
     error: { code: string, message: string } | null
     progress: { received: number, total: number | null } | null
+    targetVersion?: string | null
+    targetIsDowngrade?: boolean
     releasePage: string
     testBuild: boolean
+}
+
+export interface ReleaseAssetLinks {
+    windowsSetup: string | null
+    macosDmg: string | null
+    linuxAppImage: string | null
+    linuxDeb: string | null
+    androidArm64: string | null
+    androidUniversal: string | null
+    iosIpa: string | null
+}
+
+export interface ReleaseVersionEntry {
+    version: string
+    tag: string
+    publishedAt: string | null
+    notes: string
+    url: string
+    hasUpdaterManifest: boolean
+    assets: ReleaseAssetLinks
+}
+
+export interface ReleaseCatalog {
+    current: string
+    repo: string
+    platform: string
+    canAutoSwitch: boolean
+    minVersion: string
+    cachedAt: number | null
+    releases: ReleaseVersionEntry[]
 }
 
 const PHASES: UpdatePhase[] = ['idle', 'checking', 'upToDate', 'available', 'confirming', 'downloading', 'verifying', 'installing', 'failed']
@@ -105,7 +137,11 @@ export function parseUpdateStatus(raw: unknown): UpdateStatus | null {
             available = { version: version.replace(/^v/, ''), notes: str(a.notes, 20000), date: num(a.date) }
         }
     }
-    if (!available && (phase === 'available' || phase === 'confirming')) phase = 'upToDate'
+    const rawTarget = str(r.targetVersion, 64)
+    const targetVersion = rawTarget && parseSemver(rawTarget) ? rawTarget.replace(/^v/, '') : null
+    const targetIsDowngrade = r.targetIsDowngrade === true
+    if (!available && phase === 'available') phase = 'upToDate'
+    if (!available && !targetVersion && phase === 'confirming') phase = 'upToDate'
     let error: UpdateStatus['error'] = null
     if (r.error && typeof r.error === 'object') {
         const e = r.error as Record<string, unknown>
@@ -127,6 +163,7 @@ export function parseUpdateStatus(raw: unknown): UpdateStatus | null {
         checkedAt: num(r.checkedAt),
         error,
         progress,
+        ...(targetVersion ? { targetVersion, targetIsDowngrade } : {}),
         releasePage: /^https:\/\/github\.com\//.test(page) ? page : '',
         testBuild: r.testBuild === true,
     }
@@ -163,4 +200,82 @@ export function autoCheckDue(input: { enabled: boolean, lastAutoCheck: number | 
     const elapsed = input.now - input.lastAutoCheck
     // A clock set back counts as due rather than never.
     return elapsed < 0 || elapsed >= input.minGapMs
+}
+
+function githubUrl(v: unknown): string | null {
+    const u = str(v, 500)
+    return /^https:\/\/github\.com\//.test(u) ? u : null
+}
+
+/** Parses `/api/app/update/releases` output, keeping only verified github.com release links. */
+export function parseReleaseCatalog(raw: unknown): ReleaseCatalog | null {
+    if (!raw || typeof raw !== 'object') return null
+    const r = raw as Record<string, unknown>
+    const current = str(r.current, 64).replace(/^v/, '')
+    if (!parseSemver(current)) return null
+    const repo = str(r.repo, 200)
+    const minVersion = str(r.minVersion, 64).replace(/^v/, '') || '0.9.0'
+    const list = Array.isArray(r.releases) ? r.releases : []
+    const releases: ReleaseVersionEntry[] = []
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        const o = item as Record<string, unknown>
+        const version = str(o.version, 64).replace(/^v/, '')
+        const parsed = parseSemver(version)
+        if (!parsed || parsed.pre.length > 0) continue
+        const cmpMin = compareSemver(version, minVersion)
+        if (cmpMin === null || cmpMin < 0) continue
+        const a = (o.assets && typeof o.assets === 'object' ? o.assets : {}) as Record<string, unknown>
+        const url = githubUrl(o.url) ?? (repo ? `https://github.com/${repo}/releases/tag/v${version}` : '')
+        releases.push({
+            version,
+            tag: str(o.tag, 64) || `v${version}`,
+            publishedAt: typeof o.publishedAt === 'string' ? o.publishedAt.slice(0, 64) : null,
+            notes: str(o.notes, 12000),
+            url,
+            hasUpdaterManifest: o.hasUpdaterManifest === true,
+            assets: {
+                windowsSetup: githubUrl(a.windowsSetup),
+                macosDmg: githubUrl(a.macosDmg),
+                linuxAppImage: githubUrl(a.linuxAppImage),
+                linuxDeb: githubUrl(a.linuxDeb),
+                androidArm64: githubUrl(a.androidArm64),
+                androidUniversal: githubUrl(a.androidUniversal),
+                iosIpa: githubUrl(a.iosIpa),
+            },
+        })
+    }
+    return {
+        current,
+        repo,
+        platform: str(r.platform, 32),
+        canAutoSwitch: r.canAutoSwitch === true,
+        minVersion,
+        cachedAt: num(r.cachedAt),
+        releases,
+    }
+}
+
+export type VersionSwitchBlock = InstallBlock | 'same' | 'unsupported'
+
+/** Why a manual version switch / downgrade must not start now, or null when it may. */
+export function versionSwitchBlockReason(input: {
+    status: UpdateStatus | null
+    generating: boolean
+    current: string
+    target: string
+    minVersion?: string
+}): VersionSwitchBlock | null {
+    const min = input.minVersion ?? '0.9.0'
+    const parsedTarget = parseSemver(input.target)
+    if (!parsedTarget || parsedTarget.pre.length > 0) return 'unsupported'
+    const cmpMin = compareSemver(input.target, min)
+    if (cmpMin === null || cmpMin < 0) return 'unsupported'
+    const cmpCur = compareSemver(input.target, input.current)
+    if (cmpCur === 0) return 'same'
+    const phase = input.status?.phase
+    if (phase === 'checking' || phase === 'confirming' || phase === 'downloading'
+        || phase === 'verifying' || phase === 'installing') return 'working'
+    if (input.generating) return 'generating'
+    return null
 }

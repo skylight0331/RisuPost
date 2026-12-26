@@ -78,11 +78,24 @@ pub fn router(state: &AppState) -> Router<AppState> {
     if env_flag_off(state, "RISUPOST_CONTAINERS") {
         return Router::new();
     }
-    // left over from a previous run (no session can refer to them any more)
-    let dir = tmp_dir(state);
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let _ = std::fs::remove_file(e.path());
+    // Snapshot the old, randomly named paths before serving requests. Listing
+    // the directory from the worker could delete a newly started upload/export.
+    let stale: Vec<_> = std::fs::read_dir(tmp_dir(state))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    if !stale.is_empty() {
+        let remove_stale = move || {
+            for path in stale {
+                let _ = std::fs::remove_file(path);
+            }
+        };
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn_blocking(remove_stale);
+        } else {
+            remove_stale();
         }
     }
     Router::new()

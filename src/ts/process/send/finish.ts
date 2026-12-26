@@ -32,9 +32,12 @@ let termuxNotifyUnavailable = false
 
 export async function sendAutoContinue(ctx: SendContext): Promise<boolean | undefined> {
     let needsAutoContinue = false
-    const resultTokens = await ctx.owned(tokenize(ctx.result)) + (ctx.arg.usedContinueTokens || 0)
-    if(DBState.db.autoContinueMinTokens > 0 && resultTokens < DBState.db.autoContinueMinTokens){
-        needsAutoContinue = true
+    let resultTokens = ctx.arg.usedContinueTokens || 0
+    if (DBState.db.autoContinueMinTokens > 0) {
+        resultTokens += await ctx.owned(tokenize(ctx.result))
+        if (resultTokens < DBState.db.autoContinueMinTokens) {
+            needsAutoContinue = true
+        }
     }
 
     if(DBState.db.autoContinueChat && (!isLastCharPunctuation(ctx.result))){

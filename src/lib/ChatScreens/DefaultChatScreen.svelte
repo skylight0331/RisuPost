@@ -24,7 +24,8 @@
     import ReadingModeBar from './ReadingModeBar.svelte';
     import RpgStateHud from './RpgStateHud.svelte';
     import { parseSlashCommand, rollDiceExpression, type SlashCommandDef } from 'src/ts/chatTools/slashCommands';
-    import { reissueMessageIds } from 'src/ts/chatClone';
+    import { branchChat } from 'src/ts/chatClone';
+    import { cloneVars, getTurnSnapshots, replaceTurnSnapshots, snapshotsForMessages } from 'src/ts/chatTools/rpgStateSnapshots'
     import { recordBranchLink } from 'src/ts/chatManage/branchTree';
     import { openSettings, SettingsRoute } from 'src/ts/routing';
     import { getModelList } from 'src/ts/model/modellist';
@@ -256,9 +257,8 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                 const parentId = chat.id
                 const fromIndex = Math.max(0, chat.message.length - 1)
                 const fromMsgId = chat.message[fromIndex]?.chatId
-                const copy = reissueMessageIds($state.snapshot(chat), chat.message.map(m => m.chatId))
+                const copy = branchChat($state.snapshot(chat), fromIndex)
                 copy.name = createChatCopyName(chat.name || 'Chat', 'Branch')
-                copy.id = v4()
                 chara.chats.unshift(copy)
                 recordBranchLink(chara, copy.id, { parentId, fromIndex, fromMsgId })
                 changeChatTo(0)
@@ -1064,10 +1064,13 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         // Preserve trailing comment/disabled messages (e.g. branch comments)
         // The click waits a tick (Chat.svelte): the chat may be gone or shorter by now.
         const selectedChar = DBState.db.characters[$selectedCharID]
-        const sourceMessages = selectedChar?.chats?.[selectedChar.chatPage]?.message
+        const sourceChat = selectedChar?.chats?.[selectedChar.chatPage]
+        const sourceMessages = sourceChat?.message
         if (!Array.isArray(sourceMessages)) return
         let cha = safeStructuredClone(sourceMessages)
-        const originalMessages = safeStructuredClone(cha)
+        // The retry works on a detached copy. Keep the original array for
+        // rollback without a second full clone of a long conversation.
+        const originalMessages = sourceMessages
         if(cha.length === 0) return
         openMenu = false
 
@@ -1090,7 +1093,11 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             let msg = cha.pop()
             if(!msg) return
         }
-        DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message = cha
+        const originalVars = sourceChat.scriptstate && cloneVars(sourceChat.scriptstate)
+        const originalHistory = getTurnSnapshots(sourceChat.id)
+        const previous = snapshotsForMessages(sourceChat.id, cha).at(-1)
+        if (previous) sourceChat.scriptstate = cloneVars(previous.vars)
+        sourceChat.message = cha
         // The chat being rerolled, by id: the user may open another chat or
         // character while the reply generates (0.7.2), so the finishing steps
         // below must not read the selection again.
@@ -1107,6 +1114,8 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         // If generation failed, restore original messages
         if (!generated) {
             rerolledChat.message = originalMessages
+            rerolledChat.scriptstate = originalVars
+            replaceTurnSnapshots(rerolledChat.id, originalHistory)
             return
         }
 

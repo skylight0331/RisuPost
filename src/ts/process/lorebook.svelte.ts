@@ -144,6 +144,19 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
         activated: string
     }[] = []
 
+    // Scope these caches to one activation. Values can change between sends
+    // (or across an await), and regexes must see the original, unstripped text.
+    type Folded = { text: string, compact?: string, words?: Set<string> }
+    const folded = new Map<string, Folded>()
+    function fold(raw: string): Folded {
+        let value = folded.get(raw)
+        if (!value) {
+            value = { text: raw.toLocaleLowerCase().replace(/\{\{\/\/(.+?)\}\}/g,'').replace(/\{\{comment:(.+?)\}\}/g,'') }
+            folded.set(raw, value)
+        }
+        return value
+    }
+    const patterns = new Map<string, RegExp>()
     const searchMatch = (messages:Message[],arg:{
         keys:string[],
         searchDepth:number,
@@ -152,133 +165,70 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
         all?:boolean
         dontSearchWhenRecursive: boolean
     }) => {
-        const sliced = messages.slice(messages.length - arg.searchDepth,messages.length)
-        const newKeys = []
-        for (const key of arg.keys) {
-            const trimmed = key.trim()
-            if (trimmed.length > 0) {
-                newKeys.push(trimmed)
-            }
-        }
-        arg.keys = newKeys
-        let mList:{
-            source:string
-            prompt:string
-            data:string
-        }[] = sliced.map((msg, i) => {
-            if(msg.role === 'user'){
-                return {
-                    source: `message ${i} by user`,
-                    prompt: `\x01{{${DBState.db.username}}}:` + msg.data + '\x01',
-                    data: msg.data
-                }
-            }
-            else{
-                return {
-                    source: `message ${i} by char`,
-                    prompt: `\x01{{${msg.name ?? (msg.saying ? findCharacterbyId(msg.saying)?.name : null) ?? char.name}}}:` + msg.data + '\x01',
-                    data: msg.data
-                }
-            }
-        }).concat(
-            arg.dontSearchWhenRecursive ? [] : recursivePrompt.map((msg) => {
-                return {
-                    source: 'lorebook ' + msg.source,
-                    prompt: msg.prompt,
-                    data: msg.data
-                }
-            }))    
-
-        if(arg.regex){
-            const regexes: { regex: RegExp, source: string }[] = []
-            for(const regexString of arg.keys){
-                const parsed = regexString.match(/^\/([\s\S]*)\/([dgimsuvy]*)$/)
-                if(!parsed){
-                    return false
-                }
-                const [, pattern, flags] = parsed
-
-                try {
-                    regexes.push({
-                        regex: new RegExp(pattern, flags),
-                        source: regexString
-                    })
-                } catch (error) {
-                    return false
-                }
-            }
-            for(const mText of mList){
-                for(const {regex, source} of regexes){
-                    regex.lastIndex = 0
-                    if(regex.test(mText.data)){
-                        matchLog.push({
-                            prompt: mText.prompt,
-                            source: mText.source,
-                            activated: source
-                        })
-                        return true
+        const keys = arg.keys.map(key => key.trim()).filter(Boolean)
+        const regexes: RegExp[] = []
+        if (arg.regex) {
+            for (const key of keys) {
+                let pattern = patterns.get(key)
+                if (!pattern) {
+                    const parsed = key.match(/^\/([\s\S]*)\/([dgimsuvy]*)$/)
+                    if (!parsed) return false
+                    try {
+                        pattern = new RegExp(parsed[1], parsed[2])
+                    } catch {
+                        return false
                     }
+                    patterns.set(key, pattern)
                 }
+                regexes.push(pattern)
             }
-            return false
         }
-
-        mList = mList.map((m) => {
-            return {
-                source: m.source,
-                prompt: m.prompt.toLocaleLowerCase().replace(/\{\{\/\/(.+?)\}\}/g,'').replace(/\{\{comment:(.+?)\}\}/g,''),
-                data: m.data.toLocaleLowerCase().replace(/\{\{\/\/(.+?)\}\}/g,'').replace(/\{\{comment:(.+?)\}\}/g,'')
-            }
+        const needles = arg.regex ? [] : keys.map(key => {
+            const lower = key.toLocaleLowerCase()
+            return arg.fullWordMatching ? lower : lower.replace(/ /g, '')
         })
-
-        let allMode = arg.all ?? false
-        let allModeMatched = true
-
-        for(const m of mList){
-            let mText = m.data
-            if(arg.fullWordMatching){
-                const splited = mText.split(' ')
-                for(const key of arg.keys){
-                    if(splited.includes(key.toLocaleLowerCase())){
-                        matchLog.push({
-                            prompt: m.prompt,
-                            source: m.source,
-                            activated: key
-                        })
-                        if(!allMode){
-                            return true
-                        }
-                    }
-                    else if(allMode){
-                        allModeMatched = false
-                    }
+        // A negative slice offset wraps from the end for chats shorter than
+        // the scan window. A depth of zero still allows recursive lore only.
+        const start = Math.max(0, Math.trunc(messages.length - arg.searchDepth) || 0)
+        const count = Math.max(0, messages.length - start)
+        const total = count + (arg.dontSearchWhenRecursive ? 0 : recursivePrompt.length)
+        let allMatched = !!arg.all && !arg.regex
+        for (let i = 0; i < total; i++) {
+            const msg = i < count ? messages[start + i] : undefined
+            const lore = i >= count ? recursivePrompt[i - count] : undefined
+            const data = msg ? msg.data : lore.data
+            const normalized = arg.regex ? undefined : fold(data)
+            for (let k = 0; k < keys.length; k++) {
+                let matches: boolean
+                if (arg.regex) {
+                    regexes[k].lastIndex = 0
+                    matches = regexes[k].test(data)
+                } else if (arg.fullWordMatching) {
+                    normalized.words ??= new Set(normalized.text.split(' '))
+                    matches = normalized.words.has(needles[k])
+                } else {
+                    normalized.compact ??= normalized.text.replace(/ /g, '')
+                    matches = normalized.compact.includes(needles[k])
                 }
-            }
-            else{
-                mText = mText.replace(/ /g,'')
-                for(const key of arg.keys){
-                    const realKey = key.toLocaleLowerCase().replace(/ /g,'')
-                    if(mText.includes(realKey)){
-                        matchLog.push({
-                            prompt: m.prompt,
-                            source: m.source,
-                            activated: key
-                        })
-                        if(!allMode){
-                            return true
-                        }
-                    }
-                    else if(allMode){
-                        allModeMatched = false
-                    }
+                if (!matches) {
+                    allMatched = false
+                    continue
                 }
+                // Rendering the diagnostic string (including character
+                // lookup) is only needed for an actual hit.
+                const user = msg?.role === 'user'
+                const name = msg && (user ? DBState.db.username :
+                    msg.name ?? (msg.saying ? findCharacterbyId(msg.saying)?.name : null) ?? char.name)
+                const prompt = msg ? `\x01{{${name}}}:${data}\x01` : lore.prompt
+                matchLog.push({
+                    prompt: arg.regex ? prompt : fold(prompt).text,
+                    source: msg ? `message ${i} by ${user ? 'user' : 'char'}` : 'lorebook ' + lore.source,
+                    activated: keys[k]
+                })
+                if (arg.regex || !arg.all) return true
             }
         }
-        if(allMode && allModeMatched){
-            return true
-        }
-        return false
-    
+        return allMatched
     }
 
     let matching = true
@@ -302,13 +252,13 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
             lore:boolean
         }|null
     }[] = []
-    let activatedIndexes:number[] = []
+    const activatedIndexes = new Set<number>()
     let disabledUIPrompts:string[] = []
     let matchTimes = 0
     while(matching){
         matching = false
         for(let i=0;i<fullLore.length;i++){
-            if(activatedIndexes.includes(i)){
+            if(activatedIndexes.has(i)){
                 continue
             }
             if(fullLore[i].disabled){
@@ -345,7 +295,7 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
                 activated = false
                 for(let j=0;j<i;j++){
                     if(fullLore[j].id === fullLore[i].id){
-                        if(!activatedIndexes.includes(j)){
+                        if(!activatedIndexes.has(j)){
                             fullLore[i].comment = fullLore[j].comment
                             fullLore[i].content = fullLore[j].content
                             fullLore[i].alwaysActive = true
@@ -645,7 +595,7 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
                     matchedFrom,
                     inject: inject ?? null
                 })
-                activatedIndexes.push(i)
+                activatedIndexes.add(i)
 
                 if(keepActivateAfterMatch){
                     setChatVar('__internal_ka_' + (fullLore[i].id ?? pickHashRand(5555,fullLore[i].content).toString()), 'true')
@@ -724,7 +674,6 @@ export async function loadLoreBookV3Prompt(target?: { charIndex: number, chatInd
 
     //I know this will make token count wrong, but performance is more important here
 
-    console.log('loreinjectionLores', loreinjectionLores)
     for(const lore of loreinjectionLores){
         const foundLoreIndex = activesResorted.findIndex((l) => {
             return l.source === lore.inject.location

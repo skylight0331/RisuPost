@@ -28,7 +28,7 @@ export interface BatchImportResult {
  */
 export async function runBatchImport<T extends BatchImportFile>(
     files: readonly T[],
-    run: (file: T) => Promise<boolean | 'skipped'>,
+    run: (file: T, session: AbortSignal) => Promise<boolean | 'skipped'>,
 ): Promise<BatchImportResult> {
     const result: BatchImportResult = { ok: 0, skipped: 0, failed: [] }
     const total = files.length
@@ -45,12 +45,30 @@ export async function runBatchImport<T extends BatchImportFile>(
         }
         let ok: boolean | 'skipped' = false
         let reason = ''
+        // Server importers can return null after dispatching the handoff.
+        // Stop the whole batch before another file or a summary can replace
+        // the writer-session prompt, even when the importer did not throw.
+        const session = new AbortController()
+        const lost = () => session.abort()
+        window.addEventListener('risu-session-deactivated', lost)
         try {
-            ok = await run(file)
+            ok = await run(file, session.signal)
         } catch (error) {
+            if ((error as { status?: number })?.status === 423) lost()
             reason = error instanceof Error ? error.message : String(error)
             // A single file keeps the importer's usual error dialog.
-            if (!multi) alertError(error)
+            if (!multi && !session.signal.aborted) alertError(error)
+        } finally {
+            window.removeEventListener('risu-session-deactivated', lost)
+        }
+        if (session.signal.aborted) {
+            if (multi) toast.dismiss(toastId)
+            const type = get(alertStore)?.type
+            if (type === 'wait' || type === 'progress') alertClear()
+            if (ok === true) result.ok++
+            else result.failed.push({ name: file.name, reason: reason || language.organize.importUnknownError })
+            result.skipped += total - i - 1
+            return result
         }
         if (ok === 'skipped') {
             result.skipped++

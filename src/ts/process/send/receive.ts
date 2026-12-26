@@ -18,6 +18,18 @@ import { runInlayScreen } from "../inlayScreen";
 import { sayTTS } from "../tts";
 import type { SendContext } from "./context";
 
+// Triggers can move/remove the reply or append messages of their own. Resolve
+// the live chat and the reply again after the last awaited output listener.
+function recordCompletedReply(ctx: SendContext, messageId: string | undefined) {
+    if (!messageId || ctx.abortSignal.aborted) return
+    const chat = ctx.ownTarget()?.chat
+    if (!chat || chat._placeholder) return
+    const index = findMessageIndexByChatId(chat, messageId)
+    const initial = ctx.initialTurn
+    const retained = initial && chat.message[initial.turnIndex]?.chatId === initial.msgId ? initial : undefined
+    if (index >= 0) recordTurnScriptState(chat.id, index, chat.scriptstate, messageId, retained)
+}
+
 export async function sendReceive(ctx: SendContext): Promise<boolean | undefined> {
     ctx.result = ''
     ctx.emoChanged = false
@@ -52,6 +64,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
         const outputMessage = ctx.target().chat.message[msgIndex]
         prefix = outputMessage?.data ?? ''
         if(outputMessage){
+            outputMessage.chatId ??= ctx.generationId
             outputMessage.generationInfo = ctx.generationInfo
             outputMessage.promptInfo = ctx.promptInfo
         }
@@ -73,15 +86,13 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     // during the reply: the writes then skip instead of throwing), and
     // when the message at the index is another one while the reply's
     // own (by chatId) is still in the chat, that one: the reply never
-    // lands in a different message. Without an id (legacy) or with the
-    // id gone, the index is used as before.
+    // lands in a different message. Never fall back to a reused slot.
     const streamTargetMessage = () => {
         const messages = ctx.peekTarget()?.chat?.message
         if (!Array.isArray(messages)) return null
         const atIndex = messages[msgIndex]
         if (outputMessageId && atIndex?.chatId !== outputMessageId) {
-            const own = messages.find((m) => m?.chatId === outputMessageId)
-            if (own) return own
+            return messages.find((m) => m?.chatId === outputMessageId) ?? null
         }
         return atIndex ?? null
     }
@@ -299,7 +310,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
         }
     }
 
-    if(streamAborted || ctx.abortSignal.aborted || !ctx.ownTarget()){
+    if(streamAborted || ctx.abortSignal.aborted || !ctx.ownTarget() || !streamTargetMessage()){
         if (ctx.realChatId) clearPendingSend(ctx.realChatId)
         return false
     }
@@ -348,7 +359,10 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
     }
     ctx.currentChat = ctx.target().chat
     const listenerMessageIndex = findMessageIndexByChatId(ctx.currentChat, outputMessageId)
-    await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, listenerMessageIndex, ctx.abortSignal))
+    if (listenerMessageIndex >= 0) {
+        await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, listenerMessageIndex, ctx.abortSignal))
+        if (receivedStreamingResult) recordCompletedReply(ctx, outputMessageId)
+    }
     if(DBState.db.ttsAutoSpeech){
         await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
     }
@@ -362,22 +376,25 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
     const msgs = (ctx.req.type === 'success') ? [['char',ctx.req.result]] as const 
                 : (ctx.req.type === 'multiline') ? ctx.req.result
                 : []
-    let mrerolls:string[] = []
-    let outputMessageIndex = -1
     let outputMessageId: string | undefined
     for(let i=0;i<msgs.length;i++){
         let msg = msgs[i]
         let mess = msg[1]
         let msgIndex = ctx.target().chat.message.length
+        const continuing = i === 0 && ctx.arg.continue
+        const previous = continuing ? ctx.target().chat.message[msgIndex - 1] : undefined
+        if (continuing && !previous) {
+            if (ctx.realChatId) clearPendingSend(ctx.realChatId)
+            return false
+        }
         let result2 = await ctx.owned(processScriptFull(ctx.nowChatroom, ctx.reformatContent(mess), 'editoutput', msgIndex, {}, ctx.hold))
         if(!ctx.ownTarget()){
             if (ctx.realChatId) clearPendingSend(ctx.realChatId)
             return false
         }
-        if(i === 0 && ctx.arg.continue){
+        if(continuing){
             msgIndex -= 1
-            let beforeChat = ctx.target().chat.message[msgIndex]
-            result2 = await ctx.owned(processScriptFull(ctx.nowChatroom, ctx.reformatContent((beforeChat?.data ?? "") + mess), 'editoutput', msgIndex, {}, ctx.hold))
+            result2 = await ctx.owned(processScriptFull(ctx.nowChatroom, ctx.reformatContent((previous.data ?? "") + mess), 'editoutput', msgIndex, {}, ctx.hold))
             if(!ctx.ownTarget()){
                 if (ctx.realChatId) clearPendingSend(ctx.realChatId)
                 return false
@@ -390,48 +407,36 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
         const inlayResult = runInlayScreen(ctx.currentChar, ctx.result)
         ctx.result = inlayResult.text
         ctx.emoChanged = result2.emoChanged
-        if(i === 0 && ctx.arg.continue){
-            ctx.target().chat.message[msgIndex] = {
-                role: 'char',
+        if(i === 0){
+            const messages = ctx.target().chat.message
+            // Keep the original id on continue. A later inlay must never
+            // overwrite another reply that now occupies the same index.
+            if (continuing && previous.chatId) msgIndex = findMessageIndexByChatId(ctx.target().chat, previous.chatId)
+            if (continuing && (msgIndex < 0 || (!previous.chatId && messages[msgIndex] !== previous))) {
+                if (ctx.realChatId) clearPendingSend(ctx.realChatId)
+                return false
+            }
+            if (!continuing) msgIndex = messages.length
+            outputMessageId = previous?.chatId ?? ctx.generationId
+            messages[msgIndex] = {
+                role: ctx.arg.continue ? 'char' : msg[0],
                 data: ctx.result,
                 saying: ctx.currentChar.chaId,
                 time: Date.now(),
                 generationInfo: ctx.generationInfo,
                 promptInfo: ctx.promptInfo,
-                // Keep the original message identity: older jobs match on it
-                // (jobRecovery secondary match) — see the continue restamp note.
-                chatId: ctx.target().chat.message[msgIndex]?.chatId ?? ctx.generationId,
-            }       
+                chatId: outputMessageId,
+            }
             if(inlayResult.promise){
                 const p = await ctx.owned(inlayResult.promise)
-                const target = ctx.ownTarget()?.chat?.message?.[msgIndex] ?? null
-                if(target) target.data = p
+                const chat = ctx.ownTarget()?.chat
+                const index = chat ? findMessageIndexByChatId(chat, outputMessageId) : -1
+                if (index < 0) {
+                    if (ctx.realChatId) clearPendingSend(ctx.realChatId)
+                    return false
+                }
+                chat.message[index].data = p
             }
-            outputMessageIndex = msgIndex
-            outputMessageId = ctx.target().chat.message[msgIndex]?.chatId
-        }
-        else if(i===0){
-            ctx.target().chat.message.push({
-                role: msg[0],
-                data: ctx.result,
-                saying: ctx.currentChar.chaId,
-                time: Date.now(),
-                generationInfo: ctx.generationInfo,
-                promptInfo: ctx.promptInfo,
-                chatId: ctx.generationId,
-            })
-            const ind = ctx.target().chat.message.length - 1
-            if(inlayResult.promise){
-                const p = await ctx.owned(inlayResult.promise)
-                const target = ctx.ownTarget()?.chat?.message?.[ind] ?? null
-                if(target) target.data = p
-            }
-            mrerolls.push(ctx.result)
-            outputMessageIndex = ind
-            outputMessageId = ctx.target().chat.message[ind]?.chatId
-        }
-        else{
-            mrerolls.push(ctx.result)
         }
         if(DBState.db.ttsAutoSpeech){
             await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
@@ -458,16 +463,10 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
     }
     ctx.currentChat = ctx.target().chat
     if(outputMessageId){
-        outputMessageIndex = findMessageIndexByChatId(ctx.currentChat, outputMessageId)
-        await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, outputMessageIndex, ctx.abortSignal))
-    }
-    if (ctx.currentChat && !ctx.currentChat._placeholder) {
-        const lastIdx = Math.max(0, (ctx.currentChat.message?.length ?? 1) - 1)
-        recordTurnScriptState(
-            ctx.currentChat.id,
-            lastIdx,
-            ctx.currentChat.scriptstate as Record<string, string | number | boolean> | undefined,
-            ctx.currentChat.message?.[lastIdx]?.chatId,
-        )
+        const outputMessageIndex = findMessageIndexByChatId(ctx.currentChat, outputMessageId)
+        if (outputMessageIndex >= 0) {
+            await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, outputMessageIndex, ctx.abortSignal))
+            recordCompletedReply(ctx, outputMessageId)
+        }
     }
 }

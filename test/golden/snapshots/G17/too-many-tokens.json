@@ -22,7 +22,7 @@
       "messages": "string"
     },
     {
-      "alertError": "language.errors.toomuchtoken\n\nRequired Tokens: 1247 / Max Context: 50 / Reserved Output: 10\nMax context source: global max context setting"
+      "alertError": "language.errors.toomuchtoken\n\nRequired Tokens: 1280 / Max Context: 50 / Reserved Output: 10\nMax context source: global max context setting"
     },
     {
       "trackCharacterForSave": "A"
@@ -38,8 +38,8 @@
     }
   ],
   "tokens": {
-    "calls": 13,
-    "total": 1361
+    "calls": 15,
+    "total": 1426
   },
   "chatA": {
     "messages": [

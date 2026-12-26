@@ -1,5 +1,6 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type EditFunction, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type PluginV2ProviderResult, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
+import { SandboxLifetime } from "./sandboxLifetime";
 import { recordPluginLoadEnd, recordPluginLoadStart, recordPluginUnload } from "../profiler.svelte";
 import { yieldTask } from "../../gui/yieldTask";
 import { getDatabase } from "src/ts/storage/database.svelte";
@@ -561,15 +562,6 @@ class SafeMutationObserver {
 
 }
 
-const pluginUnloadCallbacks: Map<string, Function[]> = new Map();
-
-const addPluginUnloadCallback = (pluginName: string, callback: Function) => {
-    if(!pluginUnloadCallbacks.has(pluginName)){
-        pluginUnloadCallbacks.set(pluginName, []);
-    }
-    pluginUnloadCallbacks.get(pluginName)?.push(callback);
-}
-
 const makeMenuUnloadCallback = (menuId:string, menuStore: MenuDef[]) =>{
     return () => {
         const index = menuStore.findIndex(item => item.id === menuId);
@@ -594,18 +586,24 @@ const removePluginChatPanels = (pluginName: string) => {
     }
 }
 
-const unloadV3Plugin = async (pluginName: string) => {
-    const callbacks = pluginUnloadCallbacks.get(pluginName);
-    const instance = v3PluginInstances.find(p => p.name === pluginName);
-    if(instance){
-        const index = v3PluginInstances.findIndex(p => p.name === pluginName);
-        if(index !== -1){
-            v3PluginInstances.splice(index, 1);
-        }
-    }
-    if(callbacks){
-        pluginUnloadCallbacks.delete(pluginName); 
-        let promises: Promise<void>[] = [];
+const unloading = new Map<string, Promise<void>>()
+
+function unloadV3Plugin(pluginName: string) {
+    const pending = unloading.get(pluginName)
+    if (pending) return pending
+    const index = v3PluginInstances.findIndex(p => p.name === pluginName)
+    if (index === -1) return Promise.resolve()
+    const [instance] = v3PluginInstances.splice(index, 1)
+    const task = disposeV3Plugin(instance).finally(() => unloading.delete(pluginName))
+    unloading.set(pluginName, task)
+    return task
+}
+
+async function disposeV3Plugin(instance: V3PluginInstance) {
+    const pluginName = instance.name
+    const callbacks = instance.lifetime.close()
+    if (callbacks.length) {
+        const promises: Promise<unknown>[] = []
         for(const callback of callbacks){
             try {
                 const result = callback();
@@ -777,7 +775,7 @@ const authorizationHeaders = [
     'proxy-authorization',
 ]
 
-const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
+const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement, plugin:RisuPlugin, lifetime:SandboxLifetime) => {
 
     const oldApis = getV2PluginAPIs();
     const getPluginScriptHash = createPluginScriptHashGetter(plugin.script, hasher)
@@ -857,6 +855,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         getChar: getCharacterForPlugin,
         setChar: setCharacterForPlugin,
         addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<PluginV2ProviderResult>, options?: PluginV3ProviderOptions) => {
+            if (lifetime.closed) return
             console.warn(`[WARN] addProvider is a powerful API that can potentially be unsafe if used incorrectly. addProvider's functionality might be limited or changed in future updates to ensure security. please use other APIs if possible.`);
             let provs = get(customProviderStore)
             provs.push(name)
@@ -889,7 +888,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 tokenizer:options?.model?.tokenizer ??  LLMTokenizer.Unknown
             }
             customV3ProviderMetaStore.push(modelData);
-            addPluginUnloadCallback(plugin.name, () => {
+            lifetime.add(() => {
                 // loadV2Plugin() clears the provider map before V3 plugins
                 // unload, so the entry may already be gone; the name and model
                 // entries this call added still have to come out.
@@ -916,17 +915,18 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             func: TTSHookFn<BeforeTTSContext, BeforeTTSResult>,
         ) => {
             registerTTSPreprocessor(func);
-            addPluginUnloadCallback(plugin.name, () => unregisterTTSPreprocessor(func));
+            lifetime.add(() => unregisterTTSPreprocessor(func));
         },
         addTTSPostprocessor: async (
             func: TTSHookFn<AfterTTSContext, AfterTTSResult>,
         ) => {
             registerTTSPostprocessor(func);
-            addPluginUnloadCallback(plugin.name, () => unregisterTTSPostprocessor(func));
+            lifetime.add(() => unregisterTTSPostprocessor(func));
         },
         addRisuScriptHandler: (name: ScriptMode, func: EditFunction) => {
+            if (lifetime.closed) return
             oldApis.addRisuScriptHandler(name, func);
-            addPluginUnloadCallback(plugin.name, () => oldApis.removeRisuScriptHandler(name, func));
+            lifetime.add(() => oldApis.removeRisuScriptHandler(name, func));
         },
         removeRisuScriptHandler: oldApis.removeRisuScriptHandler,
         addRisuReplacer: async (name:string,func:Function) => {
@@ -935,8 +935,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             if(!conf){
                 return;
             }
+            if (lifetime.closed) return
             oldApis.addRisuReplacer(name, func as any);
-            addPluginUnloadCallback(plugin.name, () => oldApis.removeRisuReplacer(name, func as any));
+            lifetime.add(() => oldApis.removeRisuReplacer(name, func as any));
         },
         removeRisuReplacer: oldApis.removeRisuReplacer,
         addRisuChatListener: async (mode:'output', func:Function) => {
@@ -945,8 +946,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             if(!conf){
                 return;
             }
+            if (lifetime.closed) return
             oldApis.addRisuChatListener(mode, func as any);
-            addPluginUnloadCallback(plugin.name, () => oldApis.removeRisuChatListener(mode, func as any));
+            lifetime.add(() => oldApis.removeRisuChatListener(mode, func as any));
         },
         removeRisuChatListener: oldApis.removeRisuChatListener,
         setDatabaseLite: (newDb: any) => {
@@ -1346,6 +1348,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             if(typeof name !== 'string' || name.trim() === ''){
                 throw new Error("name must be a non-empty string");
             }
+            if (lifetime.closed) return null
             const menuId = id || v4()
             const safeCallback = () => {
                 try {
@@ -1375,16 +1378,13 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
             if(!registeredSettingUnloadIds.has(menuId)){
                 registeredSettingUnloadIds.add(menuId)
-                addPluginUnloadCallback(
-                    plugin.name,
-                    makeMenuUnloadCallback(menuId, additionalSettingsMenu)
-                )
+                lifetime.add(makeMenuUnloadCallback(menuId, additionalSettingsMenu))
             }
             return {id: menuId};
         },
         registerBodyIntercepter: async (callback: (body: any, type: string) => any) => {
 
-            if(await getPermission('replacer') === false){
+            if(await getPermission('replacer') === false || lifetime.closed){
                 return null;
             }
             
@@ -1393,7 +1393,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 id,
                 callback
             })
-            addPluginUnloadCallback(plugin.name, () => {
+            lifetime.add(() => {
                 const index = bodyIntercepterStore.findIndex(item => item.id === id);
                 if(index !== -1){
                     bodyIntercepterStore.splice(index, 1);
@@ -1419,6 +1419,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             },
             callback: () => void
         ) => {
+            if (lifetime.closed) return null
             let { name, icon, iconType, location, id: providedId } = arg;
             location = location || 'action';
             if(iconType !== 'html' && iconType !== 'img' && iconType !== 'none'){
@@ -1459,10 +1460,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     store[existingIndex] = menuDef
                     if(!registeredButtonUnloadIds.has(id)){
                         registeredButtonUnloadIds.add(id)
-                        addPluginUnloadCallback(
-                            plugin.name,
-                            makeMenuUnloadCallback(id, store)
-                        )
+                        lifetime.add(makeMenuUnloadCallback(id, store))
                     }
                     return {id}
                 }
@@ -1473,10 +1471,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     additionalFloatingActionButtons.push(menuDef)
                     if(!registeredButtonUnloadIds.has(menuDef.id)){
                         registeredButtonUnloadIds.add(menuDef.id)
-                        addPluginUnloadCallback(
-                            plugin.name,
-                            makeMenuUnloadCallback(menuDef.id, additionalFloatingActionButtons)
-                        )
+                        lifetime.add(makeMenuUnloadCallback(menuDef.id, additionalFloatingActionButtons))
                     }
                     break
                 }
@@ -1484,10 +1479,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     additionalHamburgerMenu.push(menuDef)
                     if(!registeredButtonUnloadIds.has(menuDef.id)){
                         registeredButtonUnloadIds.add(menuDef.id)
-                        addPluginUnloadCallback(
-                            plugin.name,
-                            makeMenuUnloadCallback(menuDef.id, additionalHamburgerMenu)
-                        )
+                        lifetime.add(makeMenuUnloadCallback(menuDef.id, additionalHamburgerMenu))
                     }
                     break
                 }
@@ -1495,10 +1487,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     additionalChatMenu.push(menuDef)
                     if(!registeredButtonUnloadIds.has(menuDef.id)){
                         registeredButtonUnloadIds.add(menuDef.id)
-                        addPluginUnloadCallback(
-                            plugin.name,
-                            makeMenuUnloadCallback(menuDef.id, additionalChatMenu)
-                        )
+                        lifetime.add(makeMenuUnloadCallback(menuDef.id, additionalChatMenu))
                     }
                     break
                 }
@@ -1515,6 +1504,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 className?: string,
             } = {}
         ) => {
+            if (lifetime.closed) return null
             const id = options.id || `${plugin.name}:default`;
 
             if(content === null || content === ''){
@@ -1544,7 +1534,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
             if(!chatPanelUnloadRegistered){
                 chatPanelUnloadRegistered = true;
-                addPluginUnloadCallback(plugin.name, () => removePluginChatPanels(plugin.name));
+                lifetime.add(() => removePluginChatPanels(plugin.name));
             }
             return {id};
         },
@@ -1569,13 +1559,13 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         },
         createMutationObserver(callback: SafeMutationCallback): SafeMutationObserver {
             const observer = new SafeMutationObserver(callback, plugin.name)
-            addPluginUnloadCallback(plugin.name, () => {
+            lifetime.add(() => {
                 observer.disconnect()
             })
             return observer
         },
         onUnload: (callback: () => void) => {
-            addPluginUnloadCallback(plugin.name, callback);
+            if (!lifetime.closed) lifetime.add(callback);
         },
         getFetchLogs: async () => {
             const conf = await getPermission('fetchLogs');
@@ -1799,7 +1789,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         },
         addPluginChannelListener: (channelName: string, callback: Function) => {
             pluginChannel.set(plugin.name + channelName, callback);
-            addPluginUnloadCallback(plugin.name, () => {
+            lifetime.add(() => {
                 pluginChannel.delete(plugin.name + channelName);
             })
         },
@@ -1860,6 +1850,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
 type V3PluginInstance = {
     name: string;
     host: SandboxHost;
+    lifetime: SandboxLifetime;
 }
 
 const v3PluginInstances: V3PluginInstance[] = [];
@@ -1872,9 +1863,10 @@ import { mobileShell } from '../../native/mobileWork'
 let loadEpoch = 0
 export async function loadV3Plugins(plugins:RisuPlugin[]){
     const epoch = ++loadEpoch
-    await Promise.all([...v3PluginInstances].map(async (instance) => {
-        await unloadV3Plugin(instance.name);
-    }));
+    await Promise.all([
+        ...unloading.values(),
+        ...[...v3PluginInstances].map(instance => unloadV3Plugin(instance.name)),
+    ])
     if (epoch !== loadEpoch) return
 
     for(const entry of pluginEventListeners){
@@ -1884,8 +1876,24 @@ export async function loadV3Plugins(plugins:RisuPlugin[]){
 
     // host.run builds an iframe synchronously. Promise.all used to build
     // every multi-MB frame on the desktop before allowing a single paint.
-    // Preserve plugin order and the mobile load watchdog.
+    // On mobile, load in small bounded batches (concurrency 3) so startup
+    // stays fast without spiking WebView memory.
     const mobile = mobileShell()
+    if (mobile && plugins.length > 1) {
+        const MOBILE_CONCURRENCY = 3
+        for (let i = 0; i < plugins.length; i += MOBILE_CONCURRENCY) {
+            if (epoch !== loadEpoch) return
+            const batch = plugins.slice(i, i + MOBILE_CONCURRENCY)
+            await Promise.all(batch.map(async (plugin) => {
+                try {
+                    await executePluginV3(plugin)
+                } catch (error) {
+                    console.error('[plugin] failed to start', plugin.name, error)
+                }
+            }))
+        }
+        return
+    }
     let started = performance.now()
     let bytes = 0
     for (const plugin of plugins) {
@@ -1906,8 +1914,9 @@ export async function loadV3Plugins(plugins:RisuPlugin[]){
 }
 
 export async function reloadV3Plugin(plugin:RisuPlugin){
+    const epoch = loadEpoch
     await unloadV3Plugin(plugin.name);
-    await executePluginV3(plugin);
+    if (epoch === loadEpoch) await executePluginV3(plugin);
 }
 
 // The back key hid a plugin's fullscreen screen that would not close
@@ -1936,33 +1945,33 @@ export async function executePluginV3(plugin:RisuPlugin){
     const iframe = document.createElement('iframe');
     iframe.style.display = "none";
     document.body.appendChild(iframe);
-    const host = new SandboxHost(makeRisuaiAPIV3(iframe, plugin), plugin.name);
+    const lifetime = new SandboxLifetime()
+    const host = new SandboxHost(makeRisuaiAPIV3(iframe, { ...plugin }, lifetime), plugin.name);
     v3PluginInstances.push({
         name: plugin.name,
+        lifetime,
         host
     });
     try {
         host.run(iframe, plugin.script);
         if (mobileShell()) {
-            // srcdoc starts asynchronously. Wait for this frame before creating
-            // another, but never let a stalled subresource block startup.
+            // srcdoc starts asynchronously. Wait for this frame (bounded by
+            // timeout so a stalled subresource never blocks startup).
             await new Promise<void>(resolve => {
                 const finish = () => {
                     clearTimeout(timeout)
                     iframe.removeEventListener('load', finish)
                     resolve()
                 }
-                const timeout = setTimeout(finish, 1500)
+                const timeout = setTimeout(finish, 1200)
                 iframe.addEventListener('load', finish)
             })
-            await new Promise(resolve => setTimeout(resolve, 16))
         }
+        if (lifetime.closed) return
         recordPluginLoadEnd(plugin.name, startedAt);
     } catch (error) {
         recordPluginLoadEnd(plugin.name, startedAt, error);
-        host.terminate()
-        const index = v3PluginInstances.findIndex(instance => instance.host === host)
-        if (index >= 0) v3PluginInstances.splice(index, 1)
+        if (!lifetime.closed) await unloadV3Plugin(plugin.name)
         throw error
     }
     console.log(`[RisuAI Plugin: ${plugin.name}] Loaded API V3 plugin.`);

@@ -85,7 +85,9 @@ it('protects duplicate installs and opens a prefilled bookmark from details', as
     app = mount(RealmMain, { target: document.body })
     await vi.waitFor(() => expect(document.querySelector('.rr-card-title')).toBeTruthy())
     await click('.rr-card-title')
-    await click('.rp-primary + .rp-primary')
+    // Installed cards also have an "update while keeping chats" action.
+    expect(document.querySelector('.rp-foot .rp-secondary')?.textContent).toContain('대화 유지하고 업데이트')
+    await click('.rp-foot .rp-primary:last-of-type')
     expect(downloadRisuHub).not.toHaveBeenCalled()
     expect(document.querySelector('.rp-tools a')?.getAttribute('href')).toBe('https://realm.risuai.net/character/alpha')
     await click('.rp-heart')

@@ -77,6 +77,7 @@ export interface SendContext {
     caculatedChatTokens: number
     tokenizer: ChatTokenizer
     currentChat: Chat
+    initialTurn?: import('../../chatTools/rpgStateSnapshots').TurnVarSnapshot
     maxContextTokens: number
     maxResponseTokens: number
     presetVisionCapable: boolean

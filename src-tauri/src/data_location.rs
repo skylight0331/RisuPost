@@ -24,6 +24,14 @@ pub struct Config {
     pub last_result: Option<LastResult>,
 }
 
+impl Config {
+    /// A disconnected custom drive must go through the missing-folder
+    /// prompt, before the server has a chance to create a new empty DB.
+    pub fn can_start_early(&self) -> bool {
+        self.pending.is_none() && self.current.as_ref().map_or(true, |path| path.is_dir())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
@@ -350,6 +358,23 @@ mod tests {
         fs::write(dir.join("save/sub/b.txt"), "hello").unwrap();
         fs::write(dir.join("desktop-port"), "16001").unwrap();
         fs::write(dir.join(CONFIG_FILE), "{}").unwrap();
+    }
+
+    #[test]
+    fn early_start_requires_an_available_location_and_no_move() {
+        let root = temp_root();
+        let mut config = Config::default();
+        assert!(config.can_start_early());
+        config.current = Some(root.join("disconnected"));
+        assert!(!config.can_start_early());
+        fs::write(root.join("file"), "").unwrap();
+        config.current = Some(root.join("file"));
+        assert!(!config.can_start_early());
+        config.current = Some(root.clone());
+        assert!(config.can_start_early());
+        config.pending = Some(Pending { target: root.join("other"), mode: "move".into() });
+        assert!(!config.can_start_early());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

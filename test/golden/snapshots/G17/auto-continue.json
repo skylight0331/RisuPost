@@ -46,7 +46,7 @@
           },
           {
             "role": "system",
-            "content": "The library never closes.\n\nAuthor note for Alice"
+            "content": "The library never closes.\n\nDragons sleep under the library.\n\nAuthor note for Alice"
           }
         ],
         "biasString": [
@@ -69,7 +69,7 @@
         "generationInfo": {
           "model": "gpt35",
           "generationId": "<uuid:1>",
-          "inputTokens": 1319,
+          "inputTokens": 1353,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {
@@ -135,7 +135,7 @@
           },
           {
             "role": "system",
-            "content": "The library never closes.\n\nAuthor note for Alice\n\n[Continue the last response]"
+            "content": "The library never closes.\n\nDragons sleep under the library.\n\nAuthor note for Alice\n\n[Continue the last response]"
           }
         ],
         "biasString": [
@@ -158,7 +158,7 @@
         "generationInfo": {
           "model": "gpt35",
           "generationId": "<uuid:2>",
-          "inputTokens": 1375,
+          "inputTokens": 1409,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {
@@ -273,8 +273,8 @@
     }
   ],
   "tokens": {
-    "calls": 40,
-    "total": 5429
+    "calls": 42,
+    "total": 5564
   },
   "chatA": {
     "messages": [
@@ -310,7 +310,7 @@
         "generationInfo": {
           "model": "gpt35",
           "generationId": "<uuid:2>",
-          "inputTokens": 1375,
+          "inputTokens": 1409,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {

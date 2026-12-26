@@ -6,6 +6,20 @@ use super::*;
 
 // ── the storage host (runs inside the storage queue) ───────────────────────
 
+/// True when running on Android/iOS (compile-time or shell platform config).
+fn is_mobile_platform(shell_platform: &str) -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+        || shell_platform.eq_ignore_ascii_case("android")
+        || shell_platform.eq_ignore_ascii_case("ios")
+}
+
+/// Only pre-warm the client DB view cache after sync on non-mobile platforms
+/// while the screen is visible; mobile and hidden shells load lazily on demand
+/// to avoid post-sync heap spikes under strict OS LMK limits.
+fn should_prewarm_view_cache(shell_platform: &str, screen_visible: bool) -> bool {
+    !is_mobile_platform(shell_platform) && screen_visible
+}
+
 /// Content fingerprint of the database document (`DocStore::fingerprint`;
 /// legacy: database.bin's bytes, or the chunk hashes of a chunked value).
 fn db_fingerprint(ctx: &DbCtx) -> Result<Option<Vec<u8>>, String> {
@@ -286,10 +300,20 @@ impl LocalStore for ServerHost<'_> {
             .map_err(|e| e.to_string())?;
         lap("write");
         drop(encoded);
-        // The chat bodies load from the new blob when first needed
-        // (`ensure_chat_store`); the screens reload the view anyway, and the
-        // apply reads (and decodes) the new blob right after this.
+        // Invalidate stale view + chat store. On desktop with a visible screen,
+        // pre-warm the lightweight client view cache so the reloading page's
+        // GET /api/read returns from warm memory; skip on mobile or hidden
+        // screens to avoid post-sync RAM spikes under OS LMK limits.
         self.ctx.invalidate(self.st);
+        let platform = self.sync.state.cfg.shell_platform.as_str();
+        if should_prewarm_view_cache(platform, crate::app_shell::screen_visible()) {
+            if self.ctx.load_cache_if_missing(self.st, false).unwrap_or(false) {
+                let _ = self.ctx.view_bytes(self.st);
+                let _ = self.ctx.refresh_etag(self.st);
+            }
+        } else if is_mobile_platform(platform) {
+            let _ = crate::memory::purge_os_allocator();
+        }
         Ok(())
     }
 
@@ -427,5 +451,132 @@ impl Host for MetaOnly<'_> {
     }
     fn set_meta(&mut self, key: &str, v: &Value) {
         self.0.set_meta(key, v)
+    }
+}
+
+#[cfg(test)]
+mod prewarm_tests {
+    use super::*;
+
+    struct VisibleGuard(bool);
+    impl Drop for VisibleGuard {
+        fn drop(&mut self) {
+            crate::app_shell::set_screen_visible(self.0);
+        }
+    }
+
+    fn make_sync_for_platform(platform: &str) -> (Arc<Sync>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("risupost-host-prewarm-{platform}-{}-{}", std::process::id(), crate::auth::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut env = HashMap::new();
+        env.insert("RISUPOST_SHELL_PLATFORM".into(), platform.into());
+        let cfg = crate::config::Config::from_map(env, dir.clone());
+        let state = crate::server::init_state(cfg).unwrap();
+        let lan = Arc::new(Lan::new(APP_TAG, "dev-test".into(), "test".into(), 0));
+        let sync = Arc::new(Sync {
+            state,
+            device_id: "dev-test".into(),
+            device_name: "test".into(),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            vol: Mutex::new(Vol::default()),
+            meta_lock: Mutex::new(()),
+            cache: Mutex::new(DecodedCache::default()),
+            lan,
+            update_hold: tokio::sync::watch::channel(None).0,
+            running: Mutex::new(None),
+            question_wake: Arc::new(tokio::sync::Notify::new()),
+            peer_event: tokio::sync::watch::channel(0).0,
+            ui_event: tokio::sync::watch::channel(0).0,
+            pass_wake: Arc::new(tokio::sync::Notify::new()),
+            standby_wake: Arc::new(tokio::sync::Notify::new()),
+            weak: Mutex::new(Weak::new()),
+        });
+        *sync.weak.lock_or_recover() = Arc::downgrade(&sync);
+        (sync, dir)
+    }
+
+    #[test]
+    fn prewarm_policy_skips_mobile_and_hidden() {
+        assert!(!should_prewarm_view_cache("android", true));
+        assert!(!should_prewarm_view_cache("android", false));
+        assert!(!should_prewarm_view_cache("ios", true));
+        assert!(!should_prewarm_view_cache("ios", false));
+        assert!(!should_prewarm_view_cache("windows", false));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            assert!(should_prewarm_view_cache("windows", true));
+            assert!(should_prewarm_view_cache("", true));
+        }
+    }
+
+    #[tokio::test]
+    async fn replace_raw_db_skips_prewarm_on_mobile_and_hidden_screens() {
+        let _restore = VisibleGuard(crate::app_shell::screen_visible());
+        let sample = crate::jsjson::parse(br#"{"temperature":80,"characters":[],"botPresets":[]}"#).unwrap();
+
+        // 1) Mobile (android), even when visible: must NOT eagerly pre-warm cache/view_bytes.
+        crate::app_shell::set_screen_visible(true);
+        let (mobile_sync, mobile_dir) = make_sync_for_platform("android");
+        let (m_cache, m_view, m_persisted) = mobile_sync
+            .state
+            .with_db({
+                let sync = mobile_sync.clone();
+                let db = sample.clone();
+                move |ctx, st| {
+                    let mut host = ServerHost { sync: &sync, ctx, st, projected: None, edits: HashSet::new() };
+                    host.replace_raw_db(db, PluginWrites::default()).unwrap();
+                    (host.st.cache.is_some(), host.ctx.release_derived(host.st) > 0, host.ctx.doc.size().unwrap().is_some())
+                }
+            })
+            .await;
+        assert!(m_persisted);
+        assert!(!m_cache, "mobile must not eagerly pre-warm DB cache after replace_raw_db");
+        assert!(!m_view, "mobile must not eagerly pre-warm view_bytes after replace_raw_db");
+        drop(mobile_sync);
+        let _ = std::fs::remove_dir_all(&mobile_dir);
+
+        // 2) Desktop when screen is hidden: must NOT eagerly pre-warm.
+        crate::app_shell::set_screen_visible(false);
+        let (hidden_sync, hidden_dir) = make_sync_for_platform("windows");
+        let (h_cache, h_view, h_persisted) = hidden_sync
+            .state
+            .with_db({
+                let sync = hidden_sync.clone();
+                let db = sample.clone();
+                move |ctx, st| {
+                    let mut host = ServerHost { sync: &sync, ctx, st, projected: None, edits: HashSet::new() };
+                    host.replace_raw_db(db, PluginWrites::default()).unwrap();
+                    (host.st.cache.is_some(), host.ctx.release_derived(host.st) > 0, host.ctx.doc.size().unwrap().is_some())
+                }
+            })
+            .await;
+        assert!(h_persisted);
+        assert!(!h_cache, "hidden screen must not eagerly pre-warm DB cache");
+        assert!(!h_view, "hidden screen must not eagerly pre-warm view_bytes");
+        drop(hidden_sync);
+        let _ = std::fs::remove_dir_all(&hidden_dir);
+
+        // 3) Desktop when screen is visible: pre-warms cache and view_bytes.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            crate::app_shell::set_screen_visible(true);
+            let (desk_sync, desk_dir) = make_sync_for_platform("windows");
+            let (d_cache, d_view) = desk_sync
+                .state
+                .with_db({
+                    let sync = desk_sync.clone();
+                    let db = sample;
+                    move |ctx, st| {
+                        let mut host = ServerHost { sync: &sync, ctx, st, projected: None, edits: HashSet::new() };
+                        host.replace_raw_db(db, PluginWrites::default()).unwrap();
+                        (host.st.cache.is_some(), host.ctx.release_derived(host.st) > 0)
+                    }
+                })
+                .await;
+            assert!(d_cache, "visible desktop should pre-warm DB cache");
+            assert!(d_view, "visible desktop should pre-warm view_bytes");
+            drop(desk_sync);
+            let _ = std::fs::remove_dir_all(&desk_dir);
+        }
     }
 }

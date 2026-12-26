@@ -812,6 +812,7 @@ async fn blobs_sync_marks_incomplete_when_source_drops_listed_file() {
     impl BlobSide for FlakySource {
         async fn list(&self) -> Result<blobs::Listing, SyncError> {
             Ok(blobs::Listing {
+                repairs_empty: true,
                 assets: vec![("assets/a.png".into(), 3), ("assets/missing.png".into(), 4)],
                 inlays: vec![],
             })

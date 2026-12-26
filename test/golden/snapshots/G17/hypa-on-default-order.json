@@ -44,6 +44,10 @@
           },
           {
             "role": "system",
+            "content": "Dragons sleep under the library."
+          },
+          {
+            "role": "system",
             "content": "Author note for Alice"
           }
         ],
@@ -67,7 +71,7 @@
         "generationInfo": {
           "model": "gemini-3-flash-preview",
           "generationId": "<uuid:1>",
-          "inputTokens": 1293,
+          "inputTokens": 1326,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {
@@ -104,7 +108,7 @@
     {
       "hypaMemoryV3": {
         "chats": 5,
-        "currentTokens": 1648,
+        "currentTokens": 1681,
         "maxContextTokens": 4000,
         "room": "chat-a",
         "char": "A",
@@ -113,7 +117,7 @@
     },
     {
       "luaEdit": "editRequest",
-      "messages": 8
+      "messages": 9
     },
     {
       "tracker": "start"
@@ -139,8 +143,8 @@
     }
   ],
   "tokens": {
-    "calls": 20,
-    "total": 2649
+    "calls": 22,
+    "total": 2714
   },
   "chatA": {
     "messages": [
@@ -176,7 +180,7 @@
         "generationInfo": {
           "model": "gemini-3-flash-preview",
           "generationId": "<uuid:1>",
-          "inputTokens": 1293,
+          "inputTokens": 1326,
           "outputTokens": 300,
           "maxContext": 4000,
           "stageTiming": {

@@ -317,6 +317,19 @@ struct RunArgs {
     timeout_ms: u64,
 }
 
+static ACTIVE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LAST_JOB_END_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// True while any server-side LLM generation job is running or finished within `cooldown_ms`.
+/// Used to keep heavy background work (scheduled auto-backup) away from generation peaks.
+pub fn busy_or_recent(cooldown_ms: i64) -> bool {
+    if ACTIVE_JOBS.load(Ordering::SeqCst) > 0 {
+        return true;
+    }
+    let last = LAST_JOB_END_MS.load(Ordering::SeqCst);
+    last > 0 && crate::auth::now_ms().saturating_sub(last) < cooldown_ms
+}
+
 impl ModelJobs {
     pub fn open(save_dir: &Path) -> rusqlite::Result<ModelJobs> {
         let journal_dir = save_dir.join("model-jobs");
@@ -356,16 +369,20 @@ impl ModelJobs {
             );
             CREATE INDEX IF NOT EXISTS idx_model_jobs_chat ON model_jobs(chat_id, status);",
         )?;
-        for col in [
-            "kind TEXT NOT NULL DEFAULT 'main'",
-            "model TEXT",
-            "target_origin TEXT",
-            "model_label TEXT",
-            "input_tokens INTEGER",
-            "output_tokens INTEGER",
-            "max_context INTEGER",
-        ] {
-            let _ = db.execute_batch(&format!("ALTER TABLE model_jobs ADD COLUMN {col}"));
+        let user_ver: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+        if user_ver < 1 {
+            for col in [
+                "kind TEXT NOT NULL DEFAULT 'main'",
+                "model TEXT",
+                "target_origin TEXT",
+                "model_label TEXT",
+                "input_tokens INTEGER",
+                "output_tokens INTEGER",
+                "max_context INTEGER",
+            ] {
+                let _ = db.execute_batch(&format!("ALTER TABLE model_jobs ADD COLUMN {col}"));
+            }
+            let _ = db.pragma_update(None, "user_version", 1i64);
         }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS pending_sends (
@@ -376,7 +393,6 @@ impl ModelJobs {
         )?;
         let me = ModelJobs { db: Mutex::new(db), journal_dir, active: Mutex::new(HashMap::new()) };
         me.mark_running_failed("server restart")?;
-        let _ = me.cleanup_terminal();
         Ok(me)
     }
 
@@ -521,6 +537,7 @@ impl ModelJobs {
             let (events, _) = watch::channel(0u64);
             let job = Arc::new(ActiveJob { abort, bytes: AtomicU64::new(0), events });
             self.active.lock_or_recover().insert(id.clone(), job.clone());
+            ACTIVE_JOBS.fetch_add(1, Ordering::SeqCst);
             // Touch the journal so a reader attaching right after the POST finds it.
             let _ = std::fs::File::create(self.journal_path(&id));
             let args = RunArgs {
@@ -662,7 +679,16 @@ impl ModelJobs {
                 )
             })
             .await;
-        self.active.lock_or_recover().remove(&id);
+        if self.active.lock_or_recover().remove(&id).is_some() {
+            LAST_JOB_END_MS.store(crate::auth::now_ms(), Ordering::SeqCst);
+            let mut cur = ACTIVE_JOBS.load(Ordering::SeqCst);
+            while cur > 0 {
+                match ACTIVE_JOBS.compare_exchange(cur, cur - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(next) => cur = next,
+                }
+            }
+        }
         job.bump();
     }
 

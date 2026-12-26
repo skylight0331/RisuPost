@@ -32,7 +32,24 @@ let ScriptingLowLevelIds = new Set<string>()
 let lastRequestResetTime = 0
 let lastRequestsCount = 0
 
+// Wasmoon copies plain arrays into one-based Lua tables. Send only public
+// fields, never the live messages. Keep the JSON bridge for direct *Main
+// callers and for embedded NULs (lua_pushstring would truncate them).
+function chatRows(chat: Chat, start = 0, count = Infinity) {
+    const length = chat.message.length
+    const index = Math.trunc(start) || 0
+    const from = index < 0 ? Math.max(0, length + index) : Math.min(index, length)
+    const end = Math.min(length, from + Math.max(0, Math.floor(count) || 0))
+    const rows: { role: string, data: string, time: number }[] = []
+    for (let i = from; i < end; i++) {
+        const { role, data, time } = chat.message[i]
+        rows.push({ role, data, time: time ?? 0 })
+    }
+    return rows
+}
+
 interface BasicScriptingEngineState {
+    character?: character | simpleCharacterArgument
     code?: string;
     mutex: Mutex;
     inUse?: number;
@@ -206,11 +223,13 @@ export async function runScripted(code:string, arg:{
     // Counted while it runs: a send must not let the send lock go meanwhile
     // (generationPin.yieldLane; the engine of this mode is shared).
     ScriptingEngineState.inUse = (ScriptingEngineState.inUse ?? 0) + 1
+    const accessKey = v4()
     try {
     return await ScriptingEngineState.mutex.runExclusive(() => countScriptRun(async (lane) => {
         // Waited for the engine: the send may have been force-released meanwhile.
         stillOwner()
         ScriptingEngineState.moduleId = arg.moduleId
+        ScriptingEngineState.character = char
         ScriptingEngineState.chat = chat
         ScriptingEngineState.chaId = (char as character)?.chaId
         // A script of a send that Stop force-released may still finish: a
@@ -228,7 +247,7 @@ export async function runScripted(code:string, arg:{
             if(ScriptingEngineState.type === 'lua'){
                 console.log('Creating new Lua engine for mode:', mode)
                 ScriptingEngineState.engine?.global.close()
-                ScriptingEngineState.code = code
+                ScriptingEngineState.code = undefined
                 ScriptingEngineState.engine = await luaFactory.createEngine({injectObjects: true, enableProxy: false})
                 const luaEngine = ScriptingEngineState.engine
                 const editListeners = new Set<string>()
@@ -329,15 +348,20 @@ export async function runScripted(code:string, arg:{
             })
 
             declareAPI('getRecentChatsMain', (id:string, count:number) => {
-                const chats = ScriptingEngineState.chat.message
                 const safeCount = Math.max(0, Math.floor(count || 0))
-                const start = Math.max(0, chats.length - safeCount)
-                return JSON.stringify(chats.slice(start).map((v) => ({
-                    role: v.role,
-                    data: v.data,
-                    time: v.time ?? 0,
-                })))
+                return JSON.stringify(chatRows(ScriptingEngineState.chat, -safeCount, safeCount))
             })
+
+            if (ScriptingEngineState.type === 'lua') {
+                declareAPI('__getChatRows', (_id: string, start?: number, count?: number) => {
+                    const rows = chatRows(ScriptingEngineState.chat, start, count)
+                    if (rows.some(row => typeof row.data !== 'string' || row.data.includes('\0')
+                        || typeof row.role !== 'string' || row.role.includes('\0') || !Number.isFinite(row.time))) {
+                        return JSON.stringify(rows)
+                    }
+                    return rows
+                })
+            }
 
             declareAPI('setChat', (id:string, index:number, value:string) => {
                 if(!ScriptingSafeIds.has(id)){
@@ -396,14 +420,7 @@ export async function runScripted(code:string, arg:{
             })
 
             declareAPI('getFullChatMain', (id:string) => {
-                const data = JSON.stringify(ScriptingEngineState.chat.message.map((v) => {
-                    return {
-                        role: v.role,
-                        data: v.data,
-                        time: v.time ?? 0
-                    }
-                }))
-                return data
+                return JSON.stringify(chatRows(ScriptingEngineState.chat))
             })
 
             declareAPI('sleep', (id:string, time:number) => {
@@ -546,7 +563,7 @@ export async function runScripted(code:string, arg:{
                     return 'Error: Image orientation must be landscape or portrait, received ' + orientation
                 }
 
-                const gen = await generateAIImage(value, char as character, negValue, 'inlay', options)
+                const gen = await generateAIImage(value, ScriptingEngineState.character as character, negValue, 'inlay', options)
                 if(!gen){
                     return 'Error: Image generation failed'
                 }
@@ -846,7 +863,7 @@ export async function runScripted(code:string, arg:{
                 const db = getDatabase()
                 const selectedChar = scriptCharIndex(ScriptingEngineState)
                 const char =db.characters[selectedChar]
-                if(typeof data !== 'string'){
+                if(typeof desc !== 'string'){
                     throw('Invalid data type')
                 }
                 char.desc = desc
@@ -1196,7 +1213,6 @@ export async function runScripted(code:string, arg:{
                 return ''
             })
 
-            console.log('Running Lua code:', code)
             if(ScriptingEngineState.type === 'lua'){
                 await ScriptingEngineState.engine?.doString(luaCodeWrapper(code))
                 if (
@@ -1214,7 +1230,6 @@ export async function runScripted(code:string, arg:{
             }
             ScriptingEngineState.code = code
         }
-        let accessKey = v4()
         if(mode === 'editDisplay'){
             ScriptingEditDisplayIds.add(accessKey)
         }
@@ -1333,8 +1348,6 @@ export async function runScripted(code:string, arg:{
                 }
             }
         }
-        ScriptingSafeIds.delete(accessKey)
-        ScriptingLowLevelIds.delete(accessKey)
         chat = ScriptingEngineState.chat
 
         return {
@@ -1342,7 +1355,18 @@ export async function runScripted(code:string, arg:{
         }
     }, owner))
     } finally {
+        ScriptingEditDisplayIds.delete(accessKey)
+        ScriptingSafeIds.delete(accessKey)
+        ScriptingLowLevelIds.delete(accessKey)
         ScriptingEngineState.inUse = Math.max(0, (ScriptingEngineState.inUse ?? 1) - 1)
+        if (ScriptingEngineState.inUse === 0) {
+            // Cached VMs must not retain the previous trigger's cloned
+            // conversation and variable closures until LRU eviction.
+            ScriptingEngineState.chat = undefined
+            ScriptingEngineState.character = undefined
+            ScriptingEngineState.getVar = undefined
+            ScriptingEngineState.setVar = undefined
+        }
     }
 }
 
@@ -1454,12 +1478,19 @@ function getChat(id, index)
     return json.decode(getChatMain(id, index))
 end
 
+function getChatRange(id, start, count)
+    local rows = __getChatRows(id, start, count)
+    if type(rows) == 'string' then return json.decode(rows) end
+    return rows
+end
+
 function getFullChat(id)
-    return json.decode(getFullChatMain(id))
+    return getChatRange(id, 0, getChatLength(id))
 end
 
 function getRecentChats(id, count)
-    return json.decode(getRecentChatsMain(id, count))
+    local n = math.max(0, math.floor(tonumber(count) or 0))
+    return getChatRange(id, -n, n)
 end
 
 function setFullChat(id, value)

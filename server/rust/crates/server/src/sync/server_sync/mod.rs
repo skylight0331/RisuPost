@@ -476,7 +476,7 @@ impl Sync {
     }
 
     fn updating(&self) -> bool {
-        self.update_hold.borrow().is_some_and(|until| until > Instant::now())
+        crate::app_shell::installing() || self.update_hold.borrow().is_some_and(|until| until > Instant::now())
     }
 
     fn paused_since(&self) -> Option<f64> {
@@ -610,7 +610,9 @@ impl Sync {
         }
         let (ac, ab, au) = crate::assets::blob_sync_summary(self.kv()).unwrap_or((0, 0, 0));
         let (ic, ib, iu) = crate::inlays::InlayStore::new(&self.state.cfg.save_dir()).summary_raw().unwrap_or((0, 0, 0));
-        let summary = format!("{ac}.{ab}.{au}.{ic}.{ib}.{iu}");
+        // A peer upgrading from 1.5.1 must invalidate settled file pairs
+        // even if every file is unchanged. It can now receive empty-file repairs.
+        let summary = format!("r1.{ac}.{ab}.{au}.{ic}.{ib}.{iu}");
         self.vol.lock_or_recover().blob_summary_cache = Some((kv_gen, inlay_gen, Instant::now(), summary.clone()));
         summary
     }

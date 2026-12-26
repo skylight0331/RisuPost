@@ -1,5 +1,5 @@
 import { cardFileName } from './cardFileName'
-import { alertCardExport, alertConfirm, alertError, alertInput, alertNormal, alertStore, alertTOS, alertWait, notifySuccess, notifyError } from "./alert"
+import { alertCardExport, alertClear, alertConfirm, alertError, alertInput, alertNormal, alertStore, alertTOS, alertWait, notifySuccess, notifyError, notifyWarning } from "./alert"
 import { defaultSdDataFunc, type character, setDatabase, type customscript, type loreSettings, type loreBook, type triggerscript, importPreset, getDatabase, setDatabaseLite, appVer, newChatModelDefaults } from "./storage/database.svelte"
 import { checkNullish, decryptBuffer, isKnownUri, selectFileByDom, sleep } from "./util"
 import { language } from "src/lang"
@@ -23,7 +23,9 @@ import { PngChunk } from "./pngChunk"
 import type { OnnxModelFiles } from "./process/transformers"
 import { CharXImporter, CharXWriter, ServerCharXWriter } from "./process/processzip"
 import { exportModuleLegacy, readModule, readModuleFromServerPart, readModuleLegacy, type RisuModule } from "./process/modules"
-import { compressionPassesThrough, ContainerExport, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, ServerPngWriter } from "./process/containerServer"
+import { compressionPassesThrough, ContainerExport, ContainerImportFatalError, ContainerServerError, noteContainerFallback, serverAssetInfo, serverContainersAvailable, serverImport, ServerPngWriter } from "./process/containerServer"
+import { screenRest } from "./sync/screenRest.svelte"
+import { alertStore as alertStoreReadable } from "./stores.svelte"
 import { normalizeOnboarding } from "./onboarding"
 import { runBatchImport } from "./batchImport"
 import { cardVersionString, importKindByName, lowerCaseExtension } from "./cardImportRules"
@@ -73,6 +75,10 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     realmId?: string
     returnCharacter?:T //note That this option only works with v3 charx
 }):Promise<T extends true ? character | number | null : number | null>{
+    if (screenRest.resting) {
+        notifyWarning(language.deviceSync?.inactiveWarning || 'This screen is inactive (read-only). Activate this device first before importing.')
+        return null
+    }
     // Extensions in any case (Bot.CHARX, Card.PNG).
     const lowerName = f.name.toLowerCase()
     if(lowerName.endsWith('json')){
@@ -108,7 +114,17 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         })
 
         // 0.8.0: the server unpacks the zip and stores the assets (null = this page does it)
-        const fromServer = f.data instanceof ReadableStream ? null : await serverImport('charx', f.data)
+        let fromServer: Awaited<ReturnType<typeof serverImport>> = null
+        try {
+            fromServer = f.data instanceof ReadableStream ? null : await serverImport('charx', f.data)
+        } catch (err) {
+            if (err instanceof ContainerImportFatalError && err.status === 423) {
+                const cur = get(alertStoreReadable)?.type
+                if (cur === 'wait' || cur === 'progress') alertClear()
+                return null
+            }
+            throw err
+        }
         const importer = fromServer ? null : new CharXImporter()
         let cardData:string|undefined
         let assetDict:{[key:string]:string}
@@ -118,7 +134,16 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         }
         else{
             importer.alertInfo = true
-            await importer.parse(f.data)
+            try {
+                await importer.parse(f.data)
+            } catch (err) {
+                if ((err as { status?: number })?.status === 423) {
+                    const cur = get(alertStoreReadable)?.type
+                    if (cur === 'wait' || cur === 'progress') alertClear()
+                    return null
+                }
+                throw err
+            }
             cardData = importer.cardData
             assetDict = importer.assets
         }
@@ -143,7 +168,16 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 lorebook = md.lorebook
             }
         }
-        await importer?.done()
+        try {
+            await importer?.done()
+        } catch (err) {
+            if ((err as { status?: number })?.status === 423) {
+                const cur = get(alertStoreReadable)?.type
+                if (cur === 'wait' || cur === 'progress') alertClear()
+                return null
+            }
+            throw err
+        }
         let v = await importCharacterCardSpec(card, undefined, 'normal', assetDict, lorebook, f.returnCharacter, f.realmId)
         if(f.returnCharacter){
             return v as any
@@ -175,9 +209,19 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 
     // 0.8.0: the server reads the chunks and stores the assets (null = this page does it).
     // File input follows the stream rules of PngChunk.readGenerator, Uint8Array the buffer rules.
-    const pngFromServer = f.data instanceof ReadableStream
-        ? null
-        : await serverImport('png', f.data, f.data instanceof Uint8Array ? 'buffer' : 'stream')
+    let pngFromServer: Awaited<ReturnType<typeof serverImport>> = null
+    try {
+        pngFromServer = f.data instanceof ReadableStream
+            ? null
+            : await serverImport('png', f.data, f.data instanceof Uint8Array ? 'buffer' : 'stream')
+    } catch (err) {
+        if (err instanceof ContainerImportFatalError && err.status === 423) {
+            const cur = get(alertStoreReadable)?.type
+            if (cur === 'wait' || cur === 'progress') alertClear()
+            return null
+        }
+        throw err
+    }
     if(pngFromServer && pngFromServer.kind === 'png'){
         readedChara = pngFromServer.chara ? new TextDecoder().decode(pngFromServer.chara) : ''
         readedCCv3 = pngFromServer.ccv3 ? new TextDecoder().decode(pngFromServer.ccv3) : ''

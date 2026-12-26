@@ -65,12 +65,13 @@ vi.stubGlobal("fetch", async (url: string) => {
     };
 });
 
-import { ChatTokenizer, encode, encodeWithTokenizer, strongBan } from "./tokenizer";
+import { ChatTokenizer, encode, encodeWithTokenizer, strongBan, tokenize } from "./tokenizer";
 
 const sample = "안녕하세요, 오늘은 날씨가 정말 좋네요. 你好，世界。こんにちは。Hello, world!";
 const ids = async (tokens: Promise<ArrayLike<number>>) => Array.from(await tokens);
 
 beforeEach(() => {
+    database.useTokenizerCaching = false;
     database.aiModel = "";
     database.customTokenizer = "";
     database.currentPluginProvider = "";
@@ -79,6 +80,58 @@ beforeEach(() => {
     providerOptions.clear();
     persisted.clear();
 });
+
+it('shares only successful remote counts and honors an explicit cache opt-out', async () => {
+    database.aiModel = 'gemini-remote'
+    database.googleClaudeTokenizing = true
+    database.useTokenizerCaching = true
+    modelTokenizers.set(database.aiModel, LLMTokenizer.GoogleCloud)
+    const fallback = (await encodeWithTokenizer(sample, 'gemma')).length
+    const provider = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ totalTokens: 888 }))
+        .mockResolvedValueOnce(Response.json({ totalTokens: 777 }))
+    try {
+        expect(await tokenize(sample)).toBe(fallback)
+        expect(await tokenize(sample)).toBe(888)
+        expect(await tokenize(sample)).toBe(888)
+        expect(await encode(sample)).toHaveLength(888)
+        expect(provider).toHaveBeenCalledTimes(2)
+        database.useTokenizerCaching = false
+        expect(await tokenize(sample)).toBe(777)
+        expect(provider).toHaveBeenCalledTimes(3)
+    } finally {
+        provider.mockRestore()
+    }
+})
+
+it('keeps classic counts separate across model overrides, vocab changes and name/vision costs', async () => {
+    database.useTokenizerCaching = true
+    database.aiModel = 'openrouter'
+    database.customTokenizer = 'llama'
+    const message = { role: 'user' as const, content: sample, name: 'name' }
+    const a = new ChatTokenizer(3, 'noName')
+    const b = new ChatTokenizer(1, 'name', 'bound')
+    modelTokenizers.set('bound', LLMTokenizer.Llama3)
+    const llama = (await encodeWithTokenizer(sample, 'llama')).length
+    const llama3 = (await encodeWithTokenizer(sample, 'llama3')).length
+    expect(await a.tokenizeChat(message)).toBe(llama + 3)
+    expect(await b.tokenizeChat(message)).toBe(llama3 + 2 + (await encodeWithTokenizer('name', 'llama3')).length)
+    database.customTokenizer = 'llama3'
+    expect(await tokenize(sample)).toBe(llama3)
+    expect(await a.tokenizeChat(message)).toBe(llama3 + 3)
+    expect(await ids(encode(sample))).toEqual(await ids(encodeWithTokenizer(sample, 'llama3')))
+}, 20_000) // cold-loads two real tokenizer vocabularies
+
+it('does not reuse a custom tokenizer count after a provider reload', async () => {
+    database.useTokenizerCaching = true
+    database.aiModel = 'custom'
+    database.currentPluginProvider = 'provider'
+    const tokenizerFunc = vi.fn().mockResolvedValueOnce([1, 2]).mockResolvedValueOnce([3])
+    providerOptions.set('provider', { tokenizer: 'custom', tokenizerFunc } as any)
+    expect(await tokenize('unchanged')).toBe(2)
+    expect(await tokenize('unchanged')).toBe(1)
+})
 
 describe("encode tokenizer selection", () => {
     it("counts the llama3 custom tokenizer with the Llama 3 vocab", async () => {

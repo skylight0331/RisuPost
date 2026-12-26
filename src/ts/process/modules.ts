@@ -1,5 +1,5 @@
 import { language } from "src/lang"
-import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait, notifySuccess } from "../alert"
+import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertWaitIfTransitional, notifySuccess } from "../alert"
 import { getCurrentCharacter, getCurrentChat, getShownCharacter, getShownChat, getDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte";
 import { AppendableBuffer, downloadFile, loadAssetManifestItems, LocalWriter, readImage, saveAsset } from "../globalApi.svelte";
 import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
@@ -9,7 +9,7 @@ import { convertExternalLorebook } from "./lorebook.svelte"
 import { compressImage } from '../media'
 import type { AssetManifestDescriptor } from '../storage/nodeStorage'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
-import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
+import { alertStore, DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
 import { setModuleUpdateHandler } from "../storeHooks"
 import {get} from "svelte/store"
 import { withShownScope } from "./generationPin"
@@ -118,10 +118,7 @@ async function exportModuleLegacyServer(module:RisuModule): Promise<boolean>{
         const info = await serverAssetInfo(assets.map((a) => a[1]))
         for(let i=0;i<assets.length;i++){
             const asset = assets[i]
-            alertStore.set({
-                type: 'wait',
-                msg: `Loading... (Adding Assets ${i} / ${assets.length})`
-            })
+            alertWaitIfTransitional(`Loading... (Adding Assets ${i} / ${assets.length})`)
             const inf = info.get(asset[1])
             if(compressionPassesThrough(inf, !!DBState.db.imageCompression)){
                 await session.part('asset', { asset: asset[1] })
@@ -184,10 +181,7 @@ export async function exportModuleLegacy(module:RisuModule, arg:{
     for(let i=0;i<assets.length;i++){
         const asset = assets[i]
         writeByte(1) //mark as asset
-        alertStore.set({
-            type: 'wait',
-            msg: `Loading... (Adding Assets ${i} / ${assets.length})`
-        })
+        alertWaitIfTransitional(`Loading... (Adding Assets ${i} / ${assets.length})`)
         let rData = await readImage(asset[1])
         if(!rData){
             rData = new Uint8Array(0) //blank buffer
@@ -231,6 +225,11 @@ export async function readModuleFromServerPart(part: ServerModulePart):Promise<R
     return await moduleFromParts(part.main, part.typeOk, part.assets)
 }
 
+function clearModuleProgress() {
+    const type = get(alertStore)?.type
+    if (type === 'wait' || type === 'progress') alertClear()
+}
+
 /**
  * The rest of readModule once the server has decoded the main JSON and saved
  * the assets: `assets[i]` is the saved path of blob i (null where the module
@@ -264,7 +263,7 @@ async function moduleFromParts(mainBytes:Uint8Array, typeOk:boolean, assets:(str
             throw new Error(`Failed to save ${failed} assets`)
         }
     } finally {
-        alertClear()
+        clearModuleProgress()
     }
     void typeOk
     module.id = v4()
@@ -330,10 +329,12 @@ export async function readModuleLegacy(buf:Buffer):Promise<RisuModule> {
 
     const runAssetTasks = async (tasks: AssetTask[]) => {
         if (tasks.length === 0) {
-            return []
+            return { failed: [] as AssetTask[], firstError: null as Error | null }
         }
         const inFlight = new Set<Promise<void>>()
         const failed: AssetTask[] = []
+        let firstError: Error | null = null
+        let blocked: unknown
         const runTask = (task: AssetTask) => {
             const promise = (async () => {
                 try {
@@ -344,9 +345,11 @@ export async function readModuleLegacy(buf:Buffer):Promise<RisuModule> {
                     module.assets[task.index][1] = await saveAsset(decoded)
                     completed += 1
                 } catch (error) {
+                    if ((error as { status?: number })?.status === 423) blocked = error
+                    firstError ??= error instanceof Error ? error : new Error(String(error))
                     failed.push(task)
                 } finally {
-                    alertWait(`Loading... (Adding Assets ${completed} / ${totalAssets})`)
+                    if (!blocked) alertWaitIfTransitional(`Loading... (Adding Assets ${completed} / ${totalAssets})`)
                 }
             })()
             inFlight.add(promise)
@@ -357,11 +360,13 @@ export async function readModuleLegacy(buf:Buffer):Promise<RisuModule> {
             while (inFlight.size >= maxConcurrentAssetSaves) {
                 await Promise.race(inFlight)
             }
+            if (blocked) break
             runTask(task)
         }
 
         await Promise.all(inFlight)
-        return failed
+        if (blocked) throw blocked
+        return { failed, firstError }
     }
 
     const tasks: AssetTask[] = []
@@ -385,18 +390,19 @@ export async function readModuleLegacy(buf:Buffer):Promise<RisuModule> {
     }
 
     try {
-        let failed = await runAssetTasks(tasks)
+        let runResult = await runAssetTasks(tasks)
         let retryCount = 0
-        while (failed.length > 0 && retryCount < maxRetries) {
+        while (runResult.failed.length > 0 && retryCount < maxRetries) {
             await sleep(retryDelayMs)
             retryCount += 1
-            failed = await runAssetTasks(failed)
+            runResult = await runAssetTasks(runResult.failed)
         }
-        if (failed.length > 0) {
-            throw new Error(`Failed to save ${failed.length} assets`)
+        if (runResult.failed.length > 0) {
+            const detail = runResult.firstError?.message ? `: ${runResult.firstError.message}` : ''
+            throw new Error(`Failed to save ${runResult.failed.length} assets${detail}`)
         }
     } finally {
-        alertClear()
+        clearModuleProgress()
     }
 
     module.id = v4()
@@ -415,14 +421,14 @@ export async function importModule(){
 
 /** Imports module files one by one; success = a module was added. */
 export async function importModuleFiles(files: readonly {name:string, data:Uint8Array|Blob}[]){
-    return runBatchImport(files, async (f) => {
+    return runBatchImport(files, async (f, session) => {
         const before = getDatabase().modules.length
-        if (await importModuleFile(f) === 'skipped') return 'skipped'
+        if (await importModuleFile(f, session) === 'skipped') return 'skipped'
         return getDatabase().modules.length > before
     })
 }
 
-async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
+async function importModuleFile(f:{name:string, data:Uint8Array|Blob}, session: AbortSignal){
     const db = getDatabase()
     if(f.name.endsWith('.charx')){
         try {
@@ -432,6 +438,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
                 data: f.data instanceof Uint8Array ? Buffer.from(f.data) : (f.data instanceof File ? f.data : new File([f.data], f.name)),
                 returnCharacter: true
             })
+            if (session.aborted) return
             if(!char || typeof char === 'number'){
                 alertError(language.errors.noData)
                 return
@@ -439,6 +446,7 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
             const module = convertCharacterToModule(char)
             db.modules.push(module)
         } catch (error) {
+            if (session.aborted || (error as { status?: number })?.status === 423) throw error
             console.error(error)
             const detail = error instanceof Error ? error.message : String(error)
             alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)
@@ -450,9 +458,11 @@ async function importModuleFile(f:{name:string, data:Uint8Array|Blob}){
     if(f.name.endsWith('.risum')){
         try {
             const module = await readModule(f.data instanceof Uint8Array ? Buffer.from(f.data) : f.data)
+            if (session.aborted || !module) return
             db.modules.push(module)
             notifySuccess(language.successImport)
         } catch (error) {
+            if (session.aborted || (error as { status?: number })?.status === 423) throw error
             console.error(error)
             const detail = error instanceof Error ? error.message : String(error)
             alertError(detail ? `${language.errors.noData}\n${detail}` : language.errors.noData)

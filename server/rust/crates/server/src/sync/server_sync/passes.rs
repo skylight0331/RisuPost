@@ -778,7 +778,6 @@ impl Sync {
     }
 
     pub(super) async fn pair_with(&self, url: &str, password: &str) -> Result<Value, SyncError> {
-        let get = |path: &str, timeout: Duration| self.client.get(format!("{url}{path}")).timeout(timeout).send();
         let read_bounded = |mut r: reqwest::Response, limit: usize| async move {
             let status = r.status();
             let ok = status.is_success();
@@ -791,21 +790,61 @@ impl Sync {
             }
             Ok::<_, SyncError>((status.as_u16(), ok, crate::jsjson::parse(&bytes).unwrap_or_else(|_| Value::new_obj())))
         };
-        let post = |path: &str, body: Value, token: Option<&str>| {
-            let mut r = self.client.post(format!("{url}{path}")).timeout(Duration::from_secs(15)).header("content-type", "application/json").body(crate::jsjson::to_vec(&body));
-            if let Some(t) = token {
-                r = r.header("risu-auth", t);
+        // Retry once on transient timeout/connect failure (e.g. Tailscale DERP
+        // cold wake-up or phone Wi-Fi radio resume) before surfacing timeout.
+        let get_retry = |path: &'static str, timeout: Duration| {
+            let client = self.client.clone();
+            let full_url = format!("{url}{path}");
+            async move {
+                for attempt in 0..2 {
+                    match client.get(&full_url).timeout(timeout).send().await {
+                        Ok(r) => return Ok(r),
+                        Err(e) if attempt == 0 => {
+                            let _ = e;
+                            tokio::time::sleep(Duration::from_millis(600)).await;
+                        }
+                        Err(e) => return Err(transport_error("", e)),
+                    }
+                }
+                unreachable!()
             }
-            r.send()
         };
-        let (_, ok, hello) = read_bounded(get("/api/sync/hello", Duration::from_secs(8)).await.map_err(|e| transport_error("", e))?, 16 * 1024).await?;
+        let post_retry = |path: &'static str, body: Value, token: Option<&str>, timeout: Duration, retries: usize| {
+            let client = self.client.clone();
+            let full_url = format!("{url}{path}");
+            let payload = crate::jsjson::to_vec(&body);
+            let token_owned = token.map(str::to_string);
+            async move {
+                for attempt in 0..=retries {
+                    let mut r = client
+                        .post(&full_url)
+                        .timeout(timeout)
+                        .header("content-type", "application/json")
+                        .body(payload.clone());
+                    if let Some(ref t) = token_owned {
+                        r = r.header("risu-auth", t.as_str());
+                    }
+                    match r.send().await {
+                        Ok(resp) => return Ok(resp),
+                        Err(e) if attempt < retries => {
+                            let _ = e;
+                            tokio::time::sleep(Duration::from_millis(600)).await;
+                        }
+                        Err(e) => return Err(transport_error("", e)),
+                    }
+                }
+                unreachable!()
+            }
+        };
+        let (_, ok, hello) = read_bounded(get_retry("/api/sync/hello", Duration::from_secs(12)).await?, 16 * 1024).await?;
         if !ok || hello.get("app").as_str() != Some(APP_TAG) {
             return Err(SyncError::coded("That address is not a compatible device.", "NOT_A_DEVICE"));
         }
         if hello.get("protocol").as_f64() != Some(PROTOCOL as f64) {
             return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
         }
-        let (login_status, ok, login) = read_bounded(post("/api/login", jsobj! {"password" => sha256_hex(password)}, None).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
+        let (login_status, ok, login) =
+            read_bounded(post_retry("/api/login", jsobj! {"password" => sha256_hex(password)}, None, Duration::from_secs(20), 1).await?, 64 * 1024).await?;
         if login_status == 429 {
             return Err(SyncError::coded("Too many login attempts. Please wait 30 seconds and try again.", "RATE_LIMITED"));
         }
@@ -814,8 +853,11 @@ impl Sync {
             return Err(SyncError::coded("The password was not accepted.", "BAD_PASSWORD"));
         }
         let token = crate::jsjson::to_js_string(token);
-        let (_, ok, paired) =
-            read_bounded(post("/api/sync/pair", jsobj! {"deviceId" => self.device_id.as_str(), "name" => self.device_name.as_str()}, Some(&token)).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
+        let (_, ok, paired) = read_bounded(
+            post_retry("/api/sync/pair", jsobj! {"deviceId" => self.device_id.as_str(), "name" => self.device_name.as_str()}, Some(&token), Duration::from_secs(30), 1).await?,
+            64 * 1024,
+        )
+        .await?;
         if !ok || !paired.get("token").truthy() {
             return Err(SyncError::coded("Pairing was refused.", "PAIR_REFUSED"));
         }

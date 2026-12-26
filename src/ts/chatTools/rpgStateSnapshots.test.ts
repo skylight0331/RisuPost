@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     clearChatSnapshots,
     cloneVars,
@@ -7,6 +7,7 @@ import {
     getTurnSnapshots,
     recordTurnScriptState,
     resetRpgSnapshotMemoryCache,
+    snapshotsForMessages,
     togglePinnedVarKey,
 } from './rpgStateSnapshots'
 
@@ -61,5 +62,47 @@ describe('rpgStateSnapshots', () => {
         expect(togglePinnedVarKey('char-a', 'gold')).toEqual(['hp', 'gold'])
         expect(togglePinnedVarKey('char-a', 'hp')).toEqual(['gold'])
         expect(getPinnedVarKeys('char-a')).toEqual(['gold'])
+    })
+
+    it('keeps the last complete save after quota failure, including after reload', () => {
+        const write = localStorage.setItem.bind(localStorage)
+        vi.spyOn(localStorage, 'setItem').mockImplementation((key, text) => {
+            if (text.length > 1000) throw new DOMException('quota', 'QuotaExceededError')
+            write(key, text)
+        })
+        recordTurnScriptState('only', 0, { place: 'street' }, 'q')
+        recordTurnScriptState('only', 1, { html: 'x'.repeat(1200) }, 'r')
+        resetRpgSnapshotMemoryCache()
+        expect(getTurnSnapshots('only')).toMatchObject([{ msgId: 'q', vars: { place: 'street' } }])
+    })
+
+    it('round-trips additions, deletions and falsey values without repeating a large unchanged variable', () => {
+        const html = 'x'.repeat(26000)
+        for (let i = 0; i < 44; i++) {
+            recordTurnScriptState('chat', i, { html, hp: i, ...(i % 2 ? { on: false, value: '' } : { off: 0 }) }, 'm' + i)
+        }
+        const raw = localStorage.getItem('risupost:rpgVarSnapshots')!
+        expect(raw.length).toBeLessThan(35000)
+        expect(JSON.parse(raw).chat.at(-1).vars.hp).toBe(43)
+        resetRpgSnapshotMemoryCache()
+        const saved = getTurnSnapshots('chat')
+        expect(saved).toHaveLength(40)
+        for (const [i, s] of saved.entries()) {
+            expect(s.vars).toEqual({ html, hp: i + 4, ...(i % 2 ? { on: false, value: '' } : { off: 0 }) })
+        }
+        saved[0].vars.hp = 0
+        expect(getTurnSnapshots('chat')[0].vars.hp).toBe(4)
+    })
+
+    it('upgrades legacy full snapshots and matches shifted replies by id, never by a reused index', () => {
+        localStorage.setItem('risupost:rpgVarSnapshots', JSON.stringify({ chat: [
+            { turnIndex: 0, at: 10, msgId: 'a', vars: { hp: 100 } },
+            { turnIndex: 1, at: 11, msgId: 'b', vars: { hp: 60 } },
+        ] }))
+        recordTurnScriptState('chat', 2, { hp: 30 }, 'c')
+        resetRpgSnapshotMemoryCache()
+        expect(getTurnSnapshots('chat').map(s => s.vars.hp)).toEqual([100, 60, 30])
+        expect(snapshotsForMessages('chat', [{ chatId: 'b' }, { chatId: 'new' }]))
+            .toMatchObject([{ turnIndex: 0, msgId: 'b', vars: { hp: 60 } }])
     })
 })

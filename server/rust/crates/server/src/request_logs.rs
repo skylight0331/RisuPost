@@ -464,17 +464,20 @@ impl RequestLogs {
             CREATE INDEX IF NOT EXISTS idx_usage_timestamp ON usage(timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_usage_model ON usage(model);",
         )?;
-        for table in ["requests", "usage"] {
-            let cols: Vec<String> = {
-                let mut st = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-                let r = st.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-                r
-            };
-            if !cols.iter().any(|c| c == "cha_id") {
-                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN cha_id TEXT"))?;
-            }
-            if !cols.iter().any(|c| c == "chat_uid") {
-                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN chat_uid TEXT"))?;
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+        if user_ver < 1 {
+            for table in ["requests", "usage"] {
+                let cols: Vec<String> = {
+                    let mut st = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+                    let r = st.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+                    r
+                };
+                if !cols.iter().any(|c| c == "cha_id") {
+                    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN cha_id TEXT"))?;
+                }
+                if !cols.iter().any(|c| c == "chat_uid") {
+                    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN chat_uid TEXT"))?;
+                }
             }
         }
         conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_usage_cha ON usage(cha_id, chat_uid)")?;
@@ -486,8 +489,11 @@ impl RequestLogs {
             min_rows,
             rotate_every,
         };
-        let _ = me.remask_urls();
-        let _ = me.rotate_now();
+        if user_ver < 1 {
+            if me.remask_urls().is_ok() {
+                let _ = me.conn.lock_or_recover().pragma_update(None, "user_version", 1i64);
+            }
+        }
         Ok(me)
     }
 

@@ -2423,6 +2423,8 @@
       "7a6e3872-d3fd-49b9-a893-de7078e437e6",
       "ee4aa681-6e04-429b-83da-0043fad41d4a"
     ],
-    "formatversion": 5
+    "formatversion": 5,
+    "editConfirmWithEnter": true,
+    "useTokenizerCaching": true
   }
 }

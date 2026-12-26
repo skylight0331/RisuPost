@@ -55,6 +55,18 @@ export const alertStore = {
     }
 }
 
+/**
+ * Sets a transitional wait alert only if no blocking modal (confirmMulti, ask,
+ * error, normal, etc.) is currently shown. Prevents background progress ticks
+ * from clobbering dialogs like the 423 session-handoff prompt.
+ */
+export function alertWaitIfTransitional(msg: string) {
+    const currentType = get(alertStoreImported)?.type
+    if (currentType === 'none' || currentType === 'wait' || currentType === 'progress') {
+        alertStoreImported.set({ type: 'wait', msg })
+    }
+}
+
 // Acceptance of RisuAI's own Terms of Service / Privacy Policy, asked before
 // PocketRisu uses a RisuAI-operated server (MCP OAuth helper, account import). The
 // stored value is the terms revision: bump it when RisuAI revises its terms so
@@ -74,11 +86,46 @@ export const RISU_TOS_ACCEPT_RESULT = 'risu-tos-accepted'
 // and the notify* family so callers can pass raw catch() values safely —
 // a raw Error object would otherwise end up as `[object Object]` in the
 // toast title and get dropped by the server's string-message filter.
+function formatAggregateDetails(errors: unknown[]): { summary: string; firstStack?: string } {
+    const counts = new Map<string, number>()
+    let firstStack: string | undefined
+    for (const item of errors) {
+        if (!firstStack && item instanceof Error && item.stack) {
+            firstStack = item.stack
+        }
+        const text = (item instanceof Error ? item.message : String(item ?? '')).trim() || 'Unknown error'
+        counts.set(text, (counts.get(text) ?? 0) + 1)
+    }
+    const parts: string[] = []
+    for (const [text, count] of counts) {
+        parts.push(count > 1 ? `${text} (×${count})` : text)
+        if (parts.length >= 3) break
+    }
+    if (counts.size > 3) {
+        parts.push(`+${counts.size - 3} more`)
+    }
+    return { summary: parts.join('; '), firstStack }
+}
+
 function normalizeErrorMessage(msg: unknown): { message: string; stack?: string } {
     if (typeof msg === 'string') return { message: msg }
     try {
         if (msg instanceof Error) {
-            return { message: msg.message || String(msg), stack: msg.stack }
+            let message = msg.message || String(msg)
+            let stack = msg.stack
+            const innerErrors = Array.isArray((msg as Error & { errors?: unknown }).errors)
+                ? (msg as Error & { errors: unknown[] }).errors
+                : null
+            if (innerErrors && innerErrors.length > 0) {
+                const { summary, firstStack } = formatAggregateDetails(innerErrors)
+                if (summary && !message.includes(summary)) {
+                    message = `${message} — ${summary}`
+                }
+                if (firstStack) {
+                    stack = stack ? `${stack}\n\nCaused by:\n${firstStack}` : firstStack
+                }
+            }
+            return { message, stack }
         }
         if (msg && typeof msg === 'object') {
             const errorLike = msg as { message?: unknown; stack?: unknown }

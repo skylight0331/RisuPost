@@ -12,6 +12,9 @@ export default defineConfig({
     conditions: ['browser'],
   },
   test: {
+    // The checkout can contain native build trees, release packages and
+    // independent projects. Only discover this app's test sources.
+    include: ['src/**/*.{test,spec}.?(c|m)[jt]s?(x)', 'test/**/*.{test,spec}.?(c|m)[jt]s?(x)'],
     environment: 'happy-dom',
     setupFiles: ['vitest.setup.ts'],
     // The compat suite has its own node-environment config

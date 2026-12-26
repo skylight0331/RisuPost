@@ -38,7 +38,7 @@ export * from './databaseDefaults';
 export * from './databaseAccess.svelte';
 export * from './toggleState';
 export * from './presets';
-export { setDatabase, purgeUnsupportedGroupChats } from './databaseMigrate';
+export { prepareDatabase, setDatabase, purgeUnsupportedGroupChats } from './databaseMigrate';
 export { isChatStub } from './chatStub';
 
 //APP_VERSION_POINT is to locate the app version in the database file for version bumping

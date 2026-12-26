@@ -1,7 +1,7 @@
 import { AppendableBuffer, saveAsset, type LocalWriter, type VirtualWriter } from "../globalApi.svelte";
 import * as fflate from "fflate";
 import { asBuffer, Semaphore, sleep } from "../util";
-import { alertStore } from "../alert";
+import { alertWaitIfTransitional } from "../alert";
 import { hasher } from "../hasher";
 import type { ContainerExport } from "./containerServer";
 
@@ -256,6 +256,10 @@ export class CharXImporter{
     private completionPromise?: Promise<void>
     private completionSettled: boolean = false
     private errors: Error[] = []
+    private fatalError: Error | null = null
+    private savedCount: number = 0
+    private consecutiveServerErrors: number = 0
+    private lastServerErrorKey: string = ''
     private onProgress?: (done: number, total: number) => void
 
     // Results: filename -> saved asset ID mapping
@@ -285,11 +289,9 @@ export class CharXImporter{
 
         this.semaphore = new Semaphore(MAX_CONCURRENT_ASSET_SAVES)
         this.onProgress = (done, total) => {
-            if(this.alertInfo){
-                alertStore.set({
-                    type: 'wait',
-                    msg: `Loading... (Saving Assets ${done}/${total})`
-                })
+            if(this.alertInfo && !this.fatalError){
+                // Never overwrite a blocking modal (such as the 423 session handoff dialog).
+                alertWaitIfTransitional(`Loading... (Saving Assets ${done}/${total})`)
             }
         }
     }
@@ -372,9 +374,14 @@ export class CharXImporter{
         if (!this.completionSettled && this.isFinalized && this.totalCompleted >= this.totalEnqueued) {
             this.completionSettled = true
             if (this.errors.length > 0) {
+                const primary = this.fatalError ?? this.errors[0]
                 const error = this.errors.length === 1
-                    ? this.errors[0]
-                    : new AggregateError(this.errors, `Failed to save ${this.errors.length} assets`)
+                    ? primary
+                    : new AggregateError(this.errors, `Failed to save ${this.errors.length} assets: ${primary.message}`)
+                const primaryStatus = (primary as Error & { status?: unknown }).status
+                if (typeof primaryStatus === 'number') {
+                    ;(error as Error & { status?: number }).status = primaryStatus
+                }
                 this.completionRejecter?.(error)
                 return
             }
@@ -417,6 +424,10 @@ export class CharXImporter{
      */
     #handleFile(file: fflate.UnzipFile) {
         const assetIndex = file.name
+        // Skip directory entries (0-byte folder markers ending with '/').
+        if (!assetIndex || assetIndex.endsWith('/')) {
+            return
+        }
         this.assetBuffers[assetIndex] = new AppendableBuffer()
 
         file.ondata = (_err, dat, final) => this.#handleFileData(assetIndex, dat, final)
@@ -473,17 +484,46 @@ export class CharXImporter{
      */
     async #processAssetQueue(asset:{id:string, data:Uint8Array}){
         this.totalEnqueued += 1
+        if (this.fatalError) {
+            this.totalCompleted += 1
+            this.#checkCompletion()
+            return
+        }
         let acquired = false
         try {
             await this.semaphore.acquire()
             acquired = true
+            if (this.fatalError) {
+                return
+            }
             const assetSaveId = this.skipSaving
                 ? `assets/${await hasher(asset.data)}.png`
                 : await saveAsset(asset.data)
 
             this.assets[asset.id] = assetSaveId
+            this.savedCount += 1
+            this.consecutiveServerErrors = 0
         } catch (error) {
-            this.errors.push(error instanceof Error ? error : new Error(String(error)))
+            const err = error instanceof Error ? error : new Error(String(error))
+            this.errors.push(err)
+            const reqErr = err as Error & { status?: unknown; serverMessage?: unknown }
+            if (err.name === 'StorageRequestError' && typeof reqErr.status === 'number') {
+                const status = reqErr.status
+                if (status === 423 || status === 507 || status === 409 || status === 401 || status === 403) {
+                    this.fatalError ??= err
+                } else if (status >= 500 && this.savedCount === 0) {
+                    const key = `${status}:${typeof reqErr.serverMessage === 'string' ? reqErr.serverMessage : err.message}`
+                    if (key === this.lastServerErrorKey) {
+                        this.consecutiveServerErrors += 1
+                    } else {
+                        this.lastServerErrorKey = key
+                        this.consecutiveServerErrors = 1
+                    }
+                    if (this.consecutiveServerErrors >= 5) {
+                        this.fatalError ??= err
+                    }
+                }
+            }
         } finally {
             if (acquired) {
                 this.semaphore.release()

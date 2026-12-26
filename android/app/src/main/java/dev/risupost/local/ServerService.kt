@@ -167,25 +167,19 @@ class ServerService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Shed rebuildable server caches FIRST on memory pressure so low-RAM
-        // phones do not LMK-kill the process and force a server reboot.
-        // Never fire a full DB flush concurrently on foreground RUNNING_* pressure
-        // (serializing database.bin spikes RAM right before LMK kills the process).
+        // Shed rebuildable server caches on memory pressure so low-RAM phones
+        // do not LMK-kill the process and force a server reboot.
+        // Never fire ServerFlush.request() from onTrimMemory / onLowMemory:
+        // serializing database.bin spikes RAM right when Android is about to
+        // kill the process (MainActivity.onStop already handles idle flush-then-trim).
         if (level >= TRIM_MEMORY_RUNNING_MODERATE && state == State.READY) {
             val now = android.os.SystemClock.elapsedRealtime()
             val critical = level >= TRIM_MEMORY_RUNNING_CRITICAL || level == TRIM_MEMORY_UI_HIDDEN
             if (!critical && now - lastTrimAt < 3_000L) return
             lastTrimAt = now
             Log.i(TAG, "onTrimMemory($level)")
-            val shouldFlush = level == TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_COMPLETE
-            val currentPort = port
-            // Off the main thread: trim first to drop caches & purge bionic heap,
-            // and only flush to disk afterwards when actually backgrounded.
             thread(name = "pr-trim", isDaemon = true) {
                 NativeServer.tryCall("trimMemory") { NativeServer.trimMemory(level) }
-                if (shouldFlush && currentPort > 0) {
-                    ServerFlush.request(currentPort)
-                }
             }
         }
     }

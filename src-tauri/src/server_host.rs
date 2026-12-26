@@ -90,7 +90,7 @@ mod imp {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use risupost_server::{app_shell, statics_zip::ZipIndex, AppZip, Config, ServerHandle};
+    use risupost_server::{app_shell, AppZip, Config, ServerHandle};
     use tauri::AppHandle;
 
     use super::{Launch, SHUTDOWN_TIMEOUT};
@@ -148,7 +148,16 @@ mod imp {
         let bridge = app_shell::bridge(&cfg.data_dir);
         bridge.set_hooks(Arc::new(shell_events::Hooks(app.clone())));
         let from_zip = cfg.app_zip.is_some();
-        let mut handle = risupost_server::start(cfg.clone()).map_err(|e| format!("The server did not start: {e}"))?;
+        let mut handle = match risupost_server::start(cfg.clone()) {
+            Ok(h) => h,
+            Err(e) if from_zip && has_folder => {
+                log::error!("[Shell] Cannot start with {DIST_ZIP} ({e}); falling back to the dist folder");
+                cfg.app_zip = None;
+                risupost_server::start(cfg.clone()).map_err(|e2| format!("The server did not start: {e2}"))?
+            }
+            Err(e) => return Err(format!("The server did not start: {e}")),
+        };
+        let from_zip = cfg.app_zip.is_some();
         if handle.port != launch.port {
             log::warn!("[Shell] The server listens on {} instead of {}", handle.port, launch.port);
         }
@@ -242,14 +251,9 @@ Connection: close
         }
         // Over loopback, CPU matters more than bytes: deflated entries go out
         // as gzip as they are stored, even to a client that takes br.
-        let zip = AppZip { path, offset: 0, length: None, prefer_gzip: true };
-        match ZipIndex::open(&zip) {
-            Ok(_) => Some(zip),
-            Err(e) => {
-                log::error!("[Shell] Cannot read {}: {e}; trying the dist folder", zip.path.display());
-                None
-            }
-        }
+        // Avoid parsing the zip central directory twice; risupost_server::start
+        // validates it once and start() falls back to dist/ on error.
+        Some(AppZip { path, offset: 0, length: None, prefer_gzip: true })
     }
 
     /// A panic (one request's bug; see Cargo.toml `panic`) prints to stderr,

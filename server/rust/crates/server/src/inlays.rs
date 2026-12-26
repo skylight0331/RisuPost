@@ -10,7 +10,7 @@
 //! - `write(id, ext, bytes, &Sidecar)`, `write_sidecar(id, &Sidecar)`, `delete(id)` (file + thumb + sidecar)
 //! - `total_bytes()` (sumInlayFsBytes), `sidecar_path(id)`, `file_path(id, ext)`, `dir()`
 //! - raw-name level for sync/backup: `list_raw()` (name, size), `read_raw(name)`,
-//!   `write_raw_if_missing(name, bytes)` (partial file + rename, never replaces)
+//!   `write_raw_if_missing(name, bytes)` (also repairs empty files)
 //! - kv payload shapes: `asset_payload(kv, id)` (/api/read `inlay/<id>`),
 //!   `info_payload(kv, id)` (`inlay_info/<id>`), `migrate_to_fs(kv)`.
 //! All calls are blocking file I/O — run them on the blocking pool.
@@ -194,6 +194,9 @@ impl InlayStore {
     pub fn generation() -> u64 {
         INLAY_GEN.load(Ordering::Acquire)
     }
+    pub fn bump_generation() {
+        INLAY_GEN.fetch_add(1, Ordering::Release);
+    }
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -234,9 +237,34 @@ impl InlayStore {
 
     pub fn write_sidecar(&self, id: &str, info: &Sidecar) -> io::Result<()> {
         self.ensure_dir()?;
-        std::fs::write(self.sidecar_path(id)?, info.to_json())?;
+        let target = self.sidecar_path(id)?;
+        let partial = self.dir.join(format!(".partial-{}", uuid::Uuid::new_v4()));
+        if let Err(e) = std::fs::write(&partial, info.to_json()).and_then(|_| std::fs::rename(&partial, target)) {
+            let _ = std::fs::remove_file(partial);
+            return Err(e);
+        }
         bump_inlay_gen();
         Ok(())
+    }
+
+    /// Called under storage_queue after verifying the original. Only remove
+    /// that file once both the complete WebP and its sidecar have landed.
+    /// A different WebP with this id may have arrived from another device.
+    pub(crate) fn publish_compressed(&self, source: &InlayEntry, bytes: &[u8], info: &Sidecar) -> io::Result<bool> {
+        let target = self.file_path(&source.id, "webp")?;
+        if target.try_exists()? || !self.write_raw_if_missing(&format!("{}.webp", source.id), bytes)? {
+            return Ok(false);
+        }
+        if let Err(e) = self.write_sidecar(&source.id, info) {
+            let _ = std::fs::remove_file(target);
+            bump_inlay_gen();
+            return Err(e);
+        }
+        let old_thumb = self.thumb_path(&source.id, source.mtime_ms, source.size)?;
+        let _ = std::fs::remove_file(old_thumb);
+        std::fs::remove_file(&source.path)?;
+        bump_inlay_gen();
+        Ok(true)
     }
 
     /// File names in the folder (sorted by bytes on Unix like libuv's
@@ -441,8 +469,10 @@ impl InlayStore {
         }
     }
 
-    /// Store a raw file unless one with that name exists (written under a
-    /// unique temp name listings skip, then atomically renamed). True = written.
+    /// Store a raw file unless a non-empty file with that name already exists
+    /// (written under a unique temp name listings skip, then atomically linked
+    /// or renamed). An existing 0-byte regular file is repaired when `bytes` is
+    /// non-empty; valid non-empty data is never replaced. True = written.
     pub fn write_raw_if_missing(&self, name: &str, bytes: &[u8]) -> io::Result<bool> {
         if !Self::is_raw_name(name) {
             return Ok(false);
@@ -452,24 +482,82 @@ impl InlayStore {
     }
 
     fn write_raw_if_missing_unchecked_dir(&self, name: &str, bytes: &[u8]) -> io::Result<bool> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(1);
-        let target = self.dir.join(name);
-        if target.exists() {
-            return Ok(false);
+        use std::sync::Mutex;
+        static RAW_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+        enum TargetState {
+            Missing,
+            EmptyFile,
+            KeepExisting,
         }
-        let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
-        let partial = self.dir.join(format!(".partial-{}-{seq}-{name}", std::process::id()));
+        let inspect = |path: &Path| -> io::Result<TargetState> {
+            match std::fs::symlink_metadata(path) {
+                Ok(md) => {
+                    if md.is_file() && md.len() == 0 {
+                        Ok(TargetState::EmptyFile)
+                    } else {
+                        Ok(TargetState::KeepExisting)
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(TargetState::Missing),
+                Err(e) => Err(e),
+            }
+        };
+
+        let target = self.dir.join(name);
+        match inspect(&target)? {
+            TargetState::KeepExisting => return Ok(false),
+            TargetState::EmptyFile if bytes.is_empty() => return Ok(false),
+            TargetState::Missing | TargetState::EmptyFile => {}
+        }
+
+        let partial = self.dir.join(format!(".partial-{}", uuid::Uuid::new_v4()));
+        let mut moved = false;
         let r = (|| -> io::Result<bool> {
             std::fs::write(&partial, bytes)?;
-            if target.exists() {
-                return Ok(false);
+            let _guard = RAW_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            match inspect(&target)? {
+                TargetState::KeepExisting => Ok(false),
+                TargetState::EmptyFile if bytes.is_empty() => Ok(false),
+                TargetState::Missing => match std::fs::hard_link(&partial, &target) {
+                    Ok(()) => {
+                        bump_inlay_gen();
+                        Ok(true)
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match inspect(&target)? {
+                        TargetState::EmptyFile if !bytes.is_empty() => {
+                            std::fs::rename(&partial, &target)?;
+                            moved = true;
+                            bump_inlay_gen();
+                            Ok(true)
+                        }
+                        _ => Ok(false),
+                    },
+                    Err(_) => match inspect(&target)? {
+                        TargetState::Missing => {
+                            std::fs::rename(&partial, &target)?;
+                            moved = true;
+                            bump_inlay_gen();
+                            Ok(true)
+                        }
+                        TargetState::EmptyFile if !bytes.is_empty() => {
+                            std::fs::rename(&partial, &target)?;
+                            moved = true;
+                            bump_inlay_gen();
+                            Ok(true)
+                        }
+                        _ => Ok(false),
+                    },
+                },
+                TargetState::EmptyFile => {
+                    std::fs::rename(&partial, &target)?;
+                    moved = true;
+                    bump_inlay_gen();
+                    Ok(true)
+                }
             }
-            std::fs::rename(&partial, &target)?;
-            bump_inlay_gen();
-            Ok(true)
         })();
-        if !matches!(r, Ok(true)) {
+        if !moved {
             let _ = std::fs::remove_file(&partial);
         }
         r
@@ -686,6 +774,67 @@ mod tests {
         let (c1, b1, m1) = st.summary_raw().unwrap();
         assert_eq!((c1, b1), (2, 7));
         assert!(m1 > 0);
+        let _ = std::fs::remove_dir_all(&save);
+    }
+
+    #[test]
+    fn write_raw_if_missing_repairs_empty_preserves_nonempty_and_handles_concurrency() {
+        let save = tmp("empty-repair");
+        let st = InlayStore::new(&save);
+
+        // Missing file with empty payload is created once; subsequent empty payload is skipped.
+        assert!(st.write_raw_if_missing("zero.png", b"").unwrap());
+        assert!(!st.write_raw_if_missing("zero.png", b"").unwrap());
+        assert_eq!(st.read_raw("zero.png").unwrap().as_deref(), Some(&b""[..]));
+
+        // Existing 0-byte file is repaired by non-empty payload and generation bumps.
+        let gen_before = InlayStore::generation();
+        assert!(st.write_raw_if_missing("zero.png", b"valid-image").unwrap());
+        assert!(InlayStore::generation() > gen_before);
+        assert_eq!(st.read_raw("zero.png").unwrap().as_deref(), Some(&b"valid-image"[..]));
+
+        // Existing non-empty file is never overwritten.
+        assert!(!st.write_raw_if_missing("zero.png", b"clobber").unwrap());
+        assert_eq!(st.read_raw("zero.png").unwrap().as_deref(), Some(&b"valid-image"[..]));
+
+        // Concurrent repair race on a 0-byte file: exactly one writer wins, no partial files remain.
+        std::fs::write(st.dir().join("race-zero.png"), b"").unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for i in 0..8usize {
+            let st_c = st.clone();
+            let b_c = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                let payload = vec![b'A' + (i as u8); 4096];
+                b_c.wait();
+                st_c.write_raw_if_missing("race-zero.png", &payload).unwrap()
+            }));
+        }
+        let winners: usize = handles.into_iter().map(|h| h.join().unwrap()).filter(|&ok| ok).count();
+        assert_eq!(winners, 1);
+        let got = st.read_raw("race-zero.png").unwrap().unwrap();
+        assert_eq!(got.len(), 4096);
+        assert!(got.iter().all(|&b| b == got[0]));
+
+        // Concurrent creation race on a missing file: exactly one writer wins.
+        let barrier2 = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut handles2 = Vec::new();
+        for i in 0..8usize {
+            let st_c = st.clone();
+            let b_c = barrier2.clone();
+            handles2.push(std::thread::spawn(move || {
+                let payload = vec![b'a' + (i as u8); 4096];
+                b_c.wait();
+                st_c.write_raw_if_missing("race-new.png", &payload).unwrap()
+            }));
+        }
+        let winners2: usize = handles2.into_iter().map(|h| h.join().unwrap()).filter(|&ok| ok).count();
+        assert_eq!(winners2, 1);
+        let got2 = st.read_raw("race-new.png").unwrap().unwrap();
+        assert_eq!(got2.len(), 4096);
+        assert!(got2.iter().all(|&b| b == got2[0]));
+
+        assert!(std::fs::read_dir(st.dir()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".partial-")));
         let _ = std::fs::remove_dir_all(&save);
     }
 }

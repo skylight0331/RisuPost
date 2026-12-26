@@ -1267,6 +1267,7 @@ impl Importer {
             let _ = std::fs::remove_dir_all(&self.staging);
             return Err(ierr(e.to_string()));
         }
+        crate::inlays::InlayStore::bump_generation();
         Ok(())
     }
 

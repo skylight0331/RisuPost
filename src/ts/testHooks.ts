@@ -15,6 +15,11 @@ import { handleShellBack } from './native/backButton'
     pluginV2,
     applyPluginChatWrite,
     importPlugin,
+    reloadV3Plugin: async (name: string) => {
+        const plugin = DBState.db.plugins.find(p => p.name === name)
+        if (!plugin) throw new Error('Missing test plugin')
+        await (await import('./plugins/apiV3/v3.svelte')).reloadV3Plugin(plugin)
+    },
     pluginStorageStore,
     additionalSettingsMenu,
     generationCards,

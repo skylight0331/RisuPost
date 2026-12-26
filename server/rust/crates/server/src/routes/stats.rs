@@ -453,6 +453,114 @@ async fn stats_modules(State(s): State<AppState>, req: Request) -> Resp {
     }
 }
 
+fn run_optimize_db(
+    ctx: &crate::db::DbCtx,
+    st: &mut crate::db::DbState,
+    save_for_logs: &Path,
+    db_file: &Path,
+    pre: u64,
+    release_all: bool,
+) -> Result<serde_json::Value, String> {
+    ctx.refuse_if_locked().map_err(|e| e.to_string())?;
+    ctx.flush_pending(st).map_err(|e| e.to_string())?;
+    let t0 = std::time::Instant::now();
+    // Shed all rebuildable server RAM caches before VACUUM so mobile devices
+    // (Android/iOS) have maximum heap headroom and avoid SQLITE_NOMEM / LMK.
+    if release_all {
+        ctx.release_all_caches(st).map_err(|e| e.to_string())?;
+    } else {
+        let _ = ctx.release_derived(st);
+    }
+    let _ = ctx.manifests.clear_cache();
+    if let Some(l) = crate::logs_db::LogsDb::existing(save_for_logs) {
+        let _ = l.try_shrink_memory();
+    }
+    let _ = crate::memory::run_releasers();
+    let _ = crate::memory::purge_os_allocator();
+
+    let (default_cache_kb, default_mmap_bytes, default_temp_store, default_journal_limit) = crate::kv::Kv::platform_pragmas();
+    let soft_heap_bytes: i64 = if release_all { 8 * 1024 * 1024 } else { 32 * 1024 * 1024 };
+    let restore_pragmas = |c: &rusqlite::Connection| {
+        let _ = c.execute_batch(&format!(
+            "PRAGMA soft_heap_limit = 0;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = {default_temp_store};
+             PRAGMA cache_size = {default_cache_kb};
+             PRAGMA mmap_size = {default_mmap_bytes};
+             PRAGMA journal_size_limit = {default_journal_limit};
+             PRAGMA shrink_memory;"
+        ));
+    };
+
+    // Apply low-memory SQLite caps BEFORE gc_chunks + VACUUM so chunk GC
+    // doesn't inflate page cache or temp buffers before compaction starts.
+    {
+        let c = ctx.kv.lock();
+        if let Err(e) = c.execute_batch(&format!(
+            "PRAGMA temp_store = FILE;
+             PRAGMA mmap_size = 0;
+             PRAGMA cache_size = -1000;
+             PRAGMA soft_heap_limit = {soft_heap_bytes};
+             PRAGMA shrink_memory;"
+        )) {
+            restore_pragmas(&c);
+            return Err(e.to_string());
+        }
+    }
+
+    let gc = ctx.kv.gc_chunks().unwrap_or_else(|e| {
+        log::warn!("[Optimize] chunk gc failed: {e}");
+        0
+    });
+    if let Err(e) = ctx.kv.checkpoint("TRUNCATE") {
+        log::warn!("[Optimize] checkpoint failed: {e}");
+    }
+    {
+        let c = ctx.kv.lock();
+        let _ = c.execute_batch("PRAGMA shrink_memory;");
+
+        // Temporarily leave WAL mode during VACUUM so SQLite writes directly
+        // into risuai.db instead of duplicating the entire DB into risuai.db-wal
+        // plus a huge -shm WAL-index in RAM (a primary cause of Android OOM).
+        // Note: PRAGMA journal_mode returns the *resulting* mode as a row even
+        // when another reader keeps SQLite in WAL, so inspect the returned string.
+        let switched_journal = c
+            .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get::<_, String>(0))
+            .map(|mode| mode.eq_ignore_ascii_case("delete"))
+            .unwrap_or(false);
+        if !switched_journal {
+            log::warn!("[Optimize] keeping WAL mode for VACUUM (another reader open)");
+        }
+        let _ = crate::memory::purge_os_allocator();
+
+        let mut vacuum_res = c.execute_batch("VACUUM");
+        if let Err(ref e) = vacuum_res {
+            let msg = e.to_string().to_ascii_lowercase();
+            if msg.contains("out of memory") || msg.contains("nomem") {
+                log::warn!("[Optimize] VACUUM hit OOM ({e}); retrying with ultra-low memory cap");
+                let _ = c.execute_batch(
+                    "PRAGMA cache_size = -512;
+                     PRAGMA soft_heap_limit = 4194304;
+                     PRAGMA shrink_memory;",
+                );
+                let _ = crate::memory::purge_os_allocator();
+                vacuum_res = c.execute_batch("VACUUM");
+            }
+        }
+
+        // Always restore platform-appropriate pragmas (never flip Android back to temp_store = MEMORY!).
+        restore_pragmas(&c);
+        vacuum_res.map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = ctx.kv.checkpoint("TRUNCATE") {
+        log::warn!("[Optimize] post-VACUUM checkpoint failed: {e}");
+    }
+    let _ = crate::memory::purge_os_allocator();
+    let post = size_of(db_file);
+    Ok(json!({"ok": true, "elapsedMs": t0.elapsed().as_millis() as u64, "preDbSize": pre, "postDbSize": post, "reclaimed": pre.saturating_sub(post), "chunksReclaimed": gc}))
+}
+
 async fn optimize(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
@@ -471,88 +579,9 @@ async fn optimize(State(s): State<AppState>, req: Request) -> Resp {
     }
     s.statics.clear_index_cache();
     let save_for_logs = save.clone();
+    let release_all = cfg!(any(target_os = "android", target_os = "ios"));
     let r = s
-        .with_db(move |ctx, st| -> Result<serde_json::Value, String> {
-            ctx.flush_pending(st).map_err(|e| e.to_string())?;
-            let t0 = std::time::Instant::now();
-            // Shed all rebuildable server RAM caches before VACUUM so mobile devices
-            // (Android/iOS) have maximum heap headroom and avoid SQLITE_NOMEM / LMK.
-            let _ = ctx.release_derived(st);
-            let _ = ctx.manifests.clear_cache();
-            if let Some(l) = crate::logs_db::LogsDb::existing(&save_for_logs) {
-                let _ = l.try_shrink_memory();
-            }
-            let _ = crate::memory::run_releasers();
-            let _ = crate::memory::purge_os_allocator();
-
-            let gc = ctx.kv.gc_chunks().unwrap_or_else(|e| {
-                log::warn!("[Optimize] chunk gc failed: {e}");
-                0
-            });
-            if let Err(e) = ctx.kv.checkpoint("TRUNCATE") {
-                log::warn!("[Optimize] checkpoint failed: {e}");
-            }
-            {
-                let (default_cache_kb, default_mmap_bytes, default_temp_store, default_journal_limit) = crate::kv::Kv::platform_pragmas();
-                #[cfg(any(target_os = "android", target_os = "ios"))]
-                let soft_heap_bytes: i64 = 8 * 1024 * 1024;
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                let soft_heap_bytes: i64 = 32 * 1024 * 1024;
-
-                let c = ctx.kv.lock();
-                c.execute_batch(&format!(
-                    "PRAGMA temp_store = FILE;
-                     PRAGMA mmap_size = 0;
-                     PRAGMA cache_size = -1000;
-                     PRAGMA soft_heap_limit = {soft_heap_bytes};
-                     PRAGMA shrink_memory;"
-                ))
-                .map_err(|e| e.to_string())?;
-
-                // Temporarily leave WAL mode during VACUUM so SQLite writes directly
-                // into risuai.db instead of duplicating the entire DB into risuai.db-wal
-                // plus a huge -shm WAL-index in RAM (a primary cause of Android OOM).
-                let switched_journal = c.pragma_update(None, "journal_mode", "DELETE").is_ok();
-                if !switched_journal {
-                    log::warn!("[Optimize] keeping WAL mode for VACUUM (another reader open)");
-                }
-                let _ = crate::memory::purge_os_allocator();
-
-                let mut vacuum_res = c.execute_batch("VACUUM");
-                if let Err(ref e) = vacuum_res {
-                    let msg = e.to_string().to_ascii_lowercase();
-                    if msg.contains("out of memory") || msg.contains("nomem") {
-                        log::warn!("[Optimize] VACUUM hit OOM ({e}); retrying with ultra-low memory cap");
-                        let _ = c.execute_batch(
-                            "PRAGMA cache_size = -512;
-                             PRAGMA soft_heap_limit = 4194304;
-                             PRAGMA shrink_memory;",
-                        );
-                        let _ = crate::memory::purge_os_allocator();
-                        vacuum_res = c.execute_batch("VACUUM");
-                    }
-                }
-
-                // Always restore platform-appropriate pragmas (never flip Android back to temp_store = MEMORY!).
-                let _ = c.execute_batch(&format!(
-                    "PRAGMA soft_heap_limit = 0;
-                     PRAGMA journal_mode = WAL;
-                     PRAGMA synchronous = NORMAL;
-                     PRAGMA temp_store = {default_temp_store};
-                     PRAGMA cache_size = {default_cache_kb};
-                     PRAGMA mmap_size = {default_mmap_bytes};
-                     PRAGMA journal_size_limit = {default_journal_limit};
-                     PRAGMA shrink_memory;"
-                ));
-                vacuum_res.map_err(|e| e.to_string())?;
-            }
-            if let Err(e) = ctx.kv.checkpoint("TRUNCATE") {
-                log::warn!("[Optimize] post-VACUUM checkpoint failed: {e}");
-            }
-            let _ = crate::memory::purge_os_allocator();
-            let post = size_of(&db_file);
-            Ok(json!({"ok": true, "elapsedMs": t0.elapsed().as_millis() as u64, "preDbSize": pre, "postDbSize": post, "reclaimed": pre.saturating_sub(post), "chunksReclaimed": gc}))
-        })
+        .with_db(move |ctx, st| run_optimize_db(ctx, st, &save_for_logs, &db_file, pre, release_all))
         .await;
     match r {
         Ok(v) => express::ok_json(v),
@@ -581,5 +610,162 @@ async fn wal_checkpoint(State(s): State<AppState>, req: Request) -> Resp {
     match r {
         Ok(v) => express::ok_json(v),
         Err(e) => express::error(500, e),
+    }
+}
+
+#[cfg(test)]
+mod optimize_tests {
+    use super::*;
+    use crate::db::{DbCtx, DbState, REMOTE_MIGRATION_MARKER};
+    use crate::doc_store::DocOptions;
+    use crate::jsobj;
+    use crate::kv::Kv;
+    use crate::risusave::{self, DecodeOptions};
+    use bytes::Bytes;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn chat(id: &str, text: &str) -> Value {
+        jsobj! {
+            "id" => id,
+            "name" => format!("Chat {id}"),
+            "message" => Value::from(vec![jsobj! {"role" => "user", "data" => text, "chatId" => format!("m-{id}"), "time" => 1.0}]),
+            "note" => "",
+            "localLore" => Value::new_arr(),
+            "lastDate" => 1.0
+        }
+    }
+
+    fn base_db() -> Value {
+        jsobj! {
+            "characters" => Value::from(vec![jsobj! {
+                "chaId" => "c1",
+                "name" => "Char 1",
+                "chats" => Value::from(vec![chat("h1", "persisted-msg")])
+            }]),
+            "botPresets" => Value::from(vec![jsobj! {"id" => "p1", "name" => "Default"}]),
+            "pluginCustomStorage" => Value::new_obj(),
+            "language" => "ko"
+        }
+    }
+
+    #[test]
+    fn mobile_optimize_preserves_pending_activations_unlisted_posts_and_revision_invariants() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-opt-mobile-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let kv = Arc::new(Kv::open(&folder.0, 64 * 1024).unwrap());
+        kv.set(REMOTE_MIGRATION_MARKER, b"done").unwrap();
+        let ctx = DbCtx::with_options(kv, None, 300_000, 30_000, DocOptions { want_rows: true, ..Default::default() }).unwrap();
+
+        let archived_at = 1_700_000_555_000.0;
+        let mut db = base_db();
+        db.set("nodeOnlyArchivedCharacters", Value::from(vec![jsobj! {"chaId" => "arch-1", "name" => "Arch", "archivedAt" => archived_at}]));
+        ctx.doc.write(&ctx.doc.prepare(&db)).unwrap();
+
+        let mut st = DbState::default();
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        ctx.ensure_chat_store(&mut st).unwrap();
+
+        // Stage: (1) a fast-patched view with opaque patch_revision,
+        // (2) a pending activation in chat_store, (3) an unlisted chat post.
+        let mut patched = st.cache.clone().unwrap();
+        patched.set("language", Value::from("en"));
+        ctx.commit_patch(&mut st, patched, &["language".into()], true);
+        st.etag = None;
+        ctx.issue_patch_revision(&mut st);
+        assert!(st.revision().is_some());
+
+        let mut arch_chats = HashMap::new();
+        arch_chats.insert("arch-chat-1".to_string(), chat("arch-chat-1", "archived-body"));
+        st.chat_store.as_mut().unwrap().insert("arch-1".to_string(), arch_chats);
+        st.pending_activations.insert("arch-1".to_string(), archived_at);
+
+        ctx.stage_chat(&mut st, "c1".into(), "unlisted-1".into(), chat("unlisted-1", "unlisted-body"));
+        ctx.record_chat_post(&mut st, "c1", "unlisted-1");
+        ctx.schedule_persist(Duration::from_secs(5));
+
+        let db_file = folder.0.join("risuai.db");
+        let pre = size_of(&db_file);
+        let res = run_optimize_db(&ctx, &mut st, &folder.0, &db_file, pre, true).expect("mobile optimize succeeds");
+        assert_eq!(res["ok"], json!(true));
+        assert!(st.cache.is_none(), "mobile optimize sheds cache");
+        assert!(st.chat_store.is_none(), "mobile optimize sheds chat_store");
+        assert!(st.revision().is_none(), "opaque patch_revision cleared when cache evicted");
+
+        // Reload and verify patched setting + both chat_store-only entries survived VACUUM.
+        assert!(ctx.load_cache_if_missing(&mut st, false).unwrap());
+        assert_eq!(st.cache.as_ref().unwrap().get("language").as_str(), Some("en"));
+        let store = st.chat_store.as_ref().expect("chat_store reloaded");
+        assert_eq!(store["arch-1"]["arch-chat-1"].get("message").at(0).get("data").as_str(), Some("archived-body"));
+        assert_eq!(store["c1"]["unlisted-1"].get("message").at(0).get("data").as_str(), Some("unlisted-body"));
+        assert_eq!(store["c1"]["h1"].get("message").at(0).get("data").as_str(), Some("persisted-msg"));
+
+        // Follow-up PATCH listing both entries persists their full bodies to disk.
+        let mut next = st.cache.clone().unwrap();
+        let mut chars = next.get("characters").as_arr().cloned().unwrap();
+        let mut c1 = chars[0].clone();
+        let mut c1_chats = c1.get("chats").as_arr().cloned().unwrap();
+        c1_chats.push(jsobj! {"id" => "unlisted-1", "name" => "New", "_stub" => true});
+        c1.set("chats", Value::from(c1_chats));
+        chars[0] = c1;
+        chars.push(jsobj! {"chaId" => "arch-1", "name" => "Arch", "chats" => Value::from(vec![jsobj! {"id" => "arch-chat-1", "name" => "ArchChat", "_stub" => true}])});
+        next.set("characters", Value::from(chars));
+        next.set("nodeOnlyArchivedCharacters", Value::new_arr());
+        ctx.commit_patch(&mut st, next, &["characters".into()], false);
+        ctx.persist_cache_with_chats(&mut st).unwrap();
+
+        let disk = risusave::decode(&Bytes::from(ctx.doc.read_encoded().unwrap().unwrap()), &DecodeOptions::default()).unwrap();
+        let c1_disk = disk.get("characters").as_arr().unwrap().iter().find(|c| c.get("chaId").as_str() == Some("c1")).unwrap();
+        let u1 = c1_disk.get("chats").as_arr().unwrap().iter().find(|ch| ch.get("id").as_str() == Some("unlisted-1")).unwrap();
+        assert_eq!(u1.get("message").at(0).get("data").as_str(), Some("unlisted-body"));
+        let a1_disk = disk.get("characters").as_arr().unwrap().iter().find(|c| c.get("chaId").as_str() == Some("arch-1")).unwrap();
+        assert_eq!(a1_disk.get("chats").at(0).get("message").at(0).get("data").as_str(), Some("archived-body"));
+    }
+
+    #[test]
+    fn mobile_optimize_refuses_locked_folder_and_handles_flush_errors() {
+        // Locked (future-format) folder must fail closed.
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-opt-locked-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let kv = Arc::new(Kv::open(&folder.0, 64 * 1024).unwrap());
+        kv.set(crate::storage_format::DOC_META_KEY, br#"{"format":3,"state":"active","doc":true}"#).unwrap();
+        let locked_ctx = DbCtx::new(kv, None, 300_000, 30_000).unwrap();
+        let mut st = DbState::default();
+        st.cache = Some(Value::new_obj());
+        let db_file = folder.0.join("risuai.db");
+        assert!(run_optimize_db(&locked_ctx, &mut st, &folder.0, &db_file, 0, true).is_err());
+        assert!(st.cache.is_some());
+
+        // Flush failure must abort optimize without losing chat_store-only entries.
+        let folder2 = Folder(std::env::temp_dir().join(format!("risupost-opt-err-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder2.0).unwrap();
+        let kv2 = Arc::new(Kv::open(&folder2.0, 64 * 1024).unwrap());
+        kv2.set(REMOTE_MIGRATION_MARKER, b"done").unwrap();
+        let ctx = DbCtx::new(kv2, None, 300_000, 30_000).unwrap();
+        ctx.doc.write(&ctx.doc.prepare(&base_db())).unwrap();
+        let mut st2 = DbState::default();
+        assert!(ctx.load_cache_if_missing(&mut st2, false).unwrap());
+        ctx.ensure_chat_store(&mut st2).unwrap();
+        ctx.stage_chat(&mut st2, "c1".into(), "u-err".into(), chat("u-err", "keep-me"));
+        ctx.record_chat_post(&mut st2, "c1", "u-err");
+
+        let mut bad_view = st2.cache.clone().unwrap();
+        bad_view.set(
+            "characters",
+            Value::from(vec![jsobj! {"chaId" => "c1", "name" => "Char 1", "chats" => Value::from(vec![jsobj! {"id" => "bad", "name" => "Bad"}])}]),
+        );
+        ctx.set_cache(&mut st2, bad_view, None);
+        ctx.schedule_persist(Duration::from_secs(5));
+
+        let db_file2 = folder2.0.join("risuai.db");
+        assert!(run_optimize_db(&ctx, &mut st2, &folder2.0, &db_file2, 0, true).is_err());
+        assert!(st2.chat_store.as_ref().and_then(|m| m.get("c1")).and_then(|m| m.get("u-err")).is_some());
     }
 }

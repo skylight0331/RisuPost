@@ -18,6 +18,8 @@
  */
 
 import { language } from 'src/lang';
+import { DBState } from '../stores.svelte';
+import { standaloneWeb } from '../web/standalone';
 import { SettingsRoute, SystemTab, type SettingsRouteValue } from '../routing';
 
 export interface ManualSearchEntry {
@@ -282,6 +284,24 @@ export const searchManifestEntries: ManualSearchEntry[] = [
         keywords: ['usage', 'token', 'statistics', 'cost', '사용량', '토큰', '통계'],
         route: SettingsRoute.System,
         subTab: SystemTab.Usage,
+    },
+    {
+        id: 'manual.deviceSync',
+        label: () => standaloneWeb
+            ? (DBState.db.language === 'ko' ? '저장 · 백업 · 동기화 (PC 연결 안내)' : 'Storage · Backup · Sync (PC Connection Guide)')
+            : language.deviceSync.title,
+        help: () => standaloneWeb
+            ? (DBState.db.language === 'ko'
+                ? '단독 웹판 저장 공간, 클라우드 동기화 및 iPhone Safari ↔ PC 서버 연결 안내'
+                : 'Standalone web storage, cloud sync, and how to connect iPhone Safari to your PC server')
+            : language.deviceSync.desc,
+        keywords: [
+            'device sync', 'two-device sync', 'phone server', 'sync', 'handoff', 'qr', 'tailscale',
+            'cloud sync', 'webdav', 's3', 'r2', 'backup', 'ios', 'iphone', 'safari', 'pc',
+            '기기 동기화', '두 기기 동기화', '동기화', '휴대폰 서버', '기기 연결', '원클릭',
+            'PC 연결', '아이폰', '웹 동기화', '클라우드 동기화', '저장', '백업', '이 기기 저장 및 백업',
+        ],
+        route: SettingsRoute.DeviceSync,
     },
     {
         id: 'manual.system.pluginStorage',

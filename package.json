@@ -13,7 +13,7 @@
     "build:region": "vite build --config vite.region.config.ts",
     "build:region:file": "node region/portable.mjs",
     "preview:region": "vite preview --config vite.region.config.ts",
-    "build": "vite build --sourcemap",
+    "build": "vite build --sourcemap && node scripts/release/stack-lines.mjs",
     "build:web": "node scripts/web/build.mjs",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",

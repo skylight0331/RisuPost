@@ -41,6 +41,19 @@ def check_web(content, version, prefix="dist/"):
         require(not key.endswith(".map"), "source map in " + name)
         data = content.read(info)
         files[key] = hashlib.sha256(data).digest()
+        if key.endswith(".js.frames.json"):
+            # Release diagnostics contain only project paths and integer runs.
+            # Never ship raw source bodies, machine paths or symbol tables.
+            index = json.loads(data)
+            require(isinstance(index, dict) and set(index) == {"files", "lines"}, "invalid line index " + name)
+            paths = index["files"]
+            require(isinstance(paths, list) and paths and all(
+                isinstance(p, str) and re.fullmatch(r"src/[\w./-]+\.(?:ts|js|svelte)", p) and ".." not in p
+                for p in paths), "invalid line index paths in " + name)
+            require(isinstance(index["lines"], dict) and all(
+                line.isdecimal() and isinstance(row, list) and len(row) % 3 == 0 and
+                all(type(n) is int for n in row) for line, row in index["lines"].items()
+            ), "invalid line index entries in " + name)
         if key.endswith((".js", ".mjs", ".html")):
             require(b"__risupostTest" not in data, "test hooks in " + name)
             if key == "index.html":
@@ -48,6 +61,9 @@ def check_web(content, version, prefix="dist/"):
                 markers.close()
             if legacy and re.search(rb"""["'`]""" + re.escape(version.encode()) + rb"""["'`]""", data):
                 has_version = True
+    for key in files:
+        if key.endswith(".js.frames.json"):
+            require(key.removesuffix(".frames.json") in files, "orphan line index " + key)
     # Previous releases predate the marker. For 1.x the JS bundle can also
     # contain dependency version literals, so require the dedicated marker.
     if not legacy:

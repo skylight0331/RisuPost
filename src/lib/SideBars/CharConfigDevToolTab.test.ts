@@ -54,12 +54,13 @@ function render(props: Record<string, unknown>) {
 // New UI's character editor gets a wrench tab after Share (0.8.6); Classic
 // and mobile keep their own sidebar wrench and do not get it.
 describe('CharConfig dev tool tab', () => {
-    test('New UI (devToolTab): the wrench is the last tab, even with Dev Tools off', () => {
+    test('New UI (devToolTab): the wrench follows Share before snapshot history, even with Dev Tools off', () => {
         setCharacter('character')
         const target = render({ devToolTab: true })
         const tab = target.querySelector<HTMLButtonElement>('[data-charconfig-devtool-tab]')
         expect(tab).not.toBeNull()
-        expect(tab!.parentElement!.lastElementChild).toBe(tab)
+        expect(tab!.previousElementSibling?.getAttribute('aria-label')).toBe('Share & Export')
+        expect(tab!.nextElementSibling?.getAttribute('aria-label')).toBe('Character version snapshots')
         tab!.click()
         flushSync()
         expect(get(CharConfigSubMenu)).toBe(7)

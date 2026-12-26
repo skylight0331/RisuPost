@@ -1,5 +1,20 @@
 import { v4 } from 'uuid'
+import { cloneVars, replaceTurnSnapshots, snapshotsForMessages } from './chatTools/rpgStateSnapshots'
 import type { Chat } from './storage/database.svelte'
+
+/** Branch an already detached copy. Match the old ids before assigning new
+ * ones and only transfer history for messages retained in the branch. */
+export function branchChat(copy: Chat, through: number): Chat {
+    const sourceIds = copy.message.map(m => m.chatId)
+    const truncated = through < copy.message.length - 1
+    if (truncated) copy.message = copy.message.slice(0, through + 1)
+    const history = snapshotsForMessages(copy.id, copy.message)
+    if (truncated && history.length) copy.scriptstate = cloneVars(history.at(-1)!.vars)
+    copy.id = v4()
+    reissueMessageIds(copy, sourceIds)
+    replaceTurnSnapshots(copy.id, history.map(s => ({ ...s, msgId: copy.message[s.turnIndex]?.chatId })))
+    return copy
+}
 
 /**
  * Gives a copied or branched chat its own message ids.
