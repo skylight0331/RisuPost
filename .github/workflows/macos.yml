@@ -2,6 +2,18 @@
 name: macOS universal DMG
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Build host (Intel is an alternative when ARM runners are at capacity)"
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+        default: macos-15
+      arm_smoke:
+        description: "Run the Apple Silicon native launch check (disable only when macos-15 runners are unavailable)"
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -10,7 +22,7 @@ concurrency:
 jobs:
   build:
     name: Build universal RisuPost.app and DMG
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: never
@@ -85,6 +97,7 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     name: Install and launch on ${{ matrix.runner }}
+    if: ${{ matrix.arch != 'arm64' || inputs.arm_smoke != false }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
