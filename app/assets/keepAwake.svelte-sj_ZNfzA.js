@@ -1,0 +1,1 @@
+export{t as initKeepAwake}from"./keepAwake.svelte-CAwMkzv0.js";
