@@ -474,14 +474,28 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
     }
     progress("apply", 2.0, 2.0);
 
-    let (after, remote_after) = match (local_wrote, remote_wrote) {
+    let (updated_local, updated_remote) = match (local_wrote, remote_wrote) {
         (true, true) => {
             let (l, r) = tokio::join!(local.index(), remote.index());
-            (l?, r?)
+            (Some(l?), Some(r?))
         }
-        (true, false) => (local.index().await?, ri),
-        (false, true) => (li, remote.index().await?),
-        (false, false) => (li, ri),
+        (true, false) => (Some(local.index().await?), None),
+        (false, true) => (None, Some(remote.index().await?)),
+        (false, false) => (None, None),
+    };
+    let after = updated_local.as_ref().unwrap_or(&li);
+    let remote_after = updated_remote.as_ref().unwrap_or(&ri);
+    // An unrelated edit can land between the initial index and apply. Forgetting
+    // a divergent key's base would turn a deletion into an insertion next pass.
+    // Only a hash observed on both sides (or their previous base) is evidence
+    // of agreement. Never use the synthetic base from a first-sync choice.
+    let carry_divergence = |id: &str, agreed: &mut Base| {
+        let l = li.entries.get(id).and_then(|e| e.h.as_ref());
+        let r = ri.entries.get(id).and_then(|e| e.h.as_ref());
+        let common = if l == r { l } else { original_base.as_ref().and_then(|base| base.get(id)) };
+        if let Some(h) = common {
+            agreed.insert(id.to_string(), h.clone());
+        }
     };
     let mut agreed = Base::new();
     let mut diverged = 0;
@@ -490,11 +504,13 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
         if remote_after.entries.get(id.as_str()).and_then(|r| r.h.as_ref()) == Some(h) {
             agreed.insert(id.clone(), h.clone());
         } else {
+            carry_divergence(id, &mut agreed);
             diverged += 1;
         }
     }
     for (id, e) in remote_after.entries.iter() {
         if e.h.is_some() && after.entries.get(id.as_str()).and_then(|x| x.h.as_ref()).is_none() {
+            carry_divergence(id, &mut agreed);
             diverged += 1;
         }
     }
@@ -524,8 +540,8 @@ async fn attempt_sync<L: LocalSide, R: SyncSide>(local: &L, remote: &R, opts: &S
 
     Ok(Some(Outcome::Done(Report {
         peer: remote_after.device_id.clone(),
-        snapshots: (after.snapshot, remote_after.snapshot),
-        peer_revision: remote_after.rev,
+        snapshots: (after.snapshot.clone(), remote_after.snapshot.clone()),
+        peer_revision: remote_after.rev.clone(),
         pulled,
         pushed,
         removed_here: remove_local.len(),

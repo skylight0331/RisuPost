@@ -863,6 +863,40 @@ async fn session_retries_when_planned_entity_is_missing_on_fetch() {
 }
 
 #[tokio::test]
+async fn an_unrelated_write_does_not_undo_a_concurrent_deletion_on_either_side() {
+    for delete_on_local in [true, false] {
+        let clock: Clock = Arc::new(AtomicI64::new(1000));
+        let (a, b) = paired(&clock).await;
+        clock.store(2000, Ordering::SeqCst);
+        // Both devices moved to the same new value since the last saved base.
+        for device in [&a, &b] {
+            device.edit(&["temperature"], |v| *v = Value::Num(72.0));
+        }
+        let (dest, source) = if delete_on_local { (&a, &b) } else { (&b, &a) };
+        source.edit(&["anotherSetting"], |v| *v = Value::Bool(true));
+        let opts = SyncOpts {
+            on_progress: Box::new(|phase, n, _| {
+                if phase == "apply" && n == 0.0 {
+                    dest.edit(&[], |db| { db.delete("temperature"); });
+                }
+            }),
+            ..Default::default()
+        };
+        let first = done(run(&a, &b, &opts).await);
+        assert_eq!(first.diverged, 1);
+        assert!(!dest.db().has("temperature"));
+        assert!(source.db().has("temperature"));
+        let next = done(run(&a, &b, &SyncOpts::default()).await);
+        assert_eq!(next.removed_here + next.removed_there, 1);
+        assert_eq!(next.diverged, 0);
+        for device in [&a, &b] {
+            assert!(!device.db().has("temperature"));
+            assert_eq!(device.db().get("anotherSetting").as_bool(), Some(true));
+        }
+    }
+}
+
+#[tokio::test]
 async fn session_counts_remote_live_vs_local_tombstone_as_diverged() {
     struct TombstoneAfterLocal {
         inner: Dev<MemoryHost>,

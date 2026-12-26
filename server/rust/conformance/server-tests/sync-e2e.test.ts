@@ -394,25 +394,26 @@ it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('transfers on
     }
 }, 120_000)
 
-it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('phone=rust2'))('asks before applying when the other device changes policy during the read', async () => {
+type InterceptNext = (url: string, action: () => Promise<void>) => void
+
+// Delay one real peer response until the other device has finished a competing edit.
+async function withSyncInterception(test: (home: Device, phone: Device, intercept: InterceptNext, policyChecks: () => number) => Promise<void>) {
     const root = mkdtempSync(path.join(tmpdir(), 'risupost-policy-'))
     const discovery = await freePort()
     const home = new Device('home', mkdtempSync(path.join(root, 'home-')), await freePort(), discovery)
     const phone = new Device('phone', mkdtempSync(path.join(root, 'phone-')), await freePort(), discovery)
     const port = await freePort()
-    let armed = false, changed = false, policyChecks = 0
+    let pending: { url: string, action: () => Promise<void> } | undefined
+    let policyChecks = 0
+    let failed: unknown
     const proxy = createServer((req, res) => {
         if (req.url === '/api/sync/version?automatic=1') policyChecks++
         const target = request({ hostname: '127.0.0.1', port: home.port, path: req.url, method: req.method, headers: req.headers }, reply => {
             const forward = () => { res.writeHead(reply.statusCode!, reply.headers); reply.pipe(res) }
-            if (armed && req.url === '/api/sync/entities') {
-                armed = false
-                // The automatic pass has already observed the old policy.
-                // Hold its entity response until the user asks for confirmation.
-                void home.json('/api/sync/settings', { mode: 'ask' }).then(r => {
-                    changed = r.status === 200 && r.body.ask === true
-                    forward()
-                }).catch(() => res.destroy())
+            if (pending && req.url === pending.url) {
+                const { action } = pending
+                pending = undefined
+                void action().catch(e => { failed = e }).then(forward)
             } else forward()
         })
         req.on('error', () => target.destroy())
@@ -429,23 +430,57 @@ it.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('phone=rust2'))('asks b
         expect(pair.status).toBe(200)
         await phone.run()
         expect(policyChecks).toBe(0)
-        const db = await home.readDb()
-        db.temperature = 68
-        armed = true
-        await home.writeDb(db)
-        await phone.run()
-        expect(changed).toBe(true)
-        expect(policyChecks).toBe(1)
-        expect((await phone.readDb()).temperature).toBe(80)
-        expect((await home.readDb()).temperature).toBe(68)
-        expect((await phone.json('/api/sync/status')).body.questions[0]).toMatchObject({ role: 'outgoing', counts: {remote: 1} })
+        await test(home, phone, (url, action) => { pending = { url, action } }, () => policyChecks)
+        if (failed) throw failed
+        expect(pending).toBeUndefined()
     } finally {
         proxy.close()
         proxy.closeAllConnections()
         await Promise.all([home.stop(), phone.stop()])
         rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     }
-}, 60_000)
+}
+
+describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('phone=rust2'))('edits during automatic sync', () => {
+    it('asks before applying when the other device changes policy during the read', () =>
+        withSyncInterception(async (home, phone, intercept, policyChecks) => {
+            const db = await home.readDb()
+            db.temperature = 68
+            intercept('/api/sync/entities', async () => {
+                const result = await home.json('/api/sync/settings', { mode: 'ask' })
+                expect(result.status).toBe(200)
+                expect(result.body.ask).toBe(true)
+            })
+            await home.writeDb(db)
+            await phone.run()
+            expect(policyChecks()).toBe(1)
+            expect((await phone.readDb()).temperature).toBe(80)
+            expect((await home.readDb()).temperature).toBe(68)
+            expect((await phone.json('/api/sync/status')).body.questions[0]).toMatchObject({ role: 'outgoing', counts: {remote: 1} })
+        }), 60_000)
+
+    it('does not resurrect a plugin value deleted while another key is being synced', () =>
+        withSyncInterception(async (home, phone, intercept) => {
+            await home.writePlugin('settings', { theme: 'dark' })
+            await phone.writePlugin('with:colon', 'from phone')
+            await phone.run()
+            expect(await phone.readPlugin('settings')).toEqual({ theme: 'dark' })
+            expect(await home.readPlugin('with:colon')).toBe('from phone')
+            intercept('/api/sync/version?automatic=1', async () => {
+                await home.removePlugin('with:colon')
+                expect(await home.readPlugin('with:colon')).toBeNull()
+            })
+            await phone.writePlugin('settings', { theme: 'light' })
+            await phone.run()
+            // Reconcile the concurrent edit, then check that another manual pass stays quiet.
+            await phone.run()
+            expectUnchangedPass(await phone.run())
+            for (const device of [home, phone]) {
+                expect(await device.readPlugin('settings')).toEqual({ theme: 'light' })
+                expect(await device.readPlugin('with:colon')).toBeNull()
+            }
+        }), 60_000)
+})
 
 describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('handoff with a blocked watch', () => {
     for (const mode of ['rejected', 'buffered']) it('falls back from a ' + mode + ' long poll with unchanged data', async () => {
