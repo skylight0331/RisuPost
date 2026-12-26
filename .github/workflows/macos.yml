@@ -10,10 +10,6 @@ on:
           - macos-15
           - macos-15-intel
         default: macos-15
-      arm_smoke:
-        description: "Run the Apple Silicon native launch check (disable only when macos-15 runners are unavailable)"
-        type: boolean
-        default: true
 permissions:
   contents: read
 concurrency:
@@ -97,7 +93,6 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     name: Install and launch on ${{ matrix.runner }}
-    if: ${{ matrix.arch != 'arm64' || inputs.arm_smoke != false }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
