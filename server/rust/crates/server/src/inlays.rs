@@ -21,6 +21,13 @@ use crate::value::{Obj, Value};
 use base64::Engine;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static INLAY_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn bump_inlay_gen() {
+    INLAY_GEN.fetch_add(1, Ordering::AcqRel);
+}
 
 pub const MIGRATION_MARKER: &str = ".migrated_to_fs";
 pub const THUMB_DIR: &str = ".thumbs";
@@ -183,6 +190,10 @@ impl InlayStore {
     pub fn new(save_dir: &Path) -> InlayStore {
         InlayStore { dir: save_dir.join("inlays") }
     }
+    /// Process-wide generation bumped on every inlay file write/delete.
+    pub fn generation() -> u64 {
+        INLAY_GEN.load(Ordering::Acquire)
+    }
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -223,7 +234,9 @@ impl InlayStore {
 
     pub fn write_sidecar(&self, id: &str, info: &Sidecar) -> io::Result<()> {
         self.ensure_dir()?;
-        std::fs::write(self.sidecar_path(id)?, info.to_json())
+        std::fs::write(self.sidecar_path(id)?, info.to_json())?;
+        bump_inlay_gen();
+        Ok(())
     }
 
     /// File names in the folder (sorted by bytes on Unix like libuv's
@@ -341,13 +354,17 @@ impl InlayStore {
                 let _ = std::fs::remove_file(t);
             }
         }
-        let _ = std::fs::remove_file(p);
+        if std::fs::remove_file(p).is_ok() {
+            bump_inlay_gen();
+        }
     }
 
     /// `deleteInlayFile`: file, thumbnail, sidecar (Err only for an unsafe id).
     pub fn delete(&self, id: &str) -> io::Result<()> {
         self.delete_raw(id);
-        let _ = std::fs::remove_file(self.sidecar_path(id)?);
+        if std::fs::remove_file(self.sidecar_path(id)?).is_ok() {
+            bump_inlay_gen();
+        }
         Ok(())
     }
 
@@ -358,6 +375,7 @@ impl InlayStore {
         self.delete_raw(id);
         let ext = normalize_ext(Some(ext));
         std::fs::write(self.file_path(id, &ext)?, bytes)?;
+        bump_inlay_gen();
         let mut sc = info.clone();
         sc.ext = ext;
         self.write_sidecar(id, &sc)
@@ -448,6 +466,7 @@ impl InlayStore {
                 return Ok(false);
             }
             std::fs::rename(&partial, &target)?;
+            bump_inlay_gen();
             Ok(true)
         })();
         if !matches!(r, Ok(true)) {

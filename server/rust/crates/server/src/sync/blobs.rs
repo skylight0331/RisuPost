@@ -16,8 +16,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const ASSET_PREFIX: &str = "assets/";
-pub const MAX_BATCH_BYTES: u64 = 24 * 1024 * 1024;
-pub const MAX_BATCH_ITEMS: usize = 128;
+/// 8 MiB / 64 items per batch keeps mobile RAM spikes small, SQLite locks brief,
+/// progress bars smooth, and Wi-Fi/Tailscale transfers well within HTTP timeouts.
+pub const MAX_BATCH_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_BATCH_ITEMS: usize = 64;
 
 /// Safe raw inlay file name in `save/inlays/` (matching `InlayStore::is_raw_name`).
 pub fn is_inlay_name(name: &str) -> bool {
@@ -218,10 +220,29 @@ pub struct Progress {
     pub total_files: u64,
 }
 
+async fn with_transient_retry<T, F, Fut>(mut op: F) -> Result<T, SyncError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, SyncError>>,
+{
+    let delays_ms = [350u64, 1_000];
+    let mut attempt = 0usize;
+    loop {
+        match op().await {
+            Ok(v) => return Ok(v),
+            Err(e) if e.offline && attempt < delays_ms.len() => {
+                tokio::time::sleep(std::time::Duration::from_millis(delays_ms[attempt])).await;
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// syncBlobs: copies to each side the files only the other has. Each batch
 /// is stored as soon as it arrives.
 pub async fn sync_blobs<L: BlobSide, R: BlobSide>(local: &L, remote: &R, on_progress: &(dyn Fn(Progress) + Send + Sync)) -> Result<Counts, SyncError> {
-    let (here, there) = tokio::join!(local.list(), remote.list());
+    let (here, there) = tokio::join!(local.list(), with_transient_retry(|| remote.list()));
     let (here, there) = (here?, there?);
     let mut counts = Counts::default();
     let missing = |from: &Listing, to: &Listing, k: Kind| -> Vec<(String, u64)> {
@@ -252,7 +273,7 @@ pub async fn sync_blobs<L: BlobSide, R: BlobSide>(local: &L, remote: &R, on_prog
         // Pipeline: the next batch is read while the previous one is written.
         let read = |names: Vec<String>| async move {
             if *pull {
-                remote.read(*kind, names).await
+                with_transient_retry(|| remote.read(*kind, names.clone())).await
             } else {
                 local.read(*kind, names).await
             }
@@ -270,7 +291,7 @@ pub async fn sync_blobs<L: BlobSide, R: BlobSide>(local: &L, remote: &R, on_prog
                 if *pull {
                     local.write(*kind, payload).await
                 } else {
-                    remote.write(*kind, payload).await
+                    with_transient_retry(|| remote.write(*kind, payload.clone())).await
                 }
             };
             let next = groups.get(i + 1).cloned();
@@ -295,4 +316,39 @@ pub async fn sync_blobs<L: BlobSide, R: BlobSide>(local: &L, remote: &R, on_prog
         }
     }
     Ok(counts)
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn retries_transient_offline_errors_and_stops_on_fatal() {
+        let attempts = AtomicUsize::new(0);
+        let ok = with_transient_retry(|| {
+            let n = attempts.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n < 2 {
+                    Err(SyncError::offline("The operation was aborted due to timeout"))
+                } else {
+                    Ok(42usize)
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ok, 42);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        let fatal_attempts = AtomicUsize::new(0);
+        let err = with_transient_retry(|| {
+            fatal_attempts.fetch_add(1, Ordering::SeqCst);
+            async move { Err::<usize, _>(SyncError::coded("unauthorized", "SYNC_UNAUTHORIZED")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("SYNC_UNAUTHORIZED"));
+        assert_eq!(fatal_attempts.load(Ordering::SeqCst), 1);
+    }
 }

@@ -8,6 +8,7 @@ use super::*;
 pub(super) struct Remote {
     /// Set only after a positive capability response from the paired server.
     pub(super) local: Option<Weak<Sync>>,
+    pub(super) peer_id: Option<String>,
     pub(super) hold: tokio::sync::watch::Receiver<Option<Instant>>,
     pub(super) client: reqwest::Client,
     pub(super) url: String,
@@ -83,7 +84,9 @@ impl Remote {
         req = match body {
             Body::None => req,
             Body::Packed(v) => {
-                let is_apply = self.local.is_some() && matches!(path, "/api/sync/apply" | "/api/sync/apply-blocks");
+                // Compress large apply payloads (both Rust and Node body-parser inflate gzip);
+                // already-compressed media blobs stay raw.
+                let is_apply = matches!(path, "/api/sync/apply" | "/api/sync/apply-blocks");
                 let (b, gzip) = if is_apply {
                     tokio::task::spawn_blocking(move || chat_blocks::encode(&v)).await.map_err(|e| SyncError::new(e.to_string()))?
                 } else if path == "/api/sync/blobs/write" {
@@ -165,7 +168,7 @@ impl Remote {
     }
 
     pub(super) async fn identify(&self, expected: &str) -> Result<(), SyncError> {
-        let hello = self.call("/api/sync/hello", reqwest::Method::GET, Body::None, Duration::from_secs(2)).await?;
+        let hello = self.call("/api/sync/hello", reqwest::Method::GET, Body::None, Duration::from_secs(5)).await?;
         if hello.get("app").as_str() != Some(APP_TAG) || hello.get("deviceId").as_str() != Some(expected) {
             return Err(SyncError { offline: true, ..SyncError::coded("Another device answered at that address.", "OTHER_DEVICE") });
         }
@@ -181,7 +184,7 @@ impl Remote {
     }
 
     pub(super) async fn revision(&self) -> Result<u64, SyncError> {
-        let v = self.call("/api/sync/version?revision=1", reqwest::Method::GET, Body::None, Duration::from_secs(2)).await?;
+        let v = self.call("/api/sync/version?revision=1", reqwest::Method::GET, Body::None, Duration::from_secs(5)).await?;
         if v.get("protocol").as_f64() != Some(PROTOCOL as f64) {
             return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
         }
@@ -229,24 +232,30 @@ impl Remote {
     }
 }
 
-impl SyncSide for Remote {
-    async fn index(&self) -> Result<IndexResult, SyncError> {
-        let v = self.call("/api/sync/index", reqwest::Method::GET, Body::None, REQUEST_TIMEOUT).await?;
-        let entries = index_from_value(v.get("entries")).map_err(SyncError::new)?;
-        Ok(IndexResult { snapshot: v.get("snapshot").as_str().map(str::to_owned), device_id: crate::jsjson::to_js_string(v.get("deviceId")), rev: crate::jsjson::to_js_string(v.get("rev")), entries })
-    }
-    async fn entities(&self, ids: Vec<String>) -> Result<IndexMap<String, Value>, SyncError> {
-        let mut request = jsobj! {"ids" => Value::from(str_vals(&ids))};
+impl Remote {
+    async fn fetch_entity_chunk(&self, chunk: &[String]) -> Result<IndexMap<String, Value>, SyncError> {
+        let mut request = jsobj! {"ids" => Value::from(str_vals(chunk))};
         let mut bases = IndexMap::new();
-        if let Some(sync) = self.local.as_ref().and_then(Weak::upgrade).filter(|_| ids.iter().any(|s| s.starts_with("chat:"))) {
-            let wanted = ids.clone();
+        if let Some(sync) = self.local.as_ref().and_then(Weak::upgrade).filter(|_| chunk.iter().any(|s| s.starts_with("chat:"))) {
+            let wanted = chunk.to_vec();
             bases = ServerLocal(sync.clone()).run(move |h| Ok(chat_blocks::bases(h, &wanted))).await?;
             if !bases.is_empty() {
                 let shared = bases.clone();
                 request.set("blockBases", sync.blocking(move |_| chat_blocks::signatures(&shared)).await);
             }
         }
-        let v = self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(request), REQUEST_TIMEOUT).await?;
+        let delays_ms = [350u64, 1_000];
+        let mut attempt = 0usize;
+        let v = loop {
+            match self.call("/api/sync/entities", reqwest::Method::POST, Body::Packed(request.clone()), REQUEST_TIMEOUT).await {
+                Ok(v) => break v,
+                Err(e) if e.offline && attempt < delays_ms.len() => {
+                    tokio::time::sleep(Duration::from_millis(delays_ms[attempt])).await;
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         let mut values: IndexMap<String, Value> = v.get("values").as_obj().map(|o| o.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()).unwrap_or_default();
         let deltas = v.get("chatBlocks").clone();
         if !deltas.is_undefined() {
@@ -257,6 +266,64 @@ impl SyncSide for Remote {
             }
         }
         Ok(values)
+    }
+}
+
+/// Partition entity IDs into right-sized chunks so huge first syncs never
+/// exceed a single HTTP request timeout and report steady transfer progress.
+fn entity_chunks(ids: &[String]) -> Vec<Vec<String>> {
+    const MAX_CHAT_PER_CHUNK: usize = 16;
+    const MAX_OTHER_PER_CHUNK: usize = 64;
+    let mut chunks = Vec::new();
+    let mut cur: Vec<String> = Vec::new();
+    let mut chats = 0usize;
+    for id in ids {
+        let is_chat = id.starts_with("chat:");
+        let full = !cur.is_empty() && (cur.len() >= MAX_OTHER_PER_CHUNK || (is_chat && chats >= MAX_CHAT_PER_CHUNK));
+        if full {
+            chunks.push(std::mem::take(&mut cur));
+            chats = 0;
+        }
+        if is_chat {
+            chats += 1;
+        }
+        cur.push(id.clone());
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    chunks
+}
+
+impl SyncSide for Remote {
+    async fn index(&self) -> Result<IndexResult, SyncError> {
+        let v = self.call("/api/sync/index", reqwest::Method::GET, Body::None, HEAVY_REQUEST_TIMEOUT).await?;
+        let entries = index_from_value(v.get("entries")).map_err(SyncError::new)?;
+        Ok(IndexResult { snapshot: v.get("snapshot").as_str().map(str::to_owned), device_id: crate::jsjson::to_js_string(v.get("deviceId")), rev: crate::jsjson::to_js_string(v.get("rev")), entries })
+    }
+    async fn entities(&self, ids: Vec<String>) -> Result<IndexMap<String, Value>, SyncError> {
+        let chunks = entity_chunks(&ids);
+        if chunks.len() <= 1 {
+            return match chunks.first() {
+                Some(c) => self.fetch_entity_chunk(c).await,
+                None => Ok(IndexMap::new()),
+            };
+        }
+        let total = ids.len() as f64;
+        let mut all = IndexMap::with_capacity(ids.len());
+        let mut done = 0usize;
+        for chunk in chunks {
+            let chunk_len = chunk.len();
+            let part = self.fetch_entity_chunk(&chunk).await?;
+            for (k, v) in part {
+                all.insert(k, v);
+            }
+            done += chunk_len;
+            if let (Some(sync), Some(pid)) = (self.local.as_ref().and_then(Weak::upgrade), self.peer_id.as_deref()) {
+                sync.set_progress(pid, "transfer", done as f64, total, None);
+            }
+        }
+        Ok(all)
     }
     async fn apply(&self, change: Change) -> Result<ApplyResult, SyncError> {
         let mut expect = Obj::new();
@@ -304,7 +371,7 @@ impl SyncSide for Remote {
             body.set("chatBlocks", Value::from(deltas));
             "/api/sync/apply-blocks"
         };
-        let v = self.call(path, reqwest::Method::POST, Body::Packed(body), REQUEST_TIMEOUT).await?;
+        let v = self.call(path, reqwest::Method::POST, Body::Packed(body), HEAVY_REQUEST_TIMEOUT).await?;
         Ok(ApplyResult {
             ok: v.get("ok").truthy(),
             rev: crate::jsjson::to_js_string(v.get("rev")),
@@ -350,6 +417,7 @@ mod update_tests {
         let (tx, hold) = tokio::sync::watch::channel(None);
         let remote = Remote {
             local: None,
+            peer_id: None,
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             url: format!("http://{}", listener.local_addr().unwrap()),
             token: String::new(),
@@ -367,5 +435,20 @@ mod update_tests {
             tx.send_replace(release);
             assert_ne!(remote.index().await.err().unwrap().code.as_deref(), Some("SYNC_PAUSED"));
         }
+    }
+
+    #[test]
+    fn entity_chunks_caps_chats_and_other_entities() {
+        let mut ids: Vec<String> = (0..40).map(|i| format!("chat:c1:m{i}")).collect();
+        ids.extend((0..140).map(|i| format!("char:c{i}")));
+        let chunks = entity_chunks(&ids);
+        assert!(chunks.len() >= 5);
+        for chunk in &chunks {
+            assert!(chunk.len() <= 64);
+            let chats = chunk.iter().filter(|id| id.starts_with("chat:")).count();
+            assert!(chats <= 16);
+        }
+        let flattened: Vec<String> = chunks.into_iter().flatten().collect();
+        assert_eq!(flattened, ids);
     }
 }

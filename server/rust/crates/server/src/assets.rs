@@ -180,10 +180,16 @@ pub fn write(kv: &Kv, key: &str, value: &[u8]) -> KvResult<()> {
 
 /// Store only when the key is absent (sync union: never replace). True = written.
 pub fn write_if_missing(kv: &Kv, key: &str, value: &[u8]) -> KvResult<bool> {
-    let c = kv.lock();
-    let n = c
-        .prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
-        .execute(params![key, value, crate::auth::now_ms()])?;
+    let n = {
+        let c = kv.lock();
+        let rows = c
+            .prepare_cached("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+            .execute(params![key, value, crate::auth::now_ms()])?;
+        rows
+    };
+    if n > 0 && is_sync_key(key) {
+        kv.bump_blob_gen();
+    }
     Ok(n > 0)
 }
 
@@ -234,6 +240,9 @@ pub fn write_many_if_missing(kv: &Kv, items: &[(String, bytes::Bytes)]) -> KvRes
                 return Err(e);
             }
         }
+    }
+    if written > 0 {
+        kv.bump_blob_gen();
     }
     if written_bytes >= 16 * 1024 * 1024 {
         let _ = kv.checkpoint("PASSIVE");
@@ -554,6 +563,18 @@ mod tests {
         assert_eq!(count, 3);
         assert_eq!(bytes, 3 + 15 + 8);
         assert!(max_upd > 0);
+
+        let g0 = kv.blob_generation();
+        kv.set("sync/meta/test", b"{}").unwrap();
+        assert_eq!(kv.blob_generation(), g0, "non-blob key should not bump blob_generation");
+        kv.set("assets/new.webp", b"abc").unwrap();
+        let g1 = kv.blob_generation();
+        assert!(g1 > g0);
+        assert_eq!(write_many_if_missing(&kv, &[("assets/batch.webp".into(), Bytes::from_static(b"xyz"))]).unwrap(), 1);
+        let g2 = kv.blob_generation();
+        assert!(g2 > g1);
+        kv.del("assets/new.webp").unwrap();
+        assert!(kv.blob_generation() > g2);
     }
 
     #[tokio::test]

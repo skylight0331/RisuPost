@@ -14,6 +14,7 @@ export type SyncPeer = {
     // paused: that device rests. waiting: a question about it waits for an answer.
     // standby: automatic sync waits until both devices are on home or sync (screens).
     state: 'idle' | 'offline' | 'error' | 'paused' | 'waiting' | 'standby',
+    pendingFirstSync?: 'adopt-remote' | 'adopt-local' | 'merge-local' | 'merge-remote' | null,
     screens?: { here: ScreenState, there: ScreenState },
     lastSyncAt?: number, lastError?: string | null,
     lastReport?: { conflictCount: number, diverged: number, pulled?: number, rowsPulled?: number, skipped?: string[] },

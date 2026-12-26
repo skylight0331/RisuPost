@@ -13,9 +13,10 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(15))
         .pool_max_idle_per_host(6)
         .pool_idle_timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_millis(1500))
+        .connect_timeout(Duration::from_secs(5))
         .build()
         .expect("sync HTTP client");
     let lan = Arc::new(Lan::new(APP_TAG, device_id.clone(), device_name.clone(), lan::discovery_port(&state.cfg.env)));
@@ -69,6 +70,8 @@ pub fn router(state: &AppState) -> Router<AppState> {
         .route("/api/sync/peers", post(peers_add))
         .route("/api/sync/peers/{id}", delete(peers_delete))
         .route("/api/sync/peers/{id}/urls", post(peers_urls))
+        .route("/api/sync/peers/{id}/first-sync", post(peers_first_sync))
+        .route("/api/sync/probe", post(probe_route))
         .route("/api/sync/history", get(history))
         .route("/api/sync/run", post(run_route))
         .route("/api/sync/answer", post(answer))

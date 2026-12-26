@@ -105,6 +105,9 @@ pub(super) async fn status_route(Extension(r): Extension<SyncRef>, req: Request)
                 .map(|p| {
                     let pid = p.get("id").as_str().unwrap_or("");
                     let mut e = jsobj! {"id" => p.get("id").clone(), "name" => p.get("name").clone(), "url" => p.get("url").clone(), "urls" => Value::from(str_vals(&urls_of(p)))};
+                    if let Some(fs) = p.get("firstSync").as_str() {
+                        e.set("pendingFirstSync", Value::from(fs));
+                    }
                     let st = vol.status.get(pid).cloned().unwrap_or_else(|| jsobj! {"state" => "idle"});
                     if let Some(so) = st.as_obj() {
                         for (k, v) in so.iter() {
@@ -200,7 +203,10 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
     let mut paired = peer.clone();
     paired.delete("addresses");
     let pid = crate::jsjson::to_js_string(peer.get("id"));
-    let existing = s.blocking(|s| s.get_peers()).await.get(&pid).clone();
+    let pid_check = pid.clone();
+    let (existing, has_base) = s
+        .blocking(move |s| (s.get_peers().get(&pid_check).clone(), s.meta(&format!("base/{pid_check}")).is_some()))
+        .await;
     let saved = if existing.truthy() {
         let mut e = existing.clone();
         e.set("name", paired.get("name").clone());
@@ -210,6 +216,10 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
         all.extend(str_vals(&urls_of(&existing)));
         all.extend(addresses);
         e.set("urls", Value::from(str_vals(&unique(all))));
+        // If the initial sync has never completed yet, honor the newly chosen mode.
+        if !has_base {
+            e.set("firstSync", first_sync);
+        }
         e
     } else {
         let mut e = paired.clone();
@@ -221,14 +231,92 @@ pub(super) async fn peers_add(Extension(r): Extension<SyncRef>, req: Request) ->
     };
     let sv = saved.clone();
     s.blocking(move |s| s.save_peer(&sv)).await;
+    {
+        let mut vol = s.vol.lock_or_recover();
+        vol.settled.remove(&pid);
+        vol.files_settled.remove(&pid);
+        vol.status.remove(&pid);
+        vol.verified.remove(&pid);
+    }
     s.resume_offline_search();
-    match s.sync_peer(saved, false).await {
+    s.notify_ui();
+    if body.get("asyncFirstSync").as_bool() == Some(true) {
+        let _ = s.sync_all();
+        return json_resp(
+            200,
+            jsobj! {"ok" => true, "started" => true, "peer" => jsobj! {"id" => peer.get("id").clone(), "name" => peer.get("name").clone(), "url" => peer.get("url").clone()}},
+        );
+    }
+    match s.sync_peer_serialized(saved).await {
         Ok(report) => json_resp(
             200,
             jsobj! {"ok" => true, "peer" => jsobj! {"id" => peer.get("id").clone(), "name" => peer.get("name").clone(), "url" => peer.get("url").clone()}, "report" => report.map(|r| summarize(&r)).unwrap_or(Value::Null)},
         ),
         Err(e) => json_resp(502, jsobj! {"error" => e.message.as_str(), "code" => "FIRST_SYNC_FAILED", "peer" => jsobj! {"id" => peer.get("id").clone()}}),
     }
+}
+
+pub(super) async fn probe_route(Extension(r): Extension<SyncRef>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let url = clean_url(body.get("url"));
+    if !valid_address(&url) {
+        return json_resp(400, jsobj! {"error" => "url must start with http:// or https://", "code" => "INVALID_URL"});
+    }
+    let reply = s.probe_address(&url).await;
+    json_resp(200, reply)
+}
+
+pub(super) async fn peers_first_sync(Extension(r): Extension<SyncRef>, Path(id): Path<String>, req: Request) -> Resp {
+    let s = sync_or_resp!(r);
+    check_auth!(s, req.headers());
+    if let Err(e) = locked_refusal(&s) {
+        return e;
+    }
+    let (_, body) = match read_json(req).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let first_sync = body.get("firstSync").clone();
+    if !first_sync.as_str().map(|m| session::FIRST_SYNC_MODES.contains(&m)).unwrap_or(false) {
+        return json_resp(400, jsobj! {"error" => "firstSync is required", "modes" => Value::from(session::FIRST_SYNC_MODES.iter().map(|m| Value::from(*m)).collect::<Vec<_>>())});
+    }
+    let id_check = id.clone();
+    let updated = s
+        .blocking(move |s| {
+            let _g = s.meta_lock.lock_or_recover();
+            let mut peers = s.get_peers();
+            let current = peers.get(&id_check).clone();
+            if !current.is_obj() {
+                return Err((404u16, "Unknown device"));
+            }
+            if !current.has("firstSync") && s.meta(&format!("base/{id_check}")).is_some() {
+                return Err((409u16, "Initial sync already completed for this device."));
+            }
+            let mut next = current;
+            next.set("firstSync", first_sync);
+            peers.set(&id_check, next);
+            s.set_meta("peers", &peers);
+            Ok(())
+        })
+        .await;
+    if let Err((status, msg)) = updated {
+        return json_resp(status, jsobj! {"error" => msg});
+    }
+    {
+        let mut vol = s.vol.lock_or_recover();
+        vol.settled.remove(&id);
+        vol.files_settled.remove(&id);
+        vol.status.remove(&id);
+    }
+    s.resume_offline_search();
+    s.notify_ui();
+    let _ = s.sync_all();
+    json_resp(200, jsobj! {"ok" => true, "started" => true})
 }
 
 pub(super) async fn peers_delete(Extension(r): Extension<SyncRef>, Path(id): Path<String>, req: Request) -> Resp {
@@ -724,7 +812,7 @@ pub(super) async fn discover(Extension(r): Extension<SyncRef>, req: Request) -> 
     let paired = s.blocking(|s| s.get_peers()).await;
     let devices: Vec<Value> = s
         .lan
-        .discover(DISCOVER_TIMEOUT)
+        .discover(MANUAL_DISCOVER_TIMEOUT)
         .await
         .into_iter()
         .map(|(id, name, url)| jsobj! {"deviceId" => id.as_str(), "name" => name, "url" => url, "paired" => paired.has(&id)})

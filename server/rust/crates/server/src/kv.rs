@@ -9,6 +9,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub const DB_BLOB_KEY: &str = "database/database.bin";
@@ -186,6 +187,7 @@ pub struct Kv {
     conn: Mutex<Connection>,
     threshold: usize,
     path: PathBuf,
+    blob_gen: AtomicU64,
 }
 
 pub type KvResult<T> = rusqlite::Result<T>;
@@ -250,7 +252,7 @@ impl Kv {
         );
         CREATE INDEX IF NOT EXISTS idx_manifest_hash ON manifest_chunks(hash);",
         )?;
-        let kv = Kv { conn: Mutex::new(conn), threshold, path };
+        let kv = Kv { conn: Mutex::new(conn), threshold, path, blob_gen: AtomicU64::new(1) };
         if let Some(dir) = save_dir {
             kv.migrate_from_save_dir(dir)?;
         }
@@ -265,6 +267,16 @@ impl Kv {
         self.threshold
     }
 
+    /// Monotonic counter bumped whenever any synced blob key (`assets/`,
+    /// `inlay_meta/`, `coldstorage/`) or transaction mutates `kv`.
+    pub fn blob_generation(&self) -> u64 {
+        self.blob_gen.load(Ordering::Acquire)
+    }
+
+    pub fn bump_blob_gen(&self) {
+        self.blob_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Run `f` inside one transaction on the locked connection (compose
     /// several [`raw`] operations atomically, like `db.transaction(...)`).
     pub fn tx<T>(&self, f: impl FnOnce(&Connection) -> KvResult<T>) -> KvResult<T> {
@@ -272,6 +284,7 @@ impl Kv {
         let tx = c.transaction()?;
         let r = f(&tx)?;
         tx.commit()?;
+        self.bump_blob_gen();
         Ok(r)
     }
 
@@ -350,24 +363,30 @@ impl Kv {
     }
 
     pub fn set(&self, key: &str, value: &[u8]) -> KvResult<()> {
-        let mut conn = self.lock();
-        if key == DB_BLOB_KEY || key.starts_with(ARCHIVE_CHUNKED_PREFIX) {
-            let tx = conn.transaction()?;
-            put_value_tx(&tx, key, value, self.threshold)?;
-            tx.commit()
-        } else if key.starts_with("sync/meta/") {
-            // Keep the row in place. For same-length index / base updates
-            // SQLite compares overflow pages and journals only changed ones.
-            // Ordinary kv rows retain their existing replacement/rowid order.
-            conn.prepare_cached("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")?
-                .execute(params![key, value, now_ms()])?;
-            Ok(())
-        } else {
-            conn.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
-                .execute(params![key, value, now_ms()])?;
-            Ok(())
+        let res = {
+            let mut conn = self.lock();
+            if key == DB_BLOB_KEY || key.starts_with(ARCHIVE_CHUNKED_PREFIX) {
+                let tx = conn.transaction()?;
+                put_value_tx(&tx, key, value, self.threshold)?;
+                tx.commit()
+            } else if key.starts_with("sync/meta/") {
+                // Keep the row in place. For same-length index / base updates
+                // SQLite compares overflow pages and journals only changed ones.
+                // Ordinary kv rows retain their existing replacement/rowid order.
+                conn.prepare_cached("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at")?
+                    .execute(params![key, value, now_ms()])?;
+                Ok(())
+            } else {
+                conn.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                    .execute(params![key, value, now_ms()])?;
+                Ok(())
+            }
+        };
+        if res.is_ok() && crate::assets::is_sync_key(key) {
+            self.bump_blob_gen();
         }
+        res
     }
 
     /// kvSet with a JS string value (stored as TEXT, as better-sqlite3 does).
@@ -377,42 +396,66 @@ impl Kv {
             return self.set(key, value);
         }
         let text = String::from_utf8_lossy(value);
-        let conn = self.lock();
-        conn.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
-            .execute(params![key, text.as_ref(), now_ms()])?;
+        {
+            let conn = self.lock();
+            conn.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                .execute(params![key, text.as_ref(), now_ms()])?;
+        }
+        if crate::assets::is_sync_key(key) {
+            self.bump_blob_gen();
+        }
         Ok(())
     }
 
     /// Several plain (non-chunked) writes in one transaction.
     pub fn set_many(&self, rows: &[(String, Vec<u8>)]) -> KvResult<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        let now = now_ms();
-        for (k, v) in rows {
-            if k == DB_BLOB_KEY || k.starts_with(ARCHIVE_CHUNKED_PREFIX) {
-                put_value_tx(&tx, k, v, self.threshold)?;
-            } else {
-                tx.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
-                    .execute(params![k, v, now])?;
+        let touches_blob = rows.iter().any(|(k, _)| crate::assets::is_sync_key(k));
+        {
+            let mut conn = self.lock();
+            let tx = conn.transaction()?;
+            let now = now_ms();
+            for (k, v) in rows {
+                if k == DB_BLOB_KEY || k.starts_with(ARCHIVE_CHUNKED_PREFIX) {
+                    put_value_tx(&tx, k, v, self.threshold)?;
+                } else {
+                    tx.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
+                        .execute(params![k, v, now])?;
+                }
             }
+            tx.commit()?;
         }
-        tx.commit()
+        if touches_blob {
+            self.bump_blob_gen();
+        }
+        Ok(())
     }
 
     /// Delete key + its manifest (chunkStore.dropValue).
     pub fn del(&self, key: &str) -> KvResult<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        tx.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?.execute([key])?;
-        tx.prepare_cached("DELETE FROM kv WHERE key = ?")?.execute([key])?;
-        tx.commit()
+        {
+            let mut conn = self.lock();
+            let tx = conn.transaction()?;
+            tx.prepare_cached("DELETE FROM manifest_chunks WHERE manifest_key = ?")?.execute([key])?;
+            tx.prepare_cached("DELETE FROM kv WHERE key = ?")?.execute([key])?;
+            tx.commit()?;
+        }
+        if crate::assets::is_sync_key(key) {
+            self.bump_blob_gen();
+        }
+        Ok(())
     }
 
     pub fn del_prefix(&self, prefix: &str) -> KvResult<usize> {
-        let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        let deleted = raw::del_prefix(&tx, prefix)?;
-        tx.commit()?;
+        let deleted = {
+            let mut conn = self.lock();
+            let tx = conn.transaction()?;
+            let deleted = raw::del_prefix(&tx, prefix)?;
+            tx.commit()?;
+            deleted
+        };
+        if deleted > 0 && crate::assets::SYNC_PREFIXES.iter().any(|p| prefix.is_empty() || p.starts_with(prefix) || prefix.starts_with(p)) {
+            self.bump_blob_gen();
+        }
         Ok(deleted)
     }
 
@@ -537,7 +580,11 @@ impl Kv {
             tx.prepare_cached("INSERT OR REPLACE INTO kv (key, value, updated_at) VALUES (?, ?, ?)")?
                 .execute(params![dst, raw, now])?;
         }
-        tx.commit()
+        tx.commit()?;
+        if crate::assets::is_sync_key(dst) {
+            self.bump_blob_gen();
+        }
+        Ok(())
     }
 
     pub fn is_chunked_key(&self, key: &str) -> KvResult<bool> {

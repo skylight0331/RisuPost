@@ -325,38 +325,87 @@ impl Lan {
     }
 
     async fn discover_inner(&self, timeout: Duration, stop_on_id: Option<&str>) -> Vec<(String, String, String)> {
-        let mut found: indexmap::IndexMap<String, (String, String)> = indexmap::IndexMap::new();
-        let Ok(sock) = bind_udp(0, false) else { return Vec::new() };
-        let _ = sock.set_broadcast(true);
-        let mut targets: indexmap::IndexSet<String> = indexmap::IndexSet::new();
-        targets.insert("127.0.0.1".into());
-        targets.insert("255.255.255.255".into());
-        for n in local_networks().into_iter().filter(|n| n.kind == "lan" && !n.broadcast.is_empty()) {
-            targets.insert(n.broadcast);
+        let mut found: indexmap::IndexMap<String, (String, String, bool)> = indexmap::IndexMap::new();
+        let mut sockets: Vec<(UdpSocket, Vec<SocketAddr>)> = Vec::new();
+        let networks = local_networks();
+        // Default wildcard socket covers loopback + default route + directed subnet broadcasts.
+        if let Ok(sock) = bind_udp(0, false) {
+            let _ = sock.set_broadcast(true);
+            let mut targets: indexmap::IndexSet<String> = indexmap::IndexSet::new();
+            targets.insert("127.0.0.1".into());
+            targets.insert("255.255.255.255".into());
+            for n in networks.iter().filter(|n| n.kind == "lan" && !n.broadcast.is_empty()) {
+                targets.insert(n.broadcast.clone());
+            }
+            let addrs = targets
+                .iter()
+                .filter_map(|t| t.parse::<Ipv4Addr>().ok().map(|ip| SocketAddr::from((ip, self.discovery_port))))
+                .collect();
+            sockets.push((sock, addrs));
         }
-        let target_addrs: Vec<SocketAddr> = targets
-            .iter()
-            .filter_map(|t| t.parse::<Ipv4Addr>().ok().map(|ip| SocketAddr::from((ip, self.discovery_port))))
-            .collect();
-        for addr in &target_addrs {
-            let _ = sock.send_to(PROBE, *addr).await;
+        // On multi-NIC machines (Windows with WSL/Hyper-V/Docker/VPN adapters),
+        // sending from 0.0.0.0 often routes 255.255.255.255 only out a virtual NIC.
+        // Bind one extra probe socket per real LAN interface so Wi-Fi/Ethernet always transmits.
+        for n in networks.iter().filter(|n| n.kind == "lan") {
+            let Ok(ip) = n.address.parse::<Ipv4Addr>() else { continue };
+            let Ok(sock) = bind_udp_on(ip, 0, false) else { continue };
+            let _ = sock.set_broadcast(true);
+            let mut addrs = Vec::with_capacity(2);
+            if !n.broadcast.is_empty() {
+                if let Ok(bcast) = n.broadcast.parse::<Ipv4Addr>() {
+                    addrs.push(SocketAddr::from((bcast, self.discovery_port)));
+                }
+            }
+            addrs.push(SocketAddr::from((Ipv4Addr::BROADCAST, self.discovery_port)));
+            sockets.push((sock, addrs));
         }
+        if sockets.is_empty() {
+            return Vec::new();
+        }
+        async fn send_burst(sockets: &[(UdpSocket, Vec<SocketAddr>)]) {
+            for (sock, addrs) in sockets {
+                for addr in addrs {
+                    let _ = sock.send_to(PROBE, *addr).await;
+                }
+            }
+        }
+        send_burst(&sockets).await;
         let start = tokio::time::Instant::now();
         let deadline = start + timeout;
-        let retry_at = start + Duration::from_millis(180);
-        let mut retried = timeout <= Duration::from_millis(200);
-        let mut buf = vec![0u8; 2048];
+        let mut retries: Vec<tokio::time::Instant> = Vec::new();
+        if timeout > Duration::from_millis(260) {
+            retries.push(start + Duration::from_millis(220));
+        }
+        if timeout > Duration::from_millis(750) {
+            retries.push(start + Duration::from_millis(650));
+        }
+        let mut retry_idx = 0usize;
+        let mut bufs: Vec<Vec<u8>> = (0..sockets.len()).map(|_| vec![0u8; 2048]).collect();
         loop {
-            let wait_until = if !retried { retry_at.min(deadline) } else { deadline };
-            let r = tokio::time::timeout_at(wait_until, sock.recv_from(&mut buf)).await;
-            let Ok(Ok((n, from))) = r else {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait_until = retries.get(retry_idx).copied().map(|t| t.min(deadline)).unwrap_or(deadline);
+            let recv_any = async {
+                use futures_util::future::select_all;
+                let futs: Vec<_> = sockets
+                    .iter()
+                    .zip(bufs.iter_mut())
+                    .map(|((sock, _), buf)| Box::pin(async move { sock.recv_from(buf).await }))
+                    .collect();
+                let (res, idx, _) = select_all(futs).await;
+                (idx, res)
+            };
+            let r = tokio::time::timeout_at(wait_until, recv_any).await;
+            let Ok((idx, Ok((n, from)))) = r else {
                 if r.is_err() {
-                    if !retried && tokio::time::Instant::now() < deadline {
-                        retried = true;
-                        for addr in &target_addrs {
-                            let _ = sock.send_to(PROBE, *addr).await;
+                    if let Some(&next_retry) = retries.get(retry_idx) {
+                        if tokio::time::Instant::now() >= next_retry && tokio::time::Instant::now() < deadline {
+                            retry_idx += 1;
+                            send_burst(&sockets).await;
+                            continue;
                         }
-                        continue;
                     }
                     break;
                 }
@@ -364,7 +413,7 @@ impl Lan {
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 continue;
             };
-            let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) else { continue };
+            let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&bufs[idx][..n]) else { continue };
             let Some(id) = reply.get("deviceId").and_then(|v| v.as_str()) else { continue };
             let port = reply
                 .get("port")
@@ -378,16 +427,28 @@ impl Lan {
                 None | Some(serde_json::Value::Null) => String::new(),
                 Some(other) => other.to_string(),
             };
-            let host = match from.ip() {
-                std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v| v.to_string()).unwrap_or_else(|| v6.to_string()),
-                std::net::IpAddr::V4(v4) => v4.to_string(),
+            let (host, is_loopback) = match from.ip() {
+                std::net::IpAddr::V6(v6) => {
+                    let mapped = v6.to_ipv4_mapped();
+                    let lb = mapped.map(|v| v.is_loopback()).unwrap_or_else(|| v6.is_loopback());
+                    (mapped.map(|v| v.to_string()).unwrap_or_else(|| v6.to_string()), lb)
+                }
+                std::net::IpAddr::V4(v4) => (v4.to_string(), v4.is_loopback()),
             };
-            found.insert(id.to_string(), (name, format!("http://{host}:{}", port.unwrap() as u16)));
-            if stop_on_id == Some(id) {
+            let url = format!("http://{host}:{}", port.unwrap() as u16);
+            // Prefer a non-loopback LAN reply over 127.0.0.1 if both respond.
+            let should_replace = match found.get(id) {
+                None => true,
+                Some((_, _, prev_lb)) => *prev_lb && !is_loopback,
+            };
+            if should_replace {
+                found.insert(id.to_string(), (name, url, is_loopback));
+            }
+            if stop_on_id == Some(id) && !is_loopback {
                 break;
             }
         }
-        found.into_iter().map(|(id, (name, url))| (id, name, url)).collect()
+        found.into_iter().map(|(id, (name, url, _))| (id, name, url)).collect()
     }
 }
 
@@ -400,11 +461,15 @@ fn lan_bind_error(e: &std::io::Error, port: u16) -> String {
 }
 
 fn bind_udp(port: u16, reuse: bool) -> std::io::Result<UdpSocket> {
+    bind_udp_on(Ipv4Addr::UNSPECIFIED, port, reuse)
+}
+
+fn bind_udp_on(ip: Ipv4Addr, port: u16, reuse: bool) -> std::io::Result<UdpSocket> {
     let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
     if reuse {
         s.set_reuse_address(true)?;
     }
-    s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+    s.bind(&SocketAddr::from((ip, port)).into())?;
     s.set_nonblocking(true)?;
     UdpSocket::from_std(s.into())
 }

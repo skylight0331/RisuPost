@@ -152,9 +152,12 @@
         </div>
     {:else if selectedGoal === 'two-way'}
         <div class="wizard-step">
-            <p>{ko
-                ? '아래 [두 기기 동기화] 화면으로 전환했어요. 한쪽에서 비밀번호를 설정하고 다른 기기에서 주소를 입력해 페어링하세요.'
-                : 'Switched to Two-Device Sync below. Set a password on one device and pair from the other.'}</p>
+            <strong>{ko ? '두 기기 동기화 빠른 연결 순서' : 'Quick Two-Device Sync Checklist'}</strong>
+            <ol class="list-decimal pl-5 space-y-1 text-xs opacity-90">
+                <li>{ko ? '먼저 중심이 될 기기(예: PC)의 아래 「이 기기 연결 받기」 탭에서 허용을 켜세요.' : 'On your main device (e.g. PC), open the "Let devices connect" tab below and turn it on.'}</li>
+                <li>{ko ? '다른 기기(예: 폰)에서 「다른 기기 연결하기」 탭을 열면 같은 Wi-Fi의 기기가 자동으로 검색됩니다. IP만 입력해도 포트(16100)가 자동 보정됩니다.' : 'On the second device, open "Connect to a device" — devices on the same Wi-Fi are discovered automatically, and bare IPs auto-fill port 16100.'}</li>
+                <li>{ko ? '「연결 확인」으로 응답을 확인한 뒤 비밀번호를 입력하고 「등록하고 동기화」를 누르면 실시간 진행률과 함께 바로 동기화됩니다.' : 'Press "Test" to verify reachability, enter the password, and click "Pair and sync" to stream progress live.'}</li>
+            </ol>
         </div>
     {:else if selectedGoal === 'cloud'}
         <div class="wizard-step">

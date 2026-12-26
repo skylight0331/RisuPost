@@ -8,17 +8,40 @@ use futures_util::stream::{self, StreamExt};
 // ── passes ─────────────────────────────────────────────────────────────────
 
 impl Sync {
-    fn set_progress(&self, peer: &str, phase: &str, done: f64, total: f64, files: Option<(u64, u64)>) {
+    pub(super) fn set_progress(&self, peer: &str, phase: &str, done: f64, total: f64, files: Option<(u64, u64)>) {
         let percent = if total > 0.0 { (100.0f64).min((done * 100.0 / total).floor()) } else { 0.0 };
         let mut p = jsobj! {"peerId" => peer, "phase" => phase, "done" => done, "total" => total, "percent" => percent, "unit" => if phase == "files" { "bytes" } else { "items" }};
         if let Some((d, t)) = files {
             p.set("files", jsobj! {"done" => d as f64, "total" => t as f64});
         }
-        self.vol.lock_or_recover().progress = Some(p);
+        let should_notify = {
+            let mut vol = self.vol.lock_or_recover();
+            vol.progress = Some(p);
+            let phase_changed = vol.last_progress_phase.as_deref() != Some(phase);
+            let done_now = total > 0.0 && done >= total;
+            let interval_elapsed = vol.last_progress_notify.is_none_or(|t| t.elapsed() >= Duration::from_millis(350));
+            if phase_changed || done_now || interval_elapsed {
+                vol.last_progress_notify = Some(Instant::now());
+                vol.last_progress_phase = Some(phase.to_string());
+                true
+            } else {
+                false
+            }
+        };
+        if should_notify {
+            self.notify_ui();
+        }
     }
 
     pub(super) fn remote_for(&self, peer: &Value, url: &str) -> Remote {
-        Remote { local: None, hold: self.update_hold.subscribe(), client: self.client.clone(), url: url.to_string(), token: peer.get("token").as_str().unwrap_or("").to_string() }
+        Remote {
+            local: None,
+            peer_id: peer.get("id").as_str().map(str::to_string),
+            hold: self.update_hold.subscribe(),
+            client: self.client.clone(),
+            url: url.to_string(),
+            token: peer.get("token").as_str().unwrap_or("").to_string(),
+        }
     }
 
     async fn relocate(&self, peer: &Value) -> Option<Value> {
@@ -125,6 +148,54 @@ impl Sync {
         self.sync_connected(peer, relocated, None).await
     }
 
+    /// Runs `sync_peer` serialized with `self.running` so synchronous callers
+    /// (such as legacy `POST /api/sync/peers`) never race a concurrent `sync_all()`.
+    pub(super) async fn sync_peer_serialized(&self, peer: Value) -> Result<Option<Value>, SyncError> {
+        struct RunningGuard<'a> {
+            sync: &'a Sync,
+            tx: Option<tokio::sync::oneshot::Sender<Value>>,
+            payload: Value,
+        }
+        impl Drop for RunningGuard<'_> {
+            fn drop(&mut self) {
+                *self.sync.running.lock_or_recover() = None;
+                if let Some(tx) = self.tx.take() {
+                    let _ = tx.send(std::mem::replace(&mut self.payload, Value::Null));
+                }
+                self.sync.notify_ui();
+            }
+        }
+        let pid = peer.get("id").as_str().unwrap_or("").to_string();
+        loop {
+            let acquired: Result<tokio::sync::oneshot::Sender<Value>, Shared<BoxFuture<'static, Value>>> = {
+                let mut running = self.running.lock_or_recover();
+                if let Some(r) = running.as_ref() {
+                    Err(r.clone())
+                } else {
+                    let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
+                    let fut: BoxFuture<'static, Value> = async move { rx.await.unwrap_or(Value::Null) }.boxed();
+                    *running = Some(fut.shared());
+                    Ok(tx)
+                }
+            };
+            match acquired {
+                Ok(tx) => {
+                    let mut guard = RunningGuard { sync: self, tx: Some(tx), payload: Value::Null };
+                    let res = self.sync_peer(peer, false).await;
+                    let summary = res.as_ref().ok().and_then(|v| v.clone()).unwrap_or(Value::Null);
+                    let mut reports = Obj::new();
+                    reports.insert(pid, summary);
+                    guard.payload = Value::from(reports);
+                    drop(guard);
+                    return res;
+                }
+                Err(existing) => {
+                    existing.await;
+                }
+            }
+        }
+    }
+
     async fn sync_connected(&self, peer: Value, relocated: bool, probe: Option<Result<Connection, SyncError>>) -> Result<Option<Value>, SyncError> {
         let id = peer.get("id").as_str().unwrap_or("").to_string();
         let before = self.vol.lock_or_recover().status.get(&id).cloned().unwrap_or_else(Value::new_obj);
@@ -194,9 +265,19 @@ impl Sync {
     }
 
     fn clear_progress(&self, id: &str) {
-        let mut vol = self.vol.lock_or_recover();
-        if vol.progress.as_ref().map(|p| p.get("peerId").as_str() == Some(id)).unwrap_or(false) {
-            vol.progress = None;
+        let cleared = {
+            let mut vol = self.vol.lock_or_recover();
+            if vol.progress.as_ref().map(|p| p.get("peerId").as_str() == Some(id)).unwrap_or(false) {
+                vol.progress = None;
+                vol.last_progress_notify = None;
+                vol.last_progress_phase = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            self.notify_ui();
         }
     }
 
@@ -633,10 +714,74 @@ impl Sync {
         out
     }
 
+    pub(super) async fn probe_address(&self, url: &str) -> Value {
+        let start = Instant::now();
+        let resp = match self.client.get(format!("{url}/api/sync/hello")).timeout(Duration::from_secs(6)).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                let ms = start.elapsed().as_millis() as f64;
+                let (code, msg) = if e.is_timeout() {
+                    ("TIMEOUT", "The operation was aborted due to timeout")
+                } else {
+                    ("UNREACHABLE", "fetch failed")
+                };
+                return jsobj! {"ok" => false, "code" => code, "error" => msg, "ms" => ms};
+            }
+        };
+        let status = resp.status();
+        let mut r = resp;
+        let mut bytes = bytes::BytesMut::new();
+        while let Some(chunk) = match r.chunk().await {
+            Ok(c) => c,
+            Err(e) => {
+                let ms = start.elapsed().as_millis() as f64;
+                let (code, msg) = if e.is_timeout() {
+                    ("TIMEOUT", "The operation was aborted due to timeout")
+                } else {
+                    ("UNREACHABLE", "fetch failed")
+                };
+                return jsobj! {"ok" => false, "code" => code, "error" => msg, "ms" => ms};
+            }
+        } {
+            if bytes.len() + chunk.len() > 16 * 1024 {
+                let ms = start.elapsed().as_millis() as f64;
+                return jsobj! {"ok" => false, "code" => "NOT_A_DEVICE", "error" => "That address is not a compatible device.", "ms" => ms};
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let ms = start.elapsed().as_millis() as f64;
+        let hello = crate::jsjson::parse(&bytes).unwrap_or_else(|_| Value::new_obj());
+        if !status.is_success() || hello.get("app").as_str() != Some(APP_TAG) {
+            return jsobj! {"ok" => false, "code" => "NOT_A_DEVICE", "error" => "That address is not a compatible device.", "ms" => ms};
+        }
+        let protocol = hello.get("protocol").as_f64();
+        let compatible = protocol == Some(PROTOCOL as f64);
+        let did = hello.get("deviceId").as_str().unwrap_or("").to_string();
+        let name = hello.get("name").as_str().unwrap_or("").to_string();
+        let is_self = !did.is_empty() && did == self.device_id;
+        let did_check = did.clone();
+        let paired = if did_check.is_empty() {
+            false
+        } else {
+            self.blocking(move |s| s.get_peers().has(&did_check)).await
+        };
+        jsobj! {
+            "ok" => true,
+            "deviceId" => did.as_str(),
+            "name" => name.as_str(),
+            "protocol" => protocol.map(Value::Num).unwrap_or(Value::Null),
+            "compatible" => compatible,
+            "isSelf" => is_self,
+            "paired" => paired,
+            "ms" => ms,
+        }
+    }
+
     pub(super) async fn pair_with(&self, url: &str, password: &str) -> Result<Value, SyncError> {
         let get = |path: &str, timeout: Duration| self.client.get(format!("{url}{path}")).timeout(timeout).send();
         let read_bounded = |mut r: reqwest::Response, limit: usize| async move {
-            let ok = r.status().is_success();
+            let status = r.status();
+            let ok = status.is_success();
             let mut bytes = bytes::BytesMut::new();
             while let Some(chunk) = r.chunk().await.map_err(|e| transport_error("", e))? {
                 if bytes.len() + chunk.len() > limit {
@@ -644,7 +789,7 @@ impl Sync {
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            Ok::<_, SyncError>((ok, crate::jsjson::parse(&bytes).unwrap_or_else(|_| Value::new_obj())))
+            Ok::<_, SyncError>((status.as_u16(), ok, crate::jsjson::parse(&bytes).unwrap_or_else(|_| Value::new_obj())))
         };
         let post = |path: &str, body: Value, token: Option<&str>| {
             let mut r = self.client.post(format!("{url}{path}")).timeout(Duration::from_secs(15)).header("content-type", "application/json").body(crate::jsjson::to_vec(&body));
@@ -653,20 +798,23 @@ impl Sync {
             }
             r.send()
         };
-        let (ok, hello) = read_bounded(get("/api/sync/hello", Duration::from_secs(5)).await.map_err(|e| transport_error("", e))?, 16 * 1024).await?;
+        let (_, ok, hello) = read_bounded(get("/api/sync/hello", Duration::from_secs(8)).await.map_err(|e| transport_error("", e))?, 16 * 1024).await?;
         if !ok || hello.get("app").as_str() != Some(APP_TAG) {
             return Err(SyncError::coded("That address is not a compatible device.", "NOT_A_DEVICE"));
         }
         if hello.get("protocol").as_f64() != Some(PROTOCOL as f64) {
             return Err(SyncError::coded("The other device runs an incompatible version.", "PROTOCOL_MISMATCH"));
         }
-        let (ok, login) = read_bounded(post("/api/login", jsobj! {"password" => sha256_hex(password)}, None).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
+        let (login_status, ok, login) = read_bounded(post("/api/login", jsobj! {"password" => sha256_hex(password)}, None).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
+        if login_status == 429 {
+            return Err(SyncError::coded("Too many login attempts. Please wait 30 seconds and try again.", "RATE_LIMITED"));
+        }
         let token = login.get("token");
         if !ok || !token.truthy() {
             return Err(SyncError::coded("The password was not accepted.", "BAD_PASSWORD"));
         }
         let token = crate::jsjson::to_js_string(token);
-        let (ok, paired) =
+        let (_, ok, paired) =
             read_bounded(post("/api/sync/pair", jsobj! {"deviceId" => self.device_id.as_str(), "name" => self.device_name.as_str()}, Some(&token)).await.map_err(|e| transport_error("", e))?, 64 * 1024).await?;
         if !ok || !paired.get("token").truthy() {
             return Err(SyncError::coded("Pairing was refused.", "PAIR_REFUSED"));

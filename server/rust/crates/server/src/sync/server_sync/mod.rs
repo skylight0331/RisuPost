@@ -44,10 +44,11 @@ pub const PROTOCOL: u32 = 6;
 pub const APP_TAG: &str = "risupost-sync";
 const TOKEN_HEADER: &str = "x-sync-token";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const HEAVY_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const DEFAULT_INTERVAL_MS: u64 = 30_000;
 const DEFAULT_RELOCATE_INTERVAL_MS: f64 = 60_000.0;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const HEAD_START: Duration = Duration::from_millis(50);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+const HEAD_START: Duration = Duration::from_millis(80);
 const DEFAULT_QUESTION_POLL_MS: u64 = 1_500;
 const SCREEN_SEEN_MS: i64 = 25_000;
 /// A screen's report of where it is (/api/sync/presence) holds this long.
@@ -56,7 +57,9 @@ const DEFAULT_PRESENCE_TTL_MS: f64 = 25_000.0;
 const NOTICE_DELAY: Duration = Duration::from_millis(350);
 const MAX_PEER_URLS: usize = 8;
 const HISTORY_LIMIT: usize = 200;
-const DISCOVER_TIMEOUT: Duration = Duration::from_millis(700);
+const DISCOVER_TIMEOUT: Duration = Duration::from_millis(1000);
+const MANUAL_DISCOVER_TIMEOUT: Duration = Duration::from_millis(1800);
+const BLOB_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(10);
 /// How long the decoded database and hash cache outlive their last use.
 const CACHE_TTL: Duration = Duration::from_secs(45);
 pub const SYNC_UNDO_ID: &str = "sync-undo";
@@ -183,6 +186,11 @@ struct Vol {
     resume_epoch: u64,
     /// Monotonic generation for `touch_cache()` so only the newest timer evicts.
     cache_gen: u64,
+    /// Cached `blob_version()` keyed by `(kv.blob_generation(), InlayStore::generation())`.
+    blob_summary_cache: Option<(u64, u64, Instant, String)>,
+    /// Throttle `notify_ui()` during fast blob/entity progress updates.
+    last_progress_notify: Option<Instant>,
+    last_progress_phase: Option<String>,
 }
 
 #[derive(Default)]
@@ -586,10 +594,25 @@ impl Sync {
 
     /// Cheap summary of KV blobs (`assets/`, `inlay_meta/`, `coldstorage/`) and
     /// `save/inlays/` files so `sync_version()` notices blob-only changes.
+    /// Cached by `(kv.blob_generation(), InlayStore::generation())` (with a 10s
+    /// TTL fallback for external disk edits) so `/api/sync/version` never stalls
+    /// scanning thousands of asset rows or inlay files under a probe timeout.
     fn blob_version(&self) -> String {
+        let kv_gen = self.kv().blob_generation();
+        let inlay_gen = crate::inlays::InlayStore::generation();
+        {
+            let vol = self.vol.lock_or_recover();
+            if let Some((kg, ig, at, ref cached)) = vol.blob_summary_cache {
+                if kg == kv_gen && ig == inlay_gen && at.elapsed() < BLOB_SUMMARY_CACHE_TTL {
+                    return cached.clone();
+                }
+            }
+        }
         let (ac, ab, au) = crate::assets::blob_sync_summary(self.kv()).unwrap_or((0, 0, 0));
         let (ic, ib, iu) = crate::inlays::InlayStore::new(&self.state.cfg.save_dir()).summary_raw().unwrap_or((0, 0, 0));
-        format!("{ac}.{ab}.{au}.{ic}.{ib}.{iu}")
+        let summary = format!("{ac}.{ab}.{au}.{ic}.{ib}.{iu}");
+        self.vol.lock_or_recover().blob_summary_cache = Some((kv_gen, inlay_gen, Instant::now(), summary.clone()));
+        summary
     }
 
     /// Device pointers and blob summaries live outside undo snapshots but do affect
