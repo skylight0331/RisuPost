@@ -7,22 +7,32 @@ export interface Fragment {
     end: number
     speaker: boolean
     picture?: number
+    pictureIndex?: number
+    spoiler?: number
+    spoilerIndex?: number
+    timeSkip?: number
+    timeSkipIndex?: number
 }
 export type Sheet = Fragment[]
 
 export function spreadStart(page: number, two: boolean) {
     return two && page > 0 ? page - (page % 2 === 0 ? 1 : 0) : Math.max(page, 0)
 }
+// A cover and an end card never count as text pages or shift saved offsets.
+export function spreadSlots(first: number, count: number, two: boolean) {
+    const cover = two && first === 0
+    const length = Math.min(Math.max(0, count - first), two && !cover ? 2 : 1)
+    return { cover, length, end: two && !cover && length === 1 }
+}
 export function pageFor(pages: Sheet[], index: number, offset = 0) {
     const found = pages.findIndex((page) =>
-        page.some((f) => !f.picture && f.index === index && f.start <= offset && f.end > offset)
+        page.some((f) => !f.picture && !f.spoiler && !f.timeSkip && f.index === index && f.start <= offset && f.end > offset)
     )
-    return found < 0
-        ? Math.max(
-              0,
-              pages.findLastIndex((p) => p.some((f) => f.index === index && !f.picture))
-          )
-        : found
+    if (found >= 0) return found
+    const text = pages.findLastIndex(page => page.some(f =>
+        f.index === index && !f.picture && !f.spoiler && !f.timeSkip))
+    if (text >= 0) return text
+    return Math.max(0, pages.findIndex(page => page.some(f => f.index === index)))
 }
 export function tapZones(look: ReaderLook): [number, number, number] {
     const zone = Math.max(35, Math.min(55, look.zone ?? 45))
@@ -54,6 +64,9 @@ export interface Metrics {
     gap: number
     label: number
     picture: (index: number) => number
+    pictures?: (index: number) => number[]
+    spoilers?: (index: number) => number[]
+    timeSkips?: (index: number) => number[]
     extent: (s: string, first: boolean) => number
 }
 export async function layoutBook(lines: Passage[], look: ReaderLook, metrics: Metrics, signal: AbortSignal) {
@@ -127,13 +140,17 @@ export async function layoutBook(lines: Passage[], look: ReaderLook, metrics: Me
             from = end
             if (from < p.text.length) finish()
         }
-        const size = metrics.picture(index)
-        if (size > 0) {
-            if (used + gap + size > max) finish()
+        function slot(size: number, extra: Partial<Fragment>) {
+            if (!(size > 0)) return
+            if (used + (page.length ? gap : 0) + size > max) finish()
             const padding = page.length ? gap : 0
-            page.push({ index, start: 0, end: p.text.length, speaker: false, picture: Math.min(size, max) })
-            used += size + padding
+            page.push({ index, start: 0, end: p.text.length, speaker: false, ...extra })
+            used += Math.min(size, max) + padding
         }
+        const pictures = metrics.pictures?.(index) ?? [metrics.picture(index)]
+        pictures.forEach((size, pictureIndex) => slot(size, { picture: Math.min(size, max), pictureIndex }))
+        metrics.spoilers?.(index).forEach((size, spoilerIndex) => slot(size, { spoiler: Math.min(size, max), spoilerIndex }))
+        metrics.timeSkips?.(index).forEach((size, timeSkipIndex) => slot(size, { timeSkip: Math.min(size, max), timeSkipIndex }))
     }
     finish()
     return pages

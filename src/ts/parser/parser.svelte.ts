@@ -1254,6 +1254,12 @@ const trimCache = new Map<string, string | null>()
 const TRIM_CACHE_MAX = 200
 let trimCacheChars = 0
 
+export function sanitizeScopedHtml(data: string) {
+    const normalized = data.replace(/<style\b[^>]*>/gi, '<style>')
+        .replace(/<iframe\b[^>]*>[\s\S]*?(?:<\/iframe\s*>|$)/gi, '')
+    return trimMarkdown(encodeStyle(parseInlayAssets(normalized)))
+}
+
 export function trimMarkdown(data:string, stream?: object){
     // A pending placeholder can outlive its stream while the final render
     // loads. Sanitize it without recreating a released draft or caching it.

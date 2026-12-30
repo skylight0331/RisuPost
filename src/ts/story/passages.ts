@@ -21,7 +21,35 @@ export interface Anchor extends SourceKey {
     offset: number
     line: string
 }
+export interface StoryImageRef {
+    key: string
+    kind: 'inlay' | 'url'
+    id?: string
+    url?: string
+    scene?: string
+    alt?: string
+}
+export interface StorySpoilerRef {
+    id: string
+    title: string
+    text: string
+}
+export interface StoryTimeSkipSection {
+    heading?: string
+    items: string[]
+}
+export interface StoryTimeSkipRef {
+    id: string
+    eyebrow: string
+    badge?: string
+    title?: string
+    sections: StoryTimeSkipSection[]
+}
 export interface Passage extends Paragraph, Anchor {
+    images?: StoryImageRef[]
+    spoilers?: StorySpoilerRef[]
+    timeSkips?: StoryTimeSkipRef[]
+    sourceParagraph?: number
     at: number
     role: Message['role']
     speaker: string
@@ -191,7 +219,15 @@ export function paragraphs(raw: string): Paragraph[] {
     return result
 }
 
-export function visibleTurns(chat: Chat, end = Infinity) {
+// Only the reader can opt in to a recognized time-skip card. Keep ordinary
+// unclosed reasoning, hidden turns and streaming replies out of every view.
+export function readerCard(raw: string) {
+    const value = raw.replace(/^\s*<thoughts\b[^>]*>\s*(?:#@%#@%\s*)?/i, '')
+    if (/^\s*(?:\[TIME_SKIP\s*=|@Time\s*Skip@)/i.test(value)) return value
+    if (/^\s*<details\b[^>]*\b(?:data-ts2=["']card["']|class=["']ts2["'])[^>]*>[\s\S]*<\/details>\s*$/i.test(value)) return value
+}
+
+export function visibleTurns(chat: Chat, end = Infinity, reader = false) {
     const hidden = hiddenTurns(chat)
     const turns: number[] = []
     let floor = 0
@@ -221,7 +257,7 @@ export function visibleTurns(chat: Chat, end = Infinity) {
             continue
         // A turn containing only private reasoning, directives or an image has
         // no readable position. It cannot block the next visible paragraph.
-        if (/^[\s]*(?:<|\{\{|\x60{3}|~{3}|!\[|data:)/i.test(m.data) && !safeText(m.data).trim()) continue
+        if (/^[\s]*(?:<|\{\{|\x60{3}|~{3}|!\[|data:)/i.test(m.data) && !safeText(m.data).trim() && !(reader && readerCard(m.data))) continue
         turns.push(at)
     }
     return turns
@@ -232,8 +268,13 @@ export function storyLines(
     names: { user: string; char: string; members?: ReadonlyMap<string, string> },
     end = Infinity
 ): Passage[] {
+    return linesForTurns(chat, names, visibleTurns(chat, end))
+}
+
+// Callers must select indices from visibleTurns, including postTools restrictions.
+export function linesForTurns(chat: Chat, names: Parameters<typeof storyLines>[1], turns: number[]): Passage[] {
     const output: Passage[] = []
-    for (const at of visibleTurns(chat, end)) {
+    for (const at of turns) {
         const message = chat.message[at],
             source = sourceKey(message)
         const speaker = message.name || names.members?.get(message.saying) || names[message.role]

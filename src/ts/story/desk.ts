@@ -1,6 +1,8 @@
+import type { ReaderArt } from './inlayArt'
 import type { character, Chat } from '../storage/databaseTypes'
 import type { Shelf } from './library.svelte'
-import type { Passage } from './passages'
+import type { StoryChapter } from './chapters'
+import type { Anchor, Passage } from './passages'
 import type { StoryRoute } from './navigation'
 
 export type Desk = {
@@ -13,6 +15,17 @@ export type Desk = {
     end: number
     focus: number
     missing: boolean
+}
+
+export type ReaderDesk = Desk & {
+    inlays: Map<string, ReaderArt>
+    statsHtml: string
+    chapters: StoryChapter[]
+    chapterPos: number
+    focusOffset: number
+    fromEnd?: boolean
+    returnSpot?: Anchor
+    openChapter: (pos: number, options?: { spot?: Anchor; fromEnd?: boolean; returnSpot?: Anchor }) => void
 }
 
 export function entryPoint(lines: Passage[], page: StoryRoute, resume: number, end: number) {

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { writable } from 'svelte/store'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
-import { ParseMarkdown, postTranslationParse, trimMarkdown, releaseMarkdownDraft, _mdRenderCacheSizeForTest, _markdownCacheStatsForTest } from "../parser.svelte"
+import { sanitizeScopedHtml, ParseMarkdown, postTranslationParse, trimMarkdown, releaseMarkdownDraft, _mdRenderCacheSizeForTest, _markdownCacheStatsForTest } from "../parser.svelte"
 import { DBState } from "../../stores.svelte"
 import { lowSpecState } from '../../gui/lowSpec.svelte'
 import { runMemoryTrim } from '../../memoryTrim'
@@ -245,4 +245,11 @@ describe('rendered markdown cache', () => {
     db.customQuotes = false
     delete db.customQuotesData
   })
+})
+
+it('sanitizes reader panels and scopes their styles before shadow rendering', () => {
+    const result = sanitizeScopedHtml('<style>.panel { color: red }</style><div class="panel" onclick="bad()">OK</div><iframe>frame</iframe><script>bad()</script>')
+    expect(result).toContain('OK')
+    expect(result).toContain('.chattext')
+    expect(result).not.toMatch(/onclick|iframe|script|bad\(\)/i)
 })

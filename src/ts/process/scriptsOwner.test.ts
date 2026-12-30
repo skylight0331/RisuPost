@@ -260,3 +260,26 @@ describe('processScriptFull for a send (owner)', () => {
         expect(DBState.db.characters[1].chats[0].message[0].data).toBe('B0 secret')
     })
 })
+
+test('reader display keeps regex text transformations without editing the shown chat or running hooks', async () => {
+    const char = DBState.db.characters[0]
+    const script = { ...injectScript, type: 'editdisplay' }
+    char.emotionImages = [['test', 'asset']]
+    char.customscript = [{ ...script, out: '@@emo test' }, script, { ...script, in: 'hello', out: 'welcome' }]
+    const plugin = vi.fn((text: string) => text)
+    pluginV2.editdisplay.add(plugin)
+    const { runLuaEditTrigger } = await import('./scriptings')
+    const { runTrigger } = await import('./triggers')
+    vi.mocked(runLuaEditTrigger).mockClear()
+    vi.mocked(runTrigger).mockClear()
+    const read = await processScriptFull(char, 'secret hello', 'editdisplay', 0, {}, undefined, undefined, { readOnly: true })
+    expect(read).toEqual({ data: ' welcome', emoChanged: false })
+    expect(char.chats[0].message[0].data).toBe('A0')
+    expect(plugin).not.toHaveBeenCalled()
+    expect(runLuaEditTrigger).not.toHaveBeenCalled()
+    expect(runTrigger).not.toHaveBeenCalled()
+    const normal = await processScriptFull(char, 'secret hello', 'editdisplay', 0)
+    expect(normal.emoChanged).toBe(true)
+    expect(plugin).toHaveBeenCalledOnce()
+    expect(char.chats[0].message[0].data).toBe('secret hello')
+})

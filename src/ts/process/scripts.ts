@@ -128,7 +128,7 @@ registerMemoryTrimHook(() => {
 
 const MAX_SCRIPT_CBS_PASSES = 5
 
-export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}, owner?:LaneHold, signal?: AbortSignal){
+export async function processScriptFull(char:character|simpleCharacterArgument, data:string, mode:ScriptMode, chatID = -1, cbsConditions:CbsConditions = {}, owner?:LaneHold, signal?: AbortSignal, options: { readOnly?: boolean } = {}){
     let db = getDatabase()
     // Display scripts draw the screen: they read (and @@inject writes) the
     // chat on screen. The other modes run in a send and use "the current
@@ -140,6 +140,8 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     // and a force-released send stops here (LaneReleasedError) instead of
     // writing anything.
     const display = mode === 'editdisplay'
+    // Speculative reader work must never invoke arbitrary hooks or persist regex actions.
+    const readOnly = display && options.readOnly === true
     const inScope = <T>(fn: () => T): T => display ? withShownScope(fn) : owner ? withSendScope(owner, fn) : fn()
     const stillOwner = () => { if(owner?.lane.dead) throw new LaneReleasedError() }
     const processedChat = () => inScope(() => {
@@ -185,11 +187,11 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
     }
     let emoChanged = false
     if (signal?.aborted) return { data: '', emoChanged }
-    data = await runLuaEditTrigger(char, mode, data, { index:chatID }, owner)
+    if (!readOnly) data = await runLuaEditTrigger(char, mode, data, { index:chatID }, owner)
     stillOwner()
     if (signal?.aborted) return { data: '', emoChanged }
 
-    if(mode === 'editdisplay'){
+    if(display && !readOnly){
         // Display is about the screen: while a reply generates elsewhere,
         // "the current chat" is the generating one (process/generationPin.ts).
         const currentChar = getShownCharacter()
@@ -215,7 +217,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
 
     if (signal?.aborted) return { data: '', emoChanged }
     const handlers = pluginV2[mode]
-    if(handlers.size > 0){
+    if(!readOnly && handlers.size > 0){
         // A reload during an await can replace the registry. Do not apply
         // both versions to the same message or keep chasing new handlers.
         for(const plugin of [...handlers]){
@@ -275,7 +277,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
         !(db.presetRegex?.length || char.customscript?.length || modules.some(m => m?.regex?.length)))) {
         return { data, emoChanged }
     }
-    const tracingRegex = isPromptRegexTraceActive()
+    const tracingRegex = !readOnly && isPromptRegexTraceActive()
     // Initial CBS is already reflected in data. Do not cache CBS introduced
     // by a replacement (including joined captures and intermediate text).
     parsedDynamicText = false
@@ -325,6 +327,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
             if(outScript.startsWith('@@') || pscript.actions.length > 0){
                 if(reg.test(data)){
                     if(outScript.startsWith('@@emo ')){
+                        if (readOnly) return
                         const emoName = script.out.substring(6).trim()
                         let charemotions = get(CharEmotion)
                         let tempEmotion = charemotions[char.chaId]
@@ -349,7 +352,7 @@ export async function processScriptFull(char:character|simpleCharacterArgument, 
                     }
                     else if((outScript.startsWith('@@inject') || pscript.actions.includes('inject')) && chatID !== -1){
                         const injectChat = processedChat().chat
-                        if(injectChat?.message?.[chatID]) injectChat.message[chatID].data = data
+                        if(!readOnly && injectChat?.message?.[chatID]) injectChat.message[chatID].data = data
                         const replaced = data.replace(reg, "")
                         if(replaced !== data){
                             return applyCBS(replaced)
