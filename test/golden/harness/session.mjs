@@ -114,6 +114,9 @@ export async function startSession({ name = 'golden', viewport = { width: 1280, 
     if (!up) throw new Error('server did not start:\n' + srvLog.slice(-2000))
     const browser = await chromium.launch({ executablePath: env0.chrome, headless: true })
     const ctx = await browser.newContext({ viewport, userAgent, serviceWorkers: 'block', deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
+    // Startup + reloads can exceed Chromium's 250-entry resource timing buffer;
+    // raise the limit before first navigation so resource checks never drop late fetches.
+    await ctx.addInitScript(() => { try { performance.setResourceTimingBufferSize?.(4096) } catch { /* */ } })
     if (lowSpec) await ctx.addInitScript(() => localStorage.setItem('risupost-low-spec-mode', '1'))
     if (uiMode !== 'unset') await ctx.addInitScript((mode) => { try { if (!localStorage.getItem('risupost-ui-mode')) localStorage.setItem('risupost-ui-mode', mode) } catch { /* */ } }, uiMode)
     if (containers === 'legacy') await ctx.addInitScript(() => { try { localStorage.setItem('risupost.containers', 'legacy') } catch { /* */ } })
