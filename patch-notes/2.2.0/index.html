@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>RisuPost 2.2.0 패치노트 · 캐릭터 온보딩, 채팅 글꼴, 전방위 쾌적화</title>
+<meta name="description" content="RisuAI 캐릭터 온보딩 지원, 채팅 글꼴 변경, 비주얼노벨·삽화·픽셀 배경·통합 검색·원클릭 이사·클라우드 백업의 개선과 성능 최적화를 확인하세요.">
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{
+  color-scheme:light dark;
+  --paper:#faf7f4;--ink:#241e2e;--soft:#635a6b;--card:#fffdfb;--rule:#dfd6d9;
+  --rose:#ad234d;--rosebg:#fbe7eb;--glow:#ffd09e;--night:#1d192b;--night2:#2b233d;
+  --teal:#147a78;--tealbg:#e4f5f4;--line:rgba(255,222,202,.22);--round:18px;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --paper:#14121b;--ink:#f7eff2;--soft:#bfb4c7;--card:#1d1926;--rule:#3b3346;
+    --rose:#ff9ab0;--rosebg:#3c2030;--night:#1f1930;--night2:#2c2342;
+    --teal:#68d6cf;--tealbg:#183436;--line:rgba(255,222,202,.18);
+  }
+}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.76 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.018em}
+.wrap{width:min(1060px,92%);margin:auto}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0}
+h1,h2,h3{line-height:1.28;letter-spacing:-.048em;font-weight:820;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,60px);color:#fffaf6;line-height:1.18}
+h2{font-size:clamp(26px,4vw,42px);margin:6px 0 16px}
+h3{font-size:clamp(19px,2.1vw,23px);margin-bottom:8px}
+p+p{margin-top:.75em}
+a{color:var(--rose);text-decoration-thickness:1px;text-underline-offset:.24em}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--rose);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:10px;top:-150px;background:var(--card);z-index:2;padding:12px}
+.skip:focus{top:8px}
+.brand,.left,.actions,nav,.head,.back,.chips{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{justify-content:space-between;padding:17px 0}
+.brand a,.brand span,.back a{font-size:14px;font-weight:740;text-decoration:none}
+.brand .word{font-size:22px;letter-spacing:-.06em;color:var(--ink);font-weight:900;line-height:1}
+.logo{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#b92654;color:#fff}
+.brand .edition{font-size:13px;color:var(--soft);font-weight:600;letter-spacing:.02em}
+.hero{background:linear-gradient(135deg,var(--night) 0%,var(--night2) 58%,#4c2745 100%);border-radius:24px;padding:clamp(28px,4.5vw,56px) clamp(22px,4vw,52px);color:#fff8f5;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-80px;top:-80px;width:320px;height:320px;border-radius:50%;background:radial-gradient(circle,rgba(255,208,158,.24),transparent 68%);pointer-events:none}
+.eyebrow,.no{font-size:13px;letter-spacing:.14em;font-weight:850;text-transform:uppercase;color:var(--rose)}
+.eyebrow{color:var(--glow);margin-bottom:18px}
+.hero p{color:#f0e3e7;max-width:40em;margin:20px 0 26px;font-size:clamp(15px,1.55vw,18px)}
+.btn{background:#b72654;color:#fff;display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:9px 20px;border-radius:12px;font-weight:800;font-size:15px;text-decoration:none}
+.btn:hover{background:#9f1b46}
+.hero .btn{background:#ffd09e;color:#351929}
+.hero .btn:hover{background:#ffe3c2}
+.ghost{color:#fff3f2;font-size:15px;padding:10px 6px;font-weight:720}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.stat{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat b{display:block;font-size:clamp(20px,2.4vw,26px);color:#ffd5a8;letter-spacing:-.04em}
+.stat span{font-size:13px;color:#e7d8df}
+nav{margin-top:12px;column-gap:22px;row-gap:3px;padding:6px 4px}
+nav a{display:flex;align-items:center;gap:6px;color:var(--soft);padding:8px 0;min-height:42px;text-decoration:none;font-size:15px;font-weight:750}
+nav small{font:600 12px/1.2 ui-monospace,monospace;color:var(--rose)}
+nav a:hover,.back a:hover,.brand a:hover{color:var(--rose);text-decoration:underline}
+.chapter{padding:clamp(40px,5.5vw,72px) 0;border-top:1px solid var(--rule)}
+.lede{font-size:clamp(16px,1.65vw,20px);max-width:44em;line-height:1.75;color:var(--soft)}
+.flow{margin-top:24px}
+.grid2,.grid3,.install{display:grid;gap:20px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card,.pad,details{background:var(--card);border:1px solid var(--rule);border-radius:var(--round)}
+.card,.pad{padding:clamp(18px,2.4vw,26px)}
+.badge{display:inline-block;font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;background:var(--rosebg);color:var(--rose);margin-bottom:10px}
+.badge.teal{background:var(--tealbg);color:var(--teal)}
+.card p,.pad p{font-size:15px;color:var(--soft)}
+.card ul,.pad ul{padding-left:1.2em;margin-top:10px}
+.card li,.pad li{margin:.42em 0;font-size:15px;line-height:1.68}
+li::marker{color:var(--rose);font-weight:800}
+strong{font-weight:800;color:var(--ink)}
+kbd{display:inline-block;font:650 .86em/1.45 system-ui,sans-serif;border:1px solid var(--rule);border-bottom-width:2px;border-radius:6px;padding:0 .42em;background:var(--paper)}
+code{font:600 .88em/1.4 ui-monospace,Consolas,monospace;background:var(--rosebg);color:var(--rose);padding:.08em .35em;border-radius:5px}
+.demo{background:var(--night);border-radius:var(--round);padding:clamp(20px,3vw,34px);color:#fff6f7}
+.demo .head{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:16px;font-size:13px;color:var(--glow);font-weight:750}
+.demo strong{color:#fffaf6}
+.demo p{font-size:15px;color:#eadce3;line-height:1.75}
+.demo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.demo-box{background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:12px;padding:14px}
+.demo-box b{display:block;color:#ffd09e;font-size:14px;margin-bottom:6px}
+.demo-box span{font-size:13.5px;color:#eadce3;line-height:1.6;display:block}
+.note{border-left:4px solid var(--rose);padding:8px 16px;margin-top:20px;font-size:15px;color:var(--soft);background:var(--card);border-radius:0 12px 12px 0}
+details{margin-top:16px}
+summary{cursor:pointer;padding:15px 20px;font-weight:780;font-size:16px;color:var(--ink)}
+summary::marker{color:var(--rose)}
+details[open] summary{border-bottom:1px solid var(--rule)}
+.inside{padding:clamp(16px,2.3vw,24px)}
+.opt-table{width:100%;border-collapse:collapse;font-size:14.5px;margin-top:12px}
+.opt-table th,.opt-table td{padding:11px 12px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+.opt-table th{font-size:13px;color:var(--rose);font-weight:800;white-space:nowrap}
+.opt-table td:first-child{font-weight:760;color:var(--ink);white-space:nowrap}
+.install{margin-top:24px}
+.install dt{font-weight:820;font-size:18px;margin-bottom:7px}
+.install dd{font-size:15px;color:var(--soft)}
+.install a{display:inline-block;min-height:36px;font-size:15px;padding:6px 0;font-weight:760}
+.install a+a{margin-left:14px}
+.back{justify-content:space-between;margin:0;padding:24px 0 48px;border-top:1px solid var(--rule);font-size:14px;color:var(--soft)}
+@media(max-width:860px){
+  .stats,.grid3,.demo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+  .grid2,.grid3,.install,.demo-grid,.stats{grid-template-columns:1fr}
+  .wrap{width:calc(100% - 32px)}
+  body{font-size:16px}
+  .brand .edition{display:none}
+  .opt-table td:first-child{white-space:normal}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#onboarding">변경 사항으로 건너뛰기</a>
+<div class="wrap" id="top">
+  <header class="brand">
+    <div class="left">
+      <span class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="m3 10 17-6-5.5 16-3.6-7.3z" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="m11 12.8 8-8" stroke="white" stroke-width="1.7"/></svg>
+      </span>
+      <a href="https://github.com/skylight0331/RisuPost" class="word">RisuPost</a>
+      <span class="edition">패치노트　/　2.2.0</span>
+    </div>
+    <a href="#install">설치와 업데이트 ↓</a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">RisuPost　2.2.0</div>
+      <h1>캐릭터 온보딩부터<br>전방위 쾌적화까지</h1>
+      <p>RisuAI 캐릭터 온보딩과 기기별 채팅 글꼴을 더했고, 2.0.0 이후 추가된 비주얼노벨·픽셀 배경·삽화·검색·원클릭 이사·클라우드 백업의 병목과 불편한 조작을 샅샅이 고쳤습니다.</p>
+      <div class="actions">
+        <a href="https://github.com/skylight0331/RisuPost/releases/tag/v2.2.0" class="btn">2.2.0 받기</a>
+        <a href="https://skylight0331.github.io/RisuPost/app/" class="ghost">웹 단독판 열기 ↗</a>
+        <a href="https://github.com/skylight0331/RisuPost/compare/v2.1.0...v2.2.0" class="ghost">전체 코드 변경 ↗</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>3가지 모드</b><span>캐릭터 온보딩 (Form · HTML · Full)</span></div>
+        <div class="stat"><b>11종 + 업로드</b><span>채팅 글꼴 프리셋 &amp; 최대 24MB 파일</span></div>
+        <div class="stat"><b>41종 SFX</b><span>비주얼노벨 내장 효과음 &amp; 연출 통일</span></div>
+        <div class="stat"><b>병렬 파이프라인</b><span>이사 128건 조회 · S3 멀티파트 3워커</span></div>
+      </div>
+    </section>
+
+    <nav aria-label="목차">
+      <a href="#onboarding"><small>01</small>캐릭터 온보딩</a>
+      <a href="#font"><small>02</small>채팅 글꼴 · 읽기</a>
+      <a href="#vn"><small>03</small>비주얼노벨 · 픽셀 · 만화</a>
+      <a href="#art"><small>04</small>삽화 · 우클릭 · 플로팅</a>
+      <a href="#perf"><small>05</small>성능 최적화 총정리</a>
+      <a href="#install"><small>06</small>설치 · 업데이트</a>
+    </nav>
+
+    <section class="chapter" id="onboarding">
+      <div class="no">01　/　ONBOARDING</div>
+      <h2>RisuAI 캐릭터 온보딩 지원</h2>
+      <p class="lede">시뮬레이션·RPG 캐릭터 카드를 처음 시작할 때 등장인물 설정, 세계관 분기, 초기 상태를 깔끔하게 입력받는 RisuAI 최신 캐릭터 온보딩 규격을 Classic UI와 New UI 모두에서 지원합니다.</p>
+      <div class="demo flow">
+        <div class="head"><span>CHARACTER ONBOARDING</span><span>Classic UI · New UI 공통 지원</span></div>
+        <div class="demo-grid">
+          <div class="demo-box">
+            <b>Form 모드</b>
+            <span>텍스트·선택지·토글 항목을 폼으로 입력받아 채팅 변수에 바로 저장합니다.</span>
+          </div>
+          <div class="demo-box">
+            <b>HTML 모드</b>
+            <span>커스텀 HTML UI 안에서 <code>data-risu-var</code>와 CBS 매크로로 변수를 양방향 연동합니다.</span>
+          </div>
+          <div class="demo-box">
+            <b>Full Custom HTML</b>
+            <span>카드 제작자가 설계한 전용 전체 화면 온보딩 페이지를 안전하게 격리·렌더링합니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">채팅 연동</span>
+          <h3>배너 · 상단 버튼 · 플로팅 버튼</h3>
+          <p>온보딩이 켜진 캐릭터를 열면 채팅 화면에 바로 열기 배너와 메뉴 항목이 나타납니다. 플로팅 버튼 설정이 켜진 카드는 커스텀 HTML 플로팅 버튼까지 지원해 언제든 설정을 다시 고칠 수 있습니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge teal">제작자 편집기</span>
+          <h3>캐릭터 설정에서 바로 편집 · 미리보기</h3>
+          <p>캐릭터 편집 화면의 <strong>온보딩</strong> 탭에서 모드 전환, 제목·설명, 입력 필드, HTML 코드, 플로팅 버튼 표시 여부를 바로 수정하고 모달 미리보기로 즉시 검증할 수 있습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="font">
+      <div class="no">02　/　TYPOGRAPHY</div>
+      <h2>채팅 글꼴 변경 &amp; 쾌적한 읽기 모드</h2>
+      <p class="lede">소설처럼 읽고 싶을 때는 명조체로, 선명한 UI가 좋을 때는 고딕체로. 기기마다 독립적으로 저장되어 클라우드 동기화나 캐릭터 내보내기 용량을 늘리지 않습니다.</p>
+      <div class="grid3 flow">
+        <div class="card">
+          <span class="badge">11종 큐레이션</span>
+          <h3>명조 · 고딕 · 고정폭</h3>
+          <p>고운 바탕, 본명조, 나눔명조, 함렛, 깔끔 고딕, 고운 돋움, 본고딕, IBM Plex Sans KR, 나눔고딕, 고정폭 등 한국어 가독성에 맞춘 11종 프리셋과 테마 기본값을 제공합니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge teal">로컬 폰트 업로드</span>
+          <h3>IndexedDB 바이너리 직접 저장</h3>
+          <p><code>.woff2</code>·<code>.ttf</code>·<code>.otf</code>·<code>.woff</code> 파일(최대 24MB)을 Base64 변환 없이 바이너리 원본으로 저장해 대용량 CJK 폰트도 렉 없이 적용합니다. 굵기(<code>300~600</code>) 조절도 지원합니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge">디테일 보강</span>
+          <h3>수식 보호 · 읽기 모드 개선</h3>
+          <p>KaTeX 수식 블록은 전용 수식 글꼴을 유지합니다. 쓰지 않는 Google Fonts 스타일시트는 자동 정리하며, 읽기 모드 바의 <kbd>Esc</kbd> 닫기 우선순위와 스크롤 상한, AMOLED 다크 대비를 개선했습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="vn">
+      <div class="no">03　/　VISUAL NOVEL &amp; SCENERY</div>
+      <h2>비주얼노벨 · 픽셀 배경 · 만화 대폭 개선</h2>
+      <p class="lede">연출이 일부 프리셋에만 적용되거나 긴 답변에서 끊기던 제약, 시뮬봇 표지 오발화, 대사 화자 누락, 그리고 체감 렉까지 원인을 하나씩 제거했습니다.</p>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">연출 통일 · 제약 해제</span>
+          <h3>책 읽기형 외 모든 프리셋 연출 통일</h3>
+          <ul>
+            <li>영사실을 포함해 책 읽기형 외 모든 비주얼노벨 프리셋이 동일한 무대 연출·표정·컷인·효과음을 재생합니다.</li>
+            <li><strong>“보낼 글이 길어요”</strong> 길이 제한과 <strong>하루 자동 호출 한도</strong>를 제거해 긴 답변도 1회 호출로 연출합니다.</li>
+            <li>대사창 텍스트 드래그 선택을 막아 클릭 진행 시 파랗게 긁히는 현상을 없앴고, 상단 알림은 직접 닫을 수 있습니다.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="badge teal">화자 · 에셋 · 누끼 · 효과음</span>
+          <h3>맥락에 맞는 인물과 장면 표현</h3>
+          <ul>
+            <li>큰따옴표 대사의 화자 연결과 1:1 대화 폴백을 보강하고, 시뮬봇에서 표지 그림이 인물처럼 말하는 버그를 수정했습니다.</li>
+            <li><strong>등장인물 이름 바꾸기</strong>, <strong>누끼 세부 조정</strong>(색 허용 범위·가장자리 확장·테두리 자르기), <strong>내장 효과음 41종</strong>을 추가했습니다.</li>
+            <li>픽셀 배경이 뒷배경을 빈틈없이 덮도록 고치고, <strong>뒷배경 블러</strong> 조절 옵션을 추가했습니다.</li>
+          </ul>
+        </div>
+      </div>
+      <details>
+        <summary>비주얼노벨 · 픽셀 배경 · 만화에서 체감 렉이 줄어든 이유</summary>
+        <div class="inside">
+          <ul>
+            <li><strong>진행도 상태 분리</strong>: 대사를 한 줄 넘길 때마다 읽은 위치만 업데이트되고, 무대 설정·등장인물 트랙·프롬프트 파생값은 재계산하지 않습니다.</li>
+            <li><strong>표정 전환 리마운트 제거</strong>: 표정이나 동작이 바뀔 때 인물 DOM을 파괴하고 다시 만들지 않고 경량 Web Animations API로 전환합니다.</li>
+            <li><strong>타이프라이터·WebGL 안정화</strong>: 인라인 이벤트가 포함된 문장에서 발생하던 타이프라이터 무한 루프를 수정했고, WebGL 컨텍스트 해제와 <code>ResizeObserver</code> 디바운스를 적용했습니다.</li>
+            <li><strong>픽셀 배경 &amp; 만화 최적화</strong>: 정적 배경 레이어를 1회 사전 합성하고, 작은 미리보기 썸네일은 워커 생성 없이 직접 렌더합니다. 만화 리더는 24장 이미지 LRU 캐시와 단축키(<kbd>Space</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Esc</kbd>)를 지원합니다.</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section class="chapter" id="art">
+      <div class="no">04　/　ILLUSTRATION &amp; CONTROLS</div>
+      <h2>원클릭 자동 삽화 · 그림 우클릭 · 플로팅 버튼</h2>
+      <p class="lede">복잡한 수동 지정 없이 버튼 한 번으로 장면을 골라 삽화를 뽑고, 채팅 속 어떤 그림이든 우클릭만으로 다시 그리거나 삭제할 수 있습니다.</p>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">원클릭 1회 호출</span>
+          <h3>삽입 지점 · 구도 · 인물 자동 기획</h3>
+          <ul>
+            <li>버튼 하나로 LLM 1회 호출만으로 삽화 위치·구도·등장인물을 정해 설정한 장수 범위만큼 자동 생성합니다.</li>
+            <li>분석 요청에서 중복 <code>paragraphs</code> 본문을 제거해 입력 토큰과 대기 시간을 크게 줄였습니다.</li>
+            <li>실행 1회당 참조 PNG 인코딩을 병렬 캐시하고, NovelAI V5 <code>CFG Scale</code> 안전 보정과 HTTP 4xx 불필요 재시도 중단을 적용했습니다.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="badge teal">직관적인 조작</span>
+          <h3>그림 우클릭 · 드래그 플로팅 버튼</h3>
+          <ul>
+            <li>채팅 속 삽화·인레이 그림을 우클릭하면 <strong>바로 다시 그리기</strong>, <strong>연출 편집</strong>, <strong>새 탭에서 크게 보기</strong>, <strong>원본 저장</strong>, <strong>복사</strong>, <strong>참조 등록</strong>, <strong>숨기기</strong>, <strong>삭제</strong> 메뉴가 뜹니다.</li>
+            <li><strong>삽화 전용 드래그 플로팅 버튼</strong>을 추가했고, 기존 Asset Maid 고정형 플로팅 버튼도 드래그로 위치를 옮길 수 있게 개선했습니다.</li>
+            <li>메시지 하단의 삽화·비주얼노벨 아이콘을 한 줄로 깔끔하게 정렬했습니다.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="note"><strong>안내</strong> — AI 연출·자동 삽화·요약은 선택한 AI/이미지 제공자에게 요청을 보내며 비용이 발생할 수 있습니다. 채팅 글꼴, 검색, 누끼, 픽셀 배경은 기기 내부에서 처리합니다.</div>
+    </section>
+
+    <section class="chapter" id="perf">
+      <div class="no">05　/　PERFORMANCE &amp; STABILITY</div>
+      <h2>2.0.0 이후 주요 기능 성능 최적화 총정리</h2>
+      <p class="lede">스트리밍, 통합 검색, 원클릭 이사, 클라우드 백업까지 병목 지점을 프로파일링 수준으로 점검해 불필요한 재계산과 직렬 대기를 제거했습니다.</p>
+      <div class="pad flow" style="overflow-x:auto">
+        <table class="opt-table">
+          <thead>
+            <tr>
+              <th>영역</th>
+              <th>개선 내용</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>채팅 스트리밍</td>
+              <td>스트리밍 중 전체 메시지 목록 재계산 방지, 문단 도구 공유 passive 스크롤/리사이즈 리스너 1개 통합, 리롤 대상 판정 오류 수정</td>
+            </tr>
+            <tr>
+              <td>통합 검색 (Ctrl+F)</td>
+              <td>소문자 캐시(<code>WeakMap</code>) + 제로 할당 <code>indexOf</code> 탐색, 20,000건 상한, <kbd>Enter</kbd> 즉시 확정, 검색어 지우기 버튼, 스트리밍 턴 추적 분리</td>
+            </tr>
+            <tr>
+              <td>원클릭 이사</td>
+              <td>인레이 치환 동시 처리(최대 16), 디렉터리 단일 패스 스캔, ID 128개 일괄 조회, 배치 읽기 파이프라이닝·취소 지원, Rust 서버 락 외 병렬 SHA-256 검증</td>
+            </tr>
+            <tr>
+              <td>클라우드 백업</td>
+              <td>Blob 직접 암호화(피크 RAM 절감), S3/R2 멀티파트 최대 3워커 병렬 업로드, 취소 버튼·목록 새로고침, 빈 본문 <code>POST ?uploads=</code> 프록시 호환 수정</td>
+            </tr>
+            <tr>
+              <td>인라인 삽화 · UI</td>
+              <td>메시지별 단일 rAF 병합 <code>MutationObserver</code>, 공유 <code>IntersectionObserver</code> 지연 로드, 플로팅 드래그 DOM 쓰기 디프 최소화</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="chapter" id="install">
+      <div class="no">06　/　INSTALL &amp; UPDATE</div>
+      <h2>2.2.0 설치와 업데이트</h2>
+      <p class="lede">업데이트 전에 반드시 전체 백업을 만들어 두세요. Windows·Android 앱(0.7.0 이상)은 앱 안에서 바로 업데이트할 수 있습니다.</p>
+      <dl class="install">
+        <div class="pad">
+          <dt>Windows · Android 앱</dt>
+          <dd>
+            <strong>설정 → 앱 → 지금 확인</strong>으로 바로 업데이트하세요. Android 7.0 이상과 최신 System WebView가 필요합니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_windows_x64-setup.exe">Windows x64 설치 파일</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_android_arm64.apk">Android ARM64 APK</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>macOS · Linux · iOS 실험판</dt>
+          <dd>
+            macOS 15 이상 공용 DMG는 Apple 공증 전이며, iOS·iPadOS 18 이상 실험판 IPA는 개인 서명이 필요합니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_macos_universal.dmg">macOS 공용 DMG</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_linux_x86_64.AppImage">Linux AppImage</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_linux_amd64.deb">Debian (.deb)</a>
+            <a href="https://github.com/skylight0331/RisuPost/blob/v2.2.0/ios/README.md">iOS 안내</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>개인 웹 서버</dt>
+          <dd>
+            서버를 종료한 뒤 같은 꾸러미의 실행 파일과 <code>dist.zip</code>을 함께 교체하세요. <code>dist.zip</code>은 풀지 않습니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_web_windows_x64.zip">Windows x64</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_web_linux_x64.tar.gz">Linux x64</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.0/RisuPost_2.2.0_web_linux_arm64.tar.gz">Linux ARM64</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>브라우저 단독판</dt>
+          <dd>
+            <strong>이 기기 저장 및 백업</strong>에서 <code>.risuweb</code> 백업을 먼저 받은 뒤 <strong>저장 후 업데이트</strong>를 누르세요.<br>
+            <a href="https://skylight0331.github.io/RisuPost/app/">브라우저 단독판 열기</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/tag/v2.2.0">전체 파일 목록</a>
+          </dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="back">
+    <span>RisuPost 2.2.0 · 2026</span>
+    <a href="#top">맨 위로 ↑</a>
+  </footer>
+</div>
+</body>
+</html>

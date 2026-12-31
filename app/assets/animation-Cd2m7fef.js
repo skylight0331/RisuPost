@@ -1,0 +1,1 @@
+export{t as updateAnimationSpeed}from"./animation-Cf0QIbjH.js";
