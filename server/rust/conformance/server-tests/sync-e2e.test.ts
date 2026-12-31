@@ -814,20 +814,26 @@ describe.skipIf(process.env.RISUPOST_TEST_SERVER_MAP?.includes('rust2'))('automa
                     let release!: () => void
                     const gate = new Promise<void>(resolve => { release = resolve })
                     let started = false
+                    // A watch from the first pairing can probe before the reverse
+                    // pairing owns the turn. Match replies by request, since an
+                    // earlier probe may finish after the owner's call arrives.
+                    const reservedProbes = new WeakSet<object>()
                     const offers: boolean[] = []
                     const sent: string[] = []
                     link.observe({
                         versions: true,
-                        async before({ to, route, body }) {
+                        async before(frame) {
+                            const { to, route, body } = frame
+                            if (started && route === 'version' && to === 'home') reservedProbes.add(frame)
                             if (route === 'version' && to === 'phone') {
                                 started = true
                                 await gate
                             }
                             if (route === 'write') sent.push(...Object.keys(body.assets))
                         },
-                        async after({ to, route }, reply) {
-                            if (route === 'version' && to === 'home') offers.push(reply.peerPass === true)
-                            if (route === 'read') sent.push(...Object.keys(reply.assets))
+                        async after(frame, reply) {
+                            if (reservedProbes.has(frame)) offers.push(reply.peerPass === true)
+                            if (frame.route === 'read') sent.push(...Object.keys(reply.assets))
                         },
                     })
                     const owner = mode === 'initial' ? link.pairBack() : home.run()

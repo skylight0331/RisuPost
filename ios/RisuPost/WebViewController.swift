@@ -536,13 +536,16 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
           const left = vv?.offsetLeft || 0
           const right = left + (vv?.width || innerWidth)
           const send = field.closest('[data-composer]').querySelector('.button-icon-send')?.getBoundingClientRect()
-          const head = [...document.querySelectorAll('[data-post-assistant]')]
-            .find(el => el.getClientRects().length)?.getBoundingClientRect()
+          // Compact chat moves the assistant into the actions menu.
+          const header = [...document.querySelectorAll('.nu-chat-topbar')].find(el => el.getClientRects().length)
+          const headButton = header?.matches('.nu-compact-chat, .nu-work-bar')
+            ? '[data-nu-chat-actions]' : '[data-post-assistant]'
+          const head = header?.querySelector(headButton)?.getBoundingClientRect()
           const contains = r => r && r.left >= left-2 && r.right <= right+2 && r.width >= 20 &&
             r.top >= (vv?.offsetTop || 0)-2 && r.bottom <= bottom+2 && r.height >= 20
           const font = getComputedStyle(field).fontSize
           if (!contains(send) || !contains(head) || (vv && Math.abs(vv.scale - 1) > 0.01) || parseFloat(font) < 16) {
-            throw Error('control clipped: ' + JSON.stringify({send, head, left, right, bottom, font, scale:vv?.scale}))
+            throw Error('control clipped: ' + JSON.stringify({send, headButton, head, left, right, bottom, font, scale:vv?.scale}))
           }
           if (!field.isConnected || t.width < 24 || t.height < 16 || t.top < (vv?.offsetTop || 0) ||
               t.bottom > bottom + 2 || Math.abs(f.bottom - c.bottom) > 2 || box.getBoundingClientRect().bottom > c.top + 2) {
@@ -594,7 +597,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
           throw Error('keyboard or focus lost while scrolling')
         }
         return 'focused ' + Math.round(focused.bottom) + '/' + Math.round(window.visualViewport.height) +
-          ', scale ' + window.visualViewport.scale + ', ' + getComputedStyle(field).fontSize + ', Send and assistant visible'
+          ', scale ' + window.visualViewport.scale + ', ' + getComputedStyle(field).fontSize + ', Send and header control visible'
         """#
         webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self = self else { return }
