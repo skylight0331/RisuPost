@@ -26,6 +26,9 @@ describe('Performance features in the production bundle', () => {
         const result = await app.G(async (G: any) => {
             const { rapid } = await (globalThis as any).__risupostTest.performanceModules()
             const db = G.db()
+            // Startup can fill Chromium's 250-entry resource timing buffer.
+            // Keep the startup record and leave room to observe both WASM reloads.
+            performance.setResourceTimingBufferSize(4096)
             const resources = () => performance.getEntriesByType('resource')
                 .filter(r => /\/rcbs2?[-.][^/]*\.wasm$/.test(r.name)).map(r => r.name)
             const before = [rapid.rapidCbsMode(db), !!rapid.rapidCbsStats(), ...resources()]

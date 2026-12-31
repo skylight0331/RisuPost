@@ -40,7 +40,7 @@
     ]
 </script>
 
-{#snippet field(key: keyof StageSettings, a: string, b: string, min = 0, max = 100, unit = '%', step = 1)}
+{#snippet stageField(key: keyof StageSettings, a: string, b: string, min = 0, max = 100, unit = '%', step = 1)}
     <StageInput {ko} {config} {change} field={key} label={[a, b]} {min} {max} {unit} {step} />
 {/snippet}
 {#snippet select(key: keyof StageSettings, a: string, b: string, items: [string, string, string][])}
@@ -61,8 +61,8 @@
     </div>
     {#if tab === 0}
         <section class="vn-group">
-            {@render field('textSize', '글자 크기', 'Text size', 14, 36, 'px')}
-            {@render field('lineHeight', '줄 간격', 'Line height', 110, 240, '%', 2)}
+            {@render stageField('textSize', '글자 크기', 'Text size', 14, 36, 'px')}
+            {@render stageField('lineHeight', '줄 간격', 'Line height', 110, 240, '%', 2)}
             {@render select('bodyFont', '본문 글꼴', 'Text font', [
                 ['stage', '무대 기본', 'Stage'],
                 ['serif', '명조', 'Serif'],
@@ -74,8 +74,8 @@
                 ['left', '왼쪽', 'Left'],
                 ['center', '가운데', 'Center']
             ])}
-            {@render field('textOpacity', '대사창 농도', 'Panel opacity', 20, 100)}
-            {@render field('textWait', '자동 넘김 전 대기', 'Auto delay', 0, 12, 's', 0.5)}
+            {@render stageField('textOpacity', '대사창 농도', 'Panel opacity', 20, 100)}
+            {@render stageField('textWait', '자동 넘김 전 대기', 'Auto delay', 0, 12, 's', 0.5)}
         </section>
         <section class="vn-group">
             <h3>{t('한 글자씩 보여 주기', 'Typewriter')}</h3>
@@ -87,7 +87,7 @@
                 />{t('타이핑 효과', 'Typewriter effect')}</label
             >
             {#if config.textDelay}
-                {@render field('textDelay', '한 글자당 시간', 'Delay per glyph', 5, 105, 'ms', 5)}
+                {@render stageField('textDelay', '한 글자당 시간', 'Delay per glyph', 5, 105, 'ms', 5)}
                 {@render select('reveal', '등장 방식', 'Reveal', [
                     ['type', '타자기', 'Type'],
                     ['lift', '아래서 위로', 'Lift'],
@@ -96,15 +96,15 @@
                     ['focus', '초점', 'Focus'],
                     ['glitch', '글리치', 'Glitch']
                 ])}
-                {@render field('rhythm', '문장부호에 맞춰 쉬기', 'Pause at punctuation')}
-                {#if config.rhythm}{@render field('pause', '문장 끝 쉼', 'End pause', 0, 800, 'ms', 25)}{/if}
+                {@render stageField('rhythm', '문장부호에 맞춰 쉬기', 'Pause at punctuation')}
+                {#if config.rhythm}{@render stageField('pause', '문장 끝 쉼', 'End pause', 0, 800, 'ms', 25)}{/if}
             {/if}
             {@render select('emphasis', '외침 감지', 'Emphasis', [
                 ['auto', '자동', 'Auto'],
                 ['marked', '강조 표시만', 'Marked'],
                 ['off', '끔', 'Off']
             ])}
-            {#if config.emphasis !== 'off'}{@render field('shake', '떨림 크기', 'Shake intensity')}{/if}
+            {#if config.emphasis !== 'off'}{@render stageField('shake', '떨림 크기', 'Shake intensity')}{/if}
             <button onclick={hide}
                 ><EyeOffIcon size={16} />{t('그림만 보기 · 눌러서 복귀', 'Hide text · tap to return')}</button
             >
@@ -127,17 +127,17 @@
                 ['same', '첫 화면과 같게', 'Match opening'],
                 ...titles
             ])}
-            {@render field('memory', '대기 중 방금 장면 표시', 'Recall the last line while waiting')}
-            {@render field('introArt', '첫 화면에 캐릭터 배경 표시', 'Use character backdrop on cover')}
+            {@render stageField('memory', '대기 중 방금 장면 표시', 'Recall the last line while waiting')}
+            {@render stageField('introArt', '첫 화면에 캐릭터 배경 표시', 'Use character backdrop on cover')}
         </section>
         <section class="vn-group">
-            {@render field('placeCard', '장소 전환에 이름 띄우기', 'Location cards')}
-            {@render field('nameCard', '인물 첫 등장에 이름 띄우기', 'Debut cards')}
-            {@render field('phone', '문자와 톡을 폰 화면으로', 'Messenger scenes')}
-            {@render field('fullCG', '삽화를 화면 가득', 'Fill the screen with illustrations')}
-            {@render field('drift', '삽화 천천히 확대', 'Slow zoom on illustrations')}
-            {@render field('hold', '다음 표정까지 삽화 유지', 'Hold art until next expression')}
-            {@render field('waitIllustration', '그리는 중인 삽화 기다리기', 'Wait for pending artwork')}
+            {@render stageField('placeCard', '장소 전환에 이름 띄우기', 'Location cards')}
+            {@render stageField('nameCard', '인물 첫 등장에 이름 띄우기', 'Debut cards')}
+            {@render stageField('phone', '문자와 톡을 폰 화면으로', 'Messenger scenes')}
+            {@render stageField('fullCG', '삽화를 화면 가득', 'Fill the screen with illustrations')}
+            {@render stageField('drift', '삽화 천천히 확대', 'Slow zoom on illustrations')}
+            {@render stageField('hold', '다음 표정까지 삽화 유지', 'Hold art until next expression')}
+            {@render stageField('waitIllustration', '그리는 중인 삽화 기다리기', 'Wait for pending artwork')}
             {#if config.waitIllustration}<small class="st-muted"
                     >{t(
                         '이미 시작한 삽화를 1분까지 기다려요. 추가 생성은 하지 않아요.',
@@ -152,17 +152,17 @@
                 ['always', '항상', 'Always'],
                 ['never', '끄기', 'Off']
             ])}
-            {@render field('camera', '카메라와 조명', 'Camera and lighting')}
-            {@render field('gestures', '인물 몸짓', 'Gestures')}
-            {@render field('effects', '연출 강도', 'Effect strength')}
+            {@render stageField('camera', '카메라와 조명', 'Camera and lighting')}
+            {@render stageField('gestures', '인물 몸짓', 'Gestures')}
+            {@render stageField('effects', '연출 강도', 'Effect strength')}
             {#if !config.textDelay}
-                {@render field('sequence', '대사를 한 번에 보여도 동작은 순서대로', 'Sequence cues with instant text')}
+                {@render stageField('sequence', '대사를 한 번에 보여도 동작은 순서대로', 'Sequence cues with instant text')}
             {/if}
-            {@render field('reactions', '듣는 인물의 반응', 'Listener reactions')}
-            {@render field('bubbles', '기호 말풍선', 'Emote bubbles')}
+            {@render stageField('reactions', '듣는 인물의 반응', 'Listener reactions')}
+            {@render stageField('bubbles', '기호 말풍선', 'Emote bubbles')}
         </section>
         <section class="vn-group">
-            {@render field('spells', '스킬 대사 꾸미기', 'Style skill lines')}
+            {@render stageField('spells', '스킬 대사 꾸미기', 'Style skill lines')}
             {#if config.spells}
                 {@render select('spellFont', '스킬 글꼴', 'Skill font', [
                     ['serif', '명조', 'Serif'],
@@ -174,10 +174,10 @@
                     ['category', '분류별', 'By category'],
                     ['gold', '금빛', 'Gold']
                 ])}
-                {@render field('spellFx', '스킬 화면 효과', 'Skill effects')}
+                {@render stageField('spellFx', '스킬 화면 효과', 'Skill effects')}
                 {#if config.spellFx}
-                    {@render field('spellStrength', '효과 농도', 'Intensity')}
-                    {@render field('spellSpeed', '효과 속도', 'Speed', 25, 200, '%', 5)}
+                    {@render stageField('spellStrength', '효과 농도', 'Intensity')}
+                    {@render stageField('spellSpeed', '효과 속도', 'Speed', 25, 200, '%', 5)}
                     {#each Object.entries(schools) as [key, group]}
                         <label class="vn-field"
                             ><span style:color={group[2]}>◆</span>{group[ko ? 0 : 1]}
@@ -197,17 +197,17 @@
         </section>
     {:else if tab === 3}
         <section class="vn-group">
-            {@render field('swipe', '밀어서 넘기기', 'Swipe to navigate')}
-            {@render field('rightClick', '배경 우클릭으로 이전 문장', 'Right click the scene to go back')}
-            {@render field('wheel', '마우스 휠로 넘기기', 'Mouse wheel navigation')}
-            {@render field('readOnlySkip', '읽은 곳까지만 빨리감기', 'Skip read lines only')}
-            {@render field('replyAtEnd', '자동 재생이 끝나면 답장 열기', 'Open replies after autoplay')}
+            {@render stageField('swipe', '밀어서 넘기기', 'Swipe to navigate')}
+            {@render stageField('rightClick', '배경 우클릭으로 이전 문장', 'Right click the scene to go back')}
+            {@render stageField('wheel', '마우스 휠로 넘기기', 'Mouse wheel navigation')}
+            {@render stageField('readOnlySkip', '읽은 곳까지만 빨리감기', 'Skip read lines only')}
+            {@render stageField('replyAtEnd', '자동 재생이 끝나면 답장 열기', 'Open replies after autoplay')}
             {@render select('ripple', '클릭 효과', 'Tap effect', [
                 ['spark', '불티', 'Spark'],
                 ['bang', '불티와 느낌표', 'Spark and !'],
                 ['off', '끔', 'Off']
             ])}
-            {@render field('gamepad', '게임패드', 'Gamepad')}
+            {@render stageField('gamepad', '게임패드', 'Gamepad')}
             {#if config.gamepad}<small
                     >{t('A 다음 · B 이전 · X 자동 재생 · Y 기록', 'A next · B back · X auto · Y log')}</small
                 >{/if}
