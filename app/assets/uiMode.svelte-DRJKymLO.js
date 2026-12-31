@@ -1,0 +1,1 @@
+import{Et as e}from"./effects-KACuRwFt.js";import"./client-DM4THYss.js";var t=`risupost-ui-mode`;function n(e){return e===`classic`?`classic`:`new`}function r(){try{return n(localStorage.getItem(t))}catch{return n(null)}}var i=e({current:r()});function a(e){i.current=e;try{localStorage.setItem(t,e)}catch{}}export{i as n,a as t};

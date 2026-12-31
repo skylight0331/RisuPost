@@ -1,0 +1,1 @@
+function e(){let e=globalThis.scheduler;return e?.yield?e.yield():new Promise(e=>{if(typeof MessageChannel>`u`){setTimeout(e,0);return}let{port1:t,port2:n}=new MessageChannel;t.onmessage=()=>{t.close(),n.close(),e()},n.postMessage(null)})}export{e as t};

@@ -1,0 +1,1 @@
+export{r as importBin}from"./legacy-D1z2yCI-.js";

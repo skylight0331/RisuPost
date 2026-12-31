@@ -1,0 +1,1 @@
+export{t as automaticWiki}from"./wikiService-BEGfZB0_.js";

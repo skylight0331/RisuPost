@@ -1,0 +1,1 @@
+import{i as e}from"./databaseAccess.svelte-Dos0ANR_.js";function t(){let t=e();document.documentElement.style.setProperty(`--risu-animation-speed`,t.animationSpeed+`s`)}export{t};
