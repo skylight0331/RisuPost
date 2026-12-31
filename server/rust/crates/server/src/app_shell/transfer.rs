@@ -80,6 +80,7 @@ fn marker(root: &Path) -> Option<SystemTime> {
     [
         "store2-commit",
         "index/sidebar.json",
+        "index/character-directories.json",
         DATABASE,
         HEX_DB,
         "database.bin",
@@ -107,6 +108,11 @@ fn known_roots() -> Vec<(PathBuf, &'static str)> {
         (data.clone(), data)
     };
     let mut out = Vec::new();
+    // Both file-native forks honor the same optional data root. Portable
+    // installs with no explicit root can still be picked at the parent of save/.
+    if let Some(d) = env("RISUBARD_DATA_ROOT") {
+        out.push((d, "RisuBard / RisuVault"));
+    }
     if let Some(d) = standard {
         for (leaf, label) in [
             ("co.aiclient.risu", "RisuAI / Haejeok"),
@@ -214,20 +220,25 @@ fn collect(root: &Path, prefix: &str, files: &mut Vec<Entry>) -> ResultOf<()> {
         } else {
             format!("{prefix}/{name}")
         };
-        if descend(&key) && dir(&item.path()) {
+        // ReadDir already has the no-follow attributes on Windows. Avoid
+        // re-statting every parent of every image just to build the index.
+        // Entry::read still walks the path and checks the opened file.
+        let Ok(md) = item.metadata() else { continue };
+        if !clean(&md) {
+            continue;
+        }
+        if md.is_dir() && descend(&key) {
             collect(root, &key, files)?;
-        } else if allowed(&key) {
-            if let Some(md) = regular(root, &key) {
-                if files.len() >= MAX_FILES {
-                    return Err("limit");
-                }
-                files.push(Entry {
-                    key,
-                    size: md.len(),
-                    modified: md.modified().map_err(|_| "access")?,
-                    used: false,
-                });
+        } else if md.is_file() && allowed(&key) {
+            if files.len() >= MAX_FILES {
+                return Err("limit");
             }
+            files.push(Entry {
+                key,
+                size: md.len(),
+                modified: md.modified().map_err(|_| "access")?,
+                used: false,
+            });
         }
     }
     Ok(())
@@ -248,6 +259,12 @@ impl Entry {
     }
 
     fn read(&self, root: &Path, offset: u64, count: u64) -> ResultOf<Vec<u8>> {
+        let mut data = Vec::new();
+        self.append_to(root, offset, count, &mut data)?;
+        Ok(data)
+    }
+
+    fn append_to(&self, root: &Path, offset: u64, count: u64, data: &mut Vec<u8>) -> ResultOf<()> {
         if count > LIMIT || offset > self.size || count > self.size - offset {
             return Err("range");
         }
@@ -262,12 +279,13 @@ impl Entry {
         }
         let mut file = File::open(path).map_err(|_| "access")?;
         self.check(&file.metadata().map_err(|_| "changed")?)?;
-        let mut data = vec![0u8; count as usize];
-        file.seek(SeekFrom::Start(offset))
-            .and_then(|_| file.read_exact(&mut data))
-            .map_err(|_| "changed")?;
-        self.check(&file.metadata().map_err(|_| "changed")?)?;
-        Ok(data)
+        let from = data.len();
+        data.resize(from + count as usize, 0);
+        if offset != 0 {
+            file.seek(SeekFrom::Start(offset)).map_err(|_| "changed")?;
+        }
+        file.read_exact(&mut data[from..]).map_err(|_| "changed")?;
+        self.check(&file.metadata().map_err(|_| "changed")?)
     }
 }
 
@@ -284,6 +302,13 @@ impl Sources {
                 denied = true;
                 continue;
             }
+            // A manually selected portable Bard/Vault installation normally
+            // keeps its canonical files one level down in save/.
+            let path = if label.is_empty() && dir(&path) && marker(&path).is_none() {
+                path.join("save")
+            } else {
+                path
+            };
             let Some(modified) = marker(&path) else {
                 continue;
             };
@@ -330,7 +355,9 @@ impl Sources {
                     .map(|s| json!([s.key, s.size, ms(s.modified)]))
                     .collect::<Vec<_>>();
                 src.files = files;
-                Ok(express::ok_json(json!({"entries":entries})))
+                Ok(express::ok_json(
+                    json!({"entries":entries, "readMany":true}),
+                ))
             }
             "read" => {
                 let number = |k: &str| body[k].as_u64().ok_or("invalid");
@@ -342,11 +369,71 @@ impl Sources {
                 f.used = true;
                 Ok(express::bytes(200, "application/octet-stream", data))
             }
+            "readMany" => {
+                // Only numeric ranges into this token's frozen allowlist.
+                // The whole request has the same size budget as one read.
+                let ranges = body["ranges"].as_array().ok_or("invalid")?;
+                if ranges.is_empty() || ranges.len() > 64 {
+                    return Err("invalid");
+                }
+                let mut jobs = Vec::with_capacity(ranges.len());
+                let mut total = 0;
+                for range in ranges {
+                    let fields = range.as_array().filter(|r| r.len() == 3).ok_or("invalid")?;
+                    let i = fields[0]
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok())
+                        .ok_or("invalid")?;
+                    let offset = fields[1].as_u64().ok_or("invalid")?;
+                    let count = fields[2].as_u64().ok_or("invalid")?;
+                    if count > LIMIT - total {
+                        return Err("range");
+                    }
+                    let file = src.files.get(i).ok_or("invalid")?;
+                    if offset > file.size || count > file.size - offset {
+                        return Err("range");
+                    }
+                    total += count;
+                    jobs.push((i, offset, count));
+                }
+                // Validate the entire batch before any IO. Joining in request
+                // order also handles two different slices of the same file.
+                let parts = crate::transfer_io::file_chunks(
+                    &jobs,
+                    || "access",
+                    |part| {
+                        let mut out =
+                            Vec::with_capacity(part.iter().map(|job| job.2 as usize).sum());
+                        for &(i, offset, count) in part {
+                            src.files[i].append_to(&src.root, offset, count, &mut out)?;
+                        }
+                        Ok(out)
+                    },
+                )?;
+                let mut parts = parts.into_iter();
+                let mut data = parts.next().ok_or("invalid")?;
+                data.reserve(total as usize - data.len());
+                for bytes in parts {
+                    data.extend_from_slice(&bytes);
+                }
+                for (i, _, _) in jobs {
+                    src.files[i].used = true;
+                }
+                Ok(express::bytes(200, "application/octet-stream", data))
+            }
             "verify" => {
                 check_idle(&src.root)?;
-                for f in src.files.iter().filter(|f| f.used) {
-                    f.check(&regular(&src.root, &f.key).ok_or("changed")?)?;
-                }
+                let used: Vec<_> = src.files.iter().filter(|f| f.used).collect();
+                crate::transfer_io::file_chunks(
+                    &used,
+                    || "access",
+                    |part| {
+                        for f in part {
+                            f.check(&regular(&src.root, &f.key).ok_or("changed")?)?;
+                        }
+                        Ok(())
+                    },
+                )?;
                 Ok(express::ok_json(json!({})))
             }
             _ => Err("invalid"),
@@ -407,6 +494,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn batch_keeps_offsets_and_order_and_rechecks_every_selected_file() {
+        let tmp = std::env::temp_dir().join(crate::auth::random_hex(16));
+        let other = tmp.join("source");
+        fs::create_dir_all(other.join("index")).unwrap();
+        fs::create_dir_all(other.join("personas")).unwrap();
+        fs::write(other.join("index/sidebar.json"), b"{}").unwrap();
+        for i in 0..64 {
+            fs::write(other.join(format!("personas/p{i}.json")), [7, i, 9]).unwrap();
+        }
+        let mut sources = Sources::default();
+        let list = sources.register(vec![(other.clone(), "Bard")], &tmp.join("dest"));
+        let token = list["locations"][0]["token"].as_str().unwrap();
+        let mut body = json!({"token":token});
+        sources.request("list", &body).unwrap();
+        let files = &sources.roots[token].files;
+        let index = |n| {
+            files
+                .iter()
+                .position(|f| f.key == format!("personas/p{n}.json"))
+                .unwrap()
+        };
+        let mut ranges = Vec::new();
+        let mut expected = Vec::<u8>::new();
+        for i in (0..62).rev() {
+            ranges.push([index(i), 1, 1]);
+            expected.push(i);
+        }
+        ranges.push([index(33), 0, 3]);
+        expected.extend_from_slice(&[7, 33, 9]);
+        ranges.push([index(0), 1, 0]);
+        body["ranges"] = json!(ranges);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let res = sources.request("readMany", &body).unwrap();
+        let output = rt
+            .block_on(axum::body::to_bytes(res.into_body(), expected.len()))
+            .unwrap();
+        assert_eq!(output.as_ref(), expected.as_slice());
+        fs::write(other.join("personas/p62.json"), b"unselected").unwrap();
+        sources.request("verify", &body).unwrap();
+        fs::write(other.join("personas/p4.json"), b"edited").unwrap();
+        assert_eq!(sources.request("verify", &body).unwrap_err(), "changed");
+        assert_eq!(sources.request("readMany", &body).unwrap_err(), "changed");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn capabilities_only_read_recognized_files_and_expire_on_change() {
         let tmp = std::env::temp_dir().join(crate::auth::random_hex(16));
         let other = tmp.join("source");
@@ -433,6 +568,37 @@ mod tests {
             b"xam"
         );
         assert!(sources.request("read", &body).is_ok());
+        let batch = |ranges| json!({"token":token, "ranges":ranges});
+        let r = sources
+            .request("readMany", &batch(json!([[0, 1, 3], [0, 5, 2]])))
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let bytes = rt.block_on(axum::body::to_bytes(r.into_body(), 5)).unwrap();
+        assert_eq!(bytes.as_ref(), b"xamle");
+        assert_eq!(
+            sources
+                .request("readMany", &batch(json!([[0, 0, 1], [0, 0, LIMIT]])))
+                .unwrap_err(),
+            "range"
+        );
+        assert_eq!(
+            sources
+                .request("readMany", &batch(json!([[1, 0, 0]])))
+                .unwrap_err(),
+            "invalid"
+        );
+        assert_eq!(
+            sources.request("readMany", &batch(json!([]))).unwrap_err(),
+            "invalid"
+        );
+        assert_eq!(
+            sources
+                .request("readMany", &batch(json!(vec![[0, 0, 1]; 65])))
+                .unwrap_err(),
+            "invalid"
+        );
         assert!(sources
             .request("read", &json!({"token":token, "index":1}))
             .is_err());
@@ -447,6 +613,12 @@ mod tests {
         fs::remove_file(other.join("risuai.db-wal")).unwrap();
         fs::write(other.join(DATABASE), b"changed!").unwrap();
         assert_eq!(sources.request("verify", &body).unwrap_err(), "changed");
+        assert_eq!(
+            sources
+                .request("readMany", &batch(json!([[0, 0, 1]])))
+                .unwrap_err(),
+            "changed"
+        );
         assert!(sources.request("forget", &body).is_ok());
         assert_eq!(sources.request("list", &body).unwrap_err(), "expired");
         fs::remove_dir_all(tmp).unwrap();

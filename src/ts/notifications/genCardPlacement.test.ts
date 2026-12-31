@@ -179,14 +179,23 @@ describe('top bar stays uncovered', () => {
         expect(huge.top).toBeLessThanOrEqual((phone.top + phone.bottom) / 2)
         expect(huge.bottom).toBeGreaterThanOrEqual(huge.top)
     })
-    it('the default place (CSS) starts below the bar', () => {
+    it('the default place is at the safe top edge with both mobile navigation buttons clear', () => {
         const root = path.resolve(__dirname, '../../..')
         const nu = fs.readFileSync(path.join(root, 'src/lib/NewUI/newui.css'), 'utf8')
         const nt = fs.readFileSync(path.join(root, 'src/lib/Notifications/notifications.css'), 'utf8')
         const barPx = Number(/--nu-topbar:\s*(\d+)px/.exec(nu)?.[1])
         const stack = /\.nt-gen-stack \{[^}]*?top:\s*calc\((\d+)px/.exec(nt)
         expect(barPx).toBeGreaterThan(0)
-        expect(Number(stack?.[1])).toBeGreaterThan(barPx)
+        const top = Number(stack?.[1])
+        expect(top).toBeGreaterThanOrEqual(0)
+        expect(top).toBeLessThan(barPx)
+        const header = /\.nt-gen-stack\[data-phone="true"\]\[data-chatbar="true"\]\[data-placed="false"\] \{([^}]+)\}/.exec(nt)?.[1]
+        const left = Number(/left:\s*calc\((\d+)px/.exec(header)?.[1])
+        const right = Number(/right:\s*calc\((\d+)px/.exec(header)?.[1])
+        expect(390 - left - right).toBeGreaterThanOrEqual(280)
+        expect(overlaps(left, top, 390 - left - right, 62)).toBe(false)
+        expect(header).toContain('safe-area-inset-left')
+        expect(header).toContain('safe-area-inset-right')
     })
 })
 

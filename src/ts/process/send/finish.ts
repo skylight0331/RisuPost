@@ -1,3 +1,4 @@
+import { narrativeText } from '../../story/narrative'
 // 0.9.0 R3: sendChatPinned's stages — After the reply: auto-continue, IGP, resend, notification, emotion / image, the final stamp.
 // Moved from src/ts/process/index.svelte.ts (sendChatPinned) without other
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
@@ -341,7 +342,7 @@ export async function sendEmotion(ctx: SendContext): Promise<boolean | undefined
                 },
                 {
                     role: 'user',
-                    content: ctx.result
+                    content: narrativeText(ctx.result)
                 },
             ]
 
@@ -419,10 +420,10 @@ export async function sendEmotion(ctx: SendContext): Promise<boolean | undefined
             let msgStr = ''
             for(let i = (msgs.length - 1);i>=0;i--){
                 if(msgs[i].role === 'char'){
-                    msgStr = `character: ${msgs[i].data.replace(/\n/g, ' ')} \n` + msgStr
+                    msgStr = `character: ${narrativeText(msgs[i].data).replace(/\n/g, ' ')} \n` + msgStr
                 }
                 else{
-                    msgStr = `user: ${msgs[i].data.replace(/\n/g, ' ')} \n` + msgStr
+                    msgStr = `user: ${narrativeText(msgs[i].data).replace(/\n/g, ' ')} \n` + msgStr
                     break
                 }
             }
@@ -459,7 +460,7 @@ export function sendFinish(ctx: SendContext): boolean {
         notifyMobileReply({
             phase: 'done', charName: ctx.currentChar?.name, receivedChars: reply.length, endedAt,
             startedAt: endedAt - Math.max(0, performance.now() - ctx.responseStartedAt),
-        }, DBState.db, DBState.db.replyPreview ? reply : undefined)
+        }, DBState.db, DBState.db.replyPreview ? narrativeText(reply) : undefined)
     }
     return true
 }

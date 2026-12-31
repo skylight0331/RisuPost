@@ -25,7 +25,7 @@
         {#if request.negative}<p class="sub">{t('제외', 'Exclude')} · {request.negative}</p>{/if}
         {#each request.portraits ?? [] as p, i}
             <div>
-                <strong>{t('인물 ', 'Character ')}{i+1} · {({auto:t('자동','Auto'),left:t('왼쪽','Left'),center:t('가운데','Center'),right:t('오른쪽','Right')})[p.position]}</strong>
+                <strong>{t('인물 ', 'Character ')}{i+1} · {({auto:t('자동','Auto'),left:t('왼쪽','Left'),center:t('가운데','Center'),right:t('오른쪽','Right')})[p.position]}{#if p.center} · {Math.round(p.center.x*100)}%, {Math.round(p.center.y*100)}%{/if}</strong>
                 <p>{p.prompt}</p>
                 {#if p.negative}<p class="sub">{t('제외','Exclude')} · {p.negative}</p>{/if}
             </div>

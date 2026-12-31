@@ -1,14 +1,23 @@
 import { Unpackr } from 'msgpackr/index-no-eval'
 import { Sha256 } from '@aws-crypto/sha256-js'
 import { DATABASE, decodeText, MAX_DATA, MAX_MEDIA, validKey } from './files'
-import { addCard, addRoom, addExtras, str, type Catalog, type Raw } from './catalog'
+import { addCard, batchRooms, addExtras, str, type Catalog, type Raw } from './catalog'
 import { readRisu } from './risu'
+import { pairs } from './pairs'
 import type { ReadDatabase } from './sqlite'
 
 export function digest(data: Uint8Array) {
     const hash = new Sha256()
     hash.update(data)
     return Array.from(hash.digestSync(), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Use the browser's native SHA-256 implementation for binary payloads.
+ * Small records and non-secure LAN origins keep the same JS digest. */
+export async function fileDigest(data: Uint8Array) {
+    if (data.length < 4096 || !globalThis.crypto?.subtle) return digest(data)
+    const hash = await crypto.subtle.digest('SHA-256', data as BufferSource)
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 async function kv(db: ReadDatabase, key: string) {
@@ -33,7 +42,8 @@ async function kv(db: ReadDatabase, key: string) {
         )
         if (batch.length !== Math.min(128, summary.pieces - i)) throw new Error('missing')
         for (const [j, item] of batch.entries()) {
-            if (!item.data || item.seq !== i + j || digest(item.data) !== item.hash) throw new Error('missing')
+            if (!item.data || item.seq !== i + j || (await fileDigest(item.data)) !== item.hash)
+                throw new Error('missing')
             data.set(item.data, offset)
             offset += item.data.length
         }
@@ -71,6 +81,44 @@ async function readKei(book: Catalog, db: ReadDatabase) {
         if (raw.chaId && raw.chaId !== r.character_id) throw new Error('damaged')
         byOwner.set(r.character_id, addCard(book, { ...raw, chaId: r.character_id }))
     }
+    type RoomKey = { owner: string; id: string; stub: Raw }
+    const register = batchRooms<RoomKey>(book, async (keys) => {
+        const read = pairs(db, keys, (r) => [r.owner, r.id])
+        const join = ' v ON v.character_id=pick.owner AND v.chat_id=pick.room'
+        const bodies = await read('v.content_payload FROM pick JOIN ' + prefix + 'chats' + join)
+        const messages = await read(
+            'v.payload FROM pick JOIN ' +
+                prefix +
+                'messages' +
+                join +
+                ' ORDER BY pick.n,v.position' +
+                (keys.length > 1 ? ' LIMIT 8193' : '')
+        )
+        if (keys.length > 1 && [...messages.values()].reduce((n, rows) => n + rows.length, 0) > 8192)
+            throw new Error('limit')
+        const bookmarks = db.tables.has('bookmarks')
+            ? await read('v.message_id,v.custom_name FROM pick JOIN bookmarks' + join + ' ORDER BY pick.n,v.sort_order')
+            : null
+        return (key) => {
+            const body = bodies.get(key)?.[0]
+            if (!body) throw new Error('missing')
+            const chat: Raw = {
+                ...decode(body.content_payload),
+                ...key.stub,
+                id: key.id,
+                _stub: false,
+                message: (messages.get(key) ?? []).map((r) => decode(r.payload))
+            }
+            if (bookmarks) {
+                const marks = bookmarks.get(key) ?? []
+                chat.bookmarks = marks.map((m) => m.message_id)
+                chat.bookmarkNames = Object.fromEntries(
+                    marks.filter((m) => str(m.custom_name)).map((m) => [m.message_id, m.custom_name])
+                )
+            }
+            return chat
+        }
+    })
     for (const r of await db.rows(
         'SELECT character_id, chat_id, stub_payload FROM ' + prefix + 'chats ORDER BY character_id, position'
     )) {
@@ -82,42 +130,10 @@ async function readKei(book: Catalog, db: ReadDatabase) {
             book.missing++
             continue
         }
-        addRoom(
+        register(
             owner,
             { ...stub, id },
-            async () => {
-                const [body] = await db.rows(
-                    'SELECT content_payload FROM ' + prefix + 'chats WHERE character_id=? AND chat_id=?',
-                    owner.id,
-                    id
-                )
-                const rows = await db.rows(
-                    'SELECT position,payload FROM ' +
-                        prefix +
-                        'messages WHERE character_id=? AND chat_id=? ORDER BY position',
-                    owner.id,
-                    id
-                )
-                const chat = {
-                    ...decode(body.content_payload),
-                    ...stub,
-                    id,
-                    _stub: false,
-                    message: rows.map((r) => decode(r.payload))
-                } as Raw
-                if (db.tables.has('bookmarks')) {
-                    const marks = await db.rows(
-                        'SELECT message_id,custom_name FROM bookmarks WHERE character_id=? AND chat_id=? ORDER BY sort_order',
-                        owner.id,
-                        id
-                    )
-                    chat.bookmarks = marks.map((m) => m.message_id)
-                    chat.bookmarkNames = Object.fromEntries(
-                        marks.filter((m) => str(m.custom_name)).map((m) => [m.message_id, m.custom_name])
-                    )
-                }
-                return chat
-            },
+            { owner: owner.id, id, stub },
             typeof stub.messageCount === 'number' ? stub.messageCount : undefined
         )
     }
@@ -137,8 +153,20 @@ async function readKei(book: Catalog, db: ReadDatabase) {
             ).map((r) => decode(r.payload))
         }
     if (has('root_fields')) {
-        const row = (await db.rows('SELECT payload FROM ' + prefix + "root_fields WHERE field_key='loreBook'"))[0]
-        if (row?.payload) root.loreBook = decode(row.payload)
+        const keys = ['personas', 'modules', 'loreBook', 'botPresets', 'themePresets']
+        const rows = await db.rows(
+            'SELECT field_key,payload FROM ' + prefix + 'root_fields WHERE field_key IN (' + keys.map(() => '?') + ')',
+            ...keys
+        )
+        for (const row of rows) {
+            if (!root[row.field_key]?.length && row.payload?.length) {
+                try {
+                    root[row.field_key] = decode(row.payload)
+                } catch {
+                    book.missing++
+                }
+            }
+        }
     }
     addExtras(book, root)
     return book

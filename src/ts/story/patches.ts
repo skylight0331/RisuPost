@@ -94,31 +94,46 @@ export function patch(chat: Chat, target: EditTarget, replacement: string): Patc
     if (target.swipe >= 0) message.swipes[target.swipe] = after
     // Preserve the link to unchanged illustrated paragraphs. A message-wide
     // cover or ambiguous line remains in the gallery under its old revision.
+    const belongs = (row?: { source?: { id: string; hash: string } }) =>
+        row?.source?.id === source.id && row.source.hash === source.hash
+    const book = chat.postArt
     if (
-        chat.postArt?.items?.some(
-            (item) => item?.source?.id === source.id && item.source.hash === source.hash && item.paragraph
-        )
+        book?.items?.some((item) => belongs(item) && item.paragraph) ||
+        (Array.isArray(book?.studies) && book.studies.some(belongs))
     ) {
         const oldParts = paragraphText(before),
             parts = paragraphText(after),
             fresh = sourceOf(message)
-        const items = chat.postArt.items.map((item) => {
-            if (item?.source?.id !== source.id || item.source.hash !== source.hash || !item.paragraph) return item
-            const text = oldParts[item.paragraph - 1]
-            if (!text) return item
-            let index = item.paragraph - 1
-            if (oldParts.length !== parts.length || parts[index] !== text) {
-                index = parts.indexOf(text)
-                if (
-                    index < 0 ||
-                    index !== parts.lastIndexOf(text) ||
-                    oldParts.indexOf(text) !== oldParts.lastIndexOf(text)
-                )
-                    return item
-            }
-            return { ...item, source: fresh, paragraph: index + 1 }
+        function remap(paragraph: number) {
+            const text = oldParts[paragraph - 1]
+            if (!text) return
+            if (oldParts.length === parts.length && parts[paragraph - 1] === text) return paragraph
+            const index = parts.indexOf(text)
+            if (
+                index >= 0 &&
+                index === parts.lastIndexOf(text) &&
+                oldParts.indexOf(text) === oldParts.lastIndexOf(text)
+            )
+                return index + 1
+        }
+        const items = (book.items ?? []).map((item) => {
+            if (!belongs(item) || !item.paragraph) return item
+            const paragraph = remap(item.paragraph)
+            return paragraph ? { ...item, source: fresh, paragraph } : item
         })
-        chat.postArt = { ...chat.postArt, items }
+        const studies = Array.isArray(book.studies)
+            ? book.studies.flatMap((study) => {
+                  if (!belongs(study)) return [study]
+                  const beats = Array.isArray(study.beats)
+                      ? study.beats.flatMap((beat) => {
+                            const paragraph = remap(beat?.paragraph)
+                            return paragraph ? [{ ...beat, paragraph }] : []
+                        })
+                      : []
+                  return beats.length ? [{ ...study, source: fresh, beats }] : []
+              })
+            : undefined
+        chat.postArt = { ...book, items, ...(studies ? { studies } : {}) }
     }
     return {
         ok: true,

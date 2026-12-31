@@ -1,12 +1,13 @@
 <script lang="ts">
     import { standaloneWeb } from "src/ts/web/standalone"
-    import { untrack } from 'svelte'
+    import { onMount, untrack } from 'svelte'
     import { webSession } from 'src/ts/web/personal.svelte'
     import { watchWebUpdates } from 'src/ts/web/update.svelte'
     // Mounted once at the app root (App.svelte): the toast stack, the panel
     // and the services that feed the notification center.
     import './notifications.css'
-    import { loadedStore } from 'src/ts/stores.svelte'
+    import { activityCards, installActivityCards, visibleCards } from 'src/ts/notifications/modelActivity'
+    import { DBState, loadedStore } from 'src/ts/stores.svelte'
     import { MAX_TOASTS, notificationState, toastState } from 'src/ts/notifications/center.svelte'
     import { generationCards, startTracker } from 'src/ts/notifications/generationTracker.svelte'
     import { startSyncWatcher } from 'src/ts/notifications/syncWatcher.svelte'
@@ -41,8 +42,17 @@
         }
     })
 
-    // Reply cards sit top-center under the top bar; other notices stay top-right.
-    const cards = $derived(generationCards.items.slice(-MAX_TOASTS))
+    onMount(() => installActivityCards(() => untrack(() => {
+        const settings = notificationState.settings
+        return {
+            enabled: settings.generationCard && DBState.db?.showRequestStatus !== false,
+            ko: DBState.db?.language === 'ko',
+            done: settings.kinds.generation.toast,
+            failed: settings.kinds.generationError.toast,
+        }
+    })))
+    const cards = $derived(visibleCards(generationCards.items,
+        notificationState.settings.generationCard && DBState.db?.showRequestStatus !== false ? $activityCards : [], MAX_TOASTS))
     const notices = $derived(toastState.notices.slice(-MAX_TOASTS))
     const visible = $derived(cards.length > 0 || notices.length > 0)
 
@@ -54,7 +64,6 @@
     const GEN_W = 420
     let pushTo = $state(0)
     let right = $state(0)
-    let genPush = $state(0)
     let genCenter = $state(0)
     let frame = 0
     // Lowest bottom of the app's own (sonner) toasts overlapping [left, right].
@@ -96,12 +105,6 @@
             let center = w / 2
             if (!phone && center + half > panelLeft - 12) center = Math.max(half + 12, panelLeft - 12 - half)
             genCenter = phone || Math.abs(center - w / 2) < 1 ? 0 : Math.round(center)
-            let gBottom = sonnerBottom(center - half, center + half)
-            // Yumi Provider Manager's own floating window (top-right, off by
-            // default): on narrow screens the cards go below it.
-            const yumi = document.querySelector('.yumi-flotting-window > div')?.getBoundingClientRect()
-            if (yumi && yumi.height > 0 && yumi.right > center - half && yumi.left < center + half) gBottom = Math.max(gBottom, yumi.bottom)
-            genPush = gBottom > 0 ? Math.ceil(gBottom + 8) : 0
         } catch { /* keep the last placement */ }
     }
     function schedule() {
@@ -132,7 +135,6 @@
         right > 0 ? `right:${right}px` : '',
     ].filter(Boolean).join(';'))
     const genPlacement = $derived([
-        genPush > 0 ? `top:max(calc(56px + env(safe-area-inset-top, 0px)), ${genPush}px)` : '',
         genCenter > 0 ? `left:${genCenter}px` : '',
     ].filter(Boolean).join(';'))
 </script>

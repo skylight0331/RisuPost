@@ -18,7 +18,7 @@ import {
     MailIcon, ExternalLinkIcon, ArrowLeftIcon, ArrowRightIcon, ListChecksIcon,
 } from '@lucide/svelte'
 import { language } from 'src/lang'
-import { tidyEntries, type MenuEntry } from 'src/lib/UI/ContextMenu/menuModel'
+import { menuGroup, tidyEntries, type MenuEntry } from 'src/lib/UI/ContextMenu/menuModel'
 
 const sep = { type: 'separator' } as const
 
@@ -184,7 +184,7 @@ export interface MessageMenuContext {
 
 export interface MessageMenuActions {
     storyActions?: { ko:boolean, open:()=>void, edit?:()=>void, review?:()=>void, direct:boolean }
-    illustration?: { label: string, comic: boolean, busy: boolean, run: () => void }
+    illustration?: { label: string, comic: boolean, busy: boolean, run: () => void, compose?: () => void, composeLabel?:string }
     copy: () => void
     edit: () => void
     translate: () => void
@@ -205,33 +205,52 @@ export function messageMenuEntries(ctx: MessageMenuContext, a: MessageMenuAction
     if (ctx.comment) {
         return ctx.stored ? [{ id: 'delete', label: t.deleteMessage, icon: Trash2Icon, danger: true, onSelect: a.remove }] : []
     }
-    return tidyEntries([
-        !ctx.blank ? { id: 'copy', label: t.copy, icon: CopyIcon, onSelect: a.copy } : null,
-        ctx.stored && !ctx.streaming ? { id: 'edit', label: ctx.editing ? t.finishEdit : t.edit, icon: PencilIcon, disabled: ctx.editDisabled, onSelect: a.edit } : null,
-        a.storyActions?.edit ? { id:'edit-paragraph',label:a.storyActions.direct ?
-            (a.storyActions.ko?'이 문단 수정':'Edit this paragraph'):(a.storyActions.ko?'문단 골라 수정':'Choose a paragraph'),
-            icon:TextCursorInputIcon, onSelect:a.storyActions.edit } : null,
-        a.storyActions ? { id:'story-tools',label:a.storyActions.ko?'이 대목에서 읽기 · 이야기 도구':'Read here · Story tools',
+    const draw = ctx.stored && !ctx.streaming && !ctx.blank && !ctx.editing && !ctx.disabled ? a.illustration : undefined
+    const swipes = ctx.canSwipe ? [
+        { id: 'prev-swipe', label: t.prevSwipe, icon: ArrowLeftIcon, onSelect: a.prevSwipe },
+        { id: 'next-swipe', label: t.nextSwipe, icon: ArrowRightIcon, onSelect: a.nextSwipe },
+    ] : []
+    const reading = menuGroup('message-reading', t.readingTools, BookOpenIcon, [
+        a.storyActions ? { id:'story-tools',label:a.storyActions.ko?'여기서 이야기 도구 열기':'Story tools from here',
             icon:BookOpenIcon,onSelect:a.storyActions.open } : null,
         a.storyActions?.review ? {id:'review-passage',label:a.storyActions.ko?'이번만 검사':'Review once',
             icon:ScanTextIcon,onSelect:a.storyActions.review} : null,
-        a.illustration && ctx.stored && !ctx.streaming && !ctx.blank && !ctx.editing && !ctx.disabled ? {
-            id: 'illustration', label: a.illustration.label, icon: a.illustration.comic ? BookImageIcon : ImagePlusIcon,
-            disabled: a.illustration.busy, onSelect: a.illustration.run,
+        draw?.compose && draw.composeLabel ? {
+            id: 'illustration-paragraph', label: draw.composeLabel, icon: SquarePenIcon, disabled: draw.busy, onSelect: draw.compose,
         } : null,
+        sep,
         ctx.canTranslate && !ctx.blank && !ctx.streaming ? { id: 'translate', label: ctx.translated ? t.showOriginal : t.translate, icon: LanguagesIcon, disabled: ctx.editing, onSelect: a.translate } : null,
         ctx.stored && ctx.canTts ? { id: 'tts', label: t.readAloud, icon: Volume2Icon, onSelect: a.tts } : null,
-        sep,
-        ctx.canReroll ? { id: 'reroll', label: t.reroll, icon: RefreshCcwIcon, onSelect: a.reroll } : null,
-        ctx.canSwipe ? { id: 'prev-swipe', label: t.prevSwipe, icon: ArrowLeftIcon, onSelect: a.prevSwipe } : null,
-        ctx.canSwipe ? { id: 'next-swipe', label: t.nextSwipe, icon: ArrowRightIcon, onSelect: a.nextSwipe } : null,
-        ctx.stored ? { id: 'branch', label: t.branch, icon: SplitIcon, onSelect: a.branch } : null,
         ctx.stored && ctx.bookmarks ? { id: 'bookmark', label: ctx.bookmarked ? t.removeBookmark : t.bookmark, icon: BookmarkIcon, onSelect: a.bookmark } : null,
+    ])
+    const manage = ctx.stored ? menuGroup('message-manage', t.manageMessage, SettingsIcon, [
+        ...swipes,
+        { id: 'branch', label: t.branch, icon: SplitIcon, onSelect: a.branch },
         sep,
-        ctx.stored ? { id: 'toggle-disabled', label: ctx.disabled === true ? t.enableMessage : t.disableMessage, icon: PowerOffIcon, onSelect: a.toggleDisabled } : null,
-        ctx.stored ? { id: 'cut-above', label: ctx.disabled === 'allBefore' ? t.uncutAbove : t.cutAbove, icon: ScissorsIcon, onSelect: a.toggleCutAbove } : null,
+        { id: 'toggle-disabled', label: ctx.disabled === true ? t.enableMessage : t.disableMessage, icon: PowerOffIcon, onSelect: a.toggleDisabled },
+        { id: 'cut-above', label: ctx.disabled === 'allBefore' ? t.uncutAbove : t.cutAbove, icon: ScissorsIcon, onSelect: a.toggleCutAbove },
         sep,
-        ctx.hasSwipes && ctx.stored ? { id: 'delete-swipe', label: t.deleteSwipe, icon: Trash2Icon, danger: true, onSelect: a.deleteSwipe } : null,
+        ctx.hasSwipes ? { id: 'delete-swipe', label: t.deleteSwipe, icon: Trash2Icon, danger: true, onSelect: a.deleteSwipe } : null,
+    ]) : null
+    return tidyEntries([
+        !ctx.blank ? { id: 'copy', label: t.copy, icon: CopyIcon, onSelect: a.copy } : null,
+        ctx.stored && !ctx.streaming ? { id: 'edit', label: ctx.editing ? t.finishEdit : t.edit, icon: PencilIcon, disabled: ctx.editDisabled, onSelect: a.edit } : null,
+        a.storyActions?.edit ? {
+            id: 'edit-paragraph', icon: TextCursorInputIcon, onSelect: a.storyActions.edit,
+            label: a.storyActions.direct
+                ? (a.storyActions.ko ? '이 문단 수정' : 'Edit this paragraph')
+                : (a.storyActions.ko ? '문단 골라 수정' : 'Choose a paragraph'),
+        } : null,
+        draw ? {
+            id: 'illustration', label: draw.label, icon: draw.comic ? BookImageIcon : ImagePlusIcon,
+            disabled: draw.busy, onSelect: draw.run,
+        } : null,
+        ctx.canReroll ? { id: 'reroll', label: t.reroll, icon: RefreshCcwIcon, onSelect: a.reroll } : null,
+        sep,
+        reading,
+        manage,
+        ...(ctx.stored ? [] : swipes),
+        sep,
         ctx.stored ? { id: 'delete', label: t.deleteMessage, icon: Trash2Icon, danger: true, onSelect: a.remove } : null,
     ])
 }

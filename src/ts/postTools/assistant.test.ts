@@ -30,6 +30,16 @@ const kit = { settings: () => [], status: () => 'idle' }
 const signal = new AbortController().signal
 
 describe('assistant context', () => {
+    it('omits portable image data and quarantined backups without renumbering editable lore', async () => {
+        const s = setup()
+        const original = s.char.globalLore[0]
+        s.char.globalLore.unshift({ ...original, id:'asset-maid:data', content:'private' },
+            { ...original, comment:'__ASSET_MAID_BACKUP__', content:'private' })
+        const rows = await readForAssistant(s, { tool:'lore' }, kit, signal)
+        expect(rows).toMatchObject([{ index:3, value:'original' }])
+        expect(await readForAssistant(s,{tool:'lore',index:1},kit,signal)).toEqual([])
+        expect([...s.lore.keys()]).toEqual(['lore.3'])
+    })
     it('only reads data chosen by the user', async () => {
         const s = setup(noAccess)
         for (const tool of ['settings', 'library', 'character', 'messages', 'memories', 'lore', 'constructor', '__proto__']) {

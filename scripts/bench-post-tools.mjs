@@ -134,6 +134,7 @@ async function closeTool() {
 async function openTool(name) {
     await closeTool()
     await press('document.querySelector(".plugin-compat-items-stretch button[aria-label=menu]")')
+    await press('document.querySelector("[data-menu-item=composer-ai]")')
     await press(textButton(name, '[role=menuitem]'))
     await ready('!!' + visible)
     assert.equal(await page.evaluate('!!document.querySelector(".rp-tabs")'), false)
@@ -145,6 +146,7 @@ async function byFile() {
     const writing = async value => page.evaluate('(() => {const el=' + composer + ';el.value=' + JSON.stringify(value) + ';el.dispatchEvent(new Event("input",{bubbles:true}));})()')
     async function transfer() {
         await press('document.querySelector(".plugin-compat-items-stretch button[aria-label=menu]")')
+        await press('document.querySelector("[data-menu-item=composer-chat]")')
         await press(textButton('파일로 이어가기','[role=menuitem]'))
         await check('암호화 파일 만들기')
     }

@@ -1,8 +1,10 @@
+import { drawBalloon } from './balloon'
+import { sketch } from './pencil'
 import { getInlayAssetBlob } from '../process/files/inlays'
 import { artId } from '../postTools/illustrations'
 import { downloadFile } from '../storage/fileIO'
 import { type Sheet, type Frame, type Placed, placeLetters } from './comicLayout'
-import type { Box, Episode } from './edition'
+import { type Box, type Episode, unfinished } from './edition'
 
 type Context = CanvasRenderingContext2D
 const font = (size: number) =>
@@ -24,7 +26,9 @@ function bubble(ctx: Context, p: Placed, b: Box, textOnly = false) {
     ctx.lineWidth = 3.6
     ctx.strokeStyle = '#16171b'
     ctx.fillStyle = '#fff'
-    if (l.kind !== 'overlay') {
+    if (l.oval && (l.kind === 'speech' || l.kind === 'thought')) {
+        drawBalloon(ctx, r, l, p.font, rows.length, textOnly ? undefined : { x: tx, y: ty })
+    } else if (l.kind !== 'overlay') {
         ctx.beginPath()
         if (l.kind === 'shout') {
             for (let i = 0; i < 48; i++) {
@@ -241,14 +245,14 @@ export async function paint(
                 issues.push({ id: cut.id, type: 'missing' })
             }
         } else {
-            const noText = !cut.letters.some((l) => l.text.trim())
-            if (!cut.textOnly || noText) issues.push({ id: cut.id, type: 'empty' })
+            if (unfinished(cut)) issues.push({ id: cut.id, type: 'empty' })
             if (cut.textOnly) interlude(ctx, frame, look)
             else {
                 ctx.fillStyle = '#e4e6eb'
                 ctx.fillRect(b.x, b.y, b.w, b.h)
             }
-            if (editing && !cut.textOnly) {
+            if (editing && !cut.textOnly && cut.composition) sketch(ctx, frame, manga)
+            else if (editing && !cut.textOnly) {
                 ctx.strokeStyle = '#b1b4c1'
                 ctx.lineWidth = 2
                 ctx.beginPath()

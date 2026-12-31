@@ -1,3 +1,4 @@
+import { beginActivity } from '../notifications/modelActivity'
 import { isNaiV5, preciseSupported, preciseParameters, precisePng, type PreciseInput } from '../postTools/artReference'
 import { maxCast, legacyCastLimit, portraitCaptions, supportsPortraits, type Portrait } from '../postTools/artCast'
 import { boundedNumber } from '../postTools/artDirection'
@@ -50,6 +51,7 @@ export async function stableDiff(currentChar:character,prompt:string){
     ]
 
     const rq = await requestChatData({
+        activity: { kind: 'illustration' },
         formated: promptbody,
         currentChar: currentChar,
         temperature: 0.2,
@@ -79,6 +81,22 @@ export async function stableDiff(currentChar:character,prompt:string){
 }
 
 export async function generateAIImage(genPrompt:string, currentChar:character, neg:string, returnSdData:string, options?:ImageGenerationOptions):Promise<string|false>{
+    const provider = getDatabase().sdProvider
+    const card = provider && beginActivity({ kind: options?.activity ?? 'illustration' }, options?.signal)
+    if (!card) return drawImage(genPrompt, currentChar, neg, returnSdData, options)
+    card.model(provider === 'novelai' ? 'NovelAI' : provider)
+    try {
+        const result = await drawImage(genPrompt, currentChar, neg, returnSdData, { ...options, signal: card.signal })
+        card.signal.throwIfAborted()
+        card.end(result === false || (returnSdData === 'inlay' && !result) ? 'failed' : 'done')
+        return result
+    } catch (error) {
+        card.end('failed')
+        throw error
+    }
+}
+
+async function drawImage(genPrompt:string, currentChar:character, neg:string, returnSdData:string, options?:ImageGenerationOptions):Promise<string|false>{
     const db = getDatabase()
     const signal = options?.signal
     signal?.throwIfAborted()
@@ -963,6 +981,7 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 export type ImageOrientation = 'landscape' | 'portrait' | 'square'
 
 export interface ImageGenerationOptions {
+    activity?: 'comic' | 'illustration'
     portraits?: Portrait[]
     orientation?: ImageOrientation
     seed?: number

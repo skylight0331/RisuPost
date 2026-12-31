@@ -47,7 +47,8 @@ import { chatGenKey, endGeneration, generationStates, isChatGenerating, register
 import { sendChat as processSendChat, snapshotPromptToggles } from "src/ts/process/index.svelte";
 import { pluginCharIndex, pluginChatIndexOf, pluginWriteCharIndex, withCharacterScope } from "src/ts/process/generationPin";
 import { processScriptFull, type ScriptMode } from "src/ts/process/scripts";
-import { getModelInfo } from "src/ts/model/modellist";
+import { getModelInfo, LLMModels } from "src/ts/model/modellist";
+import { missingRegisteredModel, pluginModelList } from './pluginModels';
 import type { ModelModeExtended } from "src/ts/process/request/shared";
 import { requestChatDataMain } from "src/ts/process/request/request";
 import type { OpenAIChat } from "src/ts/process/index.svelte";
@@ -795,7 +796,11 @@ function projectionForSnapshot(key: string, options?: DbFieldFilter): DbFieldFil
 
 const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement, plugin:RisuPlugin, lifetime:SandboxLifetime) => {
 
-    const oldApis = getV2PluginAPIs();
+    const oldApis = getV2PluginAPIs({
+        name: plugin.name,
+        serving: () => providerFetches.active() > 0,
+        prepare: guardSseResponse,
+    });
     let firstArgumentChange = true
     const getPluginScriptHash = createPluginScriptHashGetter(plugin.script, hasher)
     const getPermission = async (permissionDesc: PluginPermission, reconfirm: boolean|'periodically' = false, beforePrompt?: () => void) => {
@@ -892,7 +897,6 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement, plugin:RisuPlugin, lifetime:S
             // there would otherwise hold a connection to the app's server.
             const duringProviderCall = providerFetches.active() > 0
             return noteFetchStatus(providerCalls, () => oldApis.nativeFetch(url, withPluginName(options)))
-                .then(guardSseResponse)
                 .then(tapProviderResponse)
                 .then((res) => providerFetches.track(res, duringProviderCall));
         },
@@ -1775,17 +1779,35 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement, plugin:RisuPlugin, lifetime:S
                 }
             }
         },
+        listLLMModels: async () => {
+            if (!await getPermission('db', 'periodically')) return null
+            return pluginModelList(getDatabase(), customV3ProviderMetaStore, LLMModels)
+        },
         runLLMModel: async (options: {
             mode: ModelModeExtended
             messages: OpenAIChat[]
             staticModel?: string
+            modelPresetId?: string
             allowPlugins?: boolean
             abortSignal?: AbortSignal
         }) => {
+            if (options.modelPresetId !== undefined) {
+                if (options.staticModel !== undefined || typeof options.modelPresetId !== 'string' || !options.modelPresetId.trim()) {
+                    return { type: 'fail', result: 'Expected one model preset ID without staticModel.' }
+                }
+                if (!await getPermission('db', 'periodically')) {
+                    return { type: 'fail', result: 'Model preset access denied.' }
+                }
+            }
+            if (missingRegisteredModel(options.staticModel, getDatabase(), customV3ProviderMetaStore)) {
+                return { type: 'fail', result: 'The selected model is no longer registered.' }
+            }
             return requestChatDataMain({
                 formated: options.messages,
+                activity: { kind: 'plugin', source: plugin.name },
                 bias: {},
                 staticModel: options.staticModel,
+                staticModelPresetId: options.modelPresetId,
 
                 // Calls into plugin-provided models are blocked by default to
                 // guard against accidental IPC loops between provider plugins.

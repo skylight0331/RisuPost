@@ -97,6 +97,7 @@ export async function testCapture(page, temp, cancelFirst) {
     }
     async function begin() {
         await click('document.querySelector(\'[data-composer] [aria-label="menu"]\')')
+        await click('document.querySelector("[data-menu-item=composer-input]")')
         await click('[...document.querySelectorAll(\'[role=menuitem]\')].find(b=>b.textContent.includes("스크린샷"))')
     }
     const tail = () => page.evaluate(`document.querySelector('[data-risu-row]')?.dataset.risuRow`)

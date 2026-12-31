@@ -22,7 +22,7 @@
     import { openBackup, selectedFolder, type Archive } from 'src/ts/transfer/files'
     import { discover, desktopTransfer, openLocation, type Location } from 'src/ts/transfer/desktop'
     import { type Catalog, type ItemKind } from 'src/ts/transfer/catalog'
-    import { type Choice, type Receipt, type Plan, selectedCard, findLine } from 'src/ts/transfer/prepare'
+    import { type Choice, type Receipt, type Plan, selectedCard, libraryIndex } from 'src/ts/transfer/prepare'
     import {
         commit,
         review,
@@ -88,7 +88,15 @@
         targetProfile = '',
         reading = $state(false),
         moving = $state(false)
-    const available = $derived(history.filter((h) => h.lines.some((l) => findLine(DBState.db, l))))
+    let showAdditions = $state(false),
+        additionLimit = $state(80),
+        revisionLimit = $state(20),
+        heldLimit = $state(20)
+    const available = $derived.by(() => {
+        if (!history.length) return []
+        const library = libraryIndex(DBState.db)
+        return history.filter((h) => h.lines.some((l) => library.find(l)))
+    })
     const countRooms = $derived(
         book?.cards.reduce((sum, c) => sum + c.rooms.filter((r) => choice.keys.has(r.key)).length, 0) || 0
     )
@@ -289,6 +297,9 @@
     }
     function inspect() {
         return run(t('선택한 대화와 파일을 확인하고 있어요', 'Checking selected chats and attachments'), async () => {
+            showAdditions = false
+            additionLimit = 80
+            revisionLimit = heldLimit = 20
             targetProfile = profile
             plan = await review(
                 book,
@@ -328,9 +339,10 @@
         await run(t('이사 기록을 확인하고 있어요', 'Checking the receipt'), async () => {
             const { remove, retained } = await previewUndo(item, working.signal)
             working.signal.throwIfAborted()
+            const library = libraryIndex(DBState.db)
             const names = remove.lines
                 .filter((r) => r.kind === 'chats')
-                .map((l) => findLine(DBState.db, l)?.name)
+                .map((l) => library.find(l)?.name)
                 .filter(Boolean)
             const message = [
                 t('이번에 추가한 항목을 되돌릴까요?', 'Undo the following additions?'),
@@ -595,7 +607,7 @@
             {#if plan.revisions.length}
                 <div class="st-note st-stack">
                     <strong>{t('이전 이사와 달라진 항목', 'Changed since the previous import')}</strong>
-                    {#each plan.revisions as row}
+                    {#each plan.revisions.slice(0, revisionLimit) as row}
                         <div>
                             <b>{row.name}</b> · {row.changed
                                 ? t('원본 변경 · 새 사본으로 추가', 'Source changed · add a copy')
@@ -613,6 +625,11 @@
                             {/if}
                         </div>
                     {/each}
+                    {#if plan.revisions.length > revisionLimit}
+                        <button onclick={() => (revisionLimit += 60)}
+                            >{t('더 보기', 'More')} · {revisionLimit}/{plan.revisions.length}</button
+                        >
+                    {/if}
                     <small
                         >{t(
                             '기존 자료는 덮어쓰지 않아요. 원하지 않는 사본은 선택 바꾸기에서 빼 주세요.',
@@ -632,7 +649,12 @@
                 <div class="st-warning">
                     {t('보류', 'On hold')}
                     {plan.held.length}
-                    {#each plan.held as row}<p><b>{row.name}</b> · {describe(row.why)}</p>{/each}
+                    {#each plan.held.slice(0, heldLimit) as row}<p><b>{row.name}</b> · {describe(row.why)}</p>{/each}
+                    {#if plan.held.length > heldLimit}
+                        <button onclick={() => (heldLimit += 60)}
+                            >{t('더 보기', 'More')} · {heldLimit}/{plan.held.length}</button
+                        >
+                    {/if}
                 </div>
             {/if}
             {#if plan.media.absent.size}<p class="st-warning">
@@ -656,9 +678,18 @@
                     )}
                 </p>{/if}
             {#if plan.additions.length}
-                <details>
+                <details bind:open={showAdditions}>
                     <summary>{t('가져올 항목 보기', 'View additions')}</summary>
-                    {#each plan.additions as a}<p>{titles[a.line.kind]} · {a.data.name}</p>{/each}
+                    {#if showAdditions}
+                        {#each plan.additions.slice(0, additionLimit) as a}<p>
+                                {titles[a.line.kind]} · {a.data.name}
+                            </p>{/each}
+                        {#if plan.additions.length > additionLimit}
+                            <button onclick={() => (additionLimit += 80)}
+                                >{t('더 보기', 'More')} · {additionLimit}/{plan.additions.length}</button
+                            >
+                        {/if}
+                    {/if}
                 </details>
             {/if}
         </section>

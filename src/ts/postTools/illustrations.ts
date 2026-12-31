@@ -34,7 +34,13 @@ export function artSupport(provider: string) {
 export type IllustrationLook = Direction & {
     style: string, cast: string, negative: string, extra: string, subTags?: string, auxiliaryTags?: string, orientation?: ImageOrientation
 }
+export type StageTarget = {paragraph:number;line:string;swipe:number;offset:number}
 export type Illustration = IllustrationLook & {
+    /** Earlier images remain independent gallery items. Store only their local ID. */
+    parentImage?: string
+    referenceLog?:import('./artReference').ArtReferenceRecord[]
+    /** Optional VN position independent of the normal chat attachment. */
+    stageTarget?:StageTarget
     /** Standard token, so deep archive/backup scans also find the original. */
     ref: string, at: number, provider: string, scene: string, width: number, height: number,
     comic?: import('./comic').ComicPage
@@ -43,6 +49,8 @@ export type Illustration = IllustrationLook & {
 export type ArtBook = {
     /** Preserve originals in use by local comic projects during gallery cleanup. */
     episodeRefs?: Record<string, string[]>
+    studies?:import('./artBoard').ArtStudy[]
+    castPins?: import('./artForms').FormPin[]
     options?: import('./artOptions').ArtOptions
     pending?: import('./artPlan').PrintRun
     drafts?: import('./artDraft').ArtDraft[]
@@ -74,17 +82,23 @@ export function artPrompt(scene: string, look: IllustrationLook) {
     return replaceTags(input, look.rules)
 }
 
+/** Preserve caption boundaries when sharing only selected people. */
+export function artPortraits(look: IllustrationLook) {
+    const people: Portrait[] = []
+    for (const person of look.characters ?? []) {
+        if (!person.enabled) continue
+        const prompt = replaceTags(joinTags(appearance(person)), look.rules)
+        if (prompt) people.push({ prompt, negative: joinTags(person.negative), position: person.position ?? 'auto',...(person.center?{center:person.center}:{}) })
+    }
+    return people
+}
+
 /** A request is assembled once for both inspection and dispatch. Only newer
  * NovelAI models have separate character captions. Other engines get one
  * complete prompt, including position and the selected wardrobe. */
 export function artRequest(scene: string, look: IllustrationLook, provider: string, model = '') {
     const separate = supportsPortraits(provider, model)
-    const people: Portrait[] = []
-    for (const person of look.characters ?? []) {
-        if (!person.enabled) continue
-        const prompt = replaceTags(joinTags(appearance(person)), look.rules)
-        if (prompt) people.push({ prompt, negative: joinTags(person.negative), position: person.position ?? 'auto' })
-    }
+    const people = artPortraits(look)
     const prompt = artPrompt(scene, separate ? { ...look, characters: [] } : look)
     const negative = artSupport(provider).negative ? joinTags(look.negative, ...(separate ? [] : people.map(p => p.negative))) : ''
     return { prompt, negative, portraits: separate ? people : undefined }
@@ -153,6 +167,12 @@ export function saveIllustration(chat: Chat, item: Illustration) {
 export function removeIllustration(chat: Chat, ref: string) {
     // Other chats or branches can refer to this same inlay. Deletion of
     // unreferenced bytes belongs to the existing gallery maintenance tool.
+    const id=artId(ref)
+    if(id&&Array.isArray(chat.postArt?.studies)){
+        for(const study of chat.postArt.studies){
+            if(Array.isArray(study?.beats))for(const beat of study.beats)if(beat?.result===id)delete beat.result
+        }
+    }
     chat.postArt = { ...chat.postArt, items: gallery(chat).filter(item => item.ref !== ref) }
 }
 

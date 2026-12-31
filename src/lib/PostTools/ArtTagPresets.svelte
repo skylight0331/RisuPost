@@ -1,11 +1,14 @@
 <script lang="ts">
     import { SaveIcon, DownloadIcon, UploadIcon, Trash2Icon, ChevronDownIcon, BookmarkIcon } from '@lucide/svelte'
+    import type { Chat } from 'src/ts/storage/databaseTypes'
+    import ArtImage from './ArtImage.svelte'
+    import ArtCover from './ArtCover.svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { pickImports } from 'src/ts/importFiles'
     import { downloadFile } from 'src/ts/storage/fileIO'
     import { tagPresets, tagFile, readTagFile, mergeTagFiles, type TagPreset } from 'src/ts/postTools/artTags'
 
-    let { ko, value = $bindable() }: { ko:boolean, value:string } = $props()
+    let { ko, chat, value = $bindable() }: { ko:boolean, chat:Chat, value:string } = $props()
     const t = (a:string,b:string) => ko ? a : b
     const presets = $derived(tagPresets(DBState.db.illustrationTagPresets))
     const active = $derived(presets.find(p => p.tags === value.trim()))
@@ -23,7 +26,7 @@
     }
     function save() {
         if (!name.trim() || !value.trim()) return
-        DBState.db.illustrationTagPresets = [{name:name.trim(),tags:value.trim()}, ...presets.filter(p => p !== existing)]
+        DBState.db.illustrationTagPresets = [{name:name.trim(),tags:value.trim(),...(existing?.cover?{cover:existing.cover}:{})}, ...presets.filter(p => p !== existing)]
         removing = false
         feedback = t('모든 채팅에서 사용할 수 있습니다.', 'Available in all chats.')
     }
@@ -58,7 +61,10 @@
     {#if presets.length}
         <div class="line buttons">
             {#each presets.slice(0,6) as p (p.name)}
-                <button class:pick={active?.name === p.name} title={p.tags} aria-pressed={active?.name === p.name} onclick={() => choose(p)}>{p.name}</button>
+                <button class:pick={active?.name === p.name} title={p.tags} aria-pressed={active?.name === p.name} onclick={() => choose(p)} class:with-art={!!p.cover}>
+                    {#if p.cover}<span class="thumb"><ArtImage {ko} compact item={{ref:p.cover,width:120,height:100,scene:p.name}}/></span>{/if}
+                    {p.name}
+                </button>
             {/each}
         </div>
         {#if presets.length > 6 || open}
@@ -79,6 +85,11 @@
                 </button>
                 {#if existing}<button class="ico danger" aria-label={t('그림체 삭제','Delete style')} onclick={remove}><Trash2Icon size={15}/>{removing ? t('삭제 확인','Confirm') : ''}</button>{/if}
             </div>
+            {#if existing}
+                {#key existing.name}
+                    <ArtCover {chat} {ko} preset={existing}/>
+                {/key}
+            {/if}
             <div class="line">
                 <button onclick={importTags}><UploadIcon size={14}/>{t('그림체 가져오기','Import styles')}</button>
                 <button disabled={!presets.length} onclick={() => downloadFile('RisuPost-style-tags.json',tagFile(presets))}>
@@ -94,6 +105,11 @@
     .styles.compact-flow { gap:7px }
     .styles .buttons { gap:6px }
     .buttons button { padding:5px 10px; min-height:30px; max-width:100%; word-break:break-word; border-radius:8px; font-size:12px }
+    .styles .buttons:has(.with-art) {display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+    .buttons:has(.with-art) button {flex-direction:column;min-height:100%;padding:5px;justify-content:center}
+    .thumb {width:100%;min-width:0;display:block;overflow:hidden}
+    .thumb :global(.frame img) {object-position:50% 12%}
+    .thumb :global(.frame) {border-radius:6px}
     .manage { padding:12px; border-radius:10px; background:var(--base); border:1px solid var(--edge) }
     .manage button { padding:6px 10px; font-size:12px; min-height:33px }
 </style>

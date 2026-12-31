@@ -2,7 +2,11 @@
     import type { Desk } from 'src/ts/story/desk'
     import { turnsOf } from 'src/ts/story/evidence'
     import { CheckIcon, BookmarkIcon } from '@lucide/svelte'
-    let { desk }: { desk: Desk } = $props()
+    let {
+        desk,
+        through,
+        allowPartial = false
+    }: { desk: Desk; through?: Desk['lines'][number]; allowPartial?: boolean } = $props()
     const ko = $derived(desk.ko)
     const t = (a: string, b: string) => (ko ? a : b)
     const turns = $derived(turnsOf(desk.lines))
@@ -11,9 +15,13 @@
     let all = $state<number | undefined>()
     const pick = $derived(at ?? (desk.page.at != null && turns.includes(desk.page.at) ? desk.page.at : desk.end))
     const last = $derived(turns.at(-1))
+    const parts = $derived(allowPartial ? desk.lines.filter((line) => line.at === pick) : [])
+    let paragraph = $state(0)
     function confirm(i: number) {
         all = undefined
-        desk.shelf.confirm(i, true)
+        if (i === pick && paragraph > 0 && paragraph < parts.length) desk.shelf.confirmPart(parts[paragraph - 1])
+        else desk.shelf.confirm(i, true)
+        paragraph = 0
         shown = false
         at = undefined
     }
@@ -29,7 +37,7 @@
 {/if}
 {#if turns.length === 0}
     <div class="st-note">{t('지금 읽을 수 있는 본문이 없어요.', 'There is no available text.')}</div>
-{:else if desk.end < 0 || shown}
+{:else if (desk.end < 0 && !through) || shown}
     <section class="st-card st-stack marker">
         <h3 class="st-row"><BookmarkIcon size={17} />{t('어디까지 읽으셨나요?', 'How far did you get?')}</h3>
         <p>
@@ -45,15 +53,34 @@
                     min={1}
                     max={last + 1}
                     value={pick >= 0 ? pick + 1 : ''}
-                    oninput={(e) => (at = e.currentTarget.valueAsNumber - 1)}
+                    oninput={(e) => {
+                        at = e.currentTarget.valueAsNumber - 1
+                        paragraph = 0
+                    }}
                     placeholder={'1 – ' + (last + 1)}
                 /></label
             >
+            {#if parts.length > 1}
+                <label
+                    >{t('문단', 'Paragraph')}
+                    <select bind:value={paragraph}>
+                        <option value={0}>{t('메시지 끝', 'End of message')}</option>
+                        {#each parts.slice(0, -1) as p}<option value={p.paragraph}
+                                >{p.paragraph} / {parts.length}</option
+                            >{/each}
+                    </select>
+                </label>
+            {/if}
             <button class="st-primary" disabled={!turns.includes(pick)} onclick={() => confirm(pick)}
                 ><CheckIcon size={15} />{t('여기까지 읽음', 'Mark through here')}</button
             >
-            <button onclick={() => (all = last)}>{t('마지막 글까지 읽음', 'I read everything')} · #{last + 1}</button>
-            {#if desk.end >= 0}<button
+            <button
+                onclick={() => {
+                    paragraph = 0
+                    all = last
+                }}>{t('마지막 글까지 읽음', 'I read everything')} · #{last + 1}</button
+            >
+            {#if desk.end >= 0 || through}<button
                     onclick={() => {
                         shown = false
                         at = undefined
@@ -86,7 +113,10 @@
 {:else}
     <div class="st-row">
         <button onclick={() => (shown = true)}
-            ><BookmarkIcon size={15} />#{desk.end + 1} {t('까지 읽음 · 변경', 'read · Change')}</button
+            ><BookmarkIcon size={15} />#{(through?.at ?? desk.end) + 1}{through && through.at > desk.end
+                ? ' · ¶' + through.paragraph
+                : ''}
+            {t('까지 읽음 · 변경', 'read · Change')}</button
         >
         {#if last > desk.end}<small>{t('그 뒤의 이야기는 표시하지 않아요.', 'Later events are hidden.')}</small>{/if}
     </div>

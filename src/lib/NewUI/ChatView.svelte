@@ -1,5 +1,10 @@
 <script lang="ts">
     import { enterStory } from 'src/ts/story/navigation'
+    import { MediaQuery } from 'svelte/reactivity'
+    import { BellIcon, EllipsisIcon, SparklesIcon } from '@lucide/svelte'
+    import { isMenuOwnedBy, toggleMenu } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
+    import { openNotificationPanel, unreadCount } from 'src/ts/notifications/center.svelte'
+    import { openPostPanel } from 'src/ts/postTools/panel'
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, HashIcon, PanelLeftIcon, PanelRightIcon, SearchIcon, BookOpenIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
@@ -33,6 +38,11 @@
     const chara = $derived(DBState.db.characters[$selectedCharID])
     const mode = $derived(normalizeNavigation(DBState.db.newUiNavigation))
     const channels = $derived(mode === 'channels')
+    const tight = new MediaQuery('(orientation: portrait), (max-width: 579px)')
+    const compact = $derived(layout === 'phone' && tight.current)
+    let moreButton = $state<HTMLButtonElement>()
+    const unread = $derived(compact ? unreadCount() : 0)
+    const moreLabel = $derived(language.newUi.chatActions + (unread ? ', ' + language.notifications.unreadCount(unread) : ''))
     // History is already present on the left in these layouts. Open the
     // inspector on demand without overwriting the user's saved dock preference.
     const dockInspector = $derived(canDock && (mode === 'standard' || channels))
@@ -114,6 +124,23 @@
         yumi.entry?.callback()
     }
 
+    function chatActions(event: MouseEvent) {
+        const ko = DBState.db.language === 'ko'
+        const owner = event.currentTarget as HTMLButtonElement
+        toggleMenu(owner, [
+            { id: 'find-text', icon: SearchIcon, label: ko ? '채팅 · 로어북 검색' : 'Find in chat or lorebooks',
+                onSelect: () => { window.dispatchEvent(new CustomEvent('risupost:open-chat-find')) } },
+            { id: 'assistant', icon: SparklesIcon, label: ko ? 'AI 도우미' : 'AI assistant',
+                onSelect: () => openPostPanel('assistant') },
+            { type: 'separator' },
+            { id: 'model', icon: BotIcon, label: language.newUi.changeModel, hint: activeStackModel,
+                onSelect: () => { modelAnchor = null; modelOpen = true } },
+            yumi.active && { id: 'proxy', icon: ArrowLeftRightIcon, label: language.newUi.switchProxy, onSelect: openYumi },
+            { id: 'notifications', icon: BellIcon, label: language.notifications.open, shortcut: unread ? String(unread) : undefined,
+                onSelect: () => openNotificationPanel(owner) }
+        ], { label: language.newUi.chatActions, source: event.detail ? 'button' : 'keyboard', align: 'end', returnFocus: owner })
+    }
+
     function closePanel() {
         if (dockInspector) { nuState.inspectorOpen = false; writePref('inspector', 'closed') }
         else floatingOpen = false
@@ -141,7 +168,7 @@
                 <WorkspaceBar {mode} {layout} {openPanel} {togglePanel} {inspectorVisible} {toggleModel} {modelOpen}
                     model={activeStackModel} preset={activeStackPreset} {openYumi} />
             {:else}
-            <header class="nu-topbar nu-chrome nu-chat-topbar" class:has-proxy={yumi.active}>
+            <header class="nu-topbar nu-chrome nu-chat-topbar" class:has-proxy={yumi.active} class:nu-compact-chat={compact}>
                 {#if layout === 'phone' && !channels}
                     <button class="nu-btn nu-btn-icon" title={language.newUi.back} aria-label={language.newUi.back} onclick={() => deselectCharacter()}>
                         <ArrowLeftIcon size={18} />
@@ -188,31 +215,44 @@
                     {/if}
                 {/if}
                 <span class="nu-spacer"></span>
-                <AssistantButton compact={layout === 'phone'} />
-                {#if chara}
-                    <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '채팅 내 검색 (Ctrl+F)' : 'Find in chat (Ctrl+F)'} aria-label={DBState.db.language === 'ko' ? '채팅 내 검색' : 'Find in chat'}
+                {#if !compact}
+                    <AssistantButton compact={layout === 'phone'} />
+                {/if}
+                {#if chara && !compact}
+                    <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '채팅 · 로어북 검색 (Ctrl+F)' : 'Find in chat or lorebooks (Ctrl+F)'} aria-label={DBState.db.language === 'ko' ? '채팅 · 로어북 검색' : 'Find in chat or lorebooks'}
                         onclick={() => window.dispatchEvent(new CustomEvent('risupost:open-chat-find'))}>
                         <SearchIcon size={17} />
                     </button>
+                {/if}
+                {#if chara}
                     <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '읽기와 이야기 도구' : 'Reading & story tools'} aria-label={DBState.db.language === 'ko' ? '읽기와 이야기 도구' : 'Reading & story tools'}
                         onclick={() => enterStory(chara?.chats[chara.chatPage])}>
                         <BookOpenIcon size={17} />
                     </button>
                 {/if}
-                {#if layout !== 'wide'}<NotificationBell variant="newui" />{/if}
-                {#if yumi.active}
+                {#if layout !== 'wide' && !compact}<NotificationBell variant="newui" />{/if}
+                {#if !compact && yumi.active}
                     <button class="nu-btn nu-btn-icon" title={language.newUi.switchProxy} aria-label={language.newUi.switchProxy}
                         data-nu-yumi-proxy onclick={openYumi}>
                         <ArrowLeftRightIcon size={18} />
                     </button>
                 {/if}
-                <button class="nu-btn nu-btn-icon" title={language.newUi.changeModel} aria-label={language.newUi.changeModel}
-                    aria-haspopup="dialog" aria-expanded={modelOpen} data-nu-model-button onclick={toggleModel}>
-                    <BotIcon size={18} />
-                </button>
+                {#if !compact}
+                    <button class="nu-btn nu-btn-icon" title={language.newUi.changeModel} aria-label={language.newUi.changeModel}
+                        aria-haspopup="dialog" aria-expanded={modelOpen} data-nu-model-button onclick={toggleModel}>
+                        <BotIcon size={18} />
+                    </button>
+                {/if}
                 <button class="nu-btn nu-btn-icon" title={language.newUi.openPanel} aria-label={language.newUi.openPanel} aria-pressed={inspectorVisible} onclick={togglePanel}>
                     <PanelRightIcon size={18} />
                 </button>
+                {#if compact}
+                    <button class="nu-btn nu-btn-icon nu-chat-more" title={moreLabel} aria-label={moreLabel} aria-haspopup="menu"
+                        data-nu-chat-actions bind:this={moreButton} aria-expanded={isMenuOwnedBy(moreButton)} onclick={chatActions}>
+                        <EllipsisIcon size={21} />
+                        {#if unread}<span class="nu-unread-dot" aria-hidden="true"></span>{/if}
+                    </button>
+                {/if}
             </header>
             {/if}
             <div class="nu-chat-host">

@@ -76,6 +76,7 @@
                 if (cancel.signal.aborted) break
                 const parts = queue[i]
                 const input = await assist({
+                    activity: 'wiki',
                     char,
                     chat,
                     model: key,

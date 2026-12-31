@@ -46,7 +46,7 @@ export function imagePreview(desk: Desk, work: Episode, cuts: Cut[], page?: Shee
     const plan = picturePlan(work, cuts, page, model)
     const ids = new Set(plan.look.characters.map((c) => c.id))
     const refs = work.references
-        ? cardReferences(db, desk.char, desk.chat, scopedCards(db, desk.char, desk.chat), ids, model)
+        ? cardReferences(db, desk.char, desk.chat, scopedCards(db, desk.char, desk.chat), ids, model, plan.look.characters)
         : []
     const config = db.NAIImgConfig
     let endpoint = ''
@@ -149,6 +149,7 @@ export async function drawPicture(
         const { request, look } = preview
         const seed = target.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]
         const result = await generateAIImage(request.prompt, char, request.negative, 'inlay', {
+            activity: 'comic',
             orientation: look.orientation,
             signal: job.signal,
             portraits: request.portraits,

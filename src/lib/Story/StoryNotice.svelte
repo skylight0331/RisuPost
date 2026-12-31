@@ -9,7 +9,8 @@
     import type { Arrival } from 'src/ts/story/returning'
     import { prefs } from 'src/ts/story/preferences'
     import { enterStory, story, returnFromSource, returnToStory } from 'src/ts/story/navigation'
-    import { readEnd, visibleTurns, paragraphs, sourceKey } from 'src/ts/story/passages'
+    import { blocks, renderedIndex, visibleRange } from 'src/ts/story/paragraphDom'
+    import { readEnd, visibleTurns, paragraphs, sourceKey, type ReadSlice } from 'src/ts/story/passages'
     import { reviews, announce } from 'src/ts/story/reviewStatus'
     import { permission } from 'src/ts/story/automation'
     import { hash64 } from 'src/ts/storage/chatFingerprint'
@@ -71,7 +72,7 @@
     })
 
     // The first view after import often lands at the very end. Require real
-    // interaction and the end of the next contiguous turn to be visible.
+    // interaction. Count only complete visible paragraphs or mapped glyph ranges.
     $effect(() => {
         if (!viewport || !shelf?.ready || !(shelf.data.automatic ?? $prefs.remember)) return
         const scroller = viewport
@@ -84,36 +85,65 @@
                 if (!rect.height) return
                 const end = readEnd(chat, shelf.mark)
                 const turns = visibleTurns(chat)
-                const index = turns.find((i) => i > end)
-                if (index == null) return
-                const target = scroller.querySelector<HTMLElement>('[data-chat-index="' + index + '"]')
-                if (!target) return
-                const bounds = target.getBoundingClientRect()
-                if (bounds.height < 1 || bounds.top < rect.top - 2 || bounds.bottom > rect.bottom + 2) return
-                const m = chat.message[index]
-                const parts = paragraphs(m.data)
-                const last = parts.at(-1)
-                if (!last) return
-                shelf.note(
-                    {
-                        ...sourceKey(m),
-                        ...last,
-                        role: m.role,
-                        at: index,
-                        speaker: '',
-                        paragraph: parts.length,
-                        offset: 0,
-                        line: hash64(last.text)
-                    },
-                    last.text.length,
-                    true
-                )
+                const slices: ReadSlice[] = []
+                const top = rect.top - 1,
+                    bottom = rect.bottom + 1
+                for (const index of turns) {
+                    if (index <= end) continue
+                    const target = scroller.querySelector<HTMLElement>('[data-chat-index="' + index + '"]')
+                    if (!target) break
+                    const root = target.querySelector<HTMLElement>('.chattext')
+                    if (!root || root.querySelector('[data-rp-editor]')) break
+                    const box = root.getBoundingClientRect()
+                    if (box.height < 1 || box.bottom < top || box.top > bottom) break
+                    const m = chat.message[index]
+                    const parts = paragraphs(m.data)
+                    if (!parts.length) break
+                    const elements = blocks(root)
+                    if (!elements.length && root.textContent?.trim()) elements.push(root)
+                    const text = elements.map((el) => el.textContent)
+                    for (let i = 0; i < elements.length; i++) {
+                        const block = elements[i]
+                        const bounds = block.getBoundingClientRect()
+                        if (bounds.bottom <= top || bounds.top >= bottom) continue
+                        const row = renderedIndex(parts, text, i)
+                        const part = parts[row]
+                        if (!part) continue
+                        const range = visibleRange(block, part.text, top, bottom)
+                        if (!range) continue
+                        slices.push({
+                            p: {
+                                ...sourceKey(m),
+                                ...part,
+                                role: m.role,
+                                at: index,
+                                speaker: '',
+                                paragraph: row + 1,
+                                offset: 0,
+                                line: hash64(part.text)
+                            },
+                            ...range,
+                            last: row === parts.length - 1
+                        })
+                    }
+                    if (box.bottom > bottom || !slices.at(-1)?.last) break
+                }
+                if (slices.length) shelf.read(slices)
             }, 750)
         }
+        const page = (e: KeyboardEvent) => {
+            if (
+                ['ArrowDown', 'PageDown', ' '].includes(e.key) &&
+                !(e.target as Element)?.closest?.('input,textarea,[contenteditable]')
+            )
+                update()
+        }
+        scroller.addEventListener('keydown', page)
         scroller.addEventListener('wheel', update, { passive: true })
         scroller.addEventListener('touchend', update, { passive: true })
         return () => {
             clearTimeout(timer)
+            scroller.removeEventListener('keydown', page)
             scroller.removeEventListener('wheel', update)
             scroller.removeEventListener('touchend', update)
         }

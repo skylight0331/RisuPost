@@ -1,8 +1,10 @@
+import { yieldTask } from '../gui/yieldTask'
 import { v4 as uuid } from 'uuid'
 import { canon, hash64 } from '../storage/chatFingerprint'
 import type { Database, character, Chat } from '../storage/databaseTypes'
-import { array, str, type Card, type Catalog, type Item, type ItemKind, type Raw } from './catalog'
+import { array, selectedRooms, str, type Card, type Catalog, type Item, type ItemKind, type Raw } from './catalog'
 import { projectCard, projectExtra, projectRoom, type ThemeReader } from './project'
+import type { AssetTransfer } from './assets'
 import { Attachments, type Lookup } from './media'
 
 export interface Line {
@@ -52,6 +54,7 @@ export interface Plan {
 }
 export interface Context {
     lookup: Lookup
+    assets?: AssetTransfer
     theme: ThemeReader
     signal: AbortSignal
     progress: (done: number, total: number, files: number) => void
@@ -90,11 +93,38 @@ export function targetKey(db: Database) {
         ])
     )
 }
-export function findLine(db: Database, ref: Line): Raw | undefined {
-    if (ref.kind === 'characters') return db.characters.find((c) => c.chaId === ref.id)
-    if (ref.kind === 'chats')
-        return db.characters.find((c) => c.chaId === ref.owner)?.chats.find((c) => c.id === ref.id)
-    return (db[ref.kind] as Raw[])?.find((e) => e.id === ref.id)
+/** Short-lived index for a single operation. No stale rows survive a rebase or undo. */
+export function libraryIndex(db: Database) {
+    const cards = new Map<string, character>()
+    for (const card of db.characters) if (!cards.has(card.chaId)) cards.set(card.chaId, card)
+    const rooms = new Map<string, Map<string, number>>()
+    const extras = new Map<ItemKind, Map<string, Raw>>()
+    function position(owner: string, id: string) {
+        const card = cards.get(owner)
+        if (!card) return -1
+        let ids = rooms.get(owner)
+        if (!ids) {
+            ids = new Map()
+            card.chats.forEach((room, i) => {
+                if (!ids.has(room.id)) ids.set(room.id, i)
+            })
+            rooms.set(owner, ids)
+        }
+        return ids.get(id) ?? -1
+    }
+    function find(ref: Line): Raw | undefined {
+        if (ref.kind === 'characters') return cards.get(ref.id)
+        if (ref.kind === 'chats') return cards.get(ref.owner)?.chats[position(ref.owner, ref.id)]
+        let rows = extras.get(ref.kind)
+        if (!rows) {
+            rows = new Map()
+            const list = db[ref.kind]
+            if (Array.isArray(list)) for (const v of list as Raw[]) if (!rows.has(v.id)) rows.set(v.id, v)
+            extras.set(ref.kind, rows)
+        }
+        return rows.get(ref.id)
+    }
+    return { cards, position, find }
 }
 export function membership(card: character, id: string) {
     const branch = card?.chatBranches?.[id]
@@ -140,19 +170,45 @@ export async function prepare(
     const keys = new Set(choice.keys),
         attach = new Map(choice.attach)
     const namespace = hash64(book.archive.name + '\n' + book.format)
-    const previous = choice.copy ? [] : history.flatMap((receipt) => receipt.lines)
+    const previous = new Map<string, Line[]>()
+    if (!choice.copy)
+        for (const entry of history)
+            for (const line of entry.lines) {
+                const list = previous.get(line.source)
+                if (list) list.push(line)
+                else previous.set(line.source, [line])
+            }
+    const library = libraryIndex(db)
     const receipt: Receipt = { id: uuid(), time: Date.now(), lines: [], status: 'pending' }
     let done = 0,
         files = 0
     const total = keys.size + book.cards.filter((card) => selectedCard(card, keys) && !keys.has(card.key)).length
-    const report = () => {
+    let lastReport = -Infinity
+    let lastYield = performance.now()
+    const report = (force = false) => {
         env.signal.throwIfAborted()
-        env.progress(done, total, files)
+        const now = performance.now()
+        if (force || now - lastReport >= 40) {
+            lastReport = now
+            env.progress(done, total, files)
+        }
     }
-    const media = new Attachments(book, env.lookup, env.signal, (n) => {
-        files = n
-        report()
-    })
+    const pause = async () => {
+        await yieldTask()
+        env.signal.throwIfAborted()
+        lastYield = performance.now()
+    }
+    const media = new Attachments(
+        book,
+        env.lookup,
+        env.signal,
+        (n) => {
+            files = n
+            report()
+        },
+        undefined,
+        book.archive.fetchKey ? undefined : env.assets
+    )
     const plan: Plan = {
         additions: [],
         held: [],
@@ -171,13 +227,11 @@ export async function prepare(
         if (touched.has(source)) throw new Error('ambiguous')
         touched.add(source)
         const revision = hash64(canon(raw))
-        const candidates = previous.filter(
-            (line) => line.source === source && line.owner === owner && findLine(db, line)
-        )
+        const candidates = (previous.get(source) ?? []).filter((line) => line.owner === owner && library.find(line))
         const known = candidates.find((line) => line.revision === revision)
         const earlier = known ?? candidates[0]
         if (earlier) {
-            const local = findLine(db, earlier)
+            const local = library.find(earlier)
             if (!known || (!local._placeholder && earlier.snapshot !== snapshot(earlier.kind, local))) {
                 const original = raw.message,
                     copied = local.message
@@ -220,6 +274,7 @@ export async function prepare(
     report()
     for (const item of book.extras) {
         if (!keys.has(item.key)) continue
+        if (performance.now() - lastYield > 20) await pause()
         try {
             const { line, known } = lineFor(item, item.raw)
             if (known) plan.reused.push(line)
@@ -241,8 +296,10 @@ export async function prepare(
         if (str(data.bindedPersona) && !personas.has(data.bindedPersona)) plan.unlinked.add('p:' + data.bindedPersona)
         if (str(data.bindedBotPreset)) plan.unlinked.add('b:' + data.bindedBotPreset)
     }
+    const loadRoom = selectedRooms(book, keys)
     for (const card of book.cards) {
         if (!selectedCard(card, keys)) continue
+        if (performance.now() - lastYield > 20) await pause()
         const {
             chats: _,
             chatPage: __,
@@ -256,17 +313,18 @@ export async function prepare(
         const { line, known } = lineFor(card, metadata)
         const explicit = attach.get(card.key)
         const linked = explicit || known?.id
-        const dest = linked ? db.characters.find((c) => c.chaId === linked) : null
+        const dest = linked ? library.cards.get(linked) : null
         if (linked && (!dest || dest.trashTime)) throw new Error('target')
         const owner = linked || line.id
         const picked = card.rooms.filter((r) => keys.has(r.key))
         const fresh: Array<{ line: Line; chat: Chat; map: Map<string, string>; old: string }> = []
         const mapped = new Map<string, string>()
         for (const room of picked) {
+            if (performance.now() - lastYield > 20) await pause()
             report()
             try {
                 if (room.blocked) throw new Error(room.blocked)
-                const raw = await room.load()
+                const raw = await loadRoom(room)
                 const record = lineFor(room, raw, owner, card.id)
                 if (record.known) plan.reused.push(record.line)
                 else {
@@ -289,6 +347,7 @@ export async function prepare(
         const active =
             mapped.get(card.rooms[card.raw.chatPage]?.id) ?? fresh[0]?.chat.id ?? mapped.values().next().value
         if (active && !receipt.target) receipt.target = { owner, id: active }
+        let created: character
         if (!linked && (!picked.length || fresh.length)) {
             const value = projectCard(card.raw, owner)
             value.name ||= card.name
@@ -320,37 +379,37 @@ export async function prepare(
             value.pinnedChats = array(card.raw.pinnedChats)
                 .map((v) => mapped.get(v))
                 .filter(Boolean)
+            created = value
             add(line, value)
             if (!receipt.target) receipt.target = { owner, id: value.chats[0].id }
         } else if (known && !explicit) plan.reused.push(known)
+        const parents = card.raw.chatBranches ? new Map(fresh.map((row) => [row.old, row])) : null
         for (const entry of fresh) {
             const branch = card.raw.chatBranches?.[entry.old]
-            const parent = fresh.find((row) => row.old === branch?.parentId)
             if (branch?.parentId) {
-                if (parent) {
-                    const dest = plan.additions.find((a) => a.line.kind === 'characters' && a.line.id === owner)
-                        ?.data as character
-                    if (dest) {
-                        dest.chatBranches ??= {}
-                        dest.chatBranches[entry.chat.id] = {
-                            parentId: parent.chat.id,
-                            fromMsgId: parent.map.get(branch.fromMsgId),
-                            fromIndex: Number.isInteger(branch.fromIndex) ? branch.fromIndex : undefined,
-                            createdAt: Number.isFinite(branch.createdAt) ? branch.createdAt : undefined
-                        }
-                    } else plan.parentMissing++
+                const parent = parents?.get(branch.parentId)
+                if (parent && created) {
+                    created.chatBranches ??= {}
+                    created.chatBranches[entry.chat.id] = {
+                        parentId: parent.chat.id,
+                        fromMsgId: parent.map.get(branch.fromMsgId),
+                        fromIndex: Number.isInteger(branch.fromIndex) ? branch.fromIndex : undefined,
+                        createdAt: Number.isFinite(branch.createdAt) ? branch.createdAt : undefined
+                    }
                 } else plan.parentMissing++
             }
-            const ownerCard = (dest ??
-                plan.additions.find((a) => a.line.kind === 'characters' && a.line.id === owner)?.data) as character
-            entry.line.links = membership(ownerCard, entry.chat.id)
+            entry.line.links = membership(dest ?? created, entry.chat.id)
             add(entry.line, entry.chat)
         }
         done++
         report()
     }
-    for (const { line, data } of plan.additions) line.snapshot = snapshot(line.kind, data)
+    await media.finish()
+    for (const { line, data } of plan.additions) {
+        if (performance.now() - lastYield > 20) await pause()
+        line.snapshot = snapshot(line.kind, data)
+    }
     await book.archive.verify?.()
-    report()
+    report(true)
     return plan
 }

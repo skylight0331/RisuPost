@@ -24,6 +24,7 @@ import { isScreenResting, pendingScreenSwitch, SCREEN_REST_EVENT } from "../sync
 import { canDecodeRisuSaveOffline, decodeRisuSave, findDangerousChatOps, normalizeJSON, RisuSaveEncoder, RisuSavePatcher, type toSaveType } from "./risuSave";
 import { isHydrating, saveChatToServer, chatToStub, stubToPlaceholder, hydrationJustApplied, classifyChat, convertStubsToPlaceholders } from "./chatStorage";
 import { ChatEditConflictError } from "./chatDeltaSync";
+import { saveImportedChats, type ImportedChat } from "./transferChats";
 import { registerMemoryTrimHook } from "../memoryTrim";
 import { ConflictError, type PersistWarning } from "./nodeStorage";
 import { supportsPatchSync } from "../platform";
@@ -100,6 +101,7 @@ let flushSavesFullImpl: () => Promise<boolean> = async () => false
 let hasUnsavedChangesImpl: () => boolean = () => false
 let trackCharacterForSaveImpl: (chaId: string) => void = () => {}
 let trackChatForSaveImpl: (chaId: string, chatId: string) => void = () => {}
+let trackImportImpl: (owners: Set<string>, chats: [string, string][]) => void
 let patchSyncBaseline: Database | null = null
 let patchSyncBaselineBytes: Uint8Array | null = null
 let patchSyncBootIds: ReturnType<typeof bootIdBaseline> | null = null
@@ -320,6 +322,13 @@ export function trackChatForSave(chaId: string, chatId: string) {
     trackChatForSaveImpl(chaId, chatId)
 }
 
+/** Only for new chat IDs issued by the one-click transfer planner. */
+export function trackImportForSave(owners: Set<string>, chats: [string, string][]) {
+    if (saveLoopRunning && trackImportImpl) return trackImportImpl(owners, chats)
+    for (const id of owners) trackCharacterForSave(id)
+    for (const [owner, id] of chats) trackChatForSave(owner, id)
+}
+
 export function setPatchSyncBaseline(data: Database | null) {
     patchSyncBaselineBytes = null
     patchSyncBootIds = null
@@ -432,6 +441,7 @@ interface SaveLoopRun {
     // Own Set objects: these are updated after saves, bootIds must stay as
     // the server sent it until the check after the loop starts.
     knownChatIdsByCharacter: Map<string, Set<string>>
+    importedChats: Map<string, string>
     channel: BroadcastChannel | undefined
     // Every way this tab loses the writer role ends here. Saving stops first
     // (gotChannel); a reload then follows, on its own for a return check
@@ -542,6 +552,7 @@ function createSaveLoopRun(): SaveLoopRun {
         editSeq: 0,
         savedEditSeq: 0,
         knownChatIdsByCharacter,
+        importedChats: new Map(),
         channel: undefined,
         handoffDialogOpen: false,
         chatEditConflict: false,
@@ -1074,6 +1085,19 @@ function installSaveEntryPoints(run: SaveLoopRun) {
         if (run.changeTracker.chat.some(([c, id]) => c === chaId && id === chatId)) return
         run.changeTracker.chat.push([chaId, chatId])
     }
+    trackImportImpl = (owners, chats) => {
+        const tracker = run.changeTracker
+        tracker.character = [...new Set([...tracker.character, ...owners])]
+        const queued = new Set(tracker.chat.map(([owner, id]) => owner + '|' + id))
+        for (const [owner, id] of chats) {
+            const key = owner + '|' + id
+            if (queued.has(key)) continue
+            queued.add(key)
+            tracker.chat.push([owner, id])
+            if (!standaloneWeb && !run.knownChatIdsByCharacter.get(owner)?.has(id)) run.importedChats.set(id, owner)
+        }
+        run.editSeq += chats.length
+    }
 }
 
 // Changes made before the change effects first looked.
@@ -1490,7 +1514,14 @@ function requeueTrackedChanges(run: SaveLoopRun, toSave: toSaveType) {
     run.changeTracker.root = run.changeTracker.root || toSave.root
 }
 
-function collectChatsToPersist(run: SaveLoopRun, db: Database, toSave: toSaveType): [string, string][] {
+function characterLookup(db: Database, count: number) {
+    if (count < 8) return (id: string) => db.characters.find(c => c?.chaId === id)
+    const index = new Map<string, Database['characters'][number]>()
+    for (const c of db.characters) if (c?.chaId && !index.has(c.chaId)) index.set(c.chaId, c)
+    return (id: string) => index.get(id)
+}
+
+function collectChatsToPersist(run: SaveLoopRun, find: ReturnType<typeof characterLookup>, toSave: toSaveType): [string, string][] {
     const chatsToPersist: [string, string][] = []
     const seen = new Set<string>()
     const pushChat = (chaId: string, chatId: string) => {
@@ -1506,7 +1537,7 @@ function collectChatsToPersist(run: SaveLoopRun, db: Database, toSave: toSaveTyp
     }
 
     for (const chaId of toSave.character) {
-        const char = db.characters.find(c => c?.chaId === chaId)
+        const char = find(chaId)
         if (!char) continue
         const knownChatIds = run.knownChatIdsByCharacter.get(chaId) ?? new Set<string>()
         for (const chat of char.chats ?? []) {
@@ -1521,8 +1552,9 @@ function collectChatsToPersist(run: SaveLoopRun, db: Database, toSave: toSaveTyp
 }
 
 function updateKnownChatsAfterSuccessfulSave(run: SaveLoopRun, db: Database, toSave: toSaveType) {
+    const find = characterLookup(db, toSave.character.length)
     for (const chaId of toSave.character) {
-        const char = db.characters.find(c => c?.chaId === chaId)
+        const char = find(chaId)
         if (!char) {
             run.knownChatIdsByCharacter.delete(chaId)
             continue
@@ -1535,6 +1567,7 @@ function updateKnownChatsAfterSuccessfulSave(run: SaveLoopRun, db: Database, toS
 
     for (const [chaId, chatId] of toSave.chat) {
         if (!chaId || !chatId) continue
+        run.importedChats.delete(chatId)
         const knownChatIds = run.knownChatIdsByCharacter.get(chaId) ?? new Set<string>()
         knownChatIds.add(chatId)
         run.knownChatIdsByCharacter.set(chaId, knownChatIds)
@@ -1782,9 +1815,23 @@ async function persistTrackedChanges(run: SaveLoopRun,
         return ms
     }
     const failedChats: { chaId: string, chatId: string, message: string }[] = []
-    for (const [chaId, chatId] of collectChatsToPersist(run, db, toSave)) {
-        const char = db.characters.find(c => c.chaId === chaId)
+    const find = characterLookup(db, toSave.character.length + toSave.chat.length)
+    const imports: ImportedChat[] = []
+    const indices = new Map<string, Map<string, number>>()
+    for (const [chaId, chatId] of collectChatsToPersist(run, find, toSave)) {
+        const char = find(chaId)
         if (!char) continue
+        if (run.importedChats.get(chatId) === chaId && !run.knownChatIdsByCharacter.get(chaId)?.has(chatId)) {
+            let index = indices.get(chaId)
+            if (!index) {
+                index = new Map(char.chats.map((chat, i) => [chat.id, i]))
+                indices.set(chaId, index)
+            }
+            const i = index.get(chatId)
+            const chat = char.chats[i]
+            if (chat && !chat._placeholder) imports.push({owner: chaId, id: chatId, index: i, chat})
+            continue
+        }
         const chatIndex = char.chats.findIndex(c => c.id === chatId)
         if (chatIndex === -1) continue
         const chat = char.chats[chatIndex]
@@ -1797,6 +1844,11 @@ async function persistTrackedChanges(run: SaveLoopRun,
             console.error(`[Save] Failed to save chat ${chaId}/${chatId}:`, e)
             failedChats.push({ chaId, chatId, message: errorMessage(e) })
         }
+    }
+    if (imports.length) {
+        await saveImportedChats(imports,
+            (url, init) => forageStorage.authFetch(url, init),
+            ({owner, index, id, chat}) => saveChatToServer(owner, index, id, chat))
     }
     if (failedChats.length > 0) {
         throw new Error(

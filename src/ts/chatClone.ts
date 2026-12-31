@@ -88,6 +88,14 @@ export function remapChatReferences(chat: Chat, idMap: ReadonlyMap<string, strin
             })
         }
     }
+    // Reviewed scene notes are editable content, with no provider or job.
+    // Do not carry plans past the branch cut into a shorter conversation.
+    if (Array.isArray(chat.postArt?.studies)) {
+        chat.postArt.studies = chat.postArt.studies.flatMap(study => {
+            const mapped = idMap.get(study?.source?.id)
+            return mapped ? [{ ...study, source: { ...study.source, id: mapped } }] : []
+        })
+    }
     // A copied chat never inherits a half-finished paid image job.
     if (chat.postArt?.pending) delete chat.postArt.pending
     if (chat.postArt?.drafts) delete chat.postArt.drafts

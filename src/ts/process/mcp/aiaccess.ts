@@ -60,6 +60,7 @@ export class AIAccessClient extends MCPClientLike {
                 }];
             }
             const r = await requestChatData({
+                activity: { kind: 'tools' },
                 formated: messages.map((msg: any) => ({
                     role: msg.role,
                     content: msg.content

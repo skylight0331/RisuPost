@@ -15,6 +15,8 @@ export type GenerationPhase =
     | 'done' | 'failed' | 'aborted'
 
 export interface GenerationRecord {
+    /** Transient tool / plugin activity never enters the chat reply ledger. */
+    activity?: string
     id: string
     chatKey: string
     chaId?: string

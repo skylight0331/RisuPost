@@ -7,8 +7,9 @@
         name,
         ko,
         fit = false,
+        compact = false,
         soften = false
-    }: { image?: StageImage; name: string; ko: boolean; fit?: boolean; soften?: boolean } = $props()
+    }: { image?: StageImage; name: string; ko: boolean; fit?: boolean; compact?: boolean; soften?: boolean } = $props()
     let url = $state('')
     $effect(() => {
         const src = image?.asset
@@ -28,7 +29,7 @@
 
 <div class="image" class:fit>
     {#if image?.art}
-        <ArtImage item={image.art} {ko} />
+        <ArtImage item={image.art} {ko} {compact} {soften} />
     {:else if url}
         {#if soften}<img class="soften" src={url} alt="" />{/if}
         <img src={url} alt={name} onerror={() => (url = '')} />
@@ -69,7 +70,8 @@
     .fit :global(img) {
         object-fit: contain !important;
     }
-    .fit img.soften {
+    .fit img.soften,
+    .fit :global(img.soften) {
         object-fit: cover !important;
         transform: scale(1.12);
         filter: blur(32px) saturate(0.75);

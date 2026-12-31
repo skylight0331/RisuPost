@@ -7,7 +7,7 @@
 
     let { chat, at, id, ko, draw }: { chat: Chat, at: number, id?: string, ko: boolean, draw: () => void } = $props()
     const t = (a: string, b: string) => ko ? a : b
-    const { job, pending, prepared, comic, title, busy } = $derived(illustrationAction(chat, at, id, DBState.db.sdProvider, ko))
+    const { job, waiting, pending, prepared, remaining, comic, title, busy } = $derived(illustrationAction(chat, at, id, DBState.db.sdProvider, ko))
     const running = $derived(!!job && job.turn === id)
     const done = $derived(Array.isArray(pending?.frames) ? pending.frames.filter(f => !!f?.ref).length : 0)
     const stage = $derived({
@@ -23,7 +23,7 @@
         </span>
         <button type="button" title={t('삽화 생성 중지','Stop illustration')} aria-label={t('삽화 생성 중지','Stop illustration')}
             disabled={job.stage === 'save'} onclick={() => job.ctrl.abort()}><SquareIcon size={13}/>{t('중지','Stop')}</button>
-    {:else if pending || prepared}
+    {:else if waiting || pending || prepared || remaining}
         <button type="button" class="important" title={title} aria-label={title} disabled={!!chat.isStreaming} onclick={draw}>
             <PlayIcon size={14}/>{title}
             {#if pending?.frames?.length > 1}{done} / {pending.frames.length}

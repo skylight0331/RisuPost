@@ -1,6 +1,6 @@
 import type { Database, character, Chat } from '../storage/databaseTypes'
 import { extraKinds, type ExtraKind, type Raw } from './catalog'
-import { findLine, snapshot, membership, targetKey, type Plan, type Receipt } from './prepare'
+import { libraryIndex, snapshot, membership, targetKey, type Plan, type Receipt } from './prepare'
 
 const selectionIndexes = {
     botPresets: 'botPresetsId',
@@ -11,13 +11,16 @@ const selectionIndexes = {
 export function insert(db: Database, plan: Plan) {
     if (targetKey(db) !== plan.target) throw new Error('target')
     const newCards = new Set(plan.additions.filter((a) => a.line.kind === 'characters').map((a) => a.line.id))
+    const library = libraryIndex(db)
+    const checked = new Set<string>()
     // Validate the entire batch before the first mutation. Do not yield while
     // adding rows so the autosaver only observes a fully linked collection.
     for (const { line } of plan.additions) {
-        if (findLine(db, line)) throw new Error('target')
+        if (library.find(line)) throw new Error('target')
         if (line.kind !== 'chats' && db[line.kind] != null && !Array.isArray(db[line.kind])) throw new Error('target')
-        if (line.kind === 'chats' && !newCards.has(line.owner)) {
-            const dest = db.characters.find((c) => c.chaId === line.owner)
+        if (line.kind === 'chats' && !newCards.has(line.owner) && !checked.has(line.owner)) {
+            checked.add(line.owner)
+            const dest = library.cards.get(line.owner)
             if (!dest || dest.trashTime || dest.chats.some((c) => c.isStreaming)) throw new Error('target')
         }
     }
@@ -27,7 +30,7 @@ export function insert(db: Database, plan: Plan) {
             db.characters.push(data as character)
             db.characterOrder.push(line.id)
         } else if (line.kind === 'chats') {
-            if (!newCards.has(line.owner)) db.characters.find((c) => c.chaId === line.owner).chats.push(data as Chat)
+            if (!newCards.has(line.owner)) library.cards.get(line.owner).chats.push(data as Chat)
         } else {
             const list = (db[line.kind] ??= []) as Raw[]
             list.push(data)
@@ -35,24 +38,26 @@ export function insert(db: Database, plan: Plan) {
     }
 }
 
-function intact(db: Database, line: Receipt['lines'][number]) {
-    const row = findLine(db, line)
+function intact(library: ReturnType<typeof libraryIndex>, line: Receipt['lines'][number]) {
+    const row = library.find(line)
     if (!row || row._placeholder || row.isStreaming || snapshot(line.kind, row) !== line.snapshot) return false
     if (line.kind === 'chats' && line.links != null) {
-        const owner = db.characters.find((c) => c.chaId === line.owner)
+        const owner = library.cards.get(line.owner)
         if (!owner || membership(owner, line.id) !== line.links) return false
     }
     return true
 }
 export function verify(db: Database, receipt: Receipt) {
-    return receipt.lines.every((line) => intact(db, line))
+    const library = libraryIndex(db)
+    return receipt.lines.every((line) => intact(library, line))
 }
 
 /** Compute a subset, never an unconditional undo. Keep edited conversations,
  * parents of retained branches, and all data those conversations depend on.
  * The caller checks this again with hydrated chats right before committing. */
 export function undoScope(db: Database, receipt: Receipt) {
-    const candidates = new Set(receipt.lines.filter((l) => intact(db, l)))
+    const library = libraryIndex(db)
+    const candidates = new Set(receipt.lines.filter((l) => intact(library, l)))
     const byId = new Map([...candidates].map((l) => [l.id, l]))
     const keep = (id: string) => candidates.delete(byId.get(id))
     const eligible = (id: string) => candidates.has(byId.get(id))
@@ -61,8 +66,9 @@ export function undoScope(db: Database, receipt: Receipt) {
         if (current) keep(current.id)
     }
     for (const id of db.enabledModules ?? []) keep(id)
+    const order = new Set(db.characterOrder)
     for (const c of db.characters) {
-        if (!db.characterOrder?.includes(c.chaId)) keep(c.chaId)
+        if (!order.has(c.chaId)) keep(c.chaId)
         for (const id of c.modules ?? []) keep(id)
         for (const room of c.chats) {
             const line = byId.get(room.id)
@@ -92,7 +98,7 @@ export function undoScope(db: Database, receipt: Receipt) {
         }
     }
     const remove = { ...receipt, lines: receipt.lines.filter((l) => candidates.has(l)) }
-    const remaining = receipt.lines.filter((l) => !candidates.has(l) && !!findLine(db, l))
+    const remaining = receipt.lines.filter((l) => !candidates.has(l) && !!library.find(l))
     const target =
         remaining.find((l) => l.kind === 'chats' && l.id === receipt.target?.id) ??
         remaining.find((l) => l.kind === 'chats')
@@ -113,12 +119,13 @@ export function mayUndo(db: Database, receipt: Receipt) {
         personas = ids('personas'),
         modules = ids('modules'),
         presets = ids('botPresets')
+    const order = new Set(db.characterOrder)
     const owners = new Map(receipt.lines.filter((l) => l.kind === 'chats').map((l) => [l.id, l.owner]))
     for (const c of db.characters) {
         if (cards.has(c.chaId)) {
             // A newly written greeting, new room, move into a folder or a later
             // import into this character must not disappear along with this batch.
-            if (c.chats.some((room) => !rooms.has(room.id)) || !db.characterOrder.includes(c.chaId)) return false
+            if (c.chats.some((room) => !rooms.has(room.id)) || !order.has(c.chaId)) return false
         } else if (c.chats.every((room) => rooms.has(room.id)) && c.chats.length) return false
         {
             if (c.modules?.some((v) => modules.has(v))) return false

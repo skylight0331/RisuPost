@@ -107,6 +107,7 @@
             const ref = { chaId: currentChar.chaId, chatId: currentChat.id }
             const at = { charIndex: $selectedCharID, chatIndex: currentChar.chatPage }
             runPinned(ref, at, undefined, (hold) => requestChatData({
+                activity: { kind: 'suggestion' },
                 formated: promptbody,
                 bias: {},
                 currentChar : currentChar as character,

@@ -20,7 +20,7 @@
     const t = (a: string, b: string) => (ko ? a : b)
     const labels = $derived({
         same: t('원문 유지', 'Unchanged'),
-        omitted: t('확인 후 제외', 'Excluded'),
+        omitted: t('생략', 'Excluded'),
         missing: t('빠짐', 'Missing'),
         different: t('작품에서 수정', 'Adapted'),
         duplicate: t('중복', 'Repeated')
@@ -69,7 +69,7 @@
             {#if row.current !== row.original && row.current}<p>{row.current}</p>{/if}
             {#if row.status !== 'same'}
                 <div class="st-row">
-                    {#if row.status === 'missing'}
+                    {#if row.status === 'missing' || (row.status === 'omitted' && !row.current)}
                         {@const i = row.panel >= 0 ? row.panel : panel}
                         <button onclick={() => jump(i, putBack(work, row, i))}
                             ><PlusIcon size={15} />{i + 1}{t('번 컷에 복원', ' · Restore here')}</button

@@ -1,3 +1,5 @@
+import { beginActivity, type ModelActivity } from '../notifications/modelActivity'
+import { narrativeText } from '../story/narrative'
 import { notifyError } from "../alert";
 import { getCurrentCharacter, getDatabase, type character } from "../storage/database.svelte";
 import { runTranslator, translateVox } from "../translator/translator";
@@ -65,20 +67,92 @@ async function runPostprocessorPipeline(
     return { audio: currentAudio, mimeType: currentMime, skip: false };
 }
 
-async function playAudio(audio: ArrayBuffer, mimeType: string, ctx: { ttsMode: string; characterId: string }): Promise<void> {
-    const processed = await runPostprocessorPipeline(audio, mimeType, ctx);
-    if (processed.skip) return;
+export type SpeechClip = { audio: ArrayBuffer; volume: number }
+type Receiver = { signal: AbortSignal; receive: (clip: SpeechClip) => void; dialogue: boolean }
 
-    const audioContext = new AudioContext();
-    const decoded = await audioContext.decodeAudioData(processed.audio);
-    sourceNode = audioContext.createBufferSource();
-    sourceNode.buffer = decoded;
-    sourceNode.connect(audioContext.destination);
-    sourceNode.start();
+async function playAudio({ audio, volume }: SpeechClip, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const context = new AudioContext()
+    try {
+        const buffer = await context.decodeAudioData(audio)
+        signal?.throwIfAborted()
+        const node = context.createBufferSource()
+        const gain = context.createGain()
+        node.buffer = buffer
+        gain.gain.value = volume
+        node.connect(gain)
+        gain.connect(context.destination)
+        node.onended = () => {
+            if (sourceNode === node) sourceNode = null
+            void context.close().catch(() => {})
+        }
+        sourceNode = node
+        node.start()
+    } catch (e) {
+        void context.close().catch(() => {})
+        throw e
+    }
 }
 
-export async function sayTTS(character:character,text:string) {
+/** VN owns the sound node so an advance can stop a request, discard a late
+ * result, or stop playback. Route through the same two plugin hooks as chat. */
+export async function synthesizeLine(character: character, text: string, dialogue: boolean, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (!character?.ttsMode || character.ttsMode === 'webspeech') return
+    let clip: SpeechClip | undefined
+    await sayTTS(character, text, { signal, dialogue, receive: value => { clip = value } })
+    signal.throwIfAborted()
+    return clip
+}
+
+export async function sayTTS(character:character,text:string, receiver?: Receiver) {
+    let speech: ModelActivity | undefined
+    let succeeded = false
+    // One card per utterance, including providers with a separate query step.
+    // On-device speech and cached audio never enter this path.
+    const signal = () => speech?.signal ?? receiver?.signal
+    const report = (error: string) => {
+        succeeded = false
+        if (receiver) throw Error('tts')
+        if (!signal()?.aborted) notifyError(error)
+    }
+    async function emit(data: ArrayBuffer | ArrayBufferView, mimeType: string, volume = 1) {
+        signal()?.throwIfAborted()
+        const bytes = ArrayBuffer.isView(data)
+            ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer
+            : data
+        const processed = await runPostprocessorPipeline(bytes, mimeType, { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+        signal()?.throwIfAborted()
+        succeeded = true
+        if (processed.skip) return
+        const clip = { audio: processed.audio, volume }
+        if (receiver) receiver.receive(clip)
+        else await playAudio(clip, signal())
+    }
+    function voiceSignal() {
+        receiver?.signal.throwIfAborted()
+        if (!speech) {
+            speech = beginActivity({ kind: 'tts' }, receiver?.signal)
+            speech?.model(character.ttsMode)
+        }
+        signal()?.throwIfAborted()
+        return signal()
+    }
+    async function voiceAPI(url: string, options: Parameters<typeof globalFetch>[1]) {
+        const response = await globalFetch(url, { ...options, abortSignal: voiceSignal() })
+        signal()?.throwIfAborted()
+        succeeded = response.ok
+        return response
+    }
+    async function voiceFetch(url: string, options: RequestInit) {
+        const response = await fetch(url, { ...options, signal: voiceSignal() })
+        signal()?.throwIfAborted()
+        succeeded = response.ok
+        return response
+    }
     try {
+        signal()?.throwIfAborted()
+        text = narrativeText(text)
         if(!character){
             const v = getCurrentCharacter()
             character = v
@@ -91,8 +165,9 @@ export async function sayTTS(character:character,text:string) {
         let db = getDatabase()
         text = text.replace(/\*/g,'')
     
-        if(character.ttsReadOnlyQuoted){
-            const matches = text.match(/["「](.*?)["」]/g)
+        if (character.ttsReadOnlyQuoted && receiver && !receiver.dialogue) return
+        if (character.ttsReadOnlyQuoted && !receiver) {
+            const matches = text.match(/"[^"]+"|「[^」]+」|“[^”]+”|『[^』]+』/g)
             if(matches && matches.length > 0){
                 text = matches.map(match => match.slice(1, -1)).join("");
             }
@@ -101,6 +176,7 @@ export async function sayTTS(character:character,text:string) {
             }
         }
 
+        if (!text.trim()) return
         const beforeResult = await runHookPipeline<BeforeTTSContext, BeforeTTSResult>(
             getTTSPreprocessors(),
             { text, ttsMode: character.ttsMode ?? '', characterId: character.chaId },
@@ -108,7 +184,9 @@ export async function sayTTS(character:character,text:string) {
         if (beforeResult.skip) {
             return;
         }
-        text = beforeResult.ctx.text;
+        signal()?.throwIfAborted()
+        text = beforeResult.ctx.text
+        if (!text?.trim()) return
 
         switch(character.ttsMode){
             case "webspeech":{
@@ -127,7 +205,7 @@ export async function sayTTS(character:character,text:string) {
                 break
             }
             case "elevenlab": {
-                const da = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${character.ttsSpeech}`, {
+                const da = await voiceFetch(`https://api.elevenlabs.io/v1/text-to-speech/${character.ttsSpeech}`, {
                     body: JSON.stringify({
                         text: text,
                         model_id: "eleven_multilingual_v2"
@@ -141,16 +219,16 @@ export async function sayTTS(character:character,text:string) {
                 if(da.status >= 200 && da.status < 300){
                     const buffer = await da.arrayBuffer()
                     const mimeType = da.headers.get('content-type') || 'audio/mpeg'
-                    await playAudio(buffer, mimeType, { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                    await emit(buffer, mimeType)
                 }
                 else{
-                    notifyError(await da.text())
+                    report(await da.text())
                 }
                 break
             }
             case "VOICEVOX": {
                 const jpText = await translateVox(text)
-                const query = await fetch(`${db.voicevoxUrl}/audio_query?text=${encodeURIComponent(jpText)}&speaker=${character.ttsSpeech}`, {
+                const query = await voiceFetch(`${db.voicevoxUrl}/audio_query?text=${encodeURIComponent(jpText)}&speaker=${character.ttsSpeech}`, {
                     method: 'POST',
                     headers: { "Content-Type": "application/json"},
                 })
@@ -168,13 +246,13 @@ export async function sayTTS(character:character,text:string) {
                         outputStereo: queryJson.outputStereo,
                         kana: queryJson.kana,
                     }
-                    const getVoice = await fetch(`${db.voicevoxUrl}/synthesis?speaker=${character.ttsSpeech}`, {
+                    const getVoice = await voiceFetch(`${db.voicevoxUrl}/synthesis?speaker=${character.ttsSpeech}`, {
                         method: 'POST',
                         headers: { "Content-Type": "application/json"},
                         body: JSON.stringify(bodyData),
                     })
                     if (getVoice.status == 200 && getVoice.headers.get('content-type') === 'audio/wav'){
-                        await playAudio(await getVoice.arrayBuffer(), 'audio/wav', { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                        await emit(await getVoice.arrayBuffer(), 'audio/wav')
                     }
                 }
                 break
@@ -187,7 +265,7 @@ export async function sayTTS(character:character,text:string) {
                 const voice   = cfg?.voice || character.oaiVoice || 'alloy'
                 const format  = cfg?.format || 'mp3'
 
-                const res = await globalFetch(`${baseURL}/audio/speech`, {
+                const res = await voiceAPI(`${baseURL}/audio/speech`, {
                     logCategory: 'tts',
                     logSource: 'tts',
                     method: 'POST',
@@ -208,18 +286,17 @@ export async function sayTTS(character:character,text:string) {
     
                 if(res.ok){
                     try {
-                        const audio = Buffer.from(dat).buffer
-                        await playAudio(audio, 'audio/mpeg', { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                        await emit(dat, format === 'mp3' ? 'audio/mpeg' : 'audio/' + format)
                     } catch (error) {
-                        notifyError(language.errors.httpError + `${error}`)
+                        report(language.errors.httpError + `${error}`)
                     }
                 }
                 else{
                     if(dat.error && dat.error.message){                    
-                        notifyError((language.errors.httpError + `${dat.error.message}`))
+                        report((language.errors.httpError + `${dat.error.message}`))
                     }
                     else{                    
-                        notifyError((language.errors.httpError + `${Buffer.from(res.data).toString()}`))
+                        report((language.errors.httpError + `${Buffer.from(res.data).toString()}`))
                     }
                 }
                 break;
@@ -234,7 +311,7 @@ export async function sayTTS(character:character,text:string) {
 
                 const url = `https://api.novelai.net/ai/generate-voice?text=${encodedText}&voice=-1&seed=${encodedSeed}&opus=false&version=${character.naittsConfig.version}`;
 
-                const response = await globalFetch(url, {
+                const response = await voiceAPI(url, {
                     logCategory: 'tts',
                     logSource: 'tts',
                     method: 'GET',
@@ -245,18 +322,19 @@ export async function sayTTS(character:character,text:string) {
                 });
 
                 if (response.ok) {
-                    await playAudio(response.data.buffer, 'audio/wav', { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                    await emit(response.data, 'audio/wav')
                 } else {
-                    notifyError("Error fetching or decoding audio data");
+                    report("Error fetching or decoding audio data");
                 }
                 break;
             }
             case 'huggingface': {
                 while(true){
+                    signal()?.throwIfAborted()
                     if(character.hfTTS.language !== 'en'){
                         text = await runTranslator(text, false, 'en', character.hfTTS.language)
                     }
-                    const response = await fetch(`https://api-inference.huggingface.co/models/${character.hfTTS.model}`, {
+                    const response = await voiceFetch(`https://api-inference.huggingface.co/models/${character.hfTTS.model}`, {
                         method: 'POST',
                         headers: {
                             "Authorization": "Bearer " + db.huggingfaceKey,
@@ -275,21 +353,22 @@ export async function sayTTS(character:character,text:string) {
                         }
                     }
                     else if(response.status >= 400){
-                        notifyError(language.errors.httpError + `${await response.text()}`)
+                        report(language.errors.httpError + `${await response.text()}`)
                         return
                     }
                     else if (response.status === 200) {
                         const buffer = await response.arrayBuffer();
                         const mimeType = response.headers.get('content-type') || 'audio/wav'
-                        await playAudio(buffer, mimeType, { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                        await emit(buffer, mimeType)
                     } else {
-                        notifyError("Error fetching or decoding audio data");
+                        report("Error fetching or decoding audio data");
                     }
                     return
                 }
             }
             case 'vits':{
-                await runVITS(text, character.vits)
+                const data = await runVITS(text, character.vits)
+                if (data) await emit(data, 'audio/wav')
                 break;
             }
             case 'gptsovits':{
@@ -319,8 +398,7 @@ export async function sayTTS(character:character,text:string) {
                 }
 
                 if (character.gptSoVitsConfig.use_auto_path){
-                    console.log('auto')
-                    const path = await globalFetch(`${character.gptSoVitsConfig.url}/get_path`, {
+                    const path = await voiceAPI(`${character.gptSoVitsConfig.url}/get_path`, {
                         logCategory: 'tts',
                         logSource: 'tts',
                         method: 'GET',
@@ -330,7 +408,6 @@ export async function sayTTS(character:character,text:string) {
                         rawResponse: false,
                         plainFetchDeforce: true,
                     })
-                    console.log(path)
                     if(path.ok){
                         body.ref_audio_path = path.data.message + '/public/audio/' + character.gptSoVitsConfig.ref_audio_data.fileName
                     }
@@ -340,9 +417,8 @@ export async function sayTTS(character:character,text:string) {
                 } else {
                     body.ref_audio_path = character.gptSoVitsConfig.ref_audio_path + '/public/audio/' + character.gptSoVitsConfig.ref_audio_data.fileName
                 }
-                console.log(body)
 
-                const response = await globalFetch(`${character.gptSoVitsConfig.url}/tts`, {
+                const response = await voiceAPI(`${character.gptSoVitsConfig.url}/tts`, {
                     logCategory: 'tts',
                     logSource: 'tts',
                     method: 'POST',
@@ -352,32 +428,10 @@ export async function sayTTS(character:character,text:string) {
                     body: body,
                     rawResponse: true,
                 })
-                console.log(response)
 
                 if (response.ok) {
                     const mimeType = 'audio/wav'
-                    const hookCtx = { ttsMode: character.ttsMode ?? '', characterId: character.chaId }
-                    const volume = character.gptSoVitsConfig.volume
-                    if (volume !== undefined && volume !== 1.0) {
-                        // Volume != 1.0 requires a GainNode in the graph, so we can't
-                        // route through playAudio directly. Run the postprocessor
-                        // pipeline first to honor plugin hooks consistently, then
-                        // build the gain-enabled graph with the final bytes.
-                        const processed = await runPostprocessorPipeline(response.data.buffer, mimeType, hookCtx)
-                        if (!processed.skip) {
-                            const audioContext = new AudioContext();
-                            const decoded = await audioContext.decodeAudioData(processed.audio);
-                            sourceNode = audioContext.createBufferSource();
-                            sourceNode.buffer = decoded;
-                            const gainNode = audioContext.createGain();
-                            gainNode.gain.value = volume;
-                            sourceNode.connect(gainNode);
-                            gainNode.connect(audioContext.destination);
-                            sourceNode.start();
-                        }
-                    } else {
-                        await playAudio(response.data.buffer, mimeType, hookCtx)
-                    }
+                    await emit(response.data, mimeType, character.gptSoVitsConfig.volume ?? 1)
                 } else {
                     const textBuffer: Uint8Array = response.data.buffer
                     const text = Buffer.from(textBuffer).toString('utf-8')
@@ -400,9 +454,8 @@ export async function sayTTS(character:character,text:string) {
                 }
 
 
-                console.log(body)
 
-                const response = await globalFetch(`https://api.fish.audio/v1/tts`, {
+                const response = await voiceAPI(`https://api.fish.audio/v1/tts`, {
                     logCategory: 'tts',
                     logSource: 'tts',
                     method: 'POST',
@@ -413,10 +466,9 @@ export async function sayTTS(character:character,text:string) {
                     body: body,
                     rawResponse: true,
                 })
-                console.log(response)
 
                 if (response.ok) {
-                    await playAudio(response.data.buffer, 'audio/mpeg', { ttsMode: character.ttsMode ?? '', characterId: character.chaId })
+                    await emit(response.data, 'audio/mpeg')
                 } else {
                     const textBuffer: Uint8Array = response.data.buffer
                     const text = Buffer.from(textBuffer).toString('utf-8')
@@ -426,7 +478,11 @@ export async function sayTTS(character:character,text:string) {
             }
         }
     } catch (error) {
-        notifyError(`TTS Error: ${error}`)
+        succeeded = false
+        if (receiver) throw error
+        if (!signal()?.aborted) notifyError(`TTS Error: ${error}`)
+    } finally {
+        speech?.end(succeeded ? 'done' : 'failed')
     }
 }
 
@@ -439,8 +495,9 @@ export const oaiVoices = [
 export function stopTTS(){
     if(sourceNode){
         sourceNode.stop()
+        sourceNode = null
     }
-    if(speechSynthesis && SpeechSynthesisUtterance){
+    if (typeof speechSynthesis !== 'undefined') {
         speechSynthesis.cancel()
     }
 }

@@ -6,6 +6,8 @@ import {
     anchor,
     markProgress,
     markThrough,
+    visibleTurns,
+    sameSource,
     readEnd,
     readSlices,
     type ReadSlice,
@@ -17,8 +19,15 @@ import { readDevice, writeDevice } from './device'
 
 export type LocalShelf = {
     mark?: ReadMark
+    vnPositions?: import('./passages').Anchor[]
     custom?: ReaderLook
     stage?: number
+    statusTags?: string[]
+    statusPins?: string[]
+    presentation?: import('./stageSettings').StagePatch
+    directorGrant?: import('./director').DirectorGrant
+    directorChoice?: 'auto' | 'manual' | 'off'
+    takes?: import('./director').Recordings
     direction?: Record<string, import('./novel').StageOverride>
     visitedAt?: number
     briefDays?: number
@@ -108,6 +117,32 @@ export class Shelf {
             }
         )
     }
+    // Local, per-alternative positions. Seeking within a VN is not proof
+    // that the intervening paragraphs were read for the recap or wiki.
+    placeNovel(p: Passage, offset: number, finished = false) {
+        if (
+            !this.ready ||
+            p.role !== 'char' ||
+            !(this.data.automatic ?? get(prefs).remember) ||
+            !sameSource(p, this.chat.message[p.at])
+        )
+            return
+        const old = this.data.vnPositions ?? []
+        const previous = old.find((row) => row.id === p.id && row.swipe === p.swipe)
+        const next = finished || (p.paragraph === 1 && offset === 0) ? undefined : anchor(p, offset)
+        if (
+            (!next && !previous) ||
+            (next &&
+                previous?.line === next.line &&
+                previous.version === next.version &&
+                previous.paragraph === next.paragraph &&
+                previous.offset === next.offset)
+        )
+            return
+        const rest = old.filter((row) => row !== previous)
+        if (next) rest.unshift(next)
+        this.change({ vnPositions: rest.slice(0, 150) }, true)
+    }
     note(p: Passage, offset: number, done: boolean) {
         if (!this.ready || !(this.data.automatic ?? get(prefs).remember)) return
         const previous = this.mark,
@@ -126,6 +161,22 @@ export class Shelf {
         if (mark === prior) return
         this.change({ mark, visitedAt: now, introduced: true }, true)
         if (finished.length) this.notifyRead(finished)
+    }
+    confirmPart(p: Passage) {
+        if (!sameSource(p, this.chat.message[p.at])) return
+        const previous = visibleTurns(this.chat, p.at).at(-2)
+        const cursor = anchor(p, p.text.length)
+        this.change({
+            mark: {
+                ...this.mark,
+                through: previous === undefined ? undefined : markThrough(this.chat, previous),
+                cursor,
+                partial: { ...cursor, offset: 0, paragraph: cursor.paragraph + 1 },
+                updated: Date.now()
+            },
+            visitedAt: Date.now(),
+            introduced: true
+        })
     }
     confirm(at: number, relocate = false) {
         const through = markThrough(this.chat, at)

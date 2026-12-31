@@ -14,11 +14,23 @@ export function webSheets(episode: Episode): Sheet[] {
             sheet = { w: 1080, h: 0, frames: [], number: sheets.length + 1 }
         }
         gap = Math.min(4096 - h, gap)
-        sheet.frames.push({ cut, box: { x: Math.round((1080 - w) / 2), y: sheet.h + gap, w, h } })
+        sheet.frames.push({
+            cut,
+            box: { x: Math.round(((1080 - w) * between(cut.align ?? 50, 0, 100)) / 100), y: sheet.h + gap, w, h }
+        })
         sheet.h += gap + h
     }
     if (sheet.h) sheets.push(sheet)
     return sheets
+}
+export function autoLayout(cuts: Cut[], page: number): Episode['layout'] {
+    if (!cuts.some((c) => c.purpose)) return cuts.length >= 3 && cuts.length % 2 ? 'impact' : 'even'
+    if (['impact', 'reveal'].includes(cuts.at(-1)?.purpose)) return 'impact'
+    if (['open', 'change', 'reveal', 'impact'].includes(cuts[0]?.purpose)) return 'opening'
+    if (cuts.length <= 3 && cuts.every((c) => ['extreme', 'detail', 'wide', 'profile'].includes(c.shot)))
+        return 'strips'
+    if (cuts.length >= 3 && cuts.length < 5 && ['full', 'low'].includes(cuts[0]?.shot)) return 'side'
+    return page % 2 || cuts.length > 2 ? 'rhythm' : 'even'
 }
 export function mangaSheet(cuts: Cut[], number: number, rtl: boolean, layout: Episode['layout']): Sheet {
     const w = 1440,
@@ -38,9 +50,66 @@ export function mangaSheet(cuts: Cut[], number: number, rtl: boolean, layout: Ep
             box: { x: Math.round(left + l), y: Math.round(margin + y), w: Math.round(width), h: Math.round(height) }
         })
     }
-    const style = layout === 'auto' ? (n >= 3 && n % 2 ? 'impact' : 'even') : layout
-    if (n === 1) cell(0, 0, 0, cw, ch)
-    else if (n >= 3 && style === 'side') {
+    const style = layout === 'auto' ? autoLayout(cuts, number) : layout
+    if (layout === 'auto' && n > 1 && cuts.every((c) => c.composition?.page)) {
+        // A model plans reading order and emphasis. The renderer, never the
+        // model, computes exact non-overlapping gutters and safe print bounds.
+        const rows: { start: number; count: number; weight: number }[] = []
+        const weight = (i: number) =>
+            between(cuts[i].composition.scale, 0.65, 2.5) * (cuts[i].composition.focus ? 1.32 : 1)
+        for (let i = 0; i < n; i++) {
+            const current = cuts[i].composition,
+                prev = cuts[i - 1]?.composition
+            if (!prev || current.row !== prev.row || current.page !== prev.page || rows.at(-1).count === 3)
+                rows.push({ start: i, count: 1, weight: weight(i) })
+            else {
+                const r = rows.at(-1)
+                r.count++
+                r.weight = Math.max(r.weight, weight(i))
+            }
+        }
+        const sum = rows.reduce((s, r) => s + r.weight, 0),
+            space = ch - gutter * (rows.length - 1)
+        let y = 0
+        for (const r of rows) {
+            const height = (space * r.weight) / sum
+            const total = Array.from({ length: r.count }, (_, j) => weight(r.start + j)).reduce((a, b) => a + b)
+            let x = 0
+            for (let j = 0; j < r.count; j++) {
+                const k = r.start + j
+                const width = ((cw - gutter * (r.count - 1)) * weight(k)) / total
+                cell(k, x, y, width, height)
+                x += width + gutter
+            }
+            y += height + gutter
+        }
+    } else if (n === 1) cell(0, 0, 0, cw, ch)
+    else if (style === 'strips') {
+        const height = (ch - (n - 1) * gutter) / n
+        for (let i = 0; i < n; i++) cell(i, 0, i * (height + gutter), cw, height)
+    } else if (style === 'opening' || style === 'rhythm') {
+        const lead = style === 'opening'
+        const count = n - Number(lead)
+        const rowCount = Math.ceil(count / 2)
+        const top = lead ? Math.round((ch - gutter) * (n < 4 ? 0.58 : 0.4)) : 0
+        if (lead) cell(0, 0, 0, cw, top)
+        const room = ch - top - gutter * (rowCount - 1 + Number(lead))
+        const weights = Array.from({ length: rowCount }, (_, i) => (i % 2 ? 1.27 : 1))
+        const total = weights.reduce((a, b) => a + b, 0)
+        let k = Number(lead),
+            y = lead ? top + gutter : 0
+        for (let i = 0; i < rowCount; i++) {
+            const hh = (room * weights[i]) / total
+            if (k === n - 1) cell(k++, 0, y, cw, hh)
+            else {
+                const small = cuts[k].shot === 'detail' || cuts[k].shot === 'extreme'
+                const ww = Math.round((cw - gutter) * (small || (i + number) % 2 ? 0.37 : 0.63))
+                cell(k++, 0, y, ww, hh)
+                cell(k++, ww + gutter, y, cw - ww - gutter, hh)
+            }
+            y += hh + gutter
+        }
+    } else if (n >= 3 && style === 'side') {
         const column = (cw - gutter) * 0.51
         const height = (ch - (n - 2) * gutter) / (n - 1)
         cell(0, 0, 0, column, ch)
@@ -120,6 +189,60 @@ export function textRows(value: string, max: number, measure: (s: string) => num
     }
     return rows
 }
+/** Keep short lines visually balanced. Explicit breaks always win. Do
+ * not mutate or normalise dialogue text when choosing display breaks. */
+export function dialogueRows(
+    text: string,
+    width: number,
+    font: number,
+    height: number,
+    measure: (s: string) => number
+) {
+    const initial = textRows(text, width, measure)
+    if (text.length > 160 || /[\r\n]/.test(text) || initial.length > 6) return initial
+    const natural = measure(text)
+    if (natural <= font * 5.9 || height < font * 4.5) return initial
+    const stop = Math.min(7, Math.floor((height - font * 1.64) / (font * 1.36)))
+    let best = Infinity,
+        result = initial
+    const consider = (rows: string[]) => {
+        if (rows.length > stop || rows.some((r) => !r.trim())) return
+        const widths = rows.map((row) => measure(row.trim()))
+        const max = Math.max(...widths)
+        if (max > width) return
+        const aspect = (max + font * 1.64) / (font * (1.64 + rows.length * 1.36))
+        const fragments = rows.filter(
+            (row, i) =>
+                i &&
+                (/^[,.:;!?)。，？！…」』”’]/.test(row.trimStart()) ||
+                    /[“‘「『(]$/.test(rows[i - 1].trimEnd()) ||
+                    (/\s/.test(text) && /[\p{L}\d]$/u.test(rows[i - 1]) && /^[\p{L}\d]/u.test(row)))
+        ).length
+        const score =
+            Math.abs(Math.log(aspect / 1.42)) * 1.9 +
+            (max - Math.min(...widths)) / max +
+            fragments * 2.2 +
+            rows.length * 0.025
+        if (score < best) {
+            result = rows
+            best = score
+        }
+    }
+    consider(initial)
+    const target = font * Math.sqrt((1.9 * natural) / font)
+    for (const factor of [0.85, 1, 1.15, 1.35]) {
+        const limit = target * factor
+        if (limit < width) consider(textRows(text, limit, measure))
+    }
+    if (initial.length <= 2 && natural <= font * 22) {
+        for (const m of text.matchAll(/\s+|[，。…!?.、？！]/gu)) {
+            const pos = m.index + m[0].length
+            if (pos > 0 && pos < text.length) consider([text.slice(0, pos), text.slice(pos)])
+        }
+    }
+    return result
+}
+
 export type Placed = {
     letter: Letter
     rect: Box
@@ -153,7 +276,11 @@ export function placeLetters(
         const width = Math.max(120, Math.min(box.w - 2 * safe, (box.w * letter.width) / 100))
         const pad = Math.round(font * 0.82),
             line = Math.round(font * 1.36)
-        const rows = textRows(letter.text, Math.max(1, width - pad * 2), (s) => measure(s, font))
+        const rounded = letter.oval && (letter.kind === 'speech' || letter.kind === 'thought')
+        const limit = Math.max(1, width - pad * 2)
+        const rows = rounded
+            ? dialogueRows(letter.text, limit, font, box.h - safe * 2, (s) => measure(s, font)).map((s) => s.trim())
+            : textRows(letter.text, limit, (s) => measure(s, font))
         const h = rows.length * line + pad * 2
         const w = Math.min(width, Math.max(...rows.map((s) => measure(s, font)), font * 2) + 2 * pad)
         const travelX = Math.max(0, box.w - w - 2 * safe),

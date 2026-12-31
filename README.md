@@ -16,8 +16,8 @@
 <p align="center">
   <b><a href="https://skylight0331.github.io/RisuPost/app/">웹에서 바로 시작</a></b> ·
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">내려받기</a></b> ·
-  <a href="docs/ko/story-tools.md">2.0.0 사용법</a> ·
-  <a href="docs/ko/post-tools.md">사용법</a> ·
+  <a href="docs/ko/story-tools.md">2.1.0 사용법</a> ·
+  <a href="docs/ko/post-tools.md">삽화 사용법</a> ·
   <a href="docs/ko/risuregion.md">RisuRegion</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">문제 신고</a><br />
   <strong>한국어</strong> · <a href="README.en.md">English</a>
@@ -28,6 +28,13 @@
 설치판은 앱 안의 서버에, 브라우저 단독판은 이 기기의 브라우저에 대화를 저장합니다. 답변과 그림은 직접 고른 모델이 만듭니다. 외부 서비스에 보낸 내용은 해당 서비스가 처리하며 요금이 발생할 수 있습니다.
 
 [설치](#설치와-첫-대화) · [기기 연결](#폰과-pc에서-이어-쓰기) · [긴 대화](#긴-대화와-무거운-봇) · [백업](#업데이트와-백업) · [빌드](#소스에서-빌드)
+
+## 2.1.0에서 달라진 점
+
+- **[채팅과 로어북 검색](docs/ko/story-tools.md#채팅과-로어북에서-찾기)**에서 같은 답변에 반복되는 단어도 한 곳씩 찾아 고치세요. PC에서는 Ctrl/⌘ + F, 휴대폰에서는 상단 **⋯ → 채팅 · 로어북 검색**으로 엽니다.
+- **[원클릭 이사](docs/ko/story-tools.md#원클릭-이사)**에서 Haejeok, RisuNest, RisuBard의 페르소나와 모듈을 더 잘 찾고 대화와 그림을 묶어 옮깁니다.
+- **[읽기와 이야기 도구](docs/ko/story-tools.md)**에서 채팅과 비주얼노벨의 픽셀 배경을 따로 켜세요. 비주얼노벨의 시점과 인물 연출, 만화의 컷 구성을 다듬고, 지난 이야기는 읽은 지점까지만 돌아봅니다.
+- **[삽화](docs/ko/post-tools.md)**에서 장면별로 인물의 외형과 의상, 참조할 영역을 정하고 시안을 비교할 수 있습니다. 휴대폰의 상단 버튼과 메시지·입력창 메뉴도 정리했습니다.
 
 ## 2.0.0에서 달라진 점
 
@@ -118,7 +125,7 @@ Mac 앱은 임시 서명(ad hoc)으로 빌드하며 Apple의 개발자 ID 서명
 3. **캐릭터를 엽니다.** 직접 만들거나 카드 PNG·`.charx`를 창에 끌어 놓습니다. `.risum` 모듈과 `.risup` 프리셋도 가져올 수 있습니다. Windows에서는 연결된 파일을 두 번 눌러도 됩니다.
 4. **첫 메시지를 보냅니다.** 답변 생성 중 홈이나 다른 채팅으로 이동해도 진행 카드에서 상태와 단어 수를 확인하고 멈출 수 있습니다. 카드를 끌어 옮기거나 접어 두세요.
 
-새 기기는 **New UI**로 시작합니다. 이전에 선택한 화면은 기기별로 유지됩니다. Linux에서는 내려받은 폴더에서 `sudo apt install ./RisuPost_1.7.1_linux_amd64.deb`로 설치하거나, AppImage 파일 속성에서 실행을 허용한 뒤 여세요.
+새 기기는 **New UI**로 시작합니다. 이전에 선택한 화면은 기기별로 유지됩니다. Linux에서는 내려받은 폴더에서 `sudo apt install ./RisuPost_2.1.0_linux_amd64.deb`로 설치하거나, AppImage 파일 속성에서 실행을 허용한 뒤 여세요.
 
 <details>
 <summary>PC와 폰에서 홈·채팅 화면 보기</summary>

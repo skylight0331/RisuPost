@@ -21,6 +21,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+pub(super) mod transfer;
+
 const SAVE_INTERVAL: Duration = Duration::from_millis(5000);
 const PREFIX_FP_CACHE_MAX: usize = 256;
 
@@ -2089,6 +2091,234 @@ mod perf_regression_tests {
         changed.swap(0, 1);
         bad.set("message", Value::from(changed));
         conflict(&original, &bad);
+    }
+
+    #[test]
+    fn transfer_assets_verify_the_destination_and_never_replace_existing_files() {
+        use sha2::{Digest, Sha256};
+
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-assets-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0)).unwrap();
+            state.kv.set(crate::db::REMOTE_MIGRATION_MARKER, b"done").unwrap();
+            let app = build_app(state.clone());
+            let token = setup_auth(&app).await;
+            let path = "/api/db/transfer-assets";
+            let h = [("content-type", "application/octet-stream"), ("x-user-active", "1")];
+            let row = |name: &str, value: Option<&[u8]>| {
+                let data = value.map(|v| Value::Bin(Bytes::copy_from_slice(v))).unwrap_or(Value::Null);
+                Value::from(vec![Value::from(name), data])
+            };
+            let pack = |rows: Vec<Value>| Bytes::from(risusave::pack(&Value::from(rows)));
+            let hash = |v: &[u8]| hex::encode(Sha256::digest(v));
+            let key = format!("assets/{}.png", hash(b"new"));
+            let old = format!("assets/{}.webp", uuid::Uuid::new_v4());
+            let absent = format!("assets/{}.jpg", uuid::Uuid::new_v4());
+            state.kv.set(&old, b"unchanged").unwrap();
+            let good = pack(vec![row(&key, Some(b"new")), row(&old, Some(b"other")), row(&absent, None)]);
+            assert_ne!(req_raw(&app, "POST", path, None, &h, good.clone()).await.0, 200);
+            for rows in [
+                vec![],
+                vec![row(&key, Some(b"wrong digest"))],
+                vec![row(&key, Some(b"new")), row("database/database.bin", None)],
+                vec![row(&key, Some(b"new")), row(&key, None)],
+                vec![row(&key, Some(b"new")), row(&absent, Some(b""))],
+                vec![row(&key, Some(b"new")), Value::from("malformed")],
+                (0..129).map(|_| row(&format!("assets/{}.png", uuid::Uuid::new_v4()), None)).collect(),
+            ] {
+                assert_eq!(req_raw(&app, "POST", path, Some(&token), &h, pack(rows)).await.0, 400);
+                assert!(state.kv.get(&key).unwrap().is_none());
+            }
+            for body in [good.clone(), good, pack(vec![row(&key, None), row(&old, None), row(&absent, None)])] {
+                let (status, _, bytes) = req_raw(&app, "POST", path, Some(&token), &h, body).await;
+                assert_eq!(status, 200);
+                let json = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+                assert_eq!(json["hashes"], serde_json::json!([hash(b"new"), hash(b"unchanged"), null]));
+            }
+            assert_eq!(state.kv.get(&old).unwrap().as_deref(), Some(&b"unchanged"[..]));
+            assert_eq!(state.kv.get(&key).unwrap().as_deref(), Some(&b"new"[..]));
+            assert!(state.kv.get(&absent).unwrap().is_none());
+        })
+    }
+
+    #[test]
+    fn transfer_inlays_verifies_files_and_keeps_existing_owners_and_alternate_extensions() {
+        use sha2::{Digest, Sha256};
+        let folder =
+            Folder(std::env::temp_dir().join(format!("risupost-inlays-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        runtime().unwrap().block_on(async {
+            let state = init_state(test_cfg(&folder.0)).unwrap();
+            state
+                .kv
+                .set(crate::db::REMOTE_MIGRATION_MARKER, b"done")
+                .unwrap();
+            let store = crate::inlays::InlayStore::new(&state.cfg.save_dir());
+            let app = build_app(state.clone());
+            let token = setup_auth(&app).await;
+            let path = "/api/db/transfer-inlays";
+            let h = [
+                ("content-type", "application/octet-stream"),
+                ("x-user-active", "1"),
+            ];
+            let hash = |v: &[u8]| hex::encode(Sha256::digest(v));
+            let pack = |rows: Vec<Value>| Bytes::from(risusave::pack(&Value::from(rows)));
+            let row = |id: &str, ext: &str, data: &[u8], who: &str| {
+                Value::from(vec![
+                    Value::from(id),
+                    Value::from(ext),
+                    Value::from(who),
+                    Value::from("room"),
+                    Value::from(hash(data)),
+                    Value::Bin(Bytes::copy_from_slice(data)),
+                ])
+            };
+            let first = uuid::Uuid::new_v4().to_string();
+            let second = uuid::Uuid::new_v4().to_string();
+            let third = uuid::Uuid::new_v4().to_string();
+            let a = row(&first, "png", b"one", "person");
+            let b = row(&second, "wav", b"two", "other");
+            let c = row(&third, "webp", b"three", "p3");
+            let body = pack(vec![a.clone(), b.clone()]);
+            assert_ne!(
+                req_raw(&app, "POST", path, None, &h, body.clone()).await.0,
+                200
+            );
+            for rows in [
+                vec![],
+                vec![a.clone(), a.clone()],
+                vec![a.clone(), Value::Null],
+                vec![a.clone(), row("../etc", "png", b"bad", "c")],
+                vec![a.clone(), row(&second, "../png", b"bad", "c")],
+                vec![a.clone(), row(&second, "html", b"bad", "c")],
+                vec![a.clone(), row(&second, "webm", b"", "c")],
+                vec![a.clone(), row(&second, "jpg", b"ok", "")],
+                vec![
+                    a.clone(),
+                    Value::from(vec![
+                        Value::from(second.clone()),
+                        Value::from("png"),
+                        Value::Null,
+                        Value::Null,
+                        Value::from(hash(b"wrong")),
+                        Value::Bin(Bytes::from_static(b"image")),
+                    ]),
+                ],
+                (0..129)
+                    .map(|_| row(&uuid::Uuid::new_v4().to_string(), "gif", b"a", "c"))
+                    .collect(),
+            ] {
+                assert_eq!(
+                    req_raw(&app, "POST", path, Some(&token), &h, pack(rows))
+                        .await
+                        .0,
+                    400
+                );
+                assert!(store.read(&first).unwrap().is_none());
+            }
+            for payload in [
+                body,
+                pack(vec![row(&first, "png", b"one", "different"), b.clone()]),
+            ] {
+                let (status, _, bytes) =
+                    req_raw(&app, "POST", path, Some(&token), &h, payload).await;
+                assert_eq!(status, 200, "{:?}", bytes);
+                let json = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+                assert_eq!(
+                    json["hashes"],
+                    serde_json::json!([hash(b"one"), hash(b"two")])
+                );
+                assert_eq!(store.read(&first).unwrap().unwrap().bytes, b"one");
+                assert_eq!(store.read_sidecar(&second).unwrap().kind, "audio");
+                let key = format!("inlay_meta/{first}");
+                let owner: serde_json::Value =
+                    serde_json::from_slice(&state.kv.get(&key).unwrap().unwrap()).unwrap();
+                assert_eq!(owner["charId"], "person");
+                assert_eq!(owner["chatId"], "room");
+                assert!(owner["createdAt"].as_i64().unwrap() > 0);
+            }
+            for conflict in [
+                row(&first, "gif", b"one", "p"),
+                row(&first, "png", b"changed", "p"),
+            ] {
+                assert_eq!(
+                    req_raw(
+                        &app,
+                        "POST",
+                        path,
+                        Some(&token),
+                        &h,
+                        pack(vec![c.clone(), conflict])
+                    )
+                    .await
+                    .0,
+                    409
+                );
+                assert_eq!(store.read(&first).unwrap().unwrap().bytes, b"one");
+                assert!(store.read(&third).unwrap().is_none());
+            }
+            state.kv.set(&format!("inlay/{third}"), b"legacy").unwrap();
+            assert_eq!(
+                req_raw(&app, "POST", path, Some(&token), &h, pack(vec![c]))
+                    .await
+                    .0,
+                409
+            );
+            assert!(store.read(&third).unwrap().is_none());
+        })
+    }
+
+    #[test]
+    fn transfer_batches_check_the_whole_request_and_verify_stored_bodies() {
+        let folder = Folder(std::env::temp_dir().join(format!("risupost-transfer-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let rt = runtime().unwrap();
+        rt.block_on(async {
+            let state = init_state(test_cfg(&folder.0)).unwrap();
+            state.kv.set(crate::db::REMOTE_MIGRATION_MARKER, b"done").unwrap();
+            state.db.doc.write(&state.db.doc.prepare(&large_row_doc(false))).unwrap();
+            let app = build_app(state.clone());
+            let token = setup_auth(&app).await;
+            let path = "/api/chat-content/import";
+            let verify = "/api/chat-content/verify";
+            let h = [("content-type", "application/octet-stream"), ("x-user-active", "1")];
+            let row = |id: &str, text: &str| Value::from(vec![Value::from("c0"), make_chat(id, text)]);
+            let pack = |rows: Vec<Value>| Bytes::from(risusave::pack(&Value::from(rows)));
+            let good = pack(vec![row("new-1", "항구"), row("new-2", "바다 🌊")]);
+            assert_ne!(req_raw(&app, "POST", path, None, &h, good.clone()).await.0, 200);
+            for rows in [
+                vec![],
+                vec![row("new-1", "a"), row("new-1", "b")],
+                vec![row("new-1", "a"), Value::new_obj()],
+                (0..129).map(|i| row(&format!("long-{i}"), "a")).collect(),
+            ] {
+                assert_eq!(req_raw(&app, "POST", path, Some(&token), &h, pack(rows)).await.0, 400);
+            }
+            let conflict = pack(vec![row("new-1", "a"), row("c0-0", "must never overwrite")]);
+            assert_eq!(req_raw(&app, "POST", path, Some(&token), &h, conflict).await.0, 409);
+            // A retry must be idempotent, including a previously lost response.
+            for _ in 0..2 {
+                let (status, _, reply) = req_raw(&app, "POST", path, Some(&token), &h, good.clone()).await;
+                assert_eq!(status, 200);
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(&reply).unwrap()["imported"], 2);
+            }
+            let keys = Bytes::from_static(br#"[["c0","new-2"],["c0","new-1"],["c1","new-2"]]"#);
+            let headers = [("content-type", "application/json")];
+            assert_ne!(req_raw(&app, "POST", verify, None, &headers, keys.clone()).await.0, 200);
+            let (status, _, reply) = req_raw(&app, "POST", verify, Some(&token), &headers, keys).await;
+            assert_eq!(status, 200);
+            let snapshots = serde_json::from_slice::<serde_json::Value>(&reply).unwrap();
+            assert_eq!(snapshots["snapshots"], serde_json::json!([
+                crate::jshash::message_fingerprint(&make_chat("new-2", "바다 🌊")),
+                crate::jshash::message_fingerprint(&make_chat("new-1", "항구")), null
+            ]));
+            let (status, _, saved) = req_raw(&app, "GET", "/api/chat-content/c0/0", Some(&token),
+                &[("x-chat-id", "new-1")], Bytes::new()).await;
+            assert_eq!(status, 200);
+            assert!(risusave::decode(&saved, &DecodeOptions::default()).unwrap().deep_eq(&make_chat("new-1", "항구")));
+        });
     }
 
     #[test]

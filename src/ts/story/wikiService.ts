@@ -93,6 +93,7 @@ export async function automaticWiki(char: character, chat: Chat, shelf: Shelf, s
                     valid() && !inProgress(chat.id) && stillRead(chat, shelf, eligible) && !controller.signal.aborted
                 const result = decodeWiki(
                     await assist({
+                        activity: 'wiki',
                         char,
                         chat,
                         model: permit.model,

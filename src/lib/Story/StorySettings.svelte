@@ -14,6 +14,7 @@
     import { enterStory, type StoryMode } from 'src/ts/story/navigation'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { shelfFor } from 'src/ts/story/library.svelte'
+    import PixelPreferences from './PixelPreferences.svelte'
     import './story.css'
     const ko = $derived(DBState.db.language === 'ko')
     const char = $derived(DBState.db.characters[$selectedCharID])
@@ -64,6 +65,7 @@
                 : 'Automatic indexing and review start off. Confirm the model and scope in each conversation.'}
         </p>
     </section>
+    <PixelPreferences {ko} />
     <section class="st-stack st-card">
         <h3>{ko ? '읽기와 복귀' : 'Reading & returning'}</h3>
         <div class="option">

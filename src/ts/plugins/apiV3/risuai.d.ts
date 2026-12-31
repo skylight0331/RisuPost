@@ -2191,7 +2191,9 @@ interface RisuaiPluginAPI {
      * Runs a request through a specified LLM model with given messages and options.
      * @param options - Options for the LLM request
      * @param options.messages - Array of chat messages to send to the model
-     * @param options.staticModel - Optional static model name to use (e.g., 'gpt-4')
+     * @param options.staticModel - Static model id, including pluginmodel::: and xcustom::: ids.
+     * @param options.modelPresetId - Use a saved model preset as configured. Mutually
+     *   exclusive with staticModel. Requires database permission and listLLMModels support.
      * @param options.mode - Request mode
      * @param options.allowPlugins - If true, allow the call to resolve to a
      *   plugin-provided model (`pluginmodel:::*`). Default is false: plugin
@@ -2207,10 +2209,21 @@ interface RisuaiPluginAPI {
     runLLMModel(options: {
         messages: any[];
         staticModel?: string;
+        modelPresetId?: string;
         mode: string;
         allowPlugins?: boolean;
         abortSignal?: AbortSignal;
     }): Promise<any>;
+
+    /** Live model names and ids only. Returns null if database permission is denied.
+     * Pass preset ids via modelPresetId and all other ids via staticModel.
+     * Feature-detect by calling this method before sending a preset on older hosts.
+     */
+    listLLMModels(): Promise<Array<{
+        id: string;
+        name: string;
+        kind: 'plugin' | 'custom' | 'preset' | 'builtin';
+    }> | null>;
 
     /**
      * Sends a chat message as if it were sent by the user, triggering the normal chat processing flow.

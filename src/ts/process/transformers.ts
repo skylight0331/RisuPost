@@ -142,13 +142,10 @@ export const runVITS = async (text: string, modelData: string | OnnxModelFiles =
     let out = await synthesizer(text, {});
     const wav = new WaveFile();
     wav.fromScratch(1, out.sampling_rate, '32f', out.audio);
-    const audioContext = new AudioContext();
-    audioContext.decodeAudioData(asBuffer(wav.toBuffer().buffer), (decodedData) => {
-        const sourceNode = audioContext.createBufferSource();
-        sourceNode.buffer = decodedData;
-        sourceNode.connect(audioContext.destination);
-        sourceNode.start();
-    });
+    // Let the caller handle plug-in postprocessing, gain and the lifetime
+    // of the sound. A cancelled story line should never start a loose player.
+    const bytes = wav.toBuffer()
+    return asBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
 }
 
 export const registerOnnxModel = async (): Promise<OnnxModelFiles> => {

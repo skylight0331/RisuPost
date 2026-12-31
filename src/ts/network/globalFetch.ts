@@ -1,3 +1,4 @@
+import { beginActivity } from '../notifications/modelActivity'
 import { standaloneWeb, directHint } from '../web/standalone'
 import { omitImagePayload } from './imageLog'
 // globalFetch: JSON requests to other hosts (plain fetch, userscript fetch or
@@ -78,6 +79,24 @@ interface GlobalFetchResult {
  * @returns {Promise<GlobalFetchResult>} - The result of the fetch request.
  */
 export async function globalFetch(url: string, arg: GlobalFetchArgs = {}): Promise<GlobalFetchResult> {
+    // A model preset, image task or plugin already owns its card. Only
+    // integrations that use this transport directly start an activity here.
+    const kind = arg.logSource === 'memory' && arg.logCategory === 'embedding' ? 'memory'
+        : arg.logSource === 'translate' && arg.logCategory === 'translate' ? 'translate'
+        : undefined
+    const card = kind && !arg.logPlugin && beginActivity({ kind }, arg.abortSignal)
+    if (!card) return requestData(url, arg)
+    try {
+        const result = await requestData(url, { ...arg, abortSignal: card.signal })
+        card.end(result.ok ? 'done' : 'failed')
+        return result
+    } catch (error) {
+        card.end('failed')
+        throw error
+    }
+}
+
+async function requestData(url: string, arg: GlobalFetchArgs): Promise<GlobalFetchResult> {
     const interceptorHold = currentYieldingHold()
     try {
         const db = getDatabase();

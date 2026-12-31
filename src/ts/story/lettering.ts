@@ -1,6 +1,6 @@
 import { lineKey } from './evidence'
 import type { Passage } from './passages'
-import { letter, quoted, type Episode, type Letter } from './edition'
+import { letter, dialogueLines, type Episode, type Letter } from './edition'
 
 export type Comparison = {
     id: string
@@ -36,8 +36,8 @@ export function compareScript(work: Episode, index: Map<string, Passage>): Compa
         const line = index.get(key)
         if (!line || seen.has(key)) continue
         seen.add(key)
-        const words = quoted(line.text)
-        if (!words.length) words.push(line.text)
+        const words = dialogueLines(line).map((row) => row.text)
+        if (!words.length && !work.visualStory) words.push(line.text)
         words.forEach((original, quote) => {
             const id = key + '/' + quote
             const matches = tracked.get(id) ?? []
@@ -68,15 +68,17 @@ export function compareScript(work: Episode, index: Map<string, Passage>): Compa
 
 export function putBack(work: Episode, row: Comparison, index: number) {
     const cut = work.cuts[index]
-    if (!cut || row.status !== 'missing') return
+    if (!cut || (row.status !== 'missing' && !(row.status === 'omitted' && !row.current))) return
+    if (row.status === 'omitted') work.omitted = (work.omitted ?? []).filter((id) => id !== row.id)
+    const origin = dialogueLines(row.line)[row.quote]
     let target = cut.letters.find((l) => l.id === row.balloon)
     if (!target) {
         target = letter(
             row.original,
-            quoted(row.line.text).length ? 'speech' : 'caption',
+            origin ? 'speech' : 'caption',
             cut.letters.length,
             work.rtl,
-            row.line.speaker
+            origin?.who ?? row.line.speaker
         )
         target.source = lineKey(row.line)
         target.quote = row.quote

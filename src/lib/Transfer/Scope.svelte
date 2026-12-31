@@ -6,7 +6,8 @@
     import { safeText } from 'src/ts/story/passages'
 
     let { book, choice = $bindable(), ko }: { book: Catalog; choice: Choice; ko: boolean } = $props()
-    let tab = $state<ItemKind>('characters'),
+    let selectedTab = $state<Exclude<ItemKind, 'chats'>>(),
+        roomLimits = $state<Record<string, number>>({}),
         queries = $state<Record<string, string>>({}),
         expanded = $state('')
     let showArchive = $state(false),
@@ -15,6 +16,10 @@
         preview = $state('')
     const t = (k: string, e: string) => (ko ? k : e)
     const categories = $derived(['characters', ...extraKinds] as const)
+    const tab = $derived(
+        selectedTab ?? (book.cards.some((c) => !c.archived) ? 'characters' : (book.extras[0]?.kind ?? 'characters'))
+    )
+    const groups = $derived(new Map(extraKinds.map((k) => [k, book.extras.filter((e) => e.kind === k)])))
     const titles = $derived({
         characters: t('캐릭터 · 대화', 'Characters'),
         personas: t('페르소나', 'Personas'),
@@ -24,12 +29,12 @@
         themePresets: t('테마', 'Themes')
     })
     const q = $derived((queries[tab] || '').trim().toLowerCase())
-    const match = (v: string) => v.toLowerCase().includes(q)
+    const match = (v: string) => !q || v.toLowerCase().includes(q)
     const rooms = (c: Card) => (!q || match(c.name) ? c.rooms : c.rooms.filter((r) => match(r.name)))
     const cards = $derived(
         book.cards.filter((c) => (showArchive || !c.archived) && (match(c.name) || c.rooms.some((r) => match(r.name))))
     )
-    const extras = $derived(book.extras.filter((e) => e.kind === tab && match(e.name)))
+    const extras = $derived(tab === 'characters' ? [] : groups.get(tab).filter((e) => match(e.name)))
     const results = $derived(
         tab === 'characters'
             ? cards.flatMap((c) => [...(choice.attach.has(c.key) ? [] : [c.key]), ...rooms(c).map((r) => r.key)])
@@ -103,7 +108,7 @@
 </div>
 <div class="categories">
     {#each categories as key}
-        {@const items = key === 'characters' ? book.cards : book.extras.filter((e) => e.kind === key)}
+        {@const items = key === 'characters' ? book.cards : groups.get(key)}
         {@const n =
             key === 'characters'
                 ? book.cards.filter((c) => selectedCard(c, keys)).length
@@ -111,7 +116,7 @@
         <button
             aria-pressed={tab === key}
             onclick={() => {
-                tab = key
+                selectedTab = key
                 limit = 60
             }}>{titles[key]} <small>{n ? n + '/' : ''}{items.length}</small></button
         >
@@ -125,6 +130,7 @@
             placeholder={t('이름이나 대화 제목으로 검색', 'Name or chat title')}
             value={queries[tab] || ''}
             oninput={(e) => {
+                roomLimits = {}
                 queries[tab] = e.currentTarget.value
                 limit = 60
             }}
@@ -172,6 +178,8 @@
                     </button>
                 </div>
                 {#if open}
+                    {@const visibleRooms = rooms(card)}
+                    {@const roomLimit = roomLimits[card.key] ?? 60}
                     <div class="rooms">
                         <div class="st-row">
                             <button
@@ -212,7 +220,7 @@
                                       'Selecting a chat includes its character.'
                                   )}</small
                         >
-                        {#each rooms(card) as room (room.key)}
+                        {#each visibleRooms.slice(0, roomLimit) as room (room.key)}
                             <div class="line room">
                                 <label class="st-fill"
                                     ><input
@@ -237,6 +245,11 @@
                             </div>
                             {#if peek === room.key}<p class="st-quote">{preview}</p>{/if}
                         {/each}
+                        {#if visibleRooms.length > roomLimit}
+                            <button onclick={() => (roomLimits[card.key] = roomLimit + 60)}>
+                                {t('대화 더 보기', 'More chats')} · {roomLimit}/{visibleRooms.length}
+                            </button>
+                        {/if}
                     </div>
                 {/if}
             {/each}

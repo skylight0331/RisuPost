@@ -26,7 +26,10 @@ export async function openArchive(archive: Archive, wasmBinary?: Uint8Array): Pr
     const book = catalog(archive, 'RisuAI · RisuSave')
     try {
         const key = checkBundle(archive)
-        if (archive.files.has('index/sidebar.json')) {
+        if (
+            archive.files.has('index/sidebar.json') ||
+            (!key && archive.files.has('index/character-directories.json'))
+        ) {
             await readDirectory(book)
         } else if (key) {
             const { openDatabase } = await import('./sqlite')

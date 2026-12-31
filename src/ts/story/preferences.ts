@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store'
+import { chatPixelSettings } from './pixelPreferences'
 
 export const stages = [
     ['잔광', 'Afterglow'],
@@ -107,7 +108,15 @@ export const initialPreferences = {
     vnWait: 3.5,
     vnOpacity: 85,
     vnVoices: false,
-    vnMotion: true
+    vnMotion: true,
+    chatPixels: chatPixelSettings(),
+    vnPixels: undefined as boolean | undefined,
+    production: {} as import('./stageSettings').StagePatch,
+    vnTop: true,
+    vnResume: true,
+    vnAutoplay: false,
+    vnStripTags: false,
+    vnShowAssets: true
 }
 export type Preferences = typeof initialPreferences
 const key = 'risupost.story.preferences.2'
@@ -117,6 +126,8 @@ function initial(): Preferences {
         return {
             ...initialPreferences,
             ...data,
+            chatPixels: chatPixelSettings(data.chatPixels),
+            vnPixels: typeof data.vnPixels === 'boolean' ? data.vnPixels : undefined,
             reader: { ...base, ...data.reader },
             looks: Array.isArray(data.looks) ? data.looks : []
         }

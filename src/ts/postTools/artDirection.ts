@@ -8,6 +8,14 @@ export const shots = [
     ['full', '전신', 'Full body', 'full body in frame, visible feet'],
     ['wide', '배경 중심', 'Wide', 'wide establishing shot, environmental storytelling'],
     ['pov', '시점 샷', 'POV', 'first-person point of view'],
+    ['insert', '손 · 사물', 'Insert', 'tight insert of a prop or hands, face outside frame'],
+    ['shoulder', '어깨 너머', 'Over shoulder', 'over the shoulder shot, foreground framing'],
+    ['overhead', '부감', 'High angle', 'high angle shot, looking down'],
+    ['low', '앙각', 'Low angle', 'low angle shot, looking upward'],
+    ['tilt', '사선', 'Dutch angle', 'dutch angle, diagonal movement'],
+    ['profile', '옆모습', 'Profile', 'side profile, negative space in gaze direction'],
+    ['pair', '투 숏', 'Two-shot', 'two-shot, separated silhouettes'],
+    ['back', '뒷모습', 'Rear view', 'seen from behind, looking into the distance'],
 ] as const
 export const lighting = [
     ['auto', '자동', 'Auto', ''],

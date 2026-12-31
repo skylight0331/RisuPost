@@ -205,7 +205,7 @@ export function selectEntry(entry: MenuEntry): void {
 /** The Android back key: closes an open menu. True when it did. */
 export function closeMenuForBack(): boolean {
     if (!menuState.open) return false
-    closeMenu()
+    if (!escapeHook?.()) closeMenu()
     return true
 }
 

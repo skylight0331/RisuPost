@@ -1,7 +1,20 @@
-import { addCard, addRoom, addExtras, array, str, type Catalog, type Raw } from './catalog'
+import { addCard, batchRooms, addExtras, extraKinds, isObject, str, type Catalog, type Raw } from './catalog'
+import { grouped, seaCollections, seaLore, seaTree, utf16 } from './seaCollections'
 import type { ReadDatabase, Row } from './sqlite'
 
 const json = (v: unknown): Raw => (typeof v === 'string' ? JSON.parse(v) : {})
+
+function params(ids: string[]) {
+    return '(' + ids.map(() => '?') + ')'
+}
+
+// Unknown message counts are bounded even for a very large selection.
+// A window that overflows is retried one room at a time by selectedRooms.
+async function messagesByRoom(db: ReadDatabase, sql: string, ids: string[]) {
+    const rows = await db.rows(sql + (ids.length > 1 ? ' LIMIT 8193' : ''), ...ids)
+    if (ids.length > 1 && rows.length > 8192) throw new Error('limit')
+    return grouped(rows, 'chat_id')
+}
 
 export async function readFastify(book: Catalog, db: ReadDatabase) {
     book.format = 'Risuai Fastify'
@@ -11,6 +24,22 @@ export async function readFastify(book: Catalog, db: ReadDatabase) {
         if (data.chaId && data.chaId !== row.id) throw new Error('damaged')
         owners.set(row.id, addCard(book, { ...data, chaId: row.id }))
     }
+    const register = batchRooms<Raw>(book, async (chats) => {
+        if (!db.tables.has('messages')) return (chat) => chat
+        const ids = chats.map((chat) => chat.id)
+        const rows = await messagesByRoom(
+            db,
+            'SELECT chat_id,json FROM messages WHERE alternate=0 AND chat_id IN ' +
+                params(ids) +
+                ' ORDER BY chat_id,seq',
+            ids
+        )
+        return (chat) => {
+            const messages = rows.get(chat.id) ?? []
+            if (!messages.length && chat.message?.length > 0) throw new Error('ambiguous')
+            return { ...chat, _stub: false, message: messages.map((r) => json(r.json)) }
+        }
+    })
     for (const row of await db.rows('SELECT id,character_id,data_json FROM chats ORDER BY character_id,position')) {
         const card = owners.get(row.character_id)
         if (!card) continue
@@ -19,15 +48,14 @@ export async function readFastify(book: Catalog, db: ReadDatabase) {
             book.missing++
             continue
         }
-        addRoom(card, { ...body, id: row.id }, async () => {
-            if (!db.tables.has('messages')) return body
-            const messages = await db.rows(
-                'SELECT seq,json FROM messages WHERE chat_id=? AND alternate=0 ORDER BY seq',
-                row.id
-            )
-            if (!messages.length && body.message?.length > 0) throw new Error('ambiguous')
-            return { ...body, id: row.id, _stub: false, message: messages.map((r) => json(r.json)) }
-        })
+        const chat = { ...body, id: row.id }
+        register(card, chat, chat)
+    }
+    const [settings] = await db.rows('SELECT * FROM settings WHERE id=1')
+    const root: Raw = {}
+    if (settings?.data_json) {
+        const data = json(settings.data_json)
+        for (const key of extraKinds) if (Array.isArray(data?.[key])) root[key] = data[key]
     }
     for (const [key, table] of Object.entries({
         personas: 'personas',
@@ -36,32 +64,23 @@ export async function readFastify(book: Catalog, db: ReadDatabase) {
         botPresets: 'bot_presets'
     })) {
         if (!db.tables.has(table)) continue
-        addExtras(book, {
-            [key]: (await db.rows('SELECT data_json FROM ' + table + ' ORDER BY position')).map((r) =>
-                json(r.data_json)
-            )
-        })
+        const rows = await db.rows('SELECT data_json FROM ' + table + ' ORDER BY position')
+        if (rows.length) root[key] = []
+        for (const row of rows) {
+            try {
+                const data = json(row.data_json)
+                if (!isObject(data)) throw new Error('damaged')
+                root[key].push(data)
+            } catch {
+                book.missing++
+            }
+        }
     }
+    addExtras(book, root)
     return book
 }
 
-function lore(r: Row) {
-    return {
-        id: r.lore_id,
-        key: r.primary_key,
-        secondkey: r.secondary_key,
-        insertorder: r.insert_order,
-        comment: r.comment,
-        content: r.content,
-        mode: r.mode,
-        alwaysActive: !!r.always_active,
-        selective: !!r.selective,
-        activationPercent: r.activation_percent,
-        useRegex: !!r.use_regex
-    }
-}
-
-// Haejeok v4 also stores non-active branches. Never stitch different paths together.
+// Haejeok also stores non-active branches. Never stitch different paths together.
 function activeBranch(rows: Row[], links: Row[], head: string) {
     if (!links.length) return rows
     const parents = new Map(links.map((r) => [r.message_id, r.parent_message_id]))
@@ -87,9 +106,24 @@ export async function readSea(book: Catalog, db: ReadDatabase, meta: string) {
     const [info] = await db.rows('SELECT * FROM ' + meta)
     if (!info || info.initialized === 0) throw new Error('incomplete')
     book.format = 'Haejeok · ' + (info.schema_version || meta)
+    const characterData =
+        db.tables.has('character_extension_nodes') && !current
+            ? grouped(
+                  await db.rows('SELECT * FROM character_extension_nodes ORDER BY character_id,node_id'),
+                  'character_id'
+              )
+            : null
     const byOwner = new Map<string, ReturnType<typeof addCard>>()
     for (const r of await db.rows('SELECT * FROM ' + chars + ' ORDER BY position')) {
-        const data = json(r.data_json)
+        const nodes = characterData?.get(r.id)
+        let data: Raw
+        try {
+            data = nodes ? seaTree(nodes) : json(r.data_json)
+            if (!isObject(data)) throw new Error('damaged')
+        } catch {
+            book.missing++
+            continue
+        }
         if (data.chaId && data.chaId !== r.id) throw new Error('damaged')
         const card = addCard(book, {
             ...data,
@@ -104,64 +138,77 @@ export async function readSea(book: Catalog, db: ReadDatabase, meta: string) {
             exampleMessage: r.example_message ?? data.exampleMessage,
             personality: r.personality ?? data.personality,
             scenario: r.scenario ?? data.scenario,
-            trashTime: r.trash_time
+            chatPage: r.chat_page ?? data.chatPage,
+            trashTime: r.trash_time ?? data.trashTime
         })
         if (!card) continue
         byOwner.set(r.id, card)
-        if (current) {
-            if (db.tables.has('character__emotions'))
-                card.raw.emotionImages = (
-                    await db.rows(
-                        'SELECT emotion,asset FROM character__emotions WHERE character_id=? ORDER BY position',
-                        r.id
-                    )
-                ).map((e) => [e.emotion, e.asset])
-            if (db.tables.has('character__assets'))
-                card.raw.additionalAssets = (
-                    await db.rows(
-                        "SELECT * FROM character__assets WHERE character_id=? AND asset_source='additional' ORDER BY position",
-                        r.id
-                    )
-                ).map((a) => [a.name, a.uri, a.extension])
-            if (db.tables.has('character__lore_entries'))
-                card.raw.globalLore = (
-                    await db.rows('SELECT * FROM character__lore_entries WHERE character_id=? ORDER BY position', r.id)
-                ).map(lore)
-        }
     }
-    for (const r of await db.rows('SELECT * FROM ' + chats + ' ORDER BY character_id,position')) {
-        const card = byOwner.get(r.character_id)
-        if (!card) continue
-        const data = json(r.data_json)
-        const meta = {
-            ...data,
-            id: r.id,
-            name: r.name,
-            note: r.note ?? data.note,
-            bindedPersona: r.bound_persona_id ?? data.bindedPersona,
-            lastDate: r.last_message_time
+    if (current) {
+        // One scan per child table rather than a query per card and table.
+        const fill = async (table: string, field: string, project: (row: Row) => unknown, filter = '') => {
+            if (!db.tables.has(table)) return
+            const rows = await db.rows('SELECT * FROM ' + table + filter + ' ORDER BY character_id,position')
+            for (const card of byOwner.values()) card.raw[field] = []
+            for (const row of rows) byOwner.get(row.character_id)?.raw[field].push(project(row))
         }
-        const room = addRoom(card, meta, async () => {
-            if ((data.id && data.id !== r.id) || r.messages_loaded === 0) throw new Error('missing')
-            let rows = await db.rows('SELECT * FROM ' + messages + ' WHERE chat_id=? ORDER BY position', r.id)
-            if (current && db.tables.has('chat__message_branch_links')) {
-                const links = await db.rows('SELECT * FROM chat__message_branch_links WHERE chat_id=?', r.id)
-                if (links.length) {
-                    const [branch] = await db.rows(
-                        'SELECT b.head_message_id FROM chat__branches b JOIN chat__active_branches a ON a.chat_id=b.chat_id AND a.branch_id=b.id WHERE b.chat_id=?',
-                        r.id
-                    )
-                    rows = activeBranch(rows, links, branch?.head_message_id)
-                }
-            }
+        await fill('character__emotions', 'emotionImages', (r) => [r.emotion, r.asset])
+        await fill(
+            'character__assets',
+            'additionalAssets',
+            (r) => [r.name, r.uri, r.extension],
+            " WHERE asset_source='additional'"
+        )
+        await fill('character__lore_entries', 'globalLore', seaLore)
+        await fill('character__modules', 'modules', (r) => r.module_id)
+    }
+    const register = batchRooms<Raw>(book, async (selected) => {
+        const ids = selected.map((r) => r.id)
+        const filter = ' WHERE chat_id IN ' + params(ids)
+        const bodies = await messagesByRoom(
+            db,
+            'SELECT * FROM ' + messages + filter + ' ORDER BY chat_id,position',
+            ids
+        )
+        const related = async (table: string, order: string) =>
+            db.tables.has(table)
+                ? grouped(await db.rows('SELECT * FROM ' + table + filter + order, ...ids), 'chat_id')
+                : new Map<string, Row[]>()
+        const links = await related(current ? 'chat__message_branch_links' : 'message_branch_links', '')
+        const heads = new Map<string, string>()
+        if (links.size) {
+            const prefix = current ? 'chat__' : 'chat_'
+            const branches = await db.rows(
+                'SELECT b.chat_id,b.head_message_id FROM ' +
+                    prefix +
+                    'branches b JOIN ' +
+                    prefix +
+                    'active_branches a ON a.chat_id=b.chat_id AND a.branch_id=b.id WHERE b.chat_id IN ' +
+                    params(ids),
+                ...ids
+            )
+            for (const b of branches) heads.set(b.chat_id, b.head_message_id)
+        }
+        const notes = current ? await related('chat__bookmarks', ' ORDER BY chat_id,position') : null
+        const lore = current ? await related('chat__lore_entries', ' ORDER BY chat_id,position') : null
+        const modules = current ? await related('chat__modules', ' ORDER BY chat_id,position') : null
+        const details = !current ? await related('chat_extension_nodes', ' ORDER BY chat_id,node_id') : null
+        return (meta) => {
+            const id = meta.id
+            const nodes = details?.get(id)
+            const data = nodes ? seaTree(nodes) : meta
+            if (!isObject(data) || (data.id && data.id !== id)) throw new Error('damaged')
+            const rows = activeBranch(bodies.get(id) ?? [], links.get(id) ?? [], heads.get(id))
             const message = rows.map((m) => {
                 const v = historic ? json(m.data_json) : {}
-                if (m.content_text == null && typeof v.data !== 'string') throw new Error('unsupported')
+                const binary = m.content_binary ?? m.content_encoded
+                const text = m.content_text ?? (binary != null ? utf16(binary) : v.data)
+                if (typeof text !== 'string') throw new Error('unsupported')
                 return {
                     ...v,
                     chatId: m.id,
                     role: m.role,
-                    data: m.content_text ?? v.data,
+                    data: text,
                     time: m.sent_time ?? v.time,
                     name: m.sender_name ?? v.name,
                     saying: m.saying_character_id ?? v.saying,
@@ -175,48 +222,35 @@ export async function readSea(book: Catalog, db: ReadDatabase, meta: string) {
                 }
             })
             if (data.message?.length && !message.length) throw new Error('missing')
-            const chat: Raw = { ...meta, message, _stub: false }
+            const chat: Raw = { ...data, ...meta, message, _stub: false }
             if (current && db.tables.has('chat__bookmarks')) {
-                const marks = await db.rows('SELECT * FROM chat__bookmarks WHERE chat_id=? ORDER BY position', r.id)
+                const marks = notes.get(id) ?? []
                 chat.bookmarks = marks.map((m) => m.message_id)
                 chat.bookmarkNames = Object.fromEntries(
                     marks.filter((m) => str(m.name)).map((m) => [m.message_id, m.name])
                 )
             }
-            if (current && db.tables.has('chat__lore_entries'))
-                chat.localLore = (
-                    await db.rows('SELECT * FROM chat__lore_entries WHERE chat_id=? ORDER BY position', r.id)
-                ).map(lore)
+            if (current && db.tables.has('chat__lore_entries')) chat.localLore = (lore.get(id) ?? []).map(seaLore)
+            if (current && db.tables.has('chat__modules'))
+                chat.modules = (modules.get(id) ?? []).map((r) => r.module_id)
             return chat
-        })
-        if (r.messages_loaded === 0) room.blocked = 'missing'
-    }
-    if (current) {
-        const root: Raw = {}
-        if (db.tables.has('system__personas'))
-            root.personas = (await db.rows('SELECT * FROM system__personas ORDER BY position')).map((r) => ({
-                id: r.persona_id,
-                name: r.name,
-                icon: r.icon,
-                note: r.note,
-                personaPrompt: r.prompt
-            }))
-        if (db.tables.has('system__modules'))
-            root.modules = (
-                await db.rows('SELECT module_id,name,description FROM system__modules ORDER BY position')
-            ).map((r) => ({ id: r.module_id, name: r.name, description: r.description }))
-        if (db.tables.has('system__global_lorebooks') && db.tables.has('system__global_lore_entries')) {
-            root.loreBook = []
-            for (const row of await db.rows('SELECT * FROM system__global_lorebooks ORDER BY position')) {
-                const items = await db.rows(
-                    'SELECT * FROM system__global_lore_entries WHERE setting_key=? AND book_position=? ORDER BY position',
-                    row.setting_key,
-                    row.position
-                )
-                root.loreBook.push({ name: row.name, data: items.map(lore) })
-            }
         }
-        addExtras(book, root)
+    })
+    for (const r of await db.rows('SELECT * FROM ' + chats + ' ORDER BY character_id,position')) {
+        const card = byOwner.get(r.character_id)
+        if (!card) continue
+        const data = json(r.data_json)
+        const meta = {
+            ...data,
+            id: r.id,
+            name: r.name,
+            note: r.note ?? data.note,
+            ...(r.bound_persona_id != null ? { bindedPersona: r.bound_persona_id } : {}),
+            lastDate: r.last_message_time
+        }
+        const room = register(card, meta, meta)
+        if (r.messages_loaded === 0 || (data.id && data.id !== r.id)) room.blocked = 'missing'
     }
+    await seaCollections(book, db, current, historic)
     return book
 }

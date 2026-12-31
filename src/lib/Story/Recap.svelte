@@ -13,21 +13,23 @@
     import { roomKey } from 'src/ts/story/library.svelte'
     import { prefs } from 'src/ts/story/preferences'
     import { inChat, openMode } from 'src/ts/story/navigation'
-    import { anchor, locate, type Passage } from 'src/ts/story/passages'
+    import { anchor, locate, sameSource, type Passage } from 'src/ts/story/passages'
     import { turnsOf } from 'src/ts/story/evidence'
     import type { Desk } from 'src/ts/story/desk'
     import { visibleFacts } from 'src/ts/story/wiki'
-    import { wikiFor, stillRead } from 'src/ts/story/wikiService'
+    import { wikiFor } from 'src/ts/story/wikiService'
     import { assist, jobError, submodel } from 'src/ts/story/assist'
     import { briefFor } from 'src/ts/story/briefStore'
     import {
         availableRecap,
         briefEnd,
         briefKey,
-        briefPrompt,
-        briefScope,
+        readWindow,
+        recapPlan,
+        recapPreviews,
         finalExcerpt,
-        parseRecap
+        reviewRecap,
+        type ReviewedStage
     } from 'src/ts/story/briefing'
     import ReadMarker from './ReadMarker.svelte'
     import SendPreview from './SendPreview.svelte'
@@ -41,17 +43,22 @@
     const book = $derived(briefFor(room))
     const wiki = $derived(wikiFor(room))
     const cursor = $derived(mark.cursor ? desk.lines[locate(desk.lines, mark.cursor)] : undefined)
-    const defaultEnd = $derived(briefEnd(desk.lines, mark, desk.end))
+    const full = $derived(readWindow(desk.lines, mark, desk.end, true))
     let expanded = $state(false)
     let setup = $state(false)
     let preview = $state(false)
     let local = $state(false)
     let controller = $state<AbortController>()
     let error = $state('')
-    let count = $state(30)
-    const end = $derived(expanded ? desk.end : defaultEnd)
-    const lines = $derived(desk.lines.filter((p) => p.at <= end))
+    let selected = $state<number>()
+    let phase = $state('')
+    const count = $derived(selected ?? book.data.count ?? 30)
+    const lines = $derived(expanded ? full : readWindow(desk.lines, mark, desk.end))
     const last = $derived(lines.at(-1))
+    const end = $derived(last?.at ?? -1)
+    const earlier = $derived(full.length > lines.length || (full.at(-1)?.text.length ?? 0) > (last?.text.length ?? 0))
+    const completed = $derived(expanded ? desk.end : briefEnd(desk.lines, mark, desk.end))
+    const partial = $derived(end > completed)
     const next = $derived(desk.lines.find((p) => p.at > end))
     const spot = $derived(
         cursor
@@ -71,13 +78,19 @@
             .map((i) => lines.findLast((p) => p.at === i))
             .reverse()
     )
-    const parts = $derived(briefScope(lines, count))
+    const plan = $derived(recapPlan(lines, count))
+    const parts = $derived(plan.parts)
     const key = $derived(briefKey(parts))
-    const input = $derived(briefPrompt(parts, ko))
     const model = $derived(submodel(desk.chat))
+    let pending = $state.raw<{ key: string; stages: ReviewedStage[] }>()
+    const resumeKey = $derived(JSON.stringify([room, key, model.key, ko]))
+    const completedSteps = $derived(pending?.key === resumeKey ? pending.stages : [])
+    const requests = $derived(
+        preview ? recapPreviews(plan.groups, ko).slice(controller ? 0 : completedSteps.length) : []
+    )
     const cached = $derived(availableRecap(book.data, parts))
     const facts = $derived(
-        visibleFacts(wiki.data, lines, end).filter((r) => !r.fact.manual && r.fact.status !== 'guess')
+        visibleFacts(wiki.data, lines, completed).filter((r) => !r.fact.manual && r.fact.status !== 'guess')
     )
     const records = $derived(
         cached.length && !local
@@ -111,24 +124,67 @@
             saved = book.data
         const { char, chat } = desk,
             rows = parts,
-            stamp = key
+            groups = plan.groups,
+            modelKey = model.key,
+            language = ko,
+            stamp = key,
+            resumeStamp = resumeKey,
+            stages = completedSteps
         controller = active
         error = ''
-        const safe = () => !active.signal.aborted && stamp === key && stillRead(chat, shelf, rows)
+        const safe = () =>
+            !active.signal.aborted &&
+            book.data === saved &&
+            stamp === key &&
+            language === ko &&
+            rows.every(({ line }) => sameSource(line, chat.message[line.at]))
         try {
-            const answer = await assist({ char, chat, model: model.key, request: input, signal: active.signal, safe })
-            const items = parseRecap(answer, rows)
-            await book.save({ ...saved, key: stamp, items }, safe)
+            const result = await reviewRecap(
+                groups,
+                ko,
+                async (request, pass, i) => {
+                    phase =
+                        i +
+                        1 +
+                        ' / ' +
+                        groups.length +
+                        ' · ' +
+                        (pass === 'draft'
+                            ? t('초안 쓰는 중', 'Drafting')
+                            : pass === 'audit'
+                              ? t('원문과 대조하는 중', 'Checking evidence')
+                              : t('피드백 반영 중', 'Revising'))
+                    return assist({
+                        activity: pass === 'draft' ? 'recap' : pass === 'audit' ? 'critique' : 'rewrite',
+                        char,
+                        chat,
+                        model: modelKey,
+                        request,
+                        signal: active.signal,
+                        safe
+                    })
+                },
+                {
+                    stages,
+                    save: (steps) => {
+                        if (safe()) pending = { key: resumeStamp, stages: steps }
+                    }
+                }
+            )
+            await book.save({ ...saved, key: stamp, ...result, count }, safe)
+            pending = undefined
             local = false
             preview = false
         } catch (e) {
             error = jobError(e, ko)
         } finally {
+            phase = ''
             controller = undefined
         }
     }
     async function clear() {
         try {
+            pending = undefined
             await book.save({ ...book.data, key: '', items: [] })
         } catch (e) {
             error = jobError(e, ko)
@@ -153,7 +209,7 @@
 <div class="st-scroll">
     <div class="st-stack catchup">
         <div class="st-row">
-            <ReadMarker {desk} />
+            <ReadMarker {desk} through={last} allowPartial />
             <button
                 class="st-icon st-push"
                 aria-label={t('분량과 알림', 'Length and reminders')}
@@ -189,16 +245,16 @@
                     'The paragraph you left changed. Check your place.'
                 )}
             </p>{/if}
-        {#if defaultEnd < desk.end}
+        {#if expanded || earlier}
             <button onclick={() => (expanded = !expanded)} aria-pressed={expanded}
                 >{expanded
                     ? t('멈춘 곳까지만', 'Only up to where I stopped')
-                    : t('예전에 읽은 끝까지', 'Include previously read text')} · #{desk.end + 1}</button
+                    : t('예전에 읽은 끝까지', 'Include previously read text')} · #{(full.at(-1)?.at ?? -1) + 1}</button
             >
         {/if}
         {#if last}
             <div class="st-row">
-                <h2>#{end + 1} {t('까지의 이야기', 'so far')}</h2>
+                <h2>#{end + 1}{partial ? ' · ¶' + last.paragraph : ''} {t('까지의 이야기', 'so far')}</h2>
                 <div class="st-row st-push sizes">
                     {#each [t('짧게', 'Short'), t('기본', 'Regular'), t('자세히', 'Full')] as name, i}<button
                             aria-pressed={level === i}
@@ -206,15 +262,24 @@
                         >{/each}
                 </div>
             </div>
+            {#if partial}<small
+                    >{t(
+                        '읽었던 부분까지만 포함했어요. 같은 답변의 뒷내용도 숨겼어요.',
+                        'Showing only the part you read, even within this reply.'
+                    )}</small
+                >{/if}
             {#if order}{@render openItems()}{/if}
             {#if events.length}
                 <div class="st-stack events">
                     <div class="st-row">
                         <span class="st-tag"
                             >{cached.length && !local
-                                ? t('저장된 모델 요약', 'Saved model recap')
+                                ? t('원문 대조 완료', 'Checked against source')
                                 : t('위키에서', 'From your wiki')}</span
                         >
+                        {#if !local && cached.length && book.data.corrections}
+                            <small>{t('검토 의견', 'Review notes')} {book.data.corrections}{t('건', '')}</small>
+                        {/if}
                         {#if cached.length}<button onclick={() => (local = !local)}
                                 >{local
                                     ? t('저장한 요약', 'Show summary')
@@ -266,36 +331,58 @@
                     ><LibraryBigIcon size={15} />{t('세계관 위키', 'World wiki')}</button
                 >
                 <button class="st-push" aria-pressed={preview} onclick={() => (preview = !preview)}
-                    ><SparklesIcon size={15} />{t('보조 모델로 1회 요약', 'Summarize once')}</button
+                    ><SparklesIcon size={15} />{t('지난 이야기 요약하기', 'Recap with review')}</button
                 >
             </div>
             {#if preview}
                 <section class="st-card st-stack">
                     <label
-                        >{t('최근 본문 최대', 'Up to')}<select disabled={!!controller} bind:value={count}
-                            >{#each [3, 8, 15, 30] as n}<option value={n}>{n}</option>{/each}</select
+                        >{t('최근 본문 최대', 'Up to')}<select
+                            disabled={!!controller}
+                            value={count}
+                            onchange={(e) => (selected = +e.currentTarget.value)}
+                            >{#each [1, 3, 8, 15, 30, 60, 0] as n}<option value={n}
+                                    >{n || t('읽은 범위 전체', 'All read text')}</option
+                                >{/each}</select
                         ></label
                     >
                     {#if parts.length}
                         <small
                             >#{parts[0].line.at + 1} – {end + 1} · {turnsOf(parts.map((e) => e.line)).length}{t(
-                                '개 본문 · 온전한 메시지만 포함',
-                                ' whole messages'
+                                '개 본문 · 읽은 범위',
+                                ' messages within your reading boundary'
                             )}</small
                         >
-                        <SendPreview {ko} {model} requests={[input]} />
+                        <p>
+                            {t(
+                                '초안 → 원문 대조 → 수정본. 긴 글은 묶음별로 검토해요. 다음 요청엔 앞 단계의 결과가 함께 들어가요.',
+                                'Draft → check evidence → revise. Each batch passes its verified recap to the next. Previews omit intermediate results.'
+                            )}
+                        </p>
+                        {#if completedSteps.length && !controller}
+                            <div class="st-note st-row">
+                                <small
+                                    >{completedSteps.length} / {plan.groups.length * 3}
+                                    {t(
+                                        '단계까지 확인했어요. 이 창을 닫으면 중간 결과는 사라져요.',
+                                        'steps checked. Progress lasts until you close this view.'
+                                    )}</small
+                                >
+                                <button onclick={() => (pending = undefined)}>{t('처음부터', 'Start over')}</button>
+                            </div>
+                        {/if}
+                        <SendPreview {ko} {model} {requests} />
+                        {#if phase}<strong role="status">{phase}</strong>{/if}
                         {#if controller}<button onclick={() => controller.abort()}>{t('중지', 'Stop')}</button>
                         {:else}<button
                                 class="st-primary"
                                 disabled={!book.ready || book.failed || !model.key}
-                                onclick={summarize}>{t('요약 요청', 'Request summary')}</button
+                                onclick={summarize}
+                                >{completedSteps.length
+                                    ? t('이어서 요약', 'Resume recap')
+                                    : t('요약 요청', 'Request summary')} · {requests.length}{t('회', ' calls')}</button
                             >{/if}
-                    {:else}<small
-                            >{t(
-                                '마지막 본문이 너무 길어 원문으로만 표시해요.',
-                                'The last reply is too long to include. Showing the original text.'
-                            )}</small
-                        >{/if}
+                    {:else}<small>{t('읽은 본문이 아직 없어요.', 'No read passages yet.')}</small>{/if}
                 </section>
             {/if}
         {:else if desk.end < 0}

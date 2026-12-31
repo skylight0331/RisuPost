@@ -41,8 +41,8 @@ export function findArt(items: Illustration[], term: string, filter: 'all' | 'fa
     const needle = term.trim().toLowerCase()
     return items.filter(i => {
         if (filter === 'fav' && !i.favorite || filter === 'attached' && !i.attached || filter === 'loose' && i.attached) return false
-        return !needle || [i.scene, i.provider, i.cast, i.style, i.extra, i.subTags, i.auxiliaryTags, i.negative, i.seed, i.caption, ...castCards(i.characters).filter(c => c.enabled).flatMap(c =>
-            [c.name, c.aliases, appearance(c), c.outfits.find(o => o.id === c.outfit)?.name])].some(s =>
+        return !needle || [i.scene, i.provider, i.model, i.cast, i.style, i.extra, i.subTags, i.auxiliaryTags, i.negative, i.seed, i.caption, ...castCards(i.characters).filter(c => c.enabled).flatMap(c =>
+            [c.name, c.formName, c.aliases, appearance(c), c.outfits.find(o => o.id === c.outfit)?.name])].some(s =>
             (typeof s === 'string' || typeof s === 'number') && String(s).toLowerCase().includes(needle))
     })
 }

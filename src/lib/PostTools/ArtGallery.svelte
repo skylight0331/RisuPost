@@ -5,22 +5,25 @@
     import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, MessageSquareTextIcon, DownloadIcon, ImageIcon, ImagesIcon, LinkIcon,
         SearchIcon, StarIcon, Trash2Icon, UnlinkIcon, UploadIcon, ZoomInIcon, ZoomOutIcon } from '@lucide/svelte'
     import type { Chat } from 'src/ts/storage/databaseTypes'
-    import { artRequest, normalizeLook, providers, type Illustration } from 'src/ts/postTools/illustrations'
+    import { artId,artRequest, normalizeLook, providers, type Illustration } from 'src/ts/postTools/illustrations'
     import { findArt } from 'src/ts/postTools/artStudio'
     import { allowsScene, sceneParagraphs, sourceOf } from 'src/ts/postTools/sceneSources'
     import { comicPage, type ComicPage, type renderComic } from 'src/ts/postTools/comic'
     import ComicLettering from './ComicLettering.svelte'
+    import ArtComparison from './ArtComparison.svelte'
     import ArtImage from './ArtImage.svelte'
+    import ArtShare from './ArtShare.svelte'
     import ArtPrompt from './ArtPrompt.svelte'
 
     let { chat, ko, items, picked = $bindable(), target = $bindable(), locked, canReference,
-        upload, revise, download, link, forget, reletter, useReference }: {
+        upload, revise, download, link, forget, reletter, useReference,redraw }: {
         chat: Chat, ko: boolean, items: Illustration[], picked: string, target: number, locked: boolean, canReference: boolean
         upload: () => void
         revise: (item: Illustration, change: Pick<Illustration,'favorite' | 'caption'>) => void
         download: (item: Illustration) => void, forget: (item: Illustration) => void
         link: (item: Illustration, on: boolean, paragraph?: number) => void
         reletter: (item: Illustration, page: ComicPage, image: Awaited<ReturnType<typeof renderComic>>) => Promise<boolean>
+        redraw: (item:Illustration,at:number)=>void
         useReference: (item: Illustration) => void
     } = $props()
 
@@ -30,6 +33,7 @@
     let shape = $state('')
     let oldest = $state(false)
     let limit = $state(24)
+    let comparing=$state('')
     let zoom = $state(1)
     let caption = $state('')
     let removing = $state(false)
@@ -42,6 +46,7 @@
         return oldest ? list.reverse() : list
     })
     const item = $derived(items.find(i => i.ref === picked))
+    const previous=$derived(item?.parentImage?items.find(img=>artId(img.ref)===item.parentImage):undefined)
     const sequence = $derived(hits.some(i => i.ref === picked) ? hits : items)
     const index = $derived(sequence.findIndex(i => i.ref === picked))
     const paragraphs = $derived(item ? sceneParagraphs(chat, target - 1) : [])
@@ -72,7 +77,7 @@
     }
     function touchStart(e: TouchEvent) {
         const finger = e.touches[0]
-        start = zoom === 1 && e.touches.length === 1 ? { x: finger.clientX, y: finger.clientY } : undefined
+        start = comparing!==picked&&zoom === 1 && e.touches.length === 1 ? { x: finger.clientX, y: finger.clientY } : undefined
     }
     function touchEnd(e: TouchEvent) {
         if (!start || !e.changedTouches.length) return
@@ -101,10 +106,14 @@
             </div>
             {#key picked}
                 <div class="canvas scroll" role="group" aria-label={t('삽화 확대 보기','Image viewer')} ontouchstart={touchStart} ontouchend={touchEnd}>
+                    {#if previous&&comparing===picked}
+                        <div class="comparison"><ArtComparison {item} {previous} {ko}/></div>
+                    {:else}
                     <button class="enlarge" class:zoomed={zoom > 1} aria-label={t('그림 확대 또는 맞춤','Toggle zoom')}
                         style:width={zoom*100 + '%'} style:height={zoom*100 + '%'} onclick={() => zoom = zoom === 1 ? 2 : 1}>
                         <ArtImage {item} {ko}/>
                     </button>
+                    {/if}
                 </div>
             {/key}
             <div class="controls line nav">
@@ -122,7 +131,7 @@
                             onclick={() => revise(item,{ favorite: !item.favorite })}>
                             <StarIcon size={17} fill={item.favorite ? 'currentColor' : 'none'}/>
                         </button>
-                        <button class="ico" aria-label={t('원본 저장','Download')} title={t('원본 저장','Download')} onclick={() => download(item)}><DownloadIcon size={17}/></button>
+                        <button class="ico" aria-label={t('원본 저장','Download')} title={t('원본 저장 · 생성 기록이 포함될 수 있어요','Download original · May include generation notes')} onclick={() => download(item)}><DownloadIcon size={17}/></button>
                     </div>
                 </div>
                 <div class="line">
@@ -131,10 +140,22 @@
                         <CheckIcon size={15}/>{t('이름 저장','Save name')}
                     </button>
                 </div>
+                {#key item.ref}<ArtShare {item} {ko} {locked}/>{/key}
                 <dl>
                     <div><dt>{t('제공자','Provider')}</dt><dd>{label(item)}</dd></div>
                     <div><dt>{t('해상도','Size')}</dt><dd>{item.width} × {item.height}</dd></div>
                     {#if item.seed != null}<div><dt>{t('시드','Seed')}</dt><dd>{item.seed}</dd></div>{/if}
+                    {#if Array.isArray(item.referenceLog)&&item.referenceLog.length}
+                        <div><dt>{t('사용한 참조','References')}</dt>
+                            <dd>{#each item.referenceLog as ref}
+                                {#if ref&&typeof ref.type==='string'&&Number.isFinite(ref.strength)}
+                                    <p>{ref.title||ref.type} · {ref.type} × {ref.strength}</p>
+                                {/if}
+                            {/each}</dd>
+                        </div>
+                    {:else if item.usedReference}
+                        <div><dt>{t('사용한 참조','References')}</dt><dd>{t('원본 이미지','Source image')}</dd></div>
+                    {/if}
                     {#if comicPage(item.comic)}<div><dt>{t('만화','Comic')}</dt><dd>{item.comic.frames.length}{t('컷',' panels')}</dd></div>{/if}
                     {#if item.source}<div><dt>{t('출처','Source')}</dt><dd>{sourceAt < 0 ? t('변경됨','Changed') : '#' + (sourceAt+1)}{item.paragraph ? ' · ' + item.paragraph + t('문단','¶') : ''}</dd></div>{/if}
                 </dl>
@@ -150,6 +171,10 @@
                 {:else if item.scene}
                     <p class="description">{item.scene}</p>
                     <ArtPrompt {ko} request={artRequest(item.scene, normalizeLook(item), item.provider, item.model)}/>
+                {/if}
+                {#if previous}<button class:pick={comparing===picked} aria-pressed={comparing===picked} onclick={()=>{zoom=1;comparing=comparing===picked?'':picked}}>{t('이전 그림과 비교','Compare with previous image')}</button>{/if}
+                {#if !item.comic&&!item.stageTarget&&item.scene&&sourceAt>=0&&allowsScene(chat,sourceAt)}
+                    <button class="pick" disabled={locked} onclick={()=>redraw(item,sourceAt)}>{t('프롬프트 수정 · 다시 그리기','Edit prompt and redraw')}</button>
                 {/if}
                 {#if canReference}<button disabled={locked} onclick={() => useReference(item)}><ImageIcon size={15}/>{t('다음 삽화에 참조하기','Use for next illustration')}</button>{/if}
                 {#if item.attached}
@@ -230,6 +255,7 @@
 {/if}
 
 <style>
+    .comparison {width:100%;align-self:center}
     .library { padding:20px 26px 26px; flex:1 }
     .filters { margin-bottom:20px }
     .filters .search { flex:1 1 210px; position:relative }

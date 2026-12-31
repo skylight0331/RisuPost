@@ -10,6 +10,7 @@
         belowTopBar, clampPos, fromPlacement, insetBounds, isDoubleTap, loadPrefs, nudge, passedThreshold, savePrefs, toPlacement,
         type Bounds, type CardPrefs, type Pos, type Size, type Tap,
     } from 'src/ts/notifications/genCardPlacement'
+    import { cardLayer } from 'src/ts/notifications/cardLayer'
     import GenerationCard from './GenerationCard.svelte'
 
     let { cards, phone, defaultStyle }: { cards: GenerationRecord[], phone: boolean, defaultStyle: string } = $props()
@@ -17,6 +18,7 @@
 
     let prefs = $state<CardPrefs>(loadPrefs())
     let el = $state<HTMLDivElement>()
+    let chatBar = $state(false)
     let size = $state<Size>({ w: 0, h: 0 })
     let bounds = $state<Bounds>({ left: 0, top: 0, right: 0, bottom: 0 })
     /** Live place while a drag runs (px, top-left). */
@@ -55,7 +57,11 @@
         const vp = vv
             ? { left: Math.max(0, vv.offsetLeft), top: Math.max(0, vv.offsetTop), width: Math.min(vv.width, iw), height: Math.min(vv.height, ih) }
             : { left: 0, top: 0, width: iw, height: ih }
-        return belowTopBar(insetBounds(vp, safeArea()), topBarBottom())
+        const top = topBarBottom()
+        // The back and inspector buttons remain usable while a model is
+        // working, without pushing the unpinned stack down by a whole toolbar.
+        chatBar = top > 0 && !document.querySelector('.story-frame, dialog[open], [role="dialog"][aria-modal="true"]')
+        return belowTopBar(insetBounds(vp, safeArea()), top)
     }
     // New UI's top bar (back arrow, chat panel button) stays uncovered.
     function topBarBottom(): number {
@@ -265,8 +271,8 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="nt-gen-stack" bind:this={el} data-phone={phone} data-placed={placed} data-collapsed={prefs.collapsed}
-    data-dragging={!!dragPos} style={style || undefined} aria-live="polite" data-generation-cards
+<div class="nt-gen-stack nt-scope" use:cardLayer bind:this={el} data-phone={phone} data-placed={placed} data-collapsed={prefs.collapsed}
+    data-chatbar={chatBar} data-dragging={!!dragPos} style={style || undefined} aria-live="polite" data-generation-cards
     {onpointerdown} {onclickcapture} {onkeydown}>
     {#each cards as rec (rec.id)}
         <GenerationCard {rec} collapsed={prefs.collapsed} ontogglecollapse={toggleCollapsed} />

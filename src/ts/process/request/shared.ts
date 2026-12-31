@@ -140,24 +140,27 @@ export function applyAdditionalParameters<T extends Record<string, any>>(
 // key (deltas are folded upstream), so the last chunk holds the complete reply.
 // Used by callers that requested a streaming wire request but want a single
 // string result (trigger/Lua collectors, per-preset decoupled streaming).
-export async function collectStreamingText(stream: ReadableStream<{ [key: string]: string }>): Promise<string> {
+export async function collectStreamingText(stream: ReadableStream<{ [key: string]: string }>, signal?: AbortSignal): Promise<string> {
     const reader = stream.getReader()
     let lastChunk = ''
-
-    while (true) {
-        const { done, value } = await reader.read()
-        if (value) {
-            const firstKey = Object.keys(value).find((key) => !key.startsWith('__'))
-            if (firstKey) {
-                lastChunk = value[firstKey] ?? lastChunk
+    const abort = () => { void reader.cancel(signal?.reason).catch(() => {}) }
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+    try {
+        while (true) {
+            signal?.throwIfAborted()
+            const { done, value } = await reader.read()
+            signal?.throwIfAborted()
+            if (value) {
+                const firstKey = Object.keys(value).find((key) => !key.startsWith('__'))
+                if (firstKey) lastChunk = value[firstKey] ?? lastChunk
             }
+            if (done) return lastChunk
         }
-        if (done) {
-            break
-        }
+    } finally {
+        signal?.removeEventListener('abort', abort)
+        reader.releaseLock()
     }
-
-    return lastChunk
 }
 
 export function applyParameters(

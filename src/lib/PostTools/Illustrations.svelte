@@ -18,6 +18,8 @@
     import { artId, artSupport, gallery, decodeIllustrationBytes, normalizeLook, saveIllustration,
         removeIllustration, inlineIllustration, type Illustration } from 'src/ts/postTools/illustrations'
     import { screenRest } from 'src/ts/sync/screenRest.svelte'
+    import ArtRecovery from './ArtRecovery.svelte'
+    import ArtDesk from './ArtDesk.svelte'
     import ArtGallery from './ArtGallery.svelte'
     import './illustration.css'
 
@@ -32,6 +34,7 @@
     const pending = $derived(chat.postArt?.pending)
     const pendingAt = $derived(pending?.source?.id ? chat.message.findIndex(m => m.chatId === pending.source.id) : -1)
     const run = $derived(pendingAt >= 0 ? pendingRun(chat,pendingAt) : undefined)
+    let composing=$state<{at:number;paragraph?:number;original?:Illustration}>()
     let target = $state(1)
     let picked = $state('')
     let busy = $state.raw<AbortController>()
@@ -42,6 +45,11 @@
     const locked = $derived(!!busy || screenRest.resting || !!chat.isStreaming)
     onMount(() => {
         target = turn != null && chat.message[turn] ? turn + 1 : Math.max(chat.message.length, 1)
+        if(art?.compose&&turn!=null&&chat.message[turn]){
+            const current=items.find(item=>item.ref===art.ref&&!item.comic&&!item.stageTarget&&
+                item.source?.id===chat.message[turn].chatId&&item.source.hash===sourceOf(chat.message[turn]).hash)
+            composing={at:turn,paragraph:art.paragraph,original:current}
+        }
         if (art?.ref) picked = art.ref
         else if (turn != null) picked = inlineIllustration(chat, chat.message[turn])?.ref ?? ''
     })
@@ -132,6 +140,10 @@
 </script>
 
 <div class="art-ui gallery">
+    {#if composing}
+        <ArtDesk {char} {chat} {ko} {...composing} onback={ref=>{if(ref)picked=ref;composing=undefined}}/>
+    {:else}
+    <ArtRecovery {chat} {char} {ko} done={item=>picked=item.ref}/>
     <input type="file" hidden multiple bind:this={files} accept="image/png,image/jpeg,image/webp,image/avif" onchange={importImages}/>
     <div class="bar line">
         <div class="flexible line">
@@ -163,7 +175,8 @@
         </div>
     {/if}
     <ArtGallery {chat} {ko} {items} bind:picked bind:target {locked} {canReference} {revise} {download} {link} {forget} {reletter}
-        upload={() => files.click()} useReference={item => nextReference.set(chat,{ item, strength:.6 })}/>
+        redraw={(original,at)=>composing={at,original}} upload={() => files.click()} useReference={item => nextReference.set(chat,{ item, strength:.6 })}/>
+    {/if}
 </div>
 <style>
     .gallery { flex:1; min-height:0; display:flex; flex-direction:column }

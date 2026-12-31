@@ -39,7 +39,7 @@ export const searchManifestEntries: ManualSearchEntry[] = [
     {
         id: 'manual.page.stories',
         label: () => DBState.db.language === 'ko' ? '읽기와 이야기 도구' : 'Reading & story tools',
-        keywords: ['읽기','책갈피','이북','리더','비주얼노벨','세계관','위키','인물관계도','사건 연표','부분 수정','문단','연필','답변 교정','복귀','브리핑','웹툰','망가','ebook','reader','visual novel','world wiki','briefing','proofread','paragraph','story','comic','webtoon','manga'],
+        keywords: ['읽기','책갈피','이북','리더','비주얼노벨','픽셀','픽셀 배경','일반 채팅 배경','날씨','pixel scenery','pixel background','세계관','위키','인물관계도','사건 연표','부분 수정','문단','연필','답변 교정','복귀','브리핑','웹툰','망가','ebook','reader','visual novel','world wiki','briefing','proofread','paragraph','story','comic','webtoon','manga'],
         route: SettingsRoute.Stories,
     },
     {

@@ -3,6 +3,8 @@
 import * as SQL from '@journeyapps/wa-sqlite'
 import init from '@journeyapps/wa-sqlite/dist/wa-sqlite-async.mjs'
 import wasmUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite-async.wasm?url'
+import jspiUrl from '@journeyapps/wa-sqlite/dist/wa-sqlite-jspi.wasm?url'
+import { yieldTask } from '../gui/yieldTask'
 import { FacadeVFS } from '@journeyapps/wa-sqlite/src/FacadeVFS.js'
 import type { SourceFile } from './files'
 
@@ -83,8 +85,23 @@ export interface ReadDatabase {
     close(): Promise<void>
 }
 
+async function sqliteModule(wasmBinary?: Uint8Array) {
+    if (wasmBinary) return init({ wasmBinary })
+    // New WebViews support native promise integration. Keep Asyncify for
+    // older clients (including builds with only partial JSPI support).
+    if ('Suspending' in WebAssembly && 'promising' in WebAssembly) {
+        try {
+            const { default: initNative } = await import('@journeyapps/wa-sqlite/dist/wa-sqlite-jspi.mjs')
+            return await initNative({ locateFile: () => jspiUrl })
+        } catch {
+            /* use the portable module */
+        }
+    }
+    return init({ locateFile: () => wasmUrl })
+}
+
 export async function openDatabase(file: SourceFile, wasmBinary?: Uint8Array): Promise<ReadDatabase> {
-    const wasm = await init(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl })
+    const wasm = await sqliteModule(wasmBinary)
     const api = SQL.Factory(wasm)
     const vfs = new TransferVFS(wasm, file)
     await vfs.isReady()
@@ -112,13 +129,20 @@ export async function openDatabase(file: SourceFile, wasmBinary?: Uint8Array): P
                 if (closed) throw new Error('expired')
                 operations = 0
                 const out: Row[] = []
+                let lastYield = performance.now()
                 try {
                     for await (const stmt of api.statements(db, sql)) {
                         api.bind_collection(stmt, args)
                         const names = api.column_names(stmt)
                         while ((await api.step(stmt)) === SQL.SQLITE_ROW) {
                             const values = api.row(stmt)
-                            out.push(Object.fromEntries(names.map((key, i) => [key, values[i]])))
+                            const row: Row = Object.create(null)
+                            for (let i = 0; i < names.length; i++) row[names[i]] = values[i]
+                            out.push(row)
+                            if (out.length % 512 === 0 && performance.now() - lastYield > 20) {
+                                await yieldTask()
+                                lastYield = performance.now()
+                            }
                             if (out.length > 1_000_000) throw new Error('limit')
                         }
                     }

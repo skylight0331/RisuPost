@@ -143,6 +143,7 @@ async function inspect(
         }
         if (!plan.segments.length) throw new Error('format')
         const answer = await assist({
+            activity: 'repair',
             char,
             chat,
             request: plan.request,

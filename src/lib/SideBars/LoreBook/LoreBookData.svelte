@@ -12,6 +12,8 @@
     import { tokenizeAccurate } from "src/ts/tokenizer";
     import { DBState } from "src/ts/stores.svelte";
     import LoreBookList from "./LoreBookList.svelte";
+    import { getContext } from 'svelte'
+    import { loreFindContext, type LoreFindState } from 'src/ts/search/findLore'
     import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
     import { ChevronDownIcon, ChevronRightIcon, InfoIcon, Trash2Icon } from "@lucide/svelte";
     import type { MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
@@ -27,7 +29,7 @@
         isOpen?: boolean;
         openFolders?: number;
         isLastInContainer?: boolean;
-        searchQuery?: string;
+        ancestors?: string[];
     }
 
     let {
@@ -41,10 +43,12 @@
         isOpen = false,
         openFolders = 0,
         isLastInContainer = false,
-        searchQuery = ''
+        ancestors = []
     }: Props = $props();
     
-    let open = $derived(isOpen)
+    const finder = getContext<LoreFindState | undefined>(loreFindContext)
+    const activeField = $derived(finder?.current?.book === value ? finder.current.field : null)
+    const open = $derived(isOpen || finder?.open.has(value))
 
     let tokens = $state(0)
     let tokenTimer: ReturnType<typeof setTimeout> | null = null
@@ -105,15 +109,10 @@
     }
     // The header buttons' steps, also used by the right-click menu (0.7.5).
     function toggleOpen() {
-        value.secondkey = value.secondkey ?? ''
-        if(!open){
-            open = true
-            onOpen(value.mode !== 'folder') // If not a folder, pass true
-        }
-        else{
-            open = false
-            onClose(value.mode !== 'folder') // If not a folder, pass true
-        }
+        const wasOpen = open
+        if (finder?.open.has(value)) finder.dismiss()
+        if (isOpen) onClose(value.mode !== 'folder')
+        else if (!wasOpen) onOpen(value.mode !== 'folder')
     }
 
     function toggleAlwaysActive() {
@@ -189,12 +188,12 @@
         'pb-2 mb-2 border-b border-b-selected last:pb-0 last:mb-0 last:border-0'
 )}
     class:no-sort={value.mode === 'folder' && openFolders > 0}
-    data-risu-idx={idx} data-risu-idgroup={idgroup}
+    data-risu-idx={idx} data-risu-idgroup={idgroup} data-rp-lore-entry={idx} data-rp-found-field={activeField ?? undefined}
 >
     <div class="flex items-center transition-colors w-full p-1" use:contextMenu={{ items: headerMenu, label: language.contextMenu.loreMenu }}>
 
     {#if value.mode !== 'child'}
-        <button class="endflex valuer border-darkborderc flex items-center" onclick={toggleOpen}>
+        <button class="endflex valuer border-darkborderc flex items-center" aria-expanded={!!open} onclick={toggleOpen}>
             {#if value.mode === 'folder'}
                 {#if open}
                     <FolderOpen size={20} class="mr-1" />
@@ -248,10 +247,12 @@
         {#if value.mode === 'folder'}
         <div class="border-0 outline-hidden w-full mt-2 flex flex-col mb-2">
             <span class="text-textcolor mt-6 mb-2">{language.folderName}</span>
-            <TextInput bind:value={value.comment}/>
+            <div class="relative flex flex-col" data-rp-lore-field="comment"><TextInput bind:value={value.comment}/></div>
 
             <div class="mt-4">
-                <LoreBookList externalLoreBooks={externalLoreBooks} showFolder={value.key} searchQuery={searchQuery} />
+                {#if value.key && !ancestors.includes(value.key)}
+                    <LoreBookList {externalLoreBooks} showFolder={value.key} ancestors={[...ancestors, value.key]} />
+                {/if}
             </div>
             
             <div class="mt-2 flex gap-1">
@@ -275,17 +276,20 @@
         {:else}
         <div class="border-0 outline-hidden w-full mt-2 flex flex-col mb-2">
             <span class="text-textcolor mt-6">{language.name} <Help key="loreName"/></span>
-            <TextInput bind:value={value.comment}/>
-            {#if !value.alwaysActive}
+            <div class="relative flex flex-col" data-rp-lore-field="comment"><TextInput bind:value={value.comment}/></div>
+            {#if !value.alwaysActive || activeField === 'key'}
                 <span class="text-textcolor mt-6">{language.activationKeys} <Help key="loreActivationKey"/></span>
-                <span class="text-xs text-textcolor2">{language.activationKeysInfo}</span>
-                <TextInput bind:value={value.key}/>
-
-                {#if value.selective}
-                    <span class="text-textcolor mt-6">{language.SecondaryKeys}</span>
-                    <span class="text-xs text-textcolor2">{language.activationKeysInfo}</span>
-                    <TextInput bind:value={value.secondkey}/>
-                {/if}
+                <span class="text-xs text-textcolor2">{value.alwaysActive
+                    ? (DBState.db.language === 'ko' ? '항상 활성화 중이라 이 키워드는 사용하지 않아요.' : 'Inactive while Always active is on.')
+                    : language.activationKeysInfo}</span>
+                <div class="relative flex flex-col" data-rp-lore-field="key"><TextInput bind:value={value.key}/></div>
+            {/if}
+            {#if (value.selective && !value.alwaysActive) || activeField === 'secondkey'}
+                <span class="text-textcolor mt-6">{language.SecondaryKeys}</span>
+                <span class="text-xs text-textcolor2">{!value.selective || value.alwaysActive
+                    ? (DBState.db.language === 'ko' ? '현재 사용하지 않는 보조 키워드예요.' : 'This secondary key is inactive.')
+                    : language.activationKeysInfo}</span>
+                <div class="relative flex flex-col" data-rp-lore-field="secondkey"><TextInput bind:value={() => value.secondkey ?? '', text => value.secondkey = text}/></div>
             {/if}
             {#if !(value.activationPercent === undefined || value.activationPercent === null)}
                 <span class="text-textcolor mt-6">{language.activationProbability}</span>
@@ -301,7 +305,9 @@
             <span class="text-textcolor mt-4">{language.insertOrder} <Help key="loreorder"/></span>
             <NumberInput bind:value={value.insertorder} min={0} max={1000}/>
             <span class="text-textcolor mt-4 mb-2">{language.prompt}</span>
-            <TextAreaInput highlight autocomplete="off" bind:value={value.content} />
+            <div class="relative flex flex-col" data-rp-lore-field="content">
+                <TextAreaInput highlight autocomplete="off" bind:value={value.content} />
+            </div>
             <span class="text-textcolor2 mt-2 mb-2 text-sm">{tokens} {language.tokens}</span>
             <div class="flex items-center mt-4">
                 <Check bind:check={value.alwaysActive} name={language.alwaysActive}/>

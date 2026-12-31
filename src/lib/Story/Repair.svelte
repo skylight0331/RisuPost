@@ -159,6 +159,7 @@
                 settings === ruleSignature(rules) &&
                 snapshot === JSON.stringify(plan?.request)
             const raw = await assist({
+                activity: 'repair',
                 char: desk.char,
                 chat,
                 model: connection,

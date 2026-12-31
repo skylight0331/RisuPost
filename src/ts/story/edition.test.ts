@@ -2,17 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Chat } from '../storage/databaseTypes'
 import { storyLines } from './passages'
 import { sourceIndex } from './evidence'
-import {
-    episodePins,
-    composeEpisode,
-    alternate,
-    panelSets,
-    quoted,
-    splitLetter,
-    localCut,
-    validCut,
-    decodeBoard
-} from './edition'
+import { episodePins, composeEpisode, alternate, panelSets, quoted, splitLetter, localCut, validCut } from './edition'
+import { decodeBoard } from './comicRetake'
 import { compareScript, putBack } from './lettering'
 import { mangaSheet, webSheets, intersects, textRows, placeLetters } from './comicLayout'
 import { picturePlan, placePage } from './printPlan'

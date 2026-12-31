@@ -7,6 +7,8 @@ import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.sv
 import { pluginProcess, pluginV2 } from "../../plugins/pluginRegistry";
 import { raceAbort, runAwaitedPluginHook } from "../generationState";
 import { enterAuxRequest, inLane, yieldLane, type AuxRequestScope, type LaneHold } from "../generationPin";
+import { observeModel } from '../../notifications/observeModel'
+import type { ActivityInfo, ModelActivity } from '../../notifications/modelActivity'
 import { noteGenerationStage } from "../../notifications/generationTracker.svelte";
 import { getCurrentCharacter, getCurrentChat, getDatabase, type character, type MessageGenerationInfo } from "../../storage/database.svelte";
 import { tokenizeNum, encodeWithTokenizer } from "../../tokenizer";
@@ -58,6 +60,8 @@ export type ToolCall = {
 }
 
 interface requestDataArgument{
+    /** Display metadata only. Not part of the request body or chat log. */
+    activity?: ActivityInfo
     formated: OpenAIChat[]
     bias: {[key:number]:number}
     biasString?: [string,number][]
@@ -85,6 +89,8 @@ interface requestDataArgument{
     imageResponse?:boolean
     previewBody?:boolean
     staticModel?: string
+    /** Explicit preset requested by a plugin. Never fall back to the active chat. */
+    staticModelPresetId?: string
     escape?:boolean
     tools?: MCPTool[]
     rememberToolUsage?: boolean
@@ -176,13 +182,20 @@ export function isTruncatedFinishReason(reason?: string): boolean {
     return reason === 'length' || reason === 'max_tokens' || reason === 'MAX_TOKENS'
 }
 
+function requestActivity(arg: requestDataArgument, model: ModelModeExtended): ActivityInfo | undefined {
+    // The chat send has its own recoverable, persistent GenerationRecord.
+    if (arg.previewBody || (model === 'model' && (arg.realChatId || arg.generationInfo || (arg.laneHold && arg.chatId)))) return
+    return arg.activity ?? { kind: arg.moduleId ? 'module' : model === 'otherAx' ? 'submodel' : model ?? 'model' }
+}
+
 export async function requestChatData(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
     // 0.9.4: an aux request of a rotating send reads its own model as "the
     // main model" (encode()'s default, bias tokens), not the rotated one.
     const auxScope = model !== 'model' ? enterAuxRequest() : undefined
     if(auxScope) arg.auxScope = auxScope
     try {
-        return await requestChatDataLoop(arg, model, abortSignal)
+        return await observeModel(requestActivity(arg, model), abortSignal,
+            (signal, card) => requestChatDataLoop(arg, model, signal, card))
     }
     finally {
         if(auxScope){
@@ -192,7 +205,8 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
     }
 }
 
-async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
+async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null, card?: ModelActivity):Promise<requestDataResponse> {
+    let attempted = false
     const db = getDatabase()
     const fallBackModels:string[] = safeStructuredClone(db?.fallbackModels?.[model] ?? [])
     const tools = arg.tools ?? (await getTools())
@@ -316,7 +330,9 @@ async function requestChatDataLoop(arg:requestDataArgument, model:ModelModeExten
             if(rotationAttempt) mainArg.rotationModel = rotationModel
             else delete mainArg.rotationModel
             try {
-                da = await requestChatDataMain(mainArg, model, attemptSignal)
+                if (attempted) card?.attempt()
+                attempted = true
+                da = await dispatchModel(mainArg, model, attemptSignal, card)
             }
             catch(e){
                 unlinkAttempt?.()
@@ -562,8 +578,20 @@ export function reformater(formated:OpenAIChat[],modelInfo:LLMModel|LLMFlags[]){
 
 
 export async function requestChatDataMain(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null):Promise<requestDataResponse> {
+    return observeModel(requestActivity(arg, model), abortSignal, (signal, card) => dispatchModel(arg, model, signal, card))
+}
+
+async function dispatchModel(arg:requestDataArgument, model:ModelModeExtended, abortSignal:AbortSignal=null, card?: ModelActivity):Promise<requestDataResponse> {
     const db = getDatabase()
     const targ:RequestDataArgumentExtended = arg
+
+    if (arg.staticModelPresetId !== undefined) {
+        const preset = db.modelPresets?.find(item => item.id === arg.staticModelPresetId)
+        if (!preset || !arg.staticModelPresetId || arg.staticModel !== undefined) {
+            return { type: 'fail', noRetry: true, result: 'The selected model preset is unavailable.' }
+        }
+        return requestModelPreset(targ, preset, abortSignal, model, card)
+    }
 
     // P4 dual-regime dispatch (plan v6 §7). Resolve the per-chat ModelPreset
     // binding BEFORE any classic model selection so a binding chat never touches
@@ -574,7 +602,7 @@ export async function requestChatDataMain(arg:requestDataArgument, model:ModelMo
         const currentChat = getCurrentChat()
         const binding = resolveChatModelBinding(currentChat, model, arg.moduleId)
         if(binding.kind === 'modelPreset'){
-            return requestModelPreset(targ, applyPromptPresetParams(binding.preset, currentChat, model), abortSignal, model)
+            return requestModelPreset(targ, applyPromptPresetParams(binding.preset, currentChat, model), abortSignal, model, card)
         }
         if(binding.kind === 'block'){
             return {
@@ -598,6 +626,7 @@ export async function requestChatDataMain(arg:requestDataArgument, model:ModelMo
 
     targ.aiModel = arg.staticModel ? arg.staticModel : (classicModel ?? db.aiModel)
     targ.modelInfo = getModelInfo(targ.aiModel)
+    card?.model(targ.modelInfo?.name)
     arg.auxScope?.setModel(targ.aiModel)
 
     if(arg.blockPlugins && targ.modelInfo.id.startsWith('pluginmodel:::')){
@@ -867,7 +896,7 @@ function toAdapterToolDef(tool: MCPTool): AdapterToolDef {
 // byte) — see preset/adapter/reasoning.ts.
 const formatPresetReasoning = formatReasoningParts
 
-async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelPreset, abortSignal:AbortSignal=null, mode:ModelModeExtended='model'):Promise<requestDataResponse> {
+async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelPreset, abortSignal:AbortSignal=null, mode:ModelModeExtended='model', card?: ModelActivity):Promise<requestDataResponse> {
     const credential = buildModelPresetCredential(preset)
     const kind = preset.profileSnapshot.adapterKind
     // Actual wire model id, for logs and generationInfo. The preset NAME was
@@ -890,6 +919,7 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
     // crypto.randomUUID (secure-context only — would throw on remote HTTP and
     // break the aux request before the try). Reporting is gated by db.showRequestStatus.
     const genId = arg.chatId ?? `aux-${uuidv4()}`
+    card?.model(preset.name, genId)
     const statusKind = toRequestKind(mode)
     const reportStatus = statusEnabled() && !!genId
 
@@ -1125,7 +1155,7 @@ async function requestModelPreset(arg:RequestDataArgumentExtended, preset:ModelP
             anthropicCache1h: getDatabase().claude1HourCaching === true,
         }
         if (reportStatus) {
-            safeStatus(() => startStatus(genId, { kind: statusKind, label: preset.name, chatId: arg.realChatId, phase: 'connecting', now: Date.now() }))
+            safeStatus(() => startStatus(genId, { activityId: card?.id, kind: statusKind, label: preset.name, chatId: arg.realChatId, phase: 'connecting', now: Date.now() }))
         }
         if(useStreaming){
             const gen = streamModelPreset(kind, preset, options, credential)
@@ -1252,7 +1282,8 @@ export async function testModelPreset(preset: ModelPreset, message: string, abor
         logSource: 'test',
     }
     const start = performance.now()
-    const res = await requestModelPreset(arg, preset, abortSignal)
+    const res = await observeModel({ kind: 'test' }, abortSignal,
+        (signal, card) => requestModelPreset(arg, preset, signal, 'model', card))
     const latencyMs = Math.round(performance.now() - start)
     // useStreaming:false + no tools guarantees a success/fail (never streaming/multiline),
     // but fall through defensively rather than asserting the union.

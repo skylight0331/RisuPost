@@ -1,8 +1,9 @@
 <script lang="ts">
     import { type loreBook } from "src/ts/storage/database.svelte";
-    import { DBState } from 'src/ts/stores.svelte';
+    import { getContext } from 'svelte'
+    import { SvelteSet } from 'svelte/reactivity'
+    import { loreFindContext, type LoreFindState } from 'src/ts/search/findLore'
     import LoreBookData from "./LoreBookData.svelte";
-    import { selectedCharID } from "src/ts/stores.svelte";
     import Sortable from 'sortablejs/modular/sortable.core.esm.js';
     import { onDestroy, onMount, tick } from "svelte";
     import { sleep, sortableOptions } from "src/ts/util";
@@ -10,39 +11,35 @@
     import { notifyError } from "src/ts/alert";
     import { getLoreBookSubtree } from "src/ts/process/lorebookFolders";
 
-    let reinitializeSortable = false;
 
     const removeBook = (lore: loreBook[], book: loreBook) => {
         const removed = getLoreBookSubtree(lore, book)
-        for (const item of removed) {
-            if (openedRefs.has(item)) {
-                onClose(item.mode !== 'folder', item)
-            }
-        }
+        for (const item of removed) openedRefs.delete(item)
 
         // Recursive lists share this array with the owning character, chat, or global lorebook.
         lore.splice(0, lore.length, ...lore.filter(item => !removed.has(item)))
     }
 
     interface Props {
-        globalMode?: boolean;
-        submenu?: number;
-        externalLoreBooks?: loreBook[];
+        externalLoreBooks: loreBook[];
         showFolder?: string;
-        searchQuery?: string;
+        ancestors?: string[];
     }
 
-    let { globalMode = false, submenu = 0, externalLoreBooks = null, showFolder = '', searchQuery = '' }: Props = $props();
-    const normalizedSearch = $derived(searchQuery.trim().toLocaleLowerCase());
-    function matchesLoreSearch(book: loreBook, allBooks: loreBook[]): boolean {
-        if (!normalizedSearch) return true;
-        const hay = `${book.comment ?? ''}\n${book.key ?? ''}\n${book.secondkey ?? ''}\n${book.content ?? ''}`.toLocaleLowerCase();
-        if (hay.includes(normalizedSearch)) return true;
-        if (book.mode === 'folder') {
-            return allBooks.some(child => child.folder === book.key && matchesLoreSearch(child, allBooks));
-        }
-        return false;
+    let { externalLoreBooks, showFolder = '', ancestors = [] }: Props = $props()
+    const finder = getContext<LoreFindState | undefined>(loreFindContext)
+    const visible = $derived(finder?.visible)
+    // Filtering unmounts entire branches. Keep user folds at the root so a
+    // hidden, manually expanded subfolder reappears exactly as it was.
+    const openedRefs = finder?.manual ?? new SvelteSet<loreBook>()
+    const opened = $derived(Array.from(openedRefs).filter(book =>
+        (book.folder || '') === showFolder && externalLoreBooks.includes(book)))
+    const openFolders = $derived(opened.filter(book => book.mode === 'folder').length)
+    const dragDisabled = $derived(!!visible || opened.length > openFolders)
+    function listed(book: loreBook) {
+        return (book.folder || '') === showFolder && (!visible || visible.has(book))
     }
+    const lastVisible = $derived(externalLoreBooks.filter(listed).at(-1))
     let stb: Sortable = null
     let ele: HTMLDivElement = $state()
     let sorted = $state(0)
@@ -65,25 +62,8 @@
         }
         
         // 4. Calculate expected number of child elements
-        let expectedElements = 0;
-        if (externalLoreBooks) {
-            expectedElements = externalLoreBooks.filter(item => 
-                (!showFolder && !item.folder) || (showFolder === item.folder)
-            ).length;
-        } else if (submenu === 1) {
-            expectedElements = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore.filter(item => 
-                (!showFolder && !item.folder) || (showFolder === item.folder)
-            ).length;
-        } else if (globalMode) {
-            expectedElements = DBState.db.loreBook[DBState.db.loreBookPage].data.filter(item => 
-                (!showFolder && !item.folder) || (showFolder === item.folder)
-            ).length;
-        } else {
-            expectedElements = DBState.db.characters[$selectedCharID].globalLore.filter(item => 
-                (!showFolder && !item.folder) || (showFolder === item.folder)
-            ).length;
-        }
-        
+        const expectedElements = externalLoreBooks.filter(listed).length
+
         // 5. Wait until all child elements are rendered (max 200ms)
         let attempts = 0;
         const maxAttempts = 20;
@@ -116,9 +96,7 @@
             await sleep(100);
         }
         
-        // Reactivate drag function only when lorebook detail is not open
-        // (drag should be disabled when detail is open)
-        if (openedDetails === 0) {
+        if (ele?.isConnected) {
             try {
                 createStb(); // Create new SortableJS instance
             } catch (error) {
@@ -137,6 +115,7 @@
     const createStb = () => {
         stb = Sortable.create(ele, {
             ...sortableOptions,
+            disabled: dragDisabled,
             group: 'lorebook',        // Enable cross-container drag
             swapThreshold: 0.9,      // More sensitive drag response
             preventOnFilter: false, // Allow click events on filtered elements
@@ -192,22 +171,7 @@
                 const newIndex = evt.newIndex; // Drag end index provided by SortableJS
                 
                 // ===== Stage 3: Identify current data array =====
-                // Select the correct data array based on component props and state
-                let currentArray: loreBook[];
-                if (externalLoreBooks) {
-                    // Use externally passed lorebook array
-                    currentArray = externalLoreBooks;
-                } else if (submenu === 1) {
-                    // Use local chat lorebook
-                    currentArray = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore;
-                } else if (globalMode) {
-                    // Use global lorebook
-                    currentArray = DBState.db.loreBook[DBState.db.loreBookPage].data;
-                } else {
-                    // Use character global lorebook (default)
-                    currentArray = DBState.db.characters[$selectedCharID].globalLore;
-                }
-
+                const currentArray = externalLoreBooks
                 const sourceIdx = oldIndex; // Store SortableJS provided index
                 
                 let realSourceIdx = sourceIdx;
@@ -299,18 +263,9 @@
                       'Original Array:\n' + JSON.stringify(currentArray, null, 2) + '\n\n' +
                       'Final Sorted Array:\n' + JSON.stringify(newArray, null, 2));*/
 
-                // 4-4. Apply final changed array to appropriate data store
-                if (externalLoreBooks) {
-                    // Arrays passed as props must be modified internally to reflect in parent
-                    externalLoreBooks.splice(0, externalLoreBooks.length, ...newArray);
-                } else if (submenu === 1) {
-                    DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore = newArray;
-                } else if (globalMode) {
-                    DBState.db.loreBook[DBState.db.loreBookPage].data = newArray;
-                } else {
-                    DBState.db.characters[$selectedCharID].globalLore = newArray;
-                }
-                
+                // All nested lists share this array with the owning editor.
+                externalLoreBooks.splice(0, externalLoreBooks.length, ...newArray)
+
                 // ===== Stage 5: Force UI synchronization and SortableJS reinitialization =====
                 // Remove existing SortableJS instance (prevent DOM inconsistency due to data change)
                 await recreateStb()
@@ -321,50 +276,10 @@
 
 
     onMount(createStb)
-
-    let openedDetails = 0  // Count only lorebook details (for drag deactivation)
-    let openedRefs = $state(new Set()) // Track both folders + lorebooks (for UI state)
-    
-    // Derived state to calculate number of open folders
-    let openFolders = $derived(() => {
-        let count = 0
-        for (const ref of openedRefs) {
-            if (ref && typeof ref === 'object' && 'mode' in ref && ref.mode === 'folder') {
-                count++
-            }
-        }
-        return count
+    $effect(() => {
+        const disabled = dragDisabled
+        stb?.option('disabled', disabled)
     })
-    
-    const onOpen = (isDetail: boolean = true, bookRef?: any) => {
-        if (isDetail) {
-            // Disable drag only when lorebook detail opens
-            openedDetails += 1
-            if(stb){
-                try {
-                    stb.destroy()
-                } catch (error) {}
-            }
-    }
-        if (bookRef) {
-            openedRefs.add(bookRef)
-            openedRefs = new Set(openedRefs) // Trigger reactivity
-        }
-    }
-    const onClose = (isDetail: boolean = true, bookRef?: any) => {
-        if (isDetail) {
-            // Consider reactivating drag only when lorebook detail closes
-            openedDetails -= 1
-            if(openedDetails === 0){
-                createStb()
-            }
-        }
-        if (bookRef) {
-            openedRefs.delete(bookRef)
-            openedRefs = new Set(openedRefs) // Trigger reactivity
-        }
-    }
-
     onDestroy(() => {
         if(stb){
             try {
@@ -378,104 +293,23 @@
     <div class="border-solid border-selected p-2 flex flex-col border-1 rounded-md" 
          bind:this={ele} 
          data-show-folder={showFolder || ''}>
-        {#if globalMode}
-            <!-- Global (settings-page) lorebook: renders db.loreBook[loreBookPage].data.
-                 The script-side globalMode logic (counts, drag write-back) already
-                 targets this array; this branch was left empty and showed nothing. -->
-            {@const globalLore = DBState.db.loreBook[DBState.db.loreBookPage].data}
-            {@const visibleItems = globalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, globalLore))}
-            {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if globalLore.length === 0}
-                <span class="text-textcolor2">No Lorebook</span>
-            {:else}
-                {#each globalLore as book, i}
-                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, globalLore)}
-                        <LoreBookData idgroup={idgroup} bind:value={DBState.db.loreBook[DBState.db.loreBookPage].data[i]} idx={i}
-                        isOpen={openedRefs.has(book)}
-                        openFolders={openFolders()}
-                        isLastInContainer={book === lastVisibleItem}
-                        searchQuery={searchQuery}
-                        onRemove={() => removeBook(DBState.db.loreBook[DBState.db.loreBookPage].data, book)}
-                        onOpen={(isDetail = true) => onOpen(isDetail, book)}
-                        onClose={(isDetail = true) => onClose(isDetail, book)}
-                        bind:externalLoreBooks={DBState.db.loreBook[DBState.db.loreBookPage].data}/>
-                    {:else}
-                        <!-- Hidden marker for filtered items (for SortableJS) -->
-                        <div data-risu-idx={i} data-risu-idgroup={idgroup} style="display: none;"></div>
-                    {/if}
-                {/each}
-            {/if}
-        {:else if externalLoreBooks}
-            {@const visibleItems = externalLoreBooks.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, externalLoreBooks))}
-            {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if externalLoreBooks.length === 0}
-                <span class="text-textcolor2">No Lorebook</span>
-            {:else}
-                {#each externalLoreBooks as book, i}
-                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, externalLoreBooks)}
-                        <LoreBookData idgroup={idgroup} bind:value={externalLoreBooks[i]} idx={i} 
-                        isOpen={openedRefs.has(book)}
-                        openFolders={openFolders()}
-                        isLastInContainer={book === lastVisibleItem}
-                        searchQuery={searchQuery}
+        {#if externalLoreBooks.length === 0}
+            <span class="text-textcolor2">No Lorebook</span>
+        {:else}
+            {#each externalLoreBooks as book, i}
+                {#if listed(book)}
+                    <LoreBookData {idgroup} bind:value={externalLoreBooks[i]} idx={i}
+                        isOpen={openedRefs.has(book)} {ancestors}
+                        {openFolders} isLastInContainer={book === lastVisible}
                         onRemove={() => removeBook(externalLoreBooks, book)}
-                        onOpen={(isDetail = true) => onOpen(isDetail, book)}
-                        onClose={(isDetail = true) => onClose(isDetail, book)}
-                        bind:externalLoreBooks={externalLoreBooks} />
-                    {:else}
-                        <!-- Hidden marker for filtered items (for SortableJS) -->
-                        <div data-risu-idx={i} data-risu-idgroup={idgroup} style="display: none;"></div>
-                    {/if}
-                {/each}
-            {/if}
-        {:else if submenu === 0}
-            {@const charGlobalLore = DBState.db.characters[$selectedCharID].globalLore}
-            {@const visibleItems = charGlobalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, charGlobalLore))}
-            {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if charGlobalLore.length === 0}
-                <span class="text-textcolor2">No Lorebook</span>
-            {:else}
-                {#each charGlobalLore as book, i}
-                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, charGlobalLore)}
-                        <LoreBookData idgroup={idgroup} bind:value={DBState.db.characters[$selectedCharID].globalLore[i]} idx={i} 
-                        isOpen={openedRefs.has(book)}
-                        openFolders={openFolders()}
-                        isLastInContainer={book === lastVisibleItem}
-                        searchQuery={searchQuery}
-                        onRemove={() => removeBook(DBState.db.characters[$selectedCharID].globalLore, book)} 
-                        onOpen={(isDetail = true) => onOpen(isDetail, book)}
-                        onClose={(isDetail = true) => onClose(isDetail, book)}
-                        bind:externalLoreBooks={DBState.db.characters[$selectedCharID].globalLore}/>
-                    {:else}
-                        <!-- Hidden marker for filtered items (for SortableJS) -->
-                        <div data-risu-idx={i} data-risu-idgroup={idgroup} style="display: none;"></div>
-                    {/if}
-                {/each}
-            {/if}
-        {:else if submenu === 1}
-            {@const chatLocalLore = DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore}
-            {@const visibleItems = chatLocalLore.filter(book => ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, chatLocalLore))}
-            {@const lastVisibleItem = visibleItems[visibleItems.length - 1]}
-            {#if chatLocalLore.length === 0}
-                <span class="text-textcolor2">No Lorebook</span>
-            {:else}
-                {#each chatLocalLore as book, i}
-                    {#if ((!showFolder && !book.folder) || (showFolder === book.folder)) && matchesLoreSearch(book, chatLocalLore)}
-                        <LoreBookData idgroup={idgroup} bind:value={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore[i]} idx={i} 
-                        isOpen={openedRefs.has(book)}
-                        openFolders={openFolders()}
-                        isLastInContainer={book === lastVisibleItem}
-                        searchQuery={searchQuery}
-                        onRemove={() => removeBook(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore, book)} 
-                        onOpen={(isDetail = true) => onOpen(isDetail, book)}
-                        onClose={(isDetail = true) => onClose(isDetail, book)}
-                        bind:externalLoreBooks={DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].localLore}/>
-                    {:else}
-                        <!-- Hidden marker for filtered items (for SortableJS) -->
-                        <div data-risu-idx={i} data-risu-idgroup={idgroup} style="display: none;"></div>
-                    {/if}
-                {/each}
-            {/if}
+                        onOpen={() => openedRefs.add(book)}
+                        onClose={() => openedRefs.delete(book)}
+                        {externalLoreBooks}/>
+                {:else if !visible}
+                    <!-- Sortable's indexes refer to the full flat array. -->
+                    <div data-risu-idx={i} data-risu-idgroup={idgroup} style="display: none;"></div>
+                {/if}
+            {/each}
         {/if}
     </div>
 {/key}

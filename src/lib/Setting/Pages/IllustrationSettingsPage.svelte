@@ -4,6 +4,7 @@
     import ArtOutput from 'src/lib/PostTools/ArtOutput.svelte'
     import SettingPage from 'src/lib/UI/GUI/SettingPage.svelte'
     import ArtProvider from 'src/lib/PostTools/ArtProvider.svelte'
+    import ArtModelPicker from 'src/lib/PostTools/ArtModelPicker.svelte'
     import ArtCast from 'src/lib/PostTools/ArtCast.svelte'
     import ArtDirection from 'src/lib/PostTools/ArtDirection.svelte'
     import 'src/lib/PostTools/illustration.css'
@@ -43,7 +44,9 @@
     let owner = $state.raw<Chat>()
     const auto = $derived(ready && isAuto(DBState.db,char,chat))
     const count = $derived(options.output === 'comic' ? panelLabel(options.panels) : String(options.variants))
-    const usingModel = $derived(options.assist || auto)
+    const review=$derived(options.output!=='comic'&&(options.creation==='review'||options.creation==='series'))
+    const planned=$derived(options.creation==='series'?String(options.moments||'1–6'):'1')
+    const usingModel = $derived(review||options.assist || auto)
 
     // Only update the scopes actually edited. Browsing this page must not
     // write default settings or copy shared cast into a chat or its export.
@@ -63,7 +66,7 @@
             owner = shown
             if (!shown) return
             look = settingLook(shown.postArt?.look)
-            look.characters = scopedCards(DBState.db,active,shown)
+            look.characters = scopedCards(DBState.db,active,shown,true)
             presets = artPresets(shown.postArt?.presets)
             options = artOptions(shown.postArt?.options)
             previous = snapshot()
@@ -102,11 +105,14 @@
                 <span class="mark"><BotIcon size={22}/></span>
                 <div class="flexible">
                     <h3>{tx('답변 후 자동 삽화','Illustrate new replies','返信後に自動生成','回复后自动绘图')}</h3>
-                    {#if provider === 'novelai'}
-                        <p class="sub">{ko ? '새 답변마다 보조 모델을 한 번 호출해 ' + count + '장 분량을 준비합니다. NovelAI는 채팅에서 누를 때마다 한 장씩 그립니다. 비용이 발생할 수 있습니다.' :
+                    {#if review}
+                        <p class="sub">{ko?'새 답변마다 분석 모델을 한 번 호출해 '+planned+'장 분량의 연출을 준비합니다. 인물 목록은 보내지 않습니다. 그림은 채팅에서 확인하고 한 장씩 생성합니다. 분석 비용이 발생할 수 있습니다.':
+                            'One planning request prepares '+planned+' scene(s) per new reply without sending your cast list. Review and draw one at a time. Planning charges may apply.'}</p>
+                    {:else if provider === 'novelai'}
+                        <p class="sub">{ko ? '새 답변마다 분석 모델을 한 번 호출해 ' + count + '장 분량을 준비합니다. NovelAI는 채팅에서 누를 때마다 한 장씩 그립니다. 비용이 발생할 수 있습니다.' :
                             'One auxiliary request prepares ' + count + (count === '1' ? ' image.' : ' images.') + ' Click in chat to generate each NovelAI image. Charges may apply.'}</p>
                     {:else}
-                        <p class="sub">{ko ? '새 답변마다 보조 모델을 한 번 호출하고 그림을 ' + count + '장 생성합니다. 비용이 발생할 수 있습니다.' :
+                        <p class="sub">{ko ? '새 답변마다 분석 모델을 한 번 호출하고 그림을 ' + count + '장 생성합니다. 비용이 발생할 수 있습니다.' :
                             'Each new reply uses one auxiliary request and ' + count + (count === '1' ? ' image request.' : ' image requests.') + ' Charges may apply.'}</p>
                     {/if}
                 </div>
@@ -142,9 +148,10 @@
                     <div class="vflow">
                         <ArtOutput {ko} bind:options bind:look shape={support.shape}/>
                         <div class="model compact-flow">
-                            <label class="toggle"><input type="checkbox" bind:checked={options.assist}/>{t('수동 생성에도 보조 모델 사용','Use the auxiliary model for manual requests')}</label>
+                            <ArtModelPicker {char} {chat} {ko}/>
+                            {#if !review}<label class="toggle"><input type="checkbox" bind:checked={options.assist}/>{t('수동 생성에도 분석 모델 사용','Use the auxiliary model for manual requests')}</label>{/if}
                             {#if usingModel}
-                                <label>{t('보조 모델에 보낼 메시지','Message context')}
+                                <label>{t('분석 모델에 보낼 메시지','Message context')}
                                     <select bind:value={options.context}>
                                         {#each [1,2,3,4] as n}
                                             <option value={n}>{n === 1 ? t('선택한 메시지만','Selected message only') : t('선택한 메시지까지 최근 ','Last ') + n + t('개',' messages through selection')}</option>
@@ -152,13 +159,14 @@
                                     </select>
                                 </label>
                             {/if}
-                            <p class="sub">{options.assist ?
-                                t('메시지 아래 그림 아이콘을 누르면 보조 모델이 묘사를 쓰고 이미지를 요청합니다.', 'Press the picture icon below a message to compose a prompt and draw it.') :
-                                t('직접 누르면 메시지의 삽화 태그 또는 원문을 사용합니다. 자동 삽화에는 보조 모델을 사용합니다.', 'Manual requests use embedded image tags or message text. Automatic requests still use the auxiliary model.')}</p>
+                            <p class="sub">{review?
+                                t('메시지 아래 그림 아이콘으로 연출을 엽니다. 원하는 문단을 우클릭하거나 휴대폰에서 눌러 그 문단만 그릴 수도 있어요.', 'Open the planner from the image button. Right-click or tap a paragraph to illustrate just that moment.'):options.assist ?
+                                t('메시지 아래 그림 아이콘을 누르면 분석 모델이 묘사를 쓰고 이미지를 요청합니다.', 'Press the picture icon below a message to compose a prompt and draw it.') :
+                                t('직접 누르면 메시지의 삽화 태그 또는 원문을 사용합니다. 자동 삽화에는 분석 모델을 사용합니다.', 'Manual requests use embedded image tags or message text. Automatic requests still use the auxiliary model.')}</p>
                         </div>
                         <button class="provider-link" onclick={() => tab = 2}><Settings2Icon size={15}/>{name}</button>
                     </div>
-                    <ArtDirection {ko} {char} {support} bind:look bind:options bind:presets/>
+                    <ArtDirection {ko} {char} {chat} {support} bind:look bind:options bind:presets/>
                 </div>
             {/if}
         </div>

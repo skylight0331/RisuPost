@@ -16,8 +16,8 @@
 <p align="center">
   <b><a href="https://skylight0331.github.io/RisuPost/app/">Open in browser</a></b> ·
   <b><a href="https://github.com/skylight0331/RisuPost/releases/latest">Download</a></b> ·
-  <a href="docs/en/story-tools.md">2.0.0 guide</a> ·
-  <a href="docs/en/post-tools.md">Guide</a> ·
+  <a href="docs/en/story-tools.md">2.1.0 guide</a> ·
+  <a href="docs/en/post-tools.md">Illustrations</a> ·
   <a href="https://github.com/skylight0331/RisuPost/issues">Issues</a><br />
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
@@ -27,6 +27,13 @@
 Installed apps store your library on their built-in server. The browser edition saves it in your browser on this device. You choose the models for replies and images. External providers process what you send them and may charge for requests.
 
 [Install](#install-and-start-a-chat) · [Sync](#switch-devices) · [Long chats](#long-chats-and-large-characters) · [Backups](#backups-and-updates) · [Build](#building-from-source)
+
+## What's new in 2.1.0
+
+- **[Search chats and lorebooks](docs/en/story-tools.md#find-in-chat-and-lorebooks)** with Ctrl/⌘ + F or **⋯ → Find in chat or lorebooks** on a phone. Jump to individual matches inside long messages and edit a passage in place.
+- **[Bring your chats](docs/en/story-tools.md#bring-your-chats)** recognizes more persona and module records from Haejeok, RisuNest and RisuBard. It transfers conversations and images in batches.
+- **[Reading & story tools](docs/en/story-tools.md)** lets you turn pixel backgrounds on separately for chat and visual novels. Direct the camera and cast, plan comic panels, and catch up only through the point you read.
+- **[Illustrations](docs/en/post-tools.md)** lets you choose outfits, crop reference images and compare takes. The phone header and message and composer menus now group related actions.
 
 ## What's new in 2.0.0
 
@@ -117,7 +124,7 @@ The Mac app uses an ad hoc signature. It has no Developer ID signature or Apple 
 3. **Create a character or drop in a card** in PNG or `.charx` format. You can also drop in `.risum` modules and `.risup` presets. Windows can open associated files with a double-click.
 4. **Send a message.** You can visit another chat or the home screen during generation. The floating card shows progress and a word count. Move it, collapse it, or use it to stop generation.
 
-New installations start with the **New UI**. Each device remembers your choice. On Linux, run `sudo apt install ./RisuPost_1.7.1_linux_amd64.deb` in your downloads folder or allow the AppImage to run as a program in its file properties.
+New installations start with the **New UI**. Each device remembers your choice. On Linux, run `sudo apt install ./RisuPost_2.1.0_linux_amd64.deb` in your downloads folder or allow the AppImage to run as a program in its file properties.
 
 <details>
 <summary>See the home and chat screens on PC and phone</summary>

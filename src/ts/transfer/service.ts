@@ -2,18 +2,30 @@ import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import { getDatabase } from '../storage/databaseAccess.svelte'
 import { normalizeImportedTheme } from '../storage/presets'
-import { flushSaves, requestImmediateSave, trackCharacterForSave, trackChatForSave } from '../storage/saveLoop.svelte'
+import { flushSaves, requestImmediateSave, trackImportForSave } from '../storage/saveLoop.svelte'
 import { ensureChatHydrated, fetchChatFromServer } from '../storage/chatStorage'
+import { verifyImportedChats } from '../storage/transferChats'
+import { standaloneWeb } from '../web/standalone'
 import { forageStorage } from '../storage/forageStorage'
-import { setInlayAsset } from '../process/files/inlays'
+import { invalidateInlayExplorer, setInlayAsset } from '../process/files/inlays'
 import { chatDeselected, selectedCharID, settingsOpen } from '../stores.svelte'
 import { screenRest } from '../sync/screenRest.svelte'
 import { isAnyGenerating } from '../process/generationState'
 import { transferBusy } from '../postTools/activity'
 import { readDevice, updateDevice } from '../story/device'
-import { prepare, snapshot, targetKey, type Choice, type Receipt, type Context, type Plan } from './prepare'
+import {
+    libraryIndex,
+    prepare,
+    snapshot,
+    targetKey,
+    type Choice,
+    type Receipt,
+    type Context,
+    type Plan
+} from './prepare'
 import { inlayData, type Attachment } from './media'
-import { digest } from './pocket'
+import { fileDigest } from './pocket'
+import { AssetTransfer, indexedLookup } from './assets'
 import { insert, removeReceipt, verify, undoScope } from './commit'
 import type { Catalog } from './catalog'
 
@@ -53,49 +65,47 @@ async function locked<T>(work: () => Promise<T>) {
 async function lookup(id: string, inlay: boolean) {
     const data = await forageStorage.getItem(inlay ? 'inlay/' + id : id)
     if (!data?.length) return
-    return inlay ? inlayData(data) : data
+    return inlay ? (inlayData(data) ?? data) : data
 }
 export async function review(book: Catalog, choice: Choice, signal: AbortSignal, progress: Context['progress']) {
     return prepare(book, choice, getDatabase(), await receipts(), {
         signal,
         progress,
         theme: normalizeImportedTheme,
-        lookup
+        assets: new AssetTransfer(forageStorage, !standaloneWeb),
+        lookup: indexedLookup(lookup, () => forageStorage.keys('inlay/'))
     })
 }
-async function writeMedia(item: Attachment, check: () => void) {
+async function writeInlay(item: Attachment, check: () => void) {
     const existing = await lookup(item.id, item.inlay)
     if (existing) {
-        if (digest(existing) !== item.checksum) throw new Error('target')
+        if ((await fileDigest(existing)) !== item.checksum) throw new Error('target')
         return
     }
     if (item.reuse) throw new Error('target')
+    check()
     const bytes = await item.read()
     check()
-    if (item.inlay) {
-        const data = new Blob([new Uint8Array(bytes)], {
-            type: item.type + '/' + (item.ext === 'jpg' ? 'jpeg' : item.ext)
-        })
-        await setInlayAsset(
-            item.id,
-            { data, name: item.id + '.' + item.ext, type: item.type, ext: item.ext },
-            item.owner
-        )
-    } else {
-        await forageStorage.setItem(item.id, bytes)
-    }
+    const data = new Blob([new Uint8Array(bytes)], {
+        type: item.type + '/' + (item.ext === 'jpg' ? 'jpeg' : item.ext)
+    })
+    await setInlayAsset(item.id, { data, name: item.id + '.' + item.ext, type: item.type, ext: item.ext }, item.owner)
     const stored = await lookup(item.id, item.inlay)
-    if (!stored || digest(stored) !== item.checksum) throw new Error('copy')
+    if (!stored || (await fileDigest(stored)) !== item.checksum) throw new Error('copy')
 }
 
 async function persist(receipt: Receipt, undo = false) {
+    const owners = new Set<string>()
+    const chats: [string, string][] = []
+    const remaining = undo ? new Set(getDatabase().characters.map((c) => c.chaId)) : null
     for (const line of receipt.lines) {
-        if (line.kind === 'characters' && !undo) trackCharacterForSave(line.id)
+        if (line.kind === 'characters' && !undo) owners.add(line.id)
         if (line.kind === 'chats') {
-            if (!undo) trackChatForSave(line.owner, line.id)
-            if (!undo || getDatabase().characters.some((c) => c.chaId === line.owner)) trackCharacterForSave(line.owner)
+            if (!undo) chats.push([line.owner, line.id])
+            if (!undo || remaining.has(line.owner)) owners.add(line.owner)
         }
     }
+    trackImportForSave(owners, chats)
     await tick()
     requestImmediateSave()
     if (!(await flushSaves())) throw new Error('pending')
@@ -103,18 +113,27 @@ async function persist(receipt: Receipt, undo = false) {
 
 async function confirm(receipt: Receipt) {
     const db = getDatabase()
+    const library = libraryIndex(db)
+    const rows = []
     for (const ref of receipt.lines) {
         if (ref.kind !== 'chats') continue
-        const card = db.characters.find((c) => c.chaId === ref.owner)
-        const i = card?.chats.findIndex((r) => r.id === ref.id) ?? -1
-        if (i < 0) throw new Error('pending')
-        const chat = await ensureChatHydrated(card.chats, i, ref.owner)
-        const saved = await fetchChatFromServer(ref.owner, i, ref.id)
-        if (!chat || !saved || saved.id !== chat.id || snapshot('chats', saved) !== ref.snapshot) {
+        const card = library.cards.get(ref.owner)
+        const index = library.position(ref.owner, ref.id)
+        if (index < 0) throw new Error('pending')
+        if (card.chats[index]._placeholder && !(await ensureChatHydrated(card.chats, index, ref.owner)))
             throw new Error('pending')
-        }
+        rows.push({ owner: ref.owner, id: ref.id, index, snapshot: ref.snapshot })
     }
-    if (!verify(db, receipt)) throw new Error('pending')
+    await verifyImportedChats(
+        rows,
+        standaloneWeb ? undefined : (url, init) => forageStorage.authFetch(url, init),
+        (row) => row.snapshot,
+        async (row) => {
+            const saved = await fetchChatFromServer(row.owner, row.index, row.id)
+            if (!saved || saved.id !== row.id || snapshot('chats', saved) !== row.snapshot) throw new Error('pending')
+        }
+    )
+    if (db !== getDatabase() || !verify(db, receipt)) throw new Error('pending')
     receipt.status = 'saved'
     await remember(receipt)
 }
@@ -137,12 +156,22 @@ export async function commit(
         if (!(await flushSaves()) || plan.target !== targetKey(db)) throw new Error('target')
         await book.archive.verify?.()
         let done = 0
-        for (const item of plan.media.items.values()) {
-            check()
-            await writeMedia(item, check)
-            progress(++done)
+        const files = [...plan.media.items.values()]
+        const assets = new AssetTransfer(forageStorage, !standaloneWeb)
+        await assets.write(
+            files.filter((f) => !f.inlay),
+            check,
+            (n) => progress((done += n))
+        )
+        const inlays = files.filter((f) => f.inlay)
+        if (inlays.length) {
+            try {
+                await assets.writeInlays(inlays, check, (n) => progress((done += n)), writeInlay)
+            } finally {
+                invalidateInlayExplorer()
+            }
         }
-        await book.archive.verify?.()
+        if (files.length) await book.archive.verify?.()
         check()
         const receipt = plan.receipt
         receipt.time = Date.now()
@@ -175,11 +204,12 @@ export async function retryConfirmation(receipt: Receipt) {
 export async function previewUndo(receipt: Receipt, signal: AbortSignal) {
     if (!(await flushSaves())) throw new Error('target')
     const db = getDatabase()
+    const library = libraryIndex(db)
     for (const line of receipt.lines) {
         signal.throwIfAborted()
         if (line.kind !== 'chats') continue
-        const card = db.characters.find((c) => c.chaId === line.owner)
-        const i = card?.chats.findIndex((c) => c.id === line.id) ?? -1
+        const card = library.cards.get(line.owner)
+        const i = library.position(line.owner, line.id)
         if (i >= 0 && !(await ensureChatHydrated(card.chats, i, line.owner))) throw new Error('edited')
     }
     if (getDatabase() !== db) throw new Error('target')

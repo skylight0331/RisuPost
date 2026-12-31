@@ -1,8 +1,12 @@
 <script lang="ts">
     import { v4 } from 'uuid'
     import { UserRoundPlusIcon, UserRoundIcon, UsersRoundIcon, Trash2Icon, CheckIcon, ShirtIcon, PlusIcon, XIcon } from '@lucide/svelte'
+    import ArtMaid from './ArtMaid.svelte'
+    import { maidSource } from 'src/ts/postTools/artLoreData'
+    import ArtForms from './ArtForms.svelte'
     import ArtReferences from './ArtReferences.svelte'
     import { isNaiV5, moveReferences, referenceOwner } from 'src/ts/postTools/artReference'
+    import ArtMetadata from './ArtMetadata.svelte'
     import ArtLore from './ArtLore.svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { appearanceNotes, type CardScope, type ScopedCard } from 'src/ts/postTools/artOptions'
@@ -15,6 +19,8 @@
         ko: boolean; look: IllustrationLook; char: character; chat: Chat; separate: boolean
     } = $props()
     const t = (a: string, b: string) => ko ? a : b
+    const maid = $derived(maidSource(char.globalLore))
+    let reviewing = $state.raw<{ chat: Chat; source: string }>()
     let selected = $state('')
     let removing = $state('')
     const cards = $derived(look.characters as ScopedCard[])
@@ -40,7 +46,7 @@
         const scope = scopes.find(s => !full(s.id))?.id
         if (!scope) return
         const id = v4()
-        cards.push({ ...castCards([{ id, name:value, aliases, enabled:true }])[0], scope })
+        cards.push({ ...castCards([{ id, name:value, aliases, enabled:true,persona:!!value&&value===getUserName()&&value!==char.name }])[0], scope })
         selected = id
         removing = ''
     }
@@ -63,6 +69,21 @@
 </script>
 
 <section class="cast">
+    {#if maid && reviewing?.chat === chat && reviewing.source === maid}
+        <ArtMaid {ko} {cards} ownerName={char.name} source={maid}
+            close={() => reviewing = undefined}
+            change={(updated,focus) => {
+                look.characters = updated
+                selected = focus
+                removing = ''
+            }}/>
+    {:else}
+    {#if maid}
+        <div class="from-maid line spread">
+            <span class="sub">{t('이 캐릭터에 Asset Maid 인물 자료가 있습니다.', 'This character contains Asset Maid data.')}</span>
+            <button class="pick" onclick={() => reviewing = {chat, source:maid}}><ShirtIcon size={15}/>{t('Asset Maid에서 인물 가져오기','Import cast from Asset Maid')}</button>
+        </div>
+    {/if}
     <div class="layout">
         <aside class="vflow">
             <div class="line spread">
@@ -139,8 +160,15 @@
                     <label>{t('이름','Name')}<input maxlength="60" bind:value={person.name} placeholder={t('인물 이름','Character name')}/></label>
                     <label>{t('별칭 · 쉼표로 구분','Aliases · comma separated')}<input maxlength="180" bind:value={person.aliases} placeholder={t('선생님, 서 선생','Ann, Annie')}/></label>
                 </div>
-                {#key person.id}
+                <label class="toggle"><input type="checkbox" bind:checked={person.persona}/>{t('내 페르소나로 사용','Use as my persona')}</label>
+                {#key person.id}<ArtForms {char} {chat} {ko} bind:person/>{/key}
+                {#key person.id + '/' + person.form}
                     <ArtLore {char} {chat} {ko} bind:person/>
+                    <ArtMetadata {ko} {char} {chat} actor choices={[
+                        {key:'prompt',label:t('캐릭터 프롬프트','Character prompt'),limit:1600},
+                        {key:'description',label:t('고정 외형','Appearance'),limit:480},
+                        {key:'negative',label:t('캐릭터 네거티브 태그','Character negative prompt'),limit:320}
+                    ]} value={key=>person[key]} apply={(key,text)=>person[key]=text}/>
                 {/key}
                 <label>{t('캐릭터 프롬프트','Character prompt')}
                     <textarea maxlength="1600" rows="3" bind:value={person.prompt} placeholder={t('인물 고유 태그, 표정, 역할 등','Character tags, expression or role')}></textarea>
@@ -154,12 +182,12 @@
                         <span>{t('화면 위치','Position')}</span>
                         <div class="choice">
                             {#each positions as p}
-                                <button aria-pressed={person.position === p} onclick={() => person.position = p}>{where[p]}</button>
+                                <button aria-pressed={person.position === p} onclick={() => {person.position = p; delete person.center}}>{where[p]}</button>
                             {/each}
                         </div>
                     </div>
                 </div>
-                {#key person.id}
+                {#key person.id + '/' + person.form}
                     <ArtReferences {ko} {char} {chat} {person}/>
                 {/key}
                 <div class="closet compact-flow">
@@ -197,9 +225,11 @@
             </div>
         {/if}
     </div>
+    {/if}
 </section>
 
 <style>
+    .from-maid { background:var(--art-paper); padding:10px 14px; border:1px solid var(--edge); border-radius:12px; margin-bottom:16px }
     .cast { container-type: inline-size }
     .layout { display:grid; grid-template-columns:minmax(205px, 28%) 1fr; gap:26px }
     .cast aside { padding-right:24px; border-right:1px solid var(--edge) }

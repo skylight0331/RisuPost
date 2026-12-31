@@ -508,6 +508,21 @@
   .nu-root .nu-chat-topbar:not(.nu-work-bar) .nu-btn-icon { width: clamp(30px, 9.5vw, 37px); }
 }
 
+/* Portrait chat keeps the title and three direct actions. Preserve touch
+   targets even below 385px, where the previous six icons needed to shrink. */
+.nu-root .nu-chat-topbar.nu-compact-chat:not(.nu-work-bar) { padding-inline: 4px; gap: 2px; }
+.nu-root .nu-chat-topbar.nu-compact-chat:not(.nu-work-bar) .nu-btn-icon {
+  width: 42px; min-height: 42px; flex-shrink: 0;
+}
+.nu-root .nu-compact-chat .nu-topbar-title { flex: 1; padding-inline-start: 4px; }
+.nu-root .nu-compact-chat .nu-spacer { display: none; }
+.nu-root .nu-compact-chat .nu-chat-switch { min-height: 20px; }
+.nu-root .nu-compact-chat .nu-chat-more { position: relative; }
+.nu-root .nu-compact-chat .nu-unread-dot {
+  position: absolute; width: 7px; height: 7px; top: 7px; right: 6px;
+  background: var(--nu-accent); border-radius: 50%; box-shadow: 0 0 0 2px var(--nu-bg-1);
+}
+
 /* ── Character list: drag to reorder (CharacterList.svelte) ─────────────── */
 .nu-root .nu-row[data-dragging="true"] { opacity: 0.45; }
 .nu-root .nu-row[data-drop-into="true"] {

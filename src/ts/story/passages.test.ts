@@ -76,6 +76,25 @@ describe('story source boundaries', () => {
         expect(chat.postArt.items[0].source.hash).toBe(sourceOf(m).hash)
         expect(chat.postArt.items[1].source.hash).not.toBe(sourceOf(m).hash)
     })
+    it('moves a saved plan with unchanged prose and leaves edited paragraphs out', () => {
+        const chat = room('one\n\ntwo\n\nthree'),
+            m = chat.message[0]
+        const beats = [1, 2, 3].map((paragraph) => ({
+            paragraph,
+            scene: String(paragraph),
+            people: [],
+            shot: 'auto',
+            light: 'auto',
+            seed: ''
+        }))
+        chat.postArt = { items: [], studies: [{ source: sourceOf(m), beats }] }
+        expect(patch(chat, targetFor(chat, m, paragraphs(m.data)[1]), 'new\n\nparagraph').ok).toBe(true)
+        expect(chat.postArt.studies[0].source).toEqual(sourceOf(m))
+        expect(chat.postArt.studies[0].beats.map((b) => [b.scene, b.paragraph])).toEqual([
+            ['1', 1],
+            ['3', 4]
+        ])
+    })
     it('omits restricted data before making passages and maintains source offsets', () => {
         const c = room(
             'old',

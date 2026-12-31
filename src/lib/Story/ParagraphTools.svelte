@@ -7,9 +7,19 @@
 
 <script lang="ts">
     import { onDestroy, tick } from 'svelte'
-    import { PencilIcon, CheckIcon, Undo2Icon, ChevronUpIcon, ChevronDownIcon, XIcon } from '@lucide/svelte'
+    import {
+        ImagePlusIcon,
+        PencilIcon,
+        CheckIcon,
+        Undo2Icon,
+        ChevronUpIcon,
+        ChevronDownIcon,
+        XIcon
+    } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import type { Chat } from 'src/ts/storage/databaseTypes'
+    import { postPanel } from 'src/ts/postTools/panel'
+    import { isMenuOpen } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { editingTurns } from 'src/ts/sync/screenRest.svelte'
     import { latestRangeUndo, undoChatEntry } from 'src/ts/chatManage/undoStack.svelte'
     import { prefs } from 'src/ts/story/preferences'
@@ -17,6 +27,8 @@
     import { blockOf, blocks, renderedIndex, atPoint, flash } from 'src/ts/story/paragraphDom'
     import { targetFor } from 'src/ts/story/patches'
     import { saveEdit, holdReply, inProgress } from 'src/ts/story/editService'
+    import { paragraphEditors } from 'src/ts/search/findDom'
+    import { selectEditorText } from 'src/ts/search/findEditor'
     import './story.css'
 
     let {
@@ -26,6 +38,7 @@
         at,
         ko,
         follow,
+        illustrate,
         onwrite
     }: {
         root: HTMLElement
@@ -34,6 +47,7 @@
         at: number
         ko: boolean
         follow: boolean
+        illustrate?: (block: HTMLElement) => void
         onwrite: (value: string) => void
     } = $props()
     const msg = $derived(chat.message[at])
@@ -75,6 +89,9 @@
         document.body.appendChild(node)
         return { destroy: () => node.remove() }
     }
+    $effect(() => {
+        if (pin && ($postPanel || isMenuOpen())) clear()
+    })
     function clear() {
         clearTimeout(pinTime)
         pin = undefined
@@ -158,6 +175,23 @@
             window.removeEventListener('resize', clear)
             if (hot === clear) hot = undefined
         }
+    })
+
+    $effect(() => {
+        const el = root
+        if (!el) return
+        paragraphEditors.set(el, (hit, node) => {
+            if (!el.contains(node) || hit.ref !== at || hit.text !== msg?.data || !begin()) return false
+            const index = parts.findIndex(p => !p.guarded && p.start <= hit.start && hit.end <= p.end)
+            if (index < 0) {
+                done()
+                return false
+            }
+            initialBlock = blockOf(el, node instanceof Element ? node : node.parentElement)
+            startWriting(index, undefined, hit)
+            return true
+        })
+        return () => { paragraphEditors.delete(el) }
     })
 
     export function selected(value: string) {
@@ -261,7 +295,7 @@
         initialBlock = direct && point(direct) === index ? direct : undefined
         startWriting(index)
     }
-    function startWriting(index: number, range?: { start: number; end: number }) {
+    function startWriting(index: number, range?: { start: number; end: number }, find?: {start:number; end:number}) {
         const p = parts[index]
         if (!p || p.guarded) {
             choose(p?.text)
@@ -292,17 +326,21 @@
             chosen ||
             initialBlock.getBoundingClientRect().height > innerHeight * 0.8
         show = 'write'
-        void focusField()
+        void focusField(find && {start:find.start - start, end:find.end - start})
     }
-    async function focusField() {
+    async function focusField(find?: {start:number; end:number}) {
         await tick()
         if (!area) return
         area.focus({ preventScroll: true })
-        const index = Math.min(text.length, caret)
-        area.setSelectionRange(index, index)
-        // Browsers scroll their textarea to a programmatically focused selection.
-        if (text.length > 700)
-            area.scrollTop = area.scrollHeight * (index / Math.max(1, text.length)) - area.clientHeight * 0.35
+        if (find && find.start >= 0 && find.end <= text.length) {
+            selectEditorText(area, {text, start:find.start, end:find.end})
+        } else {
+            const index = Math.min(text.length, caret)
+            area.setSelectionRange(index, index)
+            // Browsers scroll their textarea to a programmatically focused selection.
+            if (text.length > 700)
+                area.scrollTop = area.scrollHeight * (index / Math.max(1, text.length)) - area.clientHeight * 0.35
+        }
         const r = area.getBoundingClientRect()
         if (!fixed && (r.bottom > innerHeight - 94 || r.top < 16))
             area.scrollIntoView({ block: 'center', behavior: 'instant' })
@@ -605,20 +643,44 @@
 </script>
 
 {#if pin && !show}
-    <button
-        type="button"
-        class="rp-pencil"
-        use:float
-        style:left={pin.x + 'px'}
-        style:top={pin.y + 'px'}
-        title={t('이 문단 수정', 'Edit paragraph')}
-        aria-label={t('이 문단 수정', 'Edit paragraph')}
-        onpointerenter={() => clearTimeout(pinTime)}
-        onpointerleave={stopPin}
-        onclick={() => open(hover, mouse.x, mouse.y)}
+    <!-- Keep the conditional's DOM range in the chat. Moving its first
+         sibling alone lets Svelte remove later body portals on teardown. -->
+    <span style="display:contents"
+        ><span use:float style="display:contents">
+            <button
+                type="button"
+                class="rp-pencil"
+                style:left={pin.x + 'px'}
+                style:top={pin.y + 'px'}
+                title={t('이 문단 수정', 'Edit paragraph')}
+                aria-label={t('이 문단 수정', 'Edit paragraph')}
+                onpointerenter={() => clearTimeout(pinTime)}
+                onpointerleave={stopPin}
+                onclick={() => open(hover, mouse.x, mouse.y)}
+            >
+                <PencilIcon size={16} />
+            </button>
+            {#if illustrate}
+                <button
+                    type="button"
+                    class="rp-pencil-art"
+                    style:left={pin.x + 'px'}
+                    style:top={(pin.y > innerHeight - 86 ? pin.y - 38 : pin.y + 38) + 'px'}
+                    title={t('이 문단에 삽화 그리기', 'Illustrate this paragraph')}
+                    aria-label={t('이 문단에 삽화 그리기', 'Illustrate this paragraph')}
+                    onpointerenter={() => clearTimeout(pinTime)}
+                    onpointerleave={stopPin}
+                    onclick={() => {
+                        const block = hover
+                        clear()
+                        illustrate(block)
+                    }}
+                >
+                    <ImagePlusIcon size={16} />
+                </button>
+            {/if}
+        </span></span
     >
-        <PencilIcon size={16} />
-    </button>
 {/if}
 
 {#snippet draftActions()}
@@ -644,7 +706,6 @@
     <div
         class="story-ui rp-picker"
         data-rp-editor
-        use:float
         role="group"
         aria-label={t('문단 선택', 'Select paragraph')}
         tabindex="-1"
@@ -662,7 +723,6 @@
 {:else if show === 'choose'}
     <div
         class="story-ui rp-choose st-stack"
-        use:float
         data-rp-editor
         role="dialog"
         aria-label={t('원문 선택', 'Find source')}
@@ -806,7 +866,8 @@
         border-radius: 6px;
         cursor: text;
     }
-    .rp-pencil {
+    .rp-pencil,
+    .rp-pencil-art {
         position: fixed;
         width: 38px;
         height: 36px;
@@ -820,7 +881,8 @@
         border-radius: 11px;
         z-index: 55;
     }
-    .rp-pencil:hover {
+    .rp-pencil:hover,
+    .rp-pencil-art:hover {
         background: var(--risu-theme-primary);
         color: white;
     }

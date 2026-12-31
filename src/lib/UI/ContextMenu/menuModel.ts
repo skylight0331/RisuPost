@@ -10,6 +10,8 @@ export interface MenuAction {
     id?: string
     label: string
     icon?: Component<any>
+    /** Optional props for non-Lucide icons (for example a plugin menu icon). */
+    iconProps?: Record<string, unknown>
     /** Shown on the right, e.g. "Ctrl+K". Display only. */
     shortcut?: string
     /** Red: deletes or moves to the trash. The action keeps its own confirmation. */
@@ -29,6 +31,15 @@ export interface MenuSeparator {
 }
 
 export type MenuEntry = MenuAction | MenuSeparator
+
+/** Omit an empty group and avoid making a lone item a two-step action. */
+export function menuGroup(id: string, label: string, icon: MenuAction['icon'],
+    entries: (MenuEntry | null | undefined | false)[], keepGroup = false): MenuEntry | null {
+    const submenu = tidyEntries(entries)
+    if (!submenu.length) return null
+    if (!keepGroup && submenu.length === 1) return submenu[0]
+    return { id, label, icon, submenu }
+}
 
 export interface Point { x: number, y: number }
 export interface Size { width: number, height: number }
@@ -149,6 +160,17 @@ export function placeSubmenu(item: Rect, size: Size, viewport: Size, margin = ED
     }
     const y = item.top - 4
     return { x: clamp(x, margin, viewport.width - margin - size.width), y: clamp(y, margin, viewport.height - margin - size.height), flippedX }
+}
+
+/** Keep the nearer edge in place when a phone replaces the list with
+ * its children. Never push the Back control outside the viewport. */
+export function placeSubpage(parent: Rect, size: Size, viewport: Size, margin = EDGE_MARGIN): Point {
+    const right = parent.left + parent.right > viewport.width
+    const bottom = parent.top + parent.bottom > viewport.height
+    return {
+        x: clamp(right ? parent.right - size.width : parent.left, margin, viewport.width - margin - size.width),
+        y: clamp(bottom ? parent.bottom - size.height : parent.top, margin, viewport.height - margin - size.height),
+    }
 }
 
 function clamp(v: number, min: number, max: number): number {

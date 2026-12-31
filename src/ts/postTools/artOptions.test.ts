@@ -148,7 +148,10 @@ describe('illustration and comic plans', () => {
         expect(make().filter(f=>f.text)).toHaveLength(1)
         expect(new Set(make().map(f=>f.shot)).size).toBeGreaterThan(1)
         chat.message[1].data='<think>{{image_prompt::private}}</think>{{asset_prompt::sun}}'
-        expect(make().map(f=>f.scene)).toEqual(Array(5).fill('sun'))
+        // A plugin-only message is not a comic scene, even when it names an image prompt.
+        expect(make()).toEqual([])
+        chat.message[1].data='{{asset_prompt::sun}}비가 내렸다.'
+        expect(make().map(f=>f.scene)).toEqual(Array(5).fill('비가 내렸다.'))
         chat.message[1].data='어둠이 내렸다.\n\n그가 돌아섰다.\n\n가로등이 켜졌다.\n\n하늘을 바라보았다.\n\n“응.”\n\n그가 웃었다.\n\n“안녕.”'
         expect(make()).toHaveLength(6)
     })

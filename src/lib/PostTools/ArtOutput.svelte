@@ -106,13 +106,43 @@
         </div>
     {:else}
         <div class="compact-flow">
+            <h4>{t('삽화 버튼을 누르면','When you press Illustrate')}</h4>
+            <div class="choice modes">
+                <button aria-pressed={options.creation==='instant'} onclick={()=>options.creation='instant'}>{t('바로 그리기','Draw now')}</button>
+                <button aria-pressed={options.creation==='review'} onclick={()=>options.creation='review'}>{t('보고 그리기','Review')}</button>
+                <button aria-pressed={options.creation==='series'} onclick={()=>options.creation='series'}>{t('문단별 삽화','By paragraph')}</button>
+            </div>
+            {#if options.creation==='series'}
+                <label>{t('한 답변에서 고를 장면 수','Moments per reply')}
+                    <select aria-label={t('한 답변에서 고를 장면 수','Moments per reply')} bind:value={options.moments}>
+                        <option value={0}>{t('자동 · 최대 6장','Auto · up to 6')}</option>
+                        {#each counts as n}<option value={n}>{n}{t('장','')}</option>{/each}
+                    </select>
+                </label>
+                <small class="sub">{t('장면마다 구도와 인물을 따로 정하고 해당 문단에 한 장씩 붙여요. 같은 문단은 한 번만 골라요.','Pick distinct moments, stage them separately, and attach one image at each paragraph.')}</small>
+            {:else if options.creation==='review'}
+                <small class="sub">{t('그리기 전에 구도, 표정, 옷, 참조 이미지와 실제 보낼 내용을 확인해요.','Check the shot, expressions, outfits, references, and prompt before drawing.')}</small>
+            {:else}
             <h4>{t('메시지당 시안 수','Variations per message')}</h4>
             <div class="choice">
                 {#each [1,2,3,4] as n}<button aria-pressed={options.variants === n} onclick={() => options.variants = n}>{n}{t('장','')}</button>{/each}
             </div>
             {#if options.variants > 1}<p class="sub">{t('첫 그림만 대화에 붙이고 모두 보관함에 저장합니다.','The first appears in chat. All are saved to the gallery.')}</p>{/if}
+            {/if}
         </div>
     {/if}
+    <div class="compact-flow inline-width">
+        <div class="line spread">
+            <h4>{t('채팅에 표시할 너비','Width in chat')}</h4>
+            <button class="ghost" disabled={!options.inlineWidth} onclick={()=>options.inlineWidth=0}>{t('기본 크기','Reset width')}</button>
+        </div>
+        <label class="line">
+            <input class="flexible" type="range" min="30" max="100" step="5" aria-label={t('채팅 삽화 너비','Inline image width')}
+                value={options.inlineWidth||75} oninput={e=>options.inlineWidth=e.currentTarget.valueAsNumber}/>
+            <span class="num">{options.inlineWidth?options.inlineWidth+'%':t('자동','Auto')}</span>
+        </label>
+        <small class="sub">{t('이 채팅의 삽화와 만화에 적용돼요. 원본 해상도는 유지돼요.','Applies to illustrations and comics in this chat. Full resolution is preserved.')}</small>
+    </div>
     {#if shape}
         <div class="compact-flow">
             <h4>{comic ? t('각 컷의 방향','Panel orientation') : t('그림 방향','Image orientation')}</h4>
@@ -125,6 +155,10 @@
     {/if}
 </div>
 <style>
+    .output .inline-width {gap:5px}
+    .inline-width button {font-size:12px;padding:3px 6px;min-height:26px}
+    .inline-width input[type=range] {width:100%;padding:0}
+    .inline-width .num {min-width:42px;font-weight:600;text-align:right}
     .output .type button { flex:1 1 auto; font-size:13px; padding:10px 4px; white-space:nowrap; gap:5px }
     .output .sizes button { flex-direction:column; padding:8px 3px }
     .board { display:grid; grid-template-columns:minmax(72px,40%) minmax(0,1fr); gap:14px; align-items:center }

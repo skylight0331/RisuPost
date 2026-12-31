@@ -5,7 +5,7 @@
     import { exportingChat } from 'src/ts/stores.svelte'
     import { ImageIcon } from '@lucide/svelte'
 
-    let { item, ko, compact = false }: { item: Pick<Illustration, 'ref' | 'scene' | 'width' | 'height'>, ko: boolean, compact?: boolean } = $props()
+    let { item, ko, compact = false, soften = false }: { item: Pick<Illustration, 'ref' | 'scene' | 'width' | 'height'>, ko: boolean, compact?: boolean, soften?: boolean } = $props()
     let box = $state<HTMLElement>()
     let url = $state('')
     let failed = $state(false)
@@ -55,6 +55,7 @@
         <span>{ko ? '원본을 불러올 수 없습니다' : 'Image unavailable'}</span>
     {:else if url}
         {#key url}
+            {#if soften&&decoded}<img class="soften" src={url} decoding="async" alt="" aria-hidden="true" />{/if}
             <img src={url} decoding="async" alt={item.scene.slice(0,180)} width={item.width} height={item.height}
                 onload={() => decoded = true}
                 onerror={() => {

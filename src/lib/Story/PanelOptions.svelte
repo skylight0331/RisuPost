@@ -1,5 +1,16 @@
 <script lang="ts">
-    import { type Episode, type LetterKind, letter, splitLetter, angles } from 'src/ts/story/edition'
+    import { emptyActing, positionBalloons } from 'src/ts/story/comicBlocking'
+    import {
+        type Acting,
+        type Episode,
+        type LetterKind,
+        letter,
+        splitLetter,
+        angles,
+        purpose
+    } from 'src/ts/story/edition'
+    import { views, gazes, anchors } from 'src/ts/story/storyboard'
+    import { replaceArt } from 'src/ts/story/comicArt'
     import { adjustCrop } from 'src/ts/story/printPlan'
     import { PlusIcon, Trash2Icon, ScissorsIcon, Undo2Icon, ArrowUpIcon, ArrowDownIcon } from '@lucide/svelte'
     let {
@@ -9,6 +20,7 @@
         chosen = $bindable(),
         mode,
         chooseArt,
+        history,
         generate
     }: {
         ko: boolean
@@ -17,6 +29,7 @@
         chosen: string
         mode: number
         chooseArt: () => void
+        history: () => void
         generate: () => void
     } = $props()
     const t = (a: string, b: string) => (ko ? a : b)
@@ -32,6 +45,20 @@
         overlay: t('글자만', 'Text only'),
         cover: t('가림판', 'Cover')
     })
+    function direct(actor: string, patch: Partial<Acting>) {
+        const rows = cut.acting ?? []
+        const next = { ...(rows.find((r) => r.actor === actor) ?? emptyActing(actor)), ...patch }
+        cut.acting = [...rows.filter((r) => r.actor !== actor), next]
+        if (patch.position) positionBalloons(cut, work)
+    }
+    function setPanelText(text: string) {
+        if (!l) {
+            const caption = letter('', 'caption', 0, work.rtl)
+            caption.text = text
+            cut.letters.push(caption)
+            chosen = caption.id
+        } else l.text = text
+    }
     function add() {
         const b = letter('', 'speech', cut.letters.length, work.rtl)
         cut.letters.push(b)
@@ -63,8 +90,31 @@
             <button class="st-fill" onclick={chooseArt}>{t('보관함', 'Gallery')}</button>
             <button class="st-fill st-primary" onclick={generate}>{t('V5 그리기', 'Draw with V5')}</button>
         </div>
+        {#if cut.past?.length}
+            <button onclick={history}>{t('이전 그림 비교', 'Compare art')} · {cut.past.length}</button>
+        {/if}
         <label><input type="checkbox" bind:checked={cut.textOnly} />{t('글 컷으로 확정', 'Use as a text panel')}</label>
         {#if cut.textOnly}
+            <label>
+                <span
+                    >{t('글 컷 문구', 'Panel text')}{cut.letters.length > 1
+                        ? ' · ' + (i + 1) + ' / ' + cut.letters.length
+                        : ''}</span
+                >
+                <textarea
+                    aria-label={t('글 컷 문구', 'Panel text')}
+                    placeholder={t('이 컷에 보일 글을 입력하세요.', 'Enter the text for this panel.')}
+                    value={l?.text ?? ''}
+                    oninput={(e) => setPanelText(e.currentTarget.value)}
+                ></textarea>
+            </label>
+            {#if cut.letters.length > 1}
+                <div class="st-row">
+                    {#each cut.letters as b, j}
+                        <button aria-pressed={l === b} onclick={() => (chosen = b.id)}>{j + 1}</button>
+                    {/each}
+                </div>
+            {/if}
             <label
                 >{t('글 컷 배경', 'Text panel background')}
                 <select
@@ -85,6 +135,48 @@
                     >{/each}</select
             >
         </label>
+        {#if cut.composition}
+            <div class="st-note">
+                <strong>{cut.composition.focus ? t('강조 컷', 'Key frame') : t('연출 의도', 'Page direction')}</strong>
+                <div>{cut.composition.intention}</div>
+            </div>
+            <label
+                >{t('카메라 시점', 'Viewpoint')}<select class="st-fill" bind:value={cut.composition.view}>
+                    {#each Object.entries(views) as [key, labels]}<option value={key}>{labels[ko ? 0 : 1]}</option
+                        >{/each}
+                </select></label
+            >
+            <label
+                >{t('인물 위치', 'Position')}<select class="st-fill" bind:value={cut.composition.anchor}>
+                    {#each Object.entries(anchors) as [key, labels]}<option value={key}>{labels[ko ? 0 : 1]}</option
+                        >{/each}
+                </select></label
+            >
+            <label
+                >{t('시선 방향', 'Gaze')}<select class="st-fill" bind:value={cut.composition.gaze}>
+                    {#each Object.entries(gazes) as [key, labels]}<option value={key}>{labels[ko ? 0 : 1]}</option
+                        >{/each}
+                </select></label
+            >
+            {#if manga}
+                <label
+                    ><input type="checkbox" bind:checked={cut.composition.focus} />{t(
+                        '이 컷을 크게 강조',
+                        'Emphasize this frame'
+                    )}</label
+                >
+                <label
+                    >{t('칸 비중', 'Panel weight')}<input
+                        type="range"
+                        min=".65"
+                        max="2.5"
+                        step=".05"
+                        bind:value={cut.composition.scale}
+                    /></label
+                >
+            {/if}
+        {/if}
+        {#if cut.purpose}<small>{t('장면 역할', 'Beat')} · {purpose[cut.purpose][ko ? 0 : 1]}</small>{/if}
         <label class="vertical"
             >{t('그림에 담을 내용 · 영어 또는 일본어', 'Visual description · English or Japanese')}
             <textarea
@@ -97,6 +189,19 @@
                 oninput={() => (cut.custom = true)}
             ></textarea>
         </label>
+        {#if work.continuity?.locations?.length}
+            <label
+                >{t('이 컷의 장소', 'Setting')}
+                <select
+                    class="st-fill"
+                    value={cut.location ?? ''}
+                    onchange={(e) => (cut.location = e.currentTarget.value || undefined)}
+                >
+                    <option value="">{t('따로 지정하지 않기', 'No setting reference')}</option>
+                    {#each work.continuity.locations as place}<option value={place.id}>{place.name}</option>{/each}
+                </select>
+            </label>
+        {/if}
         {#if work.cast.length}
             <h4>{t('등장인물', 'Characters')}</h4>
             <div class="st-row">
@@ -113,6 +218,72 @@
             {#if n > 0}<button onclick={() => (cut.actors = [...work.cuts[n - 1].actors])}
                     >{t('이전 컷 인물 사용', 'Use previous cast')}</button
                 >{/if}
+            {#each work.cast.filter((c) => cut.actors.includes(c.id)) as person (person.id)}
+                {@const acting = cut.acting?.find((a) => a.actor === person.id) ?? emptyActing(person.id)}
+                <details class="acting">
+                    <summary>{person.name} · {t('이 컷의 연기', 'Acting for this panel')}</summary>
+                    <div class="st-stack">
+                        <div class="axes">
+                            <label
+                                >{t('위치', 'Position')}
+                                <select
+                                    value={acting.position}
+                                    onchange={(e) =>
+                                        direct(person.id, { position: e.currentTarget.value as Acting['position'] })}
+                                >
+                                    <option value="auto">{t('기본', 'Default')}</option>
+                                    {#each ['left', 'center', 'right'] as const as key}<option value={key}
+                                            >{anchors[key][ko ? 0 : 1]}</option
+                                        >{/each}
+                                </select>
+                            </label>
+                            <label
+                                >{t('시선', 'Gaze')}
+                                <select
+                                    value={acting.gaze}
+                                    onchange={(e) =>
+                                        direct(person.id, { gaze: e.currentTarget.value as Acting['gaze'] })}
+                                >
+                                    {#each Object.entries(gazes) as [key, words]}<option value={key}
+                                            >{words[ko ? 0 : 1]}</option
+                                        >{/each}
+                                </select>
+                            </label>
+                        </div>
+                        {#if person.outfits?.length}
+                            <label
+                                >{t('의상', 'Outfit')}
+                                <select
+                                    class="st-fill"
+                                    value={acting.outfit ?? ''}
+                                    onchange={(e) => direct(person.id, { outfit: e.currentTarget.value || undefined })}
+                                >
+                                    <option value="">{t('인물 카드 설정', 'Cast default')}</option>
+                                    {#each person.outfits as outfit}<option value={outfit.id}>{outfit.name}</option
+                                        >{/each}
+                                </select>
+                            </label>
+                        {/if}
+                        <label
+                            >{t('표정과 동작', 'Expression and pose')}
+                            <textarea
+                                maxlength="240"
+                                value={acting.pose}
+                                placeholder={t('예) 시계를 쥔 손을 가슴에 댄다', 'A hand holds the watch to the chest')}
+                                oninput={(e) => direct(person.id, { pose: e.currentTarget.value })}
+                            ></textarea>
+                        </label>
+                        {#if n > 0 && work.cuts[n - 1].acting?.some((a) => a.actor === person.id)}
+                            <button
+                                onclick={() =>
+                                    direct(person.id, {
+                                        ...work.cuts[n - 1].acting.find((a) => a.actor === person.id)
+                                    })}>{t('직전 컷 연기 가져오기', 'Reuse last panel’s acting')}</button
+                            >
+                        {/if}
+                    </div>
+                </details>
+            {/each}
         {/if}
         {#if cut.ref && !cut.textOnly}
             <label><input type="checkbox" bind:checked={cut.fit} />{t('그림 전체 맞춤', 'Fit whole image')}</label>
@@ -137,8 +308,7 @@
                 >{/if}
             <button
                 onclick={() => {
-                    cut.ref = undefined
-                    cut.crop = undefined
+                    Object.assign(cut, replaceArt(cut))
                 }}>{t('이 컷에서 그림 빼기', 'Detach image')}</button
             >
         {/if}
@@ -214,8 +384,26 @@
             {@render slider(t('풍선 폭', 'Width'), l.width, 30, 94, (v) => (l.width = v))}
             {@render slider(t('글자 크기', 'Text size'), l.size, 0.55, 1.8, (v) => (l.size = v), 0.05)}
             {#if ['speech', 'thought'].includes(l.kind)}
-                {@render slider(t('꼬리 가로', 'Tail X'), l.tailX, 0, 100, (v) => (l.tailX = v))}
-                {@render slider(t('꼬리 세로', 'Tail Y'), l.tailY, 0, 100, (v) => (l.tailY = v))}
+                <label
+                    ><input type="checkbox" bind:checked={l.oval} />{t(
+                        '둥근 풍선과 대사 줄맞춤',
+                        'Oval balloon with balanced lines'
+                    )}</label
+                >
+                {#if l.oval && !cut.textOnly}
+                    <label
+                        >{t('꼬리 모양', 'Tail style')}
+                        <select class="st-fill" bind:value={l.tail}>
+                            <option value="short">{t('화자 쪽으로 짧게', 'Short, toward speaker')}</option>
+                            <option value="full">{t('지정 위치까지', 'To target')}</option>
+                            <option value="none">{t('숨기기', 'None')}</option>
+                        </select>
+                    </label>
+                {/if}
+                {#if !cut.textOnly && (!l.oval || l.tail !== 'none')}
+                    {@render slider(t('꼬리 가로', 'Tail X'), l.tailX, 0, 100, (v) => (l.tailX = v))}
+                    {@render slider(t('꼬리 세로', 'Tail Y'), l.tailY, 0, 100, (v) => (l.tailY = v))}
+                {/if}
             {/if}
         {:else}<p>
                 {t(
@@ -231,6 +419,9 @@
                     <option value="auto">{t('자동', 'Auto')}</option><option value="even"
                         >{t('균등 분할', 'Even')}</option
                     >
+                    <option value="opening">{t('첫 칸 강조', 'Large opening')}</option>
+                    <option value="rhythm">{t('크기 대비', 'Asymmetrical')}</option>
+                    <option value="strips">{t('가로 연속 컷', 'Horizontal strips')}</option>
                     <option value="impact">{t('하단 강조', 'Large final panel')}</option><option value="side"
                         >{t('세로 긴 칸', 'Tall lead panel')}</option
                     >
@@ -250,6 +441,7 @@
             </div>
             {@render slider(t('앞 여백', 'Before'), cut.gap, 0, 550, (v) => (cut.gap = v))}
             {@render slider(t('폭', 'Width'), cut.width, 45, 100, (v) => (cut.width = v))}
+            {@render slider(t('가로 위치', 'Horizontal position'), cut.align ?? 50, 0, 100, (v) => (cut.align = v))}
             {@render slider(t('세로 비율', 'Height'), cut.ratio, 0.45, 2.1, (v) => (cut.ratio = v), 0.05)}
         {/if}
         <label
@@ -284,6 +476,38 @@
 </div>
 
 <style>
+    .acting {
+        border: 1px solid var(--st-line);
+        border-radius: 9px;
+        padding: 9px 12px;
+    }
+    .acting summary {
+        cursor: pointer;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+    .acting .st-stack {
+        margin-top: 9px;
+        gap: 8px;
+    }
+    .acting .axes {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+    }
+    .acting label {
+        min-width: 0;
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+    }
+    .acting select {
+        width: 100%;
+        min-width: 0;
+    }
+    .acting textarea {
+        min-height: 76px;
+    }
     .properties {
         gap: 10px;
     }

@@ -77,7 +77,9 @@ describe('message menu', () => {
     }
 
     test('a plain stored message', () => {
-        expect(ids(messageMenuEntries(base, actions))).toEqual(['copy', 'edit', '-', 'branch', '-', 'toggle-disabled', 'cut-above', '-', 'delete'])
+        const list = messageMenuEntries(base, actions)
+        expect(ids(list)).toEqual(['copy', 'edit', '-', 'message-manage', '-', 'delete'])
+        expect(ids(byId(list, 'message-manage')!.submenu!)).toEqual(['branch', '-', 'toggle-disabled', 'cut-above'])
     })
 
     test('the direct illustration command uses the selected message action and cannot start a second run', () => {
@@ -97,9 +99,31 @@ describe('message menu', () => {
         }
     })
 
+    test('full menu retains every action exactly once and keeps paragraph editing and drawing one click away', () => {
+        const compose = vi.fn()
+        const review = vi.fn()
+        const list = messageMenuEntries({ ...base, canTranslate: true, canReroll: true, canSwipe: true, hasSwipes: true, canTts: true, bookmarks: true }, {
+            ...actions,
+            storyActions: { ko: true, open: noop, edit: noop, review, direct: true },
+            illustration: { label: '삽화 생성', comic: false, busy: false, run: noop, composeLabel: '이 문단에 삽화 그리기', compose },
+        })
+        expect(ids(list)).toEqual(['copy', 'edit', 'edit-paragraph', 'illustration', 'reroll', '-', 'message-reading', 'message-manage', '-', 'delete'])
+        const reading = byId(list, 'message-reading')!.submenu!
+        expect(ids(reading)).toEqual(['story-tools', 'review-passage', 'illustration-paragraph', '-', 'translate', 'tts', 'bookmark'])
+        byId(reading, 'illustration-paragraph')!.onSelect!()
+        byId(reading, 'review-passage')!.onSelect!()
+        expect(compose).toHaveBeenCalledOnce()
+        expect(review).toHaveBeenCalledOnce()
+        const all = ids([...list,...reading,...byId(list,'message-manage')!.submenu!]).filter(id => id !== '-')
+        expect(new Set(all).size).toBe(all.length)
+    })
+
     test('the last reply with swipes, translation, TTS and bookmarks', () => {
         const list = messageMenuEntries({ ...base, canTranslate: true, canReroll: true, canSwipe: true, hasSwipes: true, canTts: true, bookmarks: true }, actions)
-        expect(ids(list)).toEqual(['copy', 'edit', 'translate', 'tts', '-', 'reroll', 'prev-swipe', 'next-swipe', 'branch', 'bookmark', '-', 'toggle-disabled', 'cut-above', '-', 'delete-swipe', 'delete'])
+        expect(ids(list)).toEqual(['copy', 'edit', 'reroll', '-', 'message-reading', 'message-manage', '-', 'delete'])
+        expect(ids(byId(list, 'message-reading')!.submenu!)).toEqual(['translate', 'tts', 'bookmark'])
+        expect(ids(byId(list, 'message-manage')!.submenu!)).toEqual(['prev-swipe', 'next-swipe', 'branch', '-', 'toggle-disabled', 'cut-above', '-', 'delete-swipe'])
+        expect(byId(list, 'delete')!.danger).toBe(true)
     })
 
     test('the greeting (not stored): copy and greeting swipes only', () => {
@@ -115,8 +139,10 @@ describe('message menu', () => {
     test('labels follow the state (disabled message, cut, editing, translated)', () => {
         const a = messageMenuEntries({ ...base, disabled: true, editing: true, canTranslate: true }, actions)
         const b = messageMenuEntries({ ...base, disabled: 'allBefore', canTranslate: true, translated: true }, actions)
-        expect(byId(a, 'toggle-disabled')!.label).not.toBe(byId(b, 'toggle-disabled')!.label)
-        expect(byId(a, 'cut-above')!.label).not.toBe(byId(b, 'cut-above')!.label)
+        const left = byId(a, 'message-manage')!.submenu!
+        const right = byId(b, 'message-manage')!.submenu!
+        expect(byId(left, 'toggle-disabled')!.label).not.toBe(byId(right, 'toggle-disabled')!.label)
+        expect(byId(left, 'cut-above')!.label).not.toBe(byId(right, 'cut-above')!.label)
         expect(byId(a, 'translate')!.disabled).toBe(true)
         expect(byId(b, 'translate')!.label).not.toBe(byId(a, 'translate')!.label)
     })

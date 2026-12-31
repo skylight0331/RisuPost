@@ -844,11 +844,7 @@ export function getModelList<T extends boolean>(arg:{
         }
         return group as any
     }
-    else{
-        for(const model of pluginGroup.models){
-            models.push(model)
-        }
-    }
-
-    return models as any
+    // A flat lookup must not pin live plugin registrations in LLMModels.
+    // Otherwise unloaded providers are still returned by getModelInfo.
+    return models.concat(pluginGroup.models) as any
 }

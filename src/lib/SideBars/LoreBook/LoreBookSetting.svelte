@@ -2,19 +2,18 @@
     
     import { DBState } from 'src/ts/stores.svelte';
     import { language } from "../../../lang";
-    import { DownloadIcon, HardDriveUploadIcon, PlusIcon, SunIcon, LinkIcon, FolderPlusIcon, SearchIcon, XIcon, HistoryIcon } from "@lucide/svelte";
+    import { DownloadIcon, HardDriveUploadIcon, PlusIcon, SunIcon, LinkIcon, FolderPlusIcon, HistoryIcon } from "@lucide/svelte";
     import LorebookSandbox from "./LorebookSandbox.svelte";
     import SnapshotHistoryModal from "src/lib/Others/SnapshotHistoryModal.svelte";
     import { requestImmediateSave } from "src/ts/globalApi.svelte";
     import { addLorebook, addLorebookFolder, exportLoreBook, importLoreBook } from "../../../ts/process/lorebook.svelte";
     import Check from "../../UI/GUI/CheckInput.svelte";
     import NumberInput from "../../UI/GUI/NumberInput.svelte";
-    import LoreBookList from "./LoreBookList.svelte";
+    import LoreFinder from "./LoreFinder.svelte";
     import Help from "src/lib/Others/Help.svelte";
     import { selectedCharID } from "src/ts/stores.svelte";
 
     let submenu = $state(0)
-    let loreSearch = $state('')
     let loreSnapshotOpen = $state(false)
     const activeLorebooks = $derived.by(() => {
         if (globalMode) return DBState.db.loreBook?.[DBState.db.loreBookPage]?.data ?? []
@@ -109,21 +108,9 @@
     {#if !globalMode}
         <span class="text-textcolor2 mt-2 mb-3 text-sm">{submenu === 0 ? language.globalLoreInfo : language.localLoreInfo}</span>
     {/if}
-    <div class="flex items-center gap-1.5 rounded-md border border-darkborderc bg-darkbg px-2.5 py-1.5 mb-2">
-        <SearchIcon size={14} class="text-textcolor2 shrink-0" />
-        <input
-            type="text"
-            bind:value={loreSearch}
-            placeholder={DBState.db.language === 'ko' ? '로어북 이름 · 키워드 · 내용 검색…' : 'Filter lorebook by name, key, or content…'}
-            class="w-full bg-transparent text-xs text-textcolor outline-hidden"
-        />
-        {#if loreSearch}
-            <button type="button" class="text-textcolor2 hover:text-textcolor cursor-pointer" onclick={() => { loreSearch = '' }} aria-label={language.close}>
-                <XIcon size={13} />
-            </button>
-        {/if}
-    </div>
-    <LoreBookList globalMode={globalMode} submenu={submenu} searchQuery={loreSearch} />
+    {#key loreSnapshotScope}
+        <LoreFinder books={activeLorebooks}/>
+    {/key}
     <LorebookSandbox lorebooks={activeLorebooks} />
 {:else}
     {#if DBState.db.characters[$selectedCharID].loreSettings}

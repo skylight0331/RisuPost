@@ -163,11 +163,42 @@
             totalPages: number
         }) => void
     }
+    // A root mounted inside the list effect can be traversed twice in the
+    // same Svelte batch, leaving it dirty and unable to update on later clicks.
+    // Capture props synchronously, then mount outside the list effect and
+    // before paint. Stream updates and removal may arrive in between.
+    function mountRow(target: HTMLDivElement, props: Parameters<typeof ChatRoot>[1]) {
+        let instance: ChatInstance | undefined
+        let removed = false
+        let stream: Parameters<ChatInstance['updateStreamingDisplay']>[0] | undefined
+        let controls: Parameters<ChatInstance['updateRerollTarget']>[0] | undefined
+        queueMicrotask(() => {
+            if (removed) return
+            instance = mount(ChatRoot, {target, props})
+            if (stream) instance.updateStreamingDisplay?.(stream)
+            if (controls) instance.updateRerollTarget?.(controls)
+            stream = controls = undefined
+        })
+        return {
+            updateStreamingDisplay(next) {
+                if (instance) instance.updateStreamingDisplay?.(next)
+                else stream = { ...stream, ...next }
+            },
+            updateRerollTarget(next) {
+                if (instance) instance.updateRerollTarget?.(next)
+                else controls = next
+            },
+            release() {
+                removed = true
+                if (instance) void unmount(instance)
+            }
+        } satisfies ChatInstance & {release(): void}
+    }
     // Stable per-index rows. Compare fields directly without hashing message
     // text or allocating a key string for every row on every streamed chunk.
     type Row = {
         element: HTMLDivElement
-        inst: ChatInstance
+        inst: ReturnType<typeof mountRow>
         key: string
         text: string
         id: string | undefined
@@ -210,7 +241,7 @@
     const simpleChar = $derived(createSimpleCharacter(currentCharacter))
 
     function releaseRow(row: Row) {
-        unmount(row.inst)
+        row.inst.release()
         if (byKey.get(row.key) === row.element) byKey.delete(row.key)
         anchorKeeper?.unobserve(row.element)
         offscreenSkipper?.unobserve(row.element)
@@ -369,9 +400,7 @@
                 b.classList.add('chat-message-container');
                 b.setAttribute(MESSAGE_KEY_ATTR, messageKey);
                 b.dataset.risuRow = String(i);
-                const inst = mount(ChatRoot, {
-                    target: b,
-                    props: {
+                const inst = mountRow(b, {
                         message: text,
                         chatId: message.chatId ?? '',
                         isLastMemory: false,
@@ -394,8 +423,6 @@
                         isOptimizedStreamingMessage: activeStreamingMessage,
                         streamingOptimizationMode: performanceMode,
                         rawStreamingText: text,
-                    },
-
                 })
                 chatBody.insertBefore(b, previous ? previous.nextSibling : chatBody.firstChild)
                 if (prevHeight > 0) holdElementHeight(b, prevHeight)
@@ -487,7 +514,7 @@
         cancelReveal()
         anchorKeeper?.destroy()
         offscreenSkipper?.destroy()
-        for (const row of rows.values()) unmount(row.inst)
+        for (const row of rows.values()) row.inst.release()
         rows.clear()
         byKey.clear()
     })
@@ -590,4 +617,4 @@
 
 </script>
 
-<div class="flex flex-col-reverse" bind:this={chatBody}></div>
+<div class="flex flex-col-reverse" data-rp-turns bind:this={chatBody}></div>

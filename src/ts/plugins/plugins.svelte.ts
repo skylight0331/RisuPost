@@ -4,7 +4,8 @@ import { language } from "../../lang";
 import { getCharacterByIndex, getDatabase, setDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { pluginCharIndex, pluginWriteCharIndex } from "../process/generationPin";
 import { alertConfirm, alertError, notifyInfo } from "../alert";
-import { generationStates } from "../process/generationState";
+import { pluginLegacy, pluginNative, type PluginOrigin } from '../notifications/pluginActivity'
+import { awaitedProviderGenerations, generationStates } from "../process/generationState";
 import { selectMultipleFile, sleep } from "../util";
 import { runBatchImport } from "../batchImport";
 import type { OpenAIChat } from "../process/index.svelte";
@@ -616,12 +617,12 @@ export const allowedDbKeys = [
     'characterOrder'
 ]
 
-export const getV2PluginAPIs = () => {
+export const getV2PluginAPIs = (origin: PluginOrigin = { serving: () => awaitedProviderGenerations().length > 0 }) => {
     return {
         risuFetch: (url: string, options?: Parameters<typeof globalFetch>[1]) =>
-            globalFetch(url, withPluginFetchLog(options)),
+            pluginLegacy(origin, url, withPluginFetchLog(options), globalFetch),
         nativeFetch: (url: string, options: Parameters<typeof fetchNative>[1]) =>
-            fetchNative(url, withPluginFetchLog(options)),
+            pluginNative(origin, url, withPluginFetchLog(options), fetchNative),
         getArg: (arg: string) => {
             const db = getDatabase()
             const [name, realArg] = arg.split('::')

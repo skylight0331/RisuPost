@@ -4,8 +4,9 @@ import { comicPage } from '../postTools/comic'
 import { sourceOf } from '../postTools/sceneSources'
 import type { Chat } from '../storage/databaseTypes'
 import { array, str, type Catalog, type Raw } from './catalog'
-import { bytes, decodeText, MAX_MEDIA, validKey } from './files'
-import { digest } from './pocket'
+import { bytes, decodeText, entry, mapFiles, MAX_MEDIA, validKey } from './files'
+import { fileDigest } from './pocket'
+import type { AssetTransfer } from './assets'
 import { prose } from './project'
 
 export interface Attachment {
@@ -59,12 +60,15 @@ export class Attachments {
     private diskInlays = new Map<string, string>()
     private indexed = false
     private cached = 0
+    private pending = new Map<string, ((id: string) => void)[]>()
+    private lists: [Raw, string][] = []
     constructor(
         private source: Catalog,
         private lookup: Lookup,
         private signal: AbortSignal,
         private progress: (n: number) => void,
-        private cacheLimit = 48 * 1024 ** 2
+        private cacheLimit = 48 * 1024 ** 2,
+        private assets?: AssetTransfer
     ) {}
 
     private async inlay(id: string) {
@@ -100,7 +104,7 @@ export class Attachments {
     private verifiedReader(key: string, inlay: boolean, checksum: string) {
         return async () => {
             const data = await this.read(key, inlay)
-            if (!data || digest(data) !== checksum) throw new Error('changed')
+            if (!data || (await fileDigest(data)) !== checksum) throw new Error('changed')
             return data
         }
     }
@@ -117,7 +121,7 @@ export class Attachments {
             this.absent.add(ref)
             return ''
         }
-        const checksum = digest(data)
+        const checksum = await fileDigest(data)
         const index = (inlay ? 'inlay:' : 'asset:') + checksum
         const known = this.items.get(index)
         if (known) {
@@ -125,8 +129,8 @@ export class Attachments {
             return known.id
         }
         const candidate = inlay ? (/^[a-f0-9-]{36}$/i.test(key) ? key : '') : 'assets/' + checksum + '.' + mime.ext
-        const existing = candidate ? await this.lookup(candidate, inlay) : undefined
-        const reuse = !!existing && existing.length === data.length && digest(existing) === checksum
+        const existing = candidate && (inlay || !this.assets) ? await this.lookup(candidate, inlay) : undefined
+        const reuse = !!existing && existing.length === data.length && (await fileDigest(existing)) === checksum
         const id = reuse ? candidate : inlay ? uuid() : existing ? 'assets/' + uuid() + '.' + mime.ext : candidate
         const read = this.reader(key, inlay, data, checksum, reuse)
         this.items.set(index, { ...mime, id, inlay, checksum, reuse, owner, size: data.length, read })
@@ -134,14 +138,76 @@ export class Attachments {
         this.progress(this.items.size)
         return id
     }
+    private collect(key: string, assign: (id: string) => void) {
+        if (!key) return
+        const users = this.pending.get(key)
+        if (users) users.push(assign)
+        else this.pending.set(key, [assign])
+    }
+
+    // Only projected fields are collected. Shared references are read once.
+    // Reconcile against the destination before computing receipt snapshots.
+    async finish() {
+        if (!this.pending.size) return
+        const keys = [...this.pending.keys()]
+        await mapFiles(
+            keys,
+            async (key) => {
+                this.signal.throwIfAborted()
+                try {
+                    await this.resolve(key, false)
+                } catch (error) {
+                    if (error?.message !== 'limit') throw error
+                    this.absent.add('a:' + key)
+                }
+            },
+            (key) => (key.startsWith('data:') ? key.length : (entry(this.source.archive, key)?.size ?? 1024 ** 2)),
+            16
+        )
+        const items = [...this.items.values()].filter((item) => !item.inlay)
+        const hashes = await this.assets.inspect(items, this.signal)
+        const renamed = new Map<string, string>()
+        for (const item of items) {
+            const existing = hashes.get(item.id)
+            if (!existing) continue
+            if (existing === item.checksum) item.reuse = true
+            else {
+                const next = 'assets/' + uuid() + '.' + item.ext
+                renamed.set(item.id, next)
+                item.id = next
+            }
+        }
+        for (const [key, users] of this.pending) {
+            const id = this.refs.get('a:' + key)
+            const actual = renamed.get(id) ?? id ?? ''
+            if (actual) this.refs.set('a:' + key, actual)
+            for (const assign of users) assign(actual)
+        }
+        for (const [raw, field] of this.lists) raw[field] = raw[field].filter((row: string[]) => !!row[1])
+        this.pending.clear()
+        this.lists = []
+    }
+
     async rewrite(raw: Raw, owner?: Attachment['owner']) {
         for (const k of ['image', 'icon', 'customBackground']) {
-            if (typeof raw[k] === 'string') raw[k] = await this.resolve(raw[k], false, owner)
+            if (typeof raw[k] !== 'string' || !raw[k]) continue
+            if (this.assets) {
+                this.collect(raw[k], (id) => (raw[k] = id))
+                raw[k] = ''
+            } else raw[k] = await this.resolve(raw[k], false, owner)
         }
         for (const field of ['emotionImages', 'additionalAssets', 'assets']) {
             if (!Array.isArray(raw[field])) continue
-            for (const row of raw[field]) row[1] = await this.resolve(row[1], false, owner)
-            raw[field] = raw[field].filter((row: string[]) => !!row[1])
+            if (this.assets) {
+                for (const row of raw[field]) {
+                    this.collect(row[1], (id) => (row[1] = id))
+                    row[1] = ''
+                }
+                this.lists.push([raw, field])
+            } else {
+                for (const row of raw[field]) row[1] = await this.resolve(row[1], false, owner)
+                raw[field] = raw[field].filter((row: string[]) => !!row[1])
+            }
         }
         const fields: Array<[Raw, string]> = []
         function scan(v: Raw) {
@@ -160,7 +226,10 @@ export class Attachments {
         }
     }
     async art(raw: Raw, chat: Chat, ids: Map<string, string>, charId: string) {
+        if (!array(raw.postArt?.items).length) return
         const items: Illustration[] = []
+        const messages = new Map(chat.message.map((m) => [m.chatId, m]))
+        const originals = new Map<string, Chat['message'][number]>(raw.message.map((m: Raw) => [m.chatId, m]))
         const mapped = async (ref: string) => {
             const old = artId(ref)
             if (!old) return ''
@@ -175,8 +244,8 @@ export class Attachments {
                 for (const f of comic.frames) f.ref = await mapped(f.ref)
                 comic = comicPage(comic)
             }
-            const source = chat.message.find((m) => m.chatId === ids.get(art.source?.id))
-            const original = source ? raw.message.find((m: Raw) => m.chatId === art.source.id) : null
+            const source = messages.get(ids.get(art.source?.id))
+            const original = source ? originals.get(art.source?.id) : null
             const attached = !!(art.attached && source && original && sourceOf(original).hash === art.source.hash)
             items.push({
                 ...normalizeLook(),

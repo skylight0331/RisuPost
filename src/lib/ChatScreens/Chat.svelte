@@ -129,6 +129,10 @@
     import ChatBody from './ChatBody.svelte'
     import PopupButton from "../UI/PopupButton.svelte";
     import ParagraphTools from '../Story/ParagraphTools.svelte'
+    import NovelButton from '../Story/NovelButton.svelte'
+    import { prefs as storyPreferences } from 'src/ts/story/preferences'
+    import { stageCopy } from 'src/ts/story/stageNotation'
+    import { withoutSceneMarkers } from 'src/ts/story/sceneMarkers'
     import { enterStory } from 'src/ts/story/navigation'
     import { blockOf, pickBlock } from 'src/ts/story/paragraphDom'
     import { BookOpenIcon, TextCursorInputIcon, ScanTextIcon } from '@lucide/svelte'
@@ -233,6 +237,18 @@
     const canDraw = $derived(idx >= 0 && !DBState.db.hideAllImages && !isStreaming && !isOptimizedStreamingMessage &&
         !currentMsg?.disabled && !currentMsg?.isComment && !!currentMsg?.data?.trim() &&
         (currentMsg.role === 'user' || currentMsg.role === 'char'))
+    async function stageIllustration(block?:HTMLElement) {
+        if(!canDraw || !currentMsg?.chatId)return
+        const owner=selectedChar,room=selectedChat,row=currentMsg,turn=idx,old=row.data
+        const [{openPostPanel},{locateArtParagraph},{blocks},{isShown}]=await Promise.all([
+            import('src/ts/postTools/panel'),import('src/ts/postTools/artBoard'),
+            import('src/ts/story/paragraphDom'),import('src/ts/postTools/model')
+        ])
+        if(!canDraw||!isShown(owner,room)||room.message[turn]!==row||row.data!==old)return
+        const rendered=block&&bodyRoot&&!translated&&!translating?blocks(bodyRoot):[]
+        const paragraph=block&&rendered.length?locateArtParagraph(old,rendered.map(el=>el.textContent||''),rendered.indexOf(block)):undefined
+        openPostPanel('illustration',turn,undefined,{compose:true,paragraph})
+    }
     async function drawIllustration() {
         if (!canDraw) return
         const room = selectedChat
@@ -693,6 +709,8 @@
             illustration: canDraw && !editMode && !editTranslationMode ? {
                 ...illustrationAction(selectedChat, idx, currentMsg.chatId, DBState.db.sdProvider, DBState.db.language === 'ko'),
                 run: drawIllustration,
+                compose:currentMsg.chatId?()=>stageIllustration(picked):undefined,
+                composeLabel:DBState.db.language==='ko'?(picked?'이 문단에 삽화 그리기':'문단 골라 삽화 그리기'):(picked?'Illustrate this paragraph':'Choose a paragraph to illustrate'),
             } : undefined,
             toggleDisabled: () => { void toggleMessageDisabled() },
             toggleCutAbove: () => { void toggleCutAbove() },
@@ -851,6 +869,7 @@
     let blankMessage = $derived((message === '{{none}}' || message === '{{blank}}' || message === '') && idx === -1 && !altGreeting || isComment)
     const storyEnabled = $derived(idx>=0 && !!currentMsg?.chatId && !isComment && !editMode && !editTranslationMode &&
         !isStreaming && !isOptimizedStreamingMessage && !blankMessage && !currentMsg.disabled)
+    const showVisualNovel = $derived(storyEnabled && !!selectedChar?.chaId && currentMsg?.role==='char' && !isPlayground)
     const canEditParagraph = $derived(storyEnabled && currentMsg?.role==='char' && !translated && !translating && !loadingTranslationEdit)
     const showBottomButtons = $derived(bottomRowPossible && bottomButtonsWanted({
         newUi: true, desktop: notPhone720.current, allowMobile: true, theme: DBState.db.theme,
@@ -858,6 +877,7 @@
         bodyHeight, viewportHeight: innerHeight.current ?? 0,
         textLength: (message ?? '').length,
     }))
+    const longNovel = $derived((message??'').length>=450 || showBottomButtons)
     let displayMessage = $derived(isOptimizedStreamingMessage ? rawStreamingText : message)
     let renderRawStreaming = $derived(isOptimizedStreamingMessage && streamingOptimizationMode === 'strong')
 
@@ -869,6 +889,15 @@
         // The message is drawn on screen: its chat variables and chat macros
         // are the open chat's, also while a reply generates in another chat.
         return withShownScope(() => risuChatParser(displayMessage, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()}))
+    })
+
+    const stageMessage = $derived.by(() => {
+        let text = msgDisplay
+        if ($storyPreferences.chatPixels.enabled && !DBState.db.hideAllImages && !isPlayground && !isComment &&
+            !disabled && (role === 'char' || role === 'user') && text?.includes('<')) {
+            text = withoutSceneMarkers(text)
+        }
+        return showVisualNovel && !$storyPreferences.vnShowAssets ? stageCopy(text,'display',false) : text
     })
 
     let bodyKey = $derived(`${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`)
@@ -1179,6 +1208,9 @@
             {language.noMessage}
         </div>
     {:else}
+        {#if showVisualNovel && DBState.db.theme !== ''}
+            <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel} top/>
+        {/if}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <span class="text chat-width chattext prose minw-0"
@@ -1199,7 +1231,7 @@
                     {character}
                     {firstMessage}
                     {idx}
-                    {msgDisplay}
+                    msgDisplay={stageMessage}
                     {name}
                     {bodyRoot}
                     renderRevision={chatBodyRevision}
@@ -1221,7 +1253,7 @@
                 {#await import('../PostTools/InlineIllustrations.svelte')}
                     <span data-risu-art="pending"></span>
                 {:then art}
-                    <art.default items={inlineArt} ko={DBState.db.language === 'ko'} turn={idx} text={currentMsg.data}
+                    <art.default items={inlineArt} chat={selectedChat} char={selectedChar} ko={DBState.db.language === 'ko'} turn={idx} text={currentMsg.data}
                         root={translated || translating ? undefined : bodyRoot} />
                 {/await}
             {/if}
@@ -1229,9 +1261,13 @@
                 <ArtButton chat={selectedChat} at={idx} id={currentMsg.chatId} ko={DBState.db.language === 'ko'} draw={drawIllustration} />
             {/if}
         {/if}
+        {#if showVisualNovel}
+            <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel}/>
+        {/if}
         {#if canEditParagraph && bodyRoot}
             <ParagraphTools bind:this={paragraphTools} root={bodyRoot} chat={selectedChat} cha={selectedChar.chaId} at={idx}
                 ko={DBState.db.language==='ko'} follow={DBState.db.enableBlockPartialEdit}
+                illustrate={canDraw?stageIllustration:undefined}
                 onwrite={value=>{message=value;chatBodyRevision+=1}} />
         {/if}
         {#if idx >= 0 && !editMode && !editTranslationMode && !isOptimizedStreamingMessage && partialEditEnabled && (DBState.db.enableBlockPartialEdit || DBState.db.enableDragPartialEdit)}
@@ -1737,6 +1773,9 @@
                         </span>
                     {:else if !$HideIconStore}
                         <span class="text-lg sm:text-xl text-textcolor" title={name} data-rp-time={turnTime}>{name}</span>
+                    {/if}
+                    {#if showVisualNovel}
+                        <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel} top/>
                     {/if}
                 </div>
                 <!-- Body: message text -->

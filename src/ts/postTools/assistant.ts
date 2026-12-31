@@ -1,3 +1,4 @@
+import { reservedArtLore } from './artLoreData'
 import { hiddenTurns } from './hiddenTurns'
 import { risupostVer } from '../appVersion'
 import type { OpenAIChat } from '../process/index.svelte'
@@ -93,7 +94,7 @@ async function lookup(s: AssistantSnapshot, r: Read, kit: Toolkit, signal: Abort
                 }
                 const row = list[i]
                 const greeting = typeof row === 'string'
-                if (!row || (!greeting && row.mode === 'folder')) continue
+                if (!row || (!greeting && (row.mode === 'folder' || reservedArtLore(row)))) continue
                 const value = greeting ? row : row.content ?? ''
                 if (!has(value) && (greeting || (!has(row.comment) && !has(row.key)))) continue
                 const start = index ? skip : Math.max(0, searchText(value).indexOf(term) - 150)
@@ -117,7 +118,7 @@ async function lookup(s: AssistantSnapshot, r: Read, kit: Toolkit, signal: Abort
                 if (m.disabled === 'allBefore' || (index && i + 1 < index)) break
                 if ((index && i + 1 !== index) || (!index && i >= chat.message.length - skip) || m.disabled || m.isComment || muted.has(m.chatId)) continue
                 if (term && !has(m.data)) continue
-                const text = safeProse(m.data, m.data.length) ? m.data : cleanSceneText(m.data)
+                const text = cleanSceneText(m.data)
                 if (!text || !has(text)) continue
                 const start = index && skip ? skip : Math.max(0, searchText(text).indexOf(term) - 150)
                 const part = text.slice(start, start + Math.min(index ? 4000 : 950, 4000 - size))

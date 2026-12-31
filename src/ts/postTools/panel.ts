@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store'
 import { closeWarning, panelBusy as toolsBusy } from './activity'
 
 export type PostTab = 'assistant' | 'illustration' | 'offline'
-export type ArtTarget = { ref?: string }
+export type ArtTarget = { ref?: string, compose?:boolean, paragraph?:number }
 export type PostPanel = { tab: PostTab, turn?: number, prompt?: string, art?: ArtTarget }
 
 export const postPanel = writable<PostPanel | null>(null)

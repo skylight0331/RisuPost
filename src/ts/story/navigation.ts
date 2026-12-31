@@ -26,6 +26,11 @@ export function enterStory(chat: Chat, mode: StoryMode = 'menu', at?: number, pa
     returnToStory.set(null)
     story.set({ chatId: chat.id, mode, at, paragraph, selection })
 }
+export function resumeNovel(chat: Chat, spot: Anchor) {
+    if (!chat?.id || chat._placeholder || !spot) return
+    returnToStory.set(null)
+    story.set({ chatId: chat.id, mode: 'vn', spot })
+}
 export function openMode(dest: Destination, from?: Anchor) {
     story.update((old) => {
         if (!old) return old

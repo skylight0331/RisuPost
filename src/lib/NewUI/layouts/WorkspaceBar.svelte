@@ -39,7 +39,7 @@
     const current = $derived(chats[index]?.name || t.untitledChat)
     const persona = $derived(chatPersona())
     const ko = $derived(DBState.db.language === 'ko')
-    const find = $derived(ko ? '채팅 내 검색' : 'Find in chat')
+    const find = $derived(ko ? '채팅 · 로어북 검색' : 'Find in chat or lorebooks')
     const storyLabel = $derived(ko ? '읽기와 이야기 도구' : 'Reading & story tools')
     const read = $derived(ko ? '몰입 읽기 모드' : 'Reading mode')
     let menu = $state<HTMLButtonElement>()

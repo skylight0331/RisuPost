@@ -41,8 +41,37 @@ export function blobFile(blob: Blob, modified?: number): SourceFile {
     return {
         size: blob.size,
         modified,
-        read: async (start, len) => new Uint8Array(await blob.slice(start, start + len).arrayBuffer())
+        read: async (start, len) => {
+            const part = start === 0 && len === blob.size ? blob : blob.slice(start, start + len)
+            return new Uint8Array(await part.arrayBuffer())
+        }
     }
+}
+
+// Limit both open handles and memory. Drain a window on error so a closed
+// archive never races a still-running reader. Preserve source order.
+export async function mapFiles<T, R>(
+    items: T[],
+    read: (item: T) => Promise<R>,
+    size: (item: T) => number = () => 0,
+    limit = 24,
+    byteLimit = 8 * 1024 ** 2
+) {
+    const values: R[] = []
+    for (let i = 0; i < items.length;) {
+        let end = i,
+            bytes = 0
+        do {
+            bytes += size(items[end++])
+        } while (end < items.length && end - i < limit && bytes + size(items[end]) <= byteLimit)
+        const window = await Promise.allSettled(items.slice(i, end).map(read))
+        for (const result of window) {
+            if (result.status === 'rejected') throw result.reason
+            values.push(result.value)
+        }
+        i = end
+    }
+    return values
 }
 
 export async function bytes(file: SourceFile, max = MAX_DATA) {
@@ -74,14 +103,10 @@ export function entry(arc: Archive, name: string) {
 
 export function checkBundle(arc: Archive) {
     if (arc.files.has('store2-commit')) throw new Error('tanium')
-    if (
-        [...arc.files.keys()].some(
-            (key) =>
-                key.startsWith('.journal/') ||
-                (SQL_FILES.some((k) => key === k + '-wal' || key === k + '-journal') && arc.files.get(key)?.size > 0)
-        )
-    )
-        throw new Error('busy')
+    for (const k of SQL_FILES) {
+        if (arc.files.get(k + '-wal')?.size > 0 || arc.files.get(k + '-journal')?.size > 0) throw new Error('busy')
+    }
+    for (const key of arc.files.keys()) if (key.startsWith('.journal/')) throw new Error('busy')
     const sql = SQL_FILES.filter((key) => arc.files.has(key))
     if (sql.length > 1) throw new Error('ambiguous')
     return sql[0]
@@ -145,17 +170,44 @@ export function selectedFolder(input: File[]): Archive {
     const files = new Map<string, SourceFile>()
     const touched = new Set<File>()
     if (!input.length) throw new Error('empty')
-    const name = input[0].webkitRelativePath.split('/')[0]
+    let name = input[0].webkitRelativePath.split('/')[0]
+    // Bard and Vault portable installs use <installation>/save by default.
+    const markers = [
+        DATABASE,
+        encodedKey(DATABASE),
+        'database.bin',
+        'index/sidebar.json',
+        'index/character-directories.json',
+        ...SQL_FILES
+    ]
+    const direct = new Set(markers.map((k) => name + '/' + k))
+    if (!input.some((f) => direct.has(f.webkitRelativePath))) {
+        const nested = new Set(markers.map((k) => name + '/save/' + k))
+        if (input.some((f) => nested.has(f.webkitRelativePath))) name += '/save'
+    }
     for (const f of input) {
         const key = f.webkitRelativePath.slice(name.length + 1)
         if (!validKey(key) || !f.webkitRelativePath.startsWith(name + '/')) continue
         if (files.has(key)) throw new Error('ambiguous')
         files.set(key, {
-            size: f.size,
-            modified: f.lastModified,
+            // File metadata may require a blocking browser-to-OS stat per
+            // entry. Never stat unreferenced backups, media or user data.
+            get size() {
+                return f.size
+            },
+            get modified() {
+                return f.lastModified
+            },
             async read(start, len) {
                 touched.add(f)
-                return blobFile(f).read(start, len)
+                try {
+                    const part = start === 0 && len === f.size ? f : f.slice(start, start + len)
+                    return new Uint8Array(await part.arrayBuffer())
+                } catch (error) {
+                    if (error?.name === 'NotReadableError' || error?.name === 'NotFoundError')
+                        throw new Error('changed')
+                    throw error
+                }
             }
         })
     }
@@ -163,8 +215,21 @@ export function selectedFolder(input: File[]): Archive {
         files,
         name,
         async verify() {
-            // A changed or moved File snapshot fails the browser's own read check.
-            for (const file of touched) await file.slice(0, 1).arrayBuffer()
+            // Recheck every snapshot independently. Combining files in a Blob
+            // serializes reads in Chromium and can stall the smallest imports.
+            await mapFiles(
+                [...touched],
+                async (file) => {
+                    try {
+                        const part = file.size <= 4096 ? file : file.slice(0, 1)
+                        if ((await part.arrayBuffer()).byteLength !== part.size) throw new Error('changed')
+                    } catch {
+                        throw new Error('changed')
+                    }
+                },
+                undefined,
+                48
+            )
         }
     }
 }

@@ -1,8 +1,9 @@
 <script lang="ts">
     import { DownloadIcon, UploadIcon, XIcon, PlusIcon, SlidersHorizontalIcon, BookMarkedIcon, TagsIcon } from '@lucide/svelte'
-    import type { character } from 'src/ts/storage/databaseTypes'
+    import type { character,Chat } from 'src/ts/storage/databaseTypes'
     import { downloadFile } from 'src/ts/storage/fileIO'
     import { imageSeed, joinTags, normalizeLook, type IllustrationLook } from 'src/ts/postTools/illustrations'
+    import ArtMetadata from './ArtMetadata.svelte'
     import ArtTagPresets from './ArtTagPresets.svelte'
     import { isNaiV5 } from 'src/ts/postTools/artReference'
     import { DBState } from 'src/ts/stores.svelte'
@@ -10,8 +11,8 @@
     import { settingLook, type ScopedCard, type ArtOptions } from 'src/ts/postTools/artOptions'
     import { maxLookBytes, maxPresets, presetFile, readPresetFile, type ArtPreset } from 'src/ts/postTools/artStudio'
 
-    let { ko, look = $bindable(), char, presets = $bindable(), options = $bindable(), support }: {
-        ko: boolean; look: IllustrationLook; char: character; presets: ArtPreset[]; options: ArtOptions
+    let { ko, look = $bindable(), char, chat, presets = $bindable(), options = $bindable(), support }: {
+        ko: boolean; look: IllustrationLook; char: character; chat: Chat; presets: ArtPreset[]; options: ArtOptions
         support: { negative:boolean; sampling:boolean; seed:boolean }
     } = $props()
     const t = (a:string,b:string) => ko ? a : b
@@ -87,7 +88,12 @@
 
 <section class="direction">
     <div class="vflow">
-        <ArtTagPresets {ko} bind:value={look.extra}/>
+        <ArtTagPresets {ko} {chat} bind:value={look.extra}/>
+        <ArtMetadata {ko} {char} {chat}
+            choices={[
+                {key:'extra',label:t('그림체 태그','Style tags'),limit:1600},{key:'subTags',label:t('서브 태그','Sub tags'),limit:1600},
+                {key:'auxiliaryTags',label:t('보조 태그','Additional tags'),limit:1600},{key:'negative',label:t('네거티브 태그','Negative tags'),limit:1600}
+            ]} value={key=>look[key]} apply={(key,text)=>look[key]=text}/>
         <div class="compact-flow sections">
             <label class="tags">
                 <span class="line"><TagsIcon size={15}/>{t('그림체 태그','Art style tags')}</span>

@@ -11,12 +11,13 @@
     }
 
     interface Props {
+        navigation?: import('svelte').Snippet
         messageInput: string
         onInsert: (text: string, autoSend?: boolean) => void
         onSelectSlash: (cmd: SlashCommandDef) => void
     }
 
-    let { messageInput, onInsert, onSelectSlash }: Props = $props()
+    let { messageInput, onInsert, onSelectSlash, navigation }: Props = $props()
 
     const STORAGE_KEY = 'risupost:quickReplies'
     const COLLAPSED_KEY = 'risupost:quickRepliesCollapsed'
@@ -108,7 +109,8 @@
     {/if}
 
     <div class="mb-1 flex flex-col gap-1">
-        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+        <div class="flex items-center min-w-0 w-full">
+        <div class="flex items-center min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar py-0.5">
             <button
                 type="button"
                 class="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-darkborderc/80 bg-darkbg/60 text-[11px] text-textcolor2 hover:text-textcolor cursor-pointer"
@@ -150,6 +152,8 @@
                     {#if adding}<XIcon size={11} />{:else}<PlusIcon size={11} />{/if}
                 </button>
             {/if}
+        </div>
+        {@render navigation?.()}
         </div>
 
         {#if !collapsed && adding}

@@ -62,13 +62,20 @@
   align-items: stretch;
 }
 
-/* Reply cards: top-center, just under the 48px top bars (their title and
-   buttons stay clickable); the stack itself never takes clicks. */
+/* Always above side sheets, readers, the VN and full-screen overlays.
+   The top layer ignores ordinary stacking contexts. Only a card gets input. */
+.nt-gen-stack::backdrop { background: transparent; pointer-events: none; }
 .nt-gen-stack {
   position: fixed;
-  top: calc(56px + env(safe-area-inset-top, 0px));
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+  inset: auto;
+  top: calc(8px + env(safe-area-inset-top, 0px));
   left: 50%;
-  z-index: 61;
+  z-index: 2147483647;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -82,6 +89,28 @@
   right: calc(8px + env(safe-area-inset-right, 0px));
   width: auto;
   transform: none;
+}
+/* Leave a button's width at either end of the phone's chat header. */
+.nt-gen-stack[data-phone="true"][data-chatbar="true"][data-placed="false"] {
+  left: calc(50px + env(safe-area-inset-left, 0px));
+  right: calc(50px + env(safe-area-inset-right, 0px));
+  max-width: calc(100vw - 100px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+}
+.nt-gen-stack[data-phone="true"][data-chatbar="true"][data-placed="false"][data-collapsed="true"] {
+  margin-inline: auto;
+  transform: none;
+}
+@media (max-width: 379px) {
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] .nt-gen-card {
+    display: grid;
+    grid-template-columns: 16px 1fr auto auto auto;
+    row-gap: 2px;
+  }
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] .nt-card-main { grid-area: 1 / 2 / 2 / -1; }
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] .nt-gen-grip { grid-area: 1 / 1 / 3 / 2; }
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] [data-gen-stop] { grid-column: 3; }
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] [data-gen-collapse] { grid-column: 4; }
+  .nt-gen-stack[data-chatbar="true"][data-placed="false"] [data-gen-dismiss] { grid-column: 5; }
 }
 /* Moved by the user (0.7.2): pinned to the top-left corner and placed with a
    transform only (no layout work while dragging). Same width as the default
@@ -171,7 +200,6 @@
   .nt-gen-pill { height: 38px; padding: 0 14px 0 12px; font-size: 13px; }
 }
 .nt-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nt-gen-card { padding: 8px 6px 8px 12px; gap: 4px; align-items: center; }
 .nt-gen-card .nt-card-title { align-items: center; }
 .nt-gen-model { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .nt-gen-card .nt-card-meta { white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
@@ -206,6 +234,23 @@
   font-size: 13px;
   line-height: 18px;
   animation: nt-in var(--nt-t) var(--nt-ease) both;
+}
+.nt-card.nt-gen-card {
+  gap: 4px;
+  padding: 8px 6px 8px 12px;
+  align-items: center;
+}
+@media (max-width: 520px) {
+  .nt-gen-card .nt-card-title {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 1px 6px;
+  }
+  .nt-gen-card .nt-gen-pulse { grid-area: 1 / 1; }
+  .nt-gen-card .nt-gen-model { grid-area: 1 / 2 / 2 / -1; }
+  .nt-gen-card .nt-gen-model:first-child { grid-column-start: 1; }
+  .nt-gen-card .nt-phase { grid-area: 2 / 1 / 3 / 3; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .nt-gen-card .nt-time { grid-area: 2 / 3; font-size: 12px; }
 }
 .nt-card[data-level="success"] { border-left-color: var(--nt-success); }
 .nt-card[data-level="error"] { border-left-color: var(--nt-danger); }

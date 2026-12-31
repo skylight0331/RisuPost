@@ -1,6 +1,9 @@
 import type { Chat, Message } from '../storage/databaseTypes'
 import { hash64 } from '../storage/chatFingerprint'
+import { coverArt } from './artBlocks'
 import { hiddenTurns } from '../postTools/hiddenTurns'
+import { readableCopy, safeText, scriptRows } from './narrative'
+export { safeText } from './narrative'
 import { sceneWords, sourceOf } from '../postTools/sceneSources'
 
 export interface Span {
@@ -10,6 +13,12 @@ export interface Span {
 export interface Paragraph extends Span {
     text: string
     guarded: boolean
+    speaker?: string
+    script?: boolean
+    scriptIndex?: number
+    category?: string
+    image?: string
+    background?: string
 }
 export interface SourceKey {
     id: string
@@ -49,141 +58,45 @@ export function sameSource(source: SourceKey | undefined, message: Message | und
     )
 }
 
-// Mask with spaces, retaining UTF-16 offsets and all line breaks. No raw HTML,
-// macros, private reasoning or code is interpreted in any of the story views.
-const mask = (s: string) => s.replace(/[^\n\r]/g, ' ')
-const privateTags = new Set([
-    'think',
-    'thinking',
-    'thought',
-    'thoughts',
-    'analysis',
-    'script',
-    'style',
-    'reasoning',
-    'details',
-    'hidden',
-    'iframe',
-    'template',
-    'noscript',
-    'object',
-    'svg'
-])
-const voidTags = new Set([
-    'br',
-    'hr',
-    'img',
-    'input',
-    'meta',
-    'link',
-    'source',
-    'embed',
-    'area',
-    'base',
-    'col',
-    'param',
-    'track',
-    'wbr'
-])
-// Pair nested hidden elements and macros before reading paragraphs. A single
-// non-greedy regex resumes in the middle of a nested thought or conditional.
-// Incomplete blocks stay masked through the end (also while a reply streams).
-function maskRegions(text: string, pattern: RegExp, token: (match: RegExpExecArray, stack: string[]) => void) {
-    const result: string[] = []
-    const stack: string[] = []
-    let start = 0,
-        pos = 0
-    for (const match of text.matchAll(pattern)) {
-        if (!stack.length) start = match.index
-        token(match, stack)
-        if (stack.length) continue
-        const end = match.index + match[0].length
-        result.push(text.slice(pos, start), mask(text.slice(start, end)))
-        pos = end
-    }
-    result.push(text.slice(pos, stack.length ? start : text.length))
-    if (stack.length) result.push(mask(text.slice(start)))
-    return result.join('')
-}
-function maskMarkup(text: string) {
-    if (!text.includes('<')) return text
-    // Opening tags may contain a quoted ">" or a multiline attribute.
-    const pattern = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:.-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*(?:>|$)|<![^>]*>/gi
-    return maskRegions(text, pattern, ([raw, end, tag], stack) => {
-        if (!tag) return
-        const name = tag.toLowerCase()
-        if (end) {
-            if (stack.at(-1) === name) stack.pop()
-            return
-        }
-        if (voidTags.has(name) || /\/\s*>$/.test(raw)) return
-        if (
-            privateTags.has(name) ||
-            stack.at(-1) === name ||
-            /\shidden(?:\s|>|=)|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden/i.test(raw)
-        )
-            stack.push(name)
-    })
-}
-function maskMacros(text: string) {
-    if (!text.includes('{{')) return text
-    return maskRegions(text, /\{\{(?:([#/])([a-z_]+)\b)?|\}\}/gi, ([raw, mark, command], stack) => {
-        if (raw === '}}') {
-            if (stack.at(-1) === '{') stack.pop()
-            return
-        }
-        const key = command?.toLowerCase()
-        if (
-            mark === '#' &&
-            [
-                'if',
-                'when',
-                'each',
-                'unless',
-                'pure',
-                'func',
-                'function',
-                'for',
-                'if_pure',
-                'if_keep',
-                'each_pure'
-            ].includes(key)
-        )
-            stack.push(key)
-        if (mark === '/' && stack.at(-1) === key) stack.pop()
-        stack.push('{')
-    })
-}
-export function safeText(raw: string) {
-    const text = raw.replace(/(?:^|\n)[ \t]*(\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[^\n]*|$)/g, mask)
-    return maskMacros(maskMarkup(text))
-        .replace(/!\[[^\]\n]*\]\([^\n]*?\)|data:\S+/gi, mask)
-        .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (m, label) => ' ' + label + ' '.repeat(m.length - label.length - 1))
+// Rechecking a read marker should not run the filter over a whole novel.
+// Cache the verdict, never a second copy of the visible story.
+const readable = new WeakMap<Message, { data: string; ok: boolean }>()
+export function hasProse(m: Message) {
+    const old = readable.get(m)
+    if (old?.data === m.data) return old.ok
+    const ok = !!safeText(m.data).trim()
+    readable.set(m, { data: m.data, ok })
+    return ok
 }
 
 // The art planner deliberately caps excerpts. Editing and reading never use
 // that cap; a selection can be thousands of words into a single message.
 export function paragraphs(raw: string): Paragraph[] {
     if (!raw?.trim()) return []
+    const rows = scriptRows(raw)
+    if (rows) return rows
     const safe = safeText(raw)
     const result: Paragraph[] = []
     const split =
         /(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))+|(?:\r\n|\r|\n)(?=[ \t]*(?:[-+*]\s|\d+[.)]\s|[>"“「『]))|<\/p\s*>|<br\s*\/?>/gi
     const soft = /(?:\r\n|\r|\n)|<\/p\s*>|<br\s*\/?>/gi
-    const boundaries = /\n[ \t]*\r?\n/.test(raw) ? split : soft
+    // Projection controls often contain line breaks and nested paragraphs.
+    // Only the prose around an illustration defines a paragraph boundary.
+    const separated = coverArt(raw)
+    const boundaries = /\n[ \t]*\r?\n/.test(separated) ? split : soft
     let from = 0
     function add(to: number) {
         let start = from,
             end = to
         while (start < end && /\s/.test(raw[start])) start++
         while (end > start && /\s/.test(raw[end - 1])) end--
-        const text = safe.slice(start, end).trim()
-        if (!text) return
         const part = raw.slice(start, end)
+        const text = readableCopy(part, safe.slice(start, end)).trim()
+        if (!text) return
         const guarded = part !== safe.slice(start, end) || /(^|\n)\s*(?:\||\$\$|\x60{3}|~{3})|\{\{|\}\}/.test(part)
-        result.push({ start, end, text, guarded })
+        result.push({ start, end, text: guarded ? text.replace(/[ \t]+/g, ' ') : text, guarded })
     }
-    for (const m of raw.matchAll(boundaries)) {
+    for (const m of separated.matchAll(boundaries)) {
         add(m.index)
         from = m.index + m[0].length
     }
@@ -221,7 +134,7 @@ export function visibleTurns(chat: Chat, end = Infinity) {
             continue
         // A turn containing only private reasoning, directives or an image has
         // no readable position. It cannot block the next visible paragraph.
-        if (/^[\s]*(?:<|\{\{|\x60{3}|~{3}|!\[|data:)/i.test(m.data) && !safeText(m.data).trim()) continue
+        if (!hasProse(m)) continue
         turns.push(at)
     }
     return turns
@@ -242,7 +155,7 @@ export function storyLines(
             output.push({
                 ...p,
                 ...source,
-                speaker,
+                speaker: p.script ? (p.speaker ?? '') : p.speaker || speaker,
                 at,
                 role: message.role,
                 paragraph: i + 1,
@@ -394,7 +307,8 @@ export function readSlices(
         const match = seen && seen.id === p.id && seen.version === p.version && seen.swipe === p.swipe
         const paragraph = match ? seen.paragraph : 1
         const offset = match ? seen.offset : 0
-        if (paragraph !== p.paragraph || start > offset || to <= offset) continue
+        if (paragraph !== p.paragraph || start > offset || to <= offset || (offset > 0 && seen.line !== p.line))
+            continue
         const full = to === p.text.length
         const done = full && last
         const spot = anchor(p, to)

@@ -71,3 +71,42 @@ export function flash(el: HTMLElement) {
         }, 1400)
     }
 }
+
+/** Only return glyphs actually inside the viewport. If styling or translation
+ * changes the text mapping, an incomplete paragraph is deliberately ignored. */
+export function visibleRange(block: HTMLElement, text: string, top: number, bottom: number) {
+    const rect = block.getBoundingClientRect()
+    if (!rect.height || !rect.width || bottom <= rect.top || rect.bottom <= top) return
+    if (rect.top >= top && rect.bottom <= bottom) return { start: 0, end: text.length }
+    const raw = block.textContent ?? ''
+    if (raw.trim() !== text) return
+    const from = raw.length - raw.trimStart().length
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    const nodes: { node: Text; at: number }[] = []
+    let at = 0
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        nodes.push({ node: node as Text, at })
+        at += node.textContent?.length ?? 0
+    }
+    const range = document.createRange()
+    function first(match: (r: DOMRect) => boolean) {
+        let lo = 0,
+            hi = text.length
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1
+            const entry = nodes.findLast((n) => n.at <= from + mid)
+            if (!entry) return -1
+            const offset = from + mid - entry.at
+            range.setStart(entry.node, offset)
+            range.setEnd(entry.node, offset + 1)
+            const r = range.getBoundingClientRect()
+            if (!r.height) return -1
+            if (match(r)) hi = mid
+            else lo = mid + 1
+        }
+        return lo
+    }
+    const start = first((r) => r.top >= top)
+    const end = first((r) => r.bottom > bottom)
+    if (start >= 0 && end > start) return { start, end }
+}

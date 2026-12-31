@@ -14,6 +14,7 @@
     import { toast } from 'svelte-sonner'
     import { safeSubscriber } from 'src/ts/safeSubscriber'
     import { requestStatuses, isTerminalPhase, clearStatus } from 'src/ts/status/requestStatus'
+    import { presetProgress } from 'src/ts/notifications/modelActivity'
     import RequestStatusToast from './RequestStatusToast.svelte'
     import { notificationState } from 'src/ts/notifications/center.svelte'
 
@@ -48,9 +49,15 @@
     // entry is cleared). "Close = closed for good."
     const unsub = requestStatuses.subscribe(safeSubscriber('request-status-toaster', (map) => {
         for (const [id, entry] of map) {
-            // Main replies are shown by the notification center's generation card.
-            if (entry.kind === 'main' && notificationState.settings.generationCard && !shown.has(id)) {
+            // A reply or a transient tool activity owns this card already.
+            // Suppress the second toast even after the user dismisses it.
+            if (entry.activityId || (entry.kind === 'main' && notificationState.settings.generationCard && !shown.has(id))) {
+                if(entry.activityId)presetProgress(entry)
                 if (isTerminalPhase(entry.phase)) scheduleDismiss(id)
+                else if(dismissTimers.has(id)){
+                    clearTimeout(dismissTimers.get(id))
+                    dismissTimers.delete(id)
+                }
                 continue
             }
             if (!shown.has(id)) {

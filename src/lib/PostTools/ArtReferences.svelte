@@ -6,9 +6,12 @@
     import { readImage } from 'src/ts/globalApi.svelte'
     import { setInlayAsset } from 'src/ts/process/files/inlays'
     import { gallery, decodeIllustrationBytes } from 'src/ts/postTools/illustrations'
-    import { isNaiV5, preciseSupported, referenceOwner, savedReferences, type StoredReference } from 'src/ts/postTools/artReference'
+    import { baseForm, formOptions } from 'src/ts/postTools/artForms'
+    import { getUserIcon } from 'src/ts/util'
+    import { matchesReference,isNaiV5, preciseSupported, referenceOwner, savedReferences, type StoredReference } from 'src/ts/postTools/artReference'
     import type { ScopedCard } from 'src/ts/postTools/artOptions'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
+    import ArtCrop from './ArtCrop.svelte'
     import ArtImage from './ArtImage.svelte'
 
     let { ko, char, chat, person }: { ko: boolean, char: character, chat: Chat, person: ScopedCard } = $props()
@@ -16,11 +19,21 @@
     const model = $derived(DBState.db.sdProvider === 'novelai' ? DBState.db.NAIImgModel : '')
     const supported = $derived(preciseSupported(model))
     const v5 = $derived(isNaiV5(model))
+    const profileImage=$derived(person.persona?getUserIcon():char.image)
+    const profiles=$derived(formOptions(person))
+    const links=$derived(profiles.flatMap(form=>{
+        const label=form.formName||t('기본 외형','Default form')
+        return [{key:form.form,form:form.form,outfit:undefined as string|undefined,label},...form.outfits.map((o,i)=>({
+            key:form.form+'/'+o.id,form:form.form,outfit:o.id,label:label+' · '+(o.name||t('의상 ','Outfit ')+(i+1))
+        }))]
+    }))
+    const linkKey=(ref:StoredReference)=>ref.form?ref.form+(ref.outfit?'/'+ref.outfit:''):''
     const owner = $derived(referenceOwner(person, char, chat))
     const entries = $derived(savedReferences(DBState.db).filter(r => r.owner === owner))
-    const active = $derived(entries.filter(r => r.enabled && (v5 || r.type !== 'costume')).length)
-    const library = $derived(gallery(chat).reverse().filter(i => !entries.some(r => r.ref === i.ref)))
+    const active = $derived(entries.filter(r => r.enabled && matchesReference(r,person) && (v5 || r.type !== 'costume')).length)
+    const library = $derived(gallery(chat).reverse().filter(i => !entries.some(r => r.ref === i.ref||r.sourceRef===i.ref)))
     let picker: HTMLInputElement
+    let cropping=$state('')
     let choosing = $state(false)
     let busy = $state(false)
     let error = $state('')
@@ -34,10 +47,10 @@
             r.owner !== owner || r.ref !== ref ? [r] : patch ? [{...r, ...patch}] : [])
     }
     function add(ref:string, title:string) {
-        if (!owner || entries.some(r => r.ref === ref)) return
+        if (!owner || entries.some(r => r.ref === ref||r.sourceRef===ref)) return
         DBState.db.illustrationReferences = [...savedReferences(DBState.db), {
             owner, ref, title:title.slice(0,90), type:'character', strength:1, fidelity:1, sameOutfit:false,
-            enabled: !entries.length,
+            ...(person.form!==baseForm||person.forms?.length?{form:person.form||baseForm}:{}), enabled: !entries.some(r=>matchesReference(r,person)),
         }]
         choosing = false
     }
@@ -53,10 +66,10 @@
                 try {
                     signal.throwIfAborted()
                     if (file && file.size > 32 * 1024 * 1024) throw Error()
-                    const bytes = file ? new Uint8Array(await file.arrayBuffer()) : await readImage(char.image)
+                    const bytes = file ? new Uint8Array(await file.arrayBuffer()) : await readImage(profileImage)
                     const image = await decodeIllustrationBytes(bytes,signal)
                     const id = v4()
-                    const name = file?.name || char.name
+                    const name = file?.name || person.name
                     await setInlayAsset(id, { ...image, type:'image', name })
                     signal.throwIfAborted()
                     add('{{inlay::' + id + '}}',name)
@@ -86,7 +99,7 @@
     <input hidden type="file" multiple accept="image/png,image/jpeg,image/webp,image/avif" bind:this={picker} onchange={() => importFiles()}/>
     <div class="line">
         <button disabled={!owner || busy} onclick={() => picker.click()}><ImagePlusIcon size={15}/>{t('참조 이미지 추가','Add references')}</button>
-        {#if char.image}
+        {#if profileImage}
             <button disabled={!owner || busy} onclick={() => importFiles(true)}><UserRoundIcon size={15}/>{t('프로필 사용','Use profile')}</button>
         {/if}
         {#if library.length}
@@ -106,9 +119,12 @@
     {#each entries as r, i (r.ref)}
         {@const outfitOnly = r.type === 'costume' && !v5}
         {@const max = v5 ? 5 : 1}
-        <div class="entry" class:on={r.enabled && !outfitOnly && supported && person.enabled}>
+        <div class="entry" class:on={r.enabled && !outfitOnly && supported && matchesReference(r,person)}>
             <div class="thumb">
                 <ArtImage {ko} compact item={{ref:r.ref, scene:r.title ?? '', width:80,height:80}}/>
+                <button class="link" aria-expanded={cropping===r.ref} aria-label={t('참조 영역 편집 ','Edit reference area ')+(i+1)} onclick={()=>cropping=cropping===r.ref?'':r.ref}>
+                    {r.sourceRef?t('자른 영역','Edit crop'):t('자르기','Crop')}
+                </button>
             </div>
             <div class="compact-flow">
                 <div class="line head">
@@ -141,6 +157,17 @@
                             }}/>
                     </label>
                 </div>
+                <label>{t('이 참조를 보낼 때','Use reference with')}
+                    <select value={linkKey(r)} onchange={e=>{
+                        const row=links.find(l=>l.key===e.currentTarget.value)
+                        change(r.ref,{form:row?.form,outfit:row?.outfit})
+                    }}>
+                        <option value="">{t('모든 외형과 의상','All forms and outfits')}</option>
+                        {#if linkKey(r)&&!links.some(l=>l.key===linkKey(r))}<option disabled value={linkKey(r)}>{t('삭제된 외형 또는 의상 · 전송 안 함','Removed form or outfit · skipped')}</option>{/if}
+                        {#each links as link}<option value={link.key}>{link.label}</option>{/each}
+                    </select>
+                </label>
+                {#if r.enabled && !matchesReference(r,person)}<small class="sub">{t('현재 외형에서는 건너뛰어요.','Skipped for this appearance.')}</small>{/if}
                 {#if outfitOnly}
                     <p class="sub">{t('의상만 참조하려면 V5가 필요합니다. 현재 모델에서는 건너뜁니다.', 'Outfit only requires V5. Skipped on this model.')}</p>
                 {:else if v5 && (r.type === 'character' || r.type === 'character&style')}
@@ -152,6 +179,14 @@
                     </label>
                 {/if}
             </div>
+            {#if cropping===r.ref}
+                <ArtCrop item={r} {ko} close={()=>cropping=''} apply={patch=>{
+                    if(entries.some(entry=>entry.ref===r.ref)&&!entries.some(entry=>entry.ref!==r.ref&&entry.ref===patch.ref)){
+                        change(r.ref,patch)
+                        cropping=''
+                    }
+                }}/>
+            {/if}
         </div>
     {/each}
     {#if entries.length}
@@ -164,6 +199,7 @@
     .entry { border-radius:12px; padding:10px; border:1px solid var(--edge); display:grid; grid-template-columns:90px minmax(0,1fr); gap:13px }
     .entry.on { border-color:color-mix(in srgb,var(--accent) 45%,var(--edge)); background:color-mix(in srgb,var(--tint) 32%,transparent) }
     .thumb { align-self:start; padding-top:4px }
+    .thumb button.link {font-size:12px;min-height:32px;width:100%;padding:5px 1px}
     .thumb :global(.frame.compact) { aspect-ratio:1 !important }
     .thumb :global(.frame.compact img) { object-fit:contain }
     .head { flex-wrap:nowrap }

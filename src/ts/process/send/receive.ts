@@ -1,3 +1,4 @@
+import { readingInNovel } from '../../story/voice'
 // 0.9.0 R3: sendChatPinned's stages — The reply: streamed into its message or written at once, output scripts and triggers, listeners, TTS.
 // Moved from src/ts/process/index.svelte.ts (sendChatPinned) without other
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
@@ -364,7 +365,7 @@ export async function receiveStreaming(ctx: SendContext): Promise<boolean | unde
         await ctx.owned(runChatOutputListeners(ctx.currentChar, ctx.currentChat, ctx.selectedChar, ctx.selectedChat, listenerMessageIndex, ctx.abortSignal))
         if (receivedStreamingResult) recordCompletedReply(ctx, outputMessageId)
     }
-    if(DBState.db.ttsAutoSpeech){
+    if(DBState.db.ttsAutoSpeech && !readingInNovel(ctx.currentChat?.id)){
         await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
     }
 }
@@ -446,7 +447,7 @@ export async function receiveMessages(ctx: SendContext): Promise<boolean | undef
                 chat.message[index].data = p
             }
         }
-        if(DBState.db.ttsAutoSpeech){
+        if(DBState.db.ttsAutoSpeech && !readingInNovel(ctx.currentChat?.id)){
             await ctx.owned(sayTTS(ctx.currentChar, ctx.result))
         }
     }

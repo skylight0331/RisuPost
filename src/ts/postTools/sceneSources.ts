@@ -1,5 +1,6 @@
 import type { Chat, Message } from '../storage/databaseTypes'
 import { hash64 } from '../storage/chatFingerprint'
+import { narrativeText } from '../story/narrative'
 import { hiddenTurns } from './hiddenTurns'
 
 export type Source = { id: string, hash: string }
@@ -14,12 +15,8 @@ export function withoutHiddenBlocks(text: string) {
     return text.replace(/<(think|thinking|thoughts?|analysis|script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
 }
 
-function visibleText(text: string) {
-    return withoutHiddenBlocks(text)
-        .replace(/<[^>\n]{1,256}>|\{\{[^{}\n]{0,512}\}\}|data:\S+/gi, ' ')
-}
 export function cleanSceneText(text: string) {
-    return visibleText(text).replace(/\s+/g, ' ').trim()
+    return narrativeText(text).replace(/\s+/g, ' ').trim()
 }
 
 // Match existing saved illustrations. A swipe or edit may leave both
@@ -35,7 +32,7 @@ export function sourceOf(msg: Message): Source {
 }
 
 export type Moment = { at: number, role: Message['role'], text: string, source?: Source, paragraph?: number }
-export const maxParagraphs = 120
+export const maxParagraphs = 2048
 export function allowsScene(chat: Chat, at: number) {
     const m = chat.message[at]
     if (!Number.isInteger(at) || !m?.chatId || m.disabled || m.isComment ||
@@ -50,7 +47,7 @@ export function allowsScene(chat: Chat, at: number) {
  * written with no blank lines, allow each line as a separate moment. */
 export function paragraphText(data: string) {
     if (typeof data !== 'string') return []
-    const text = visibleText(data.slice(0, 128000).replace(/\r\n?/g, '\n')
+    const text = narrativeText(data.slice(0, 128000).replace(/\r\n?/g, '\n')
         .replace(/<\/p\s*>/gi, '\n\n').replace(/<br\s*\/?>/gi, '\n')).trim()
     return text.split(/\n\s*\n/.test(text) ? /\n\s*\n/ : /\n/)
         .map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, maxParagraphs)

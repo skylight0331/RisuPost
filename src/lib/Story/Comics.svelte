@@ -29,6 +29,7 @@
         alternate,
         copy,
         validCut,
+        unfinished,
         cutSources,
         panelSets,
         splitLetter,
@@ -39,14 +40,21 @@
     import { type Sheet, sheets } from 'src/ts/story/comicLayout'
     import { jobError } from 'src/ts/story/assist'
     import { gallery } from 'src/ts/postTools/illustrations'
-    import { inChat } from 'src/ts/story/navigation'
+    import { openSettings, SettingsRoute } from 'src/ts/routing'
+    import { inChat, leaveStory } from 'src/ts/story/navigation'
     import ArtImage from '../PostTools/ArtImage.svelte'
     import ComicCanvas from './ComicCanvas.svelte'
+    import ComicQueue from './ComicQueue.svelte'
+    import ComicBridge from './ComicBridge.svelte'
+    import { spliceComic } from 'src/ts/story/comicBridge'
+    import { freshFraming, replaceArt, keepAlternative, camera } from 'src/ts/story/comicArt'
+    import ComicVersions from './ComicVersions.svelte'
     import ComicSource from './ComicSource.svelte'
     import ScriptCheck from './ScriptCheck.svelte'
     import { compareScript } from 'src/ts/story/lettering'
     import ComicReader from './ComicReader.svelte'
     import PanelOptions from './PanelOptions.svelte'
+    import { afterEpisode, passageOrder } from 'src/ts/story/comicContinuity'
     import NewEpisode from './NewEpisode.svelte'
     let { desk }: { desk: Desk } = $props()
     const ko = $derived(desk.ko)
@@ -54,9 +62,11 @@
     const room = $derived(roomKey(desk.char.chaId, desk.chat.id))
     const book = $derived(studioFor(room))
     const index = $derived(sourceIndex(desk.lines, Infinity).rows)
+    const ranked = $derived(passageOrder(desk.lines))
     const hidden = $derived(DBState.db.hideAllImages)
     let scene = $state(untrack(() => (desk.page.at != null ? 'new' : 'library')))
     let work = $state<Episode>()
+    let carry = $state.raw<Episode>()
     let n = $state(0)
     let chosen = $state('')
     let side = $state('properties')
@@ -73,6 +83,7 @@
         saved = '',
         previous = '',
         timeout: ReturnType<typeof setTimeout>
+    let queueIds = $state.raw<string[]>([])
     let undo = $state.raw<string[]>([])
     let issues = $state.raw<PageIssue[]>([])
     const small = $derived(width < 860)
@@ -87,18 +98,16 @@
     const tooShort = $derived(groups.some((items) => items.length < work.min))
     const comparison = $derived(work ? compareScript(work, index) : [])
     const warnings = $derived(comparison.filter((i) => i.status === 'missing' || i.status === 'duplicate').length)
-    function jump(i: number, token?: string) {
+    function jump(i: number, token?: string, tab = 1) {
         scene = 'edit'
         go(i)
         chosen = token || ''
-        mode = 1
+        mode = tab
         side = 'properties'
         void tick().then(reveal)
     }
     const drawings = $derived(work?.cuts.filter((c) => c.ref && !c.textOnly).length)
-    const missing = $derived(
-        work?.cuts.filter((c) => (c.textOnly ? !c.letters.some((l) => l.text.trim()) : !c.ref)).length
-    )
+    const missing = $derived(work?.cuts.filter(unfinished).length)
     const list = $derived(
         gallery(desk.chat)
             .filter(
@@ -193,6 +202,11 @@
         await tick()
         reveal()
     }
+    async function settings() {
+        if (!(await persist())) return
+        leaveStory()
+        openSettings(SettingsRoute.Illustration)
+    }
     async function publish() {
         work.complete = true
         return await persist()
@@ -271,7 +285,7 @@
     function attach(ref: string, id = current.id) {
         const cut = work.cuts.find((c) => c.id === id)
         if (!cut) return
-        Object.assign(cut, { ref, crop: undefined, textOnly: false, zoom: 1, x: 50, y: 50 })
+        Object.assign(cut, replaceArt(cut, freshFraming(ref, undefined, cut.fit)))
     }
     function reorder(d: number) {
         const j = n + d
@@ -290,6 +304,7 @@
         next.breakBefore = false
         next.letters = cut.letters.splice(Math.ceil(cut.letters.length / 2))
         next.ref = undefined
+        next.past = undefined
         next.crop = undefined
         next.textOnly = false
         next.shot = 'reaction'
@@ -306,6 +321,8 @@
             remove = 'combine'
             return
         }
+        for (const art of [...(next.past ?? [])].reverse()) keepAlternative(current, art)
+        if (next.ref) keepAlternative(current, camera(next))
         current.letters.push(...next.letters)
         current.sources.push(...next.sources)
         current.visual = [current.visual, next.visual].filter(Boolean).join(' ')
@@ -320,6 +337,24 @@
         work.cuts.splice(old, 1)
         chosen = ''
         remove = ''
+    }
+    function applyBridge(
+        start: number,
+        removeCount: number,
+        cuts: Cut[],
+        queue: boolean,
+        slot?: Episode['directorSlot']
+    ) {
+        n = spliceComic(work, start, removeCount, cuts)
+        if (slot) work.directorSlot = slot
+        queueIds = queue ? cuts.map((c) => c.id) : []
+        chosen = ''
+        remove = ''
+        issues = []
+        side = 'properties'
+        mode = 0
+        scene = queue ? 'queue' : 'edit'
+        void tick().then(reveal)
     }
     function revert() {
         if (!undo.length) return
@@ -374,7 +409,9 @@
                                 ? t('글 컷', 'Text')
                                 : c.ref
                                   ? t('그림 있음', 'Drawn')
-                                  : t('빈 칸', 'Empty')}</small
+                                  : c.composition
+                                    ? t('구도 스케치', 'Framing guide')
+                                    : t('빈 칸', 'Empty')}</small
                         >
                     </div>
                 </button>
@@ -398,7 +435,11 @@
         <details class="source-text" open>
             <summary>{t('이 컷의 원문', 'Panel sources')}</summary>
             {#each sources as p}
-                <button onclick={() => inChat('show', { spot: p })}>#{p.at + 1} · ¶{p.paragraph}　{p.text}</button>
+                {#if p}
+                    <button onclick={() => inChat('show', { spot: p })}>#{p.at + 1} · ¶{p.paragraph}　{p.text}</button>
+                {:else}
+                    <small class="st-warning">{t('원문이 바뀐 구간이에요.', 'The source has changed.')}</small>
+                {/if}
             {/each}
         </details>
         {#if list.length && !hidden}
@@ -432,6 +473,7 @@
                 bind:chosen
                 {mode}
                 chooseArt={() => (scene = 'gallery')}
+                history={() => (scene = 'versions')}
                 generate={() => (scene = 'generate')}
             />
         </div>
@@ -456,12 +498,16 @@
                             ><ArrowLeftIcon size={15} />{t('내 회차', 'Episodes')}</button
                         >
                     </div>{/if}
-                <NewEpisode {desk} {create} count={book.data.works.length} />
+                <NewEpisode {desk} {create} count={book.data.works.length} previous={carry} />
             {:else}
                 <div class="st-row">
                     <h3>{t('이 채팅의 회차', 'Episodes in this chat')}</h3>
-                    <button class="st-primary st-push" onclick={() => (scene = 'new')}
-                        ><PlusIcon size={16} />{t('새 회차', 'New episode')}</button
+                    <button
+                        class="st-primary st-push"
+                        onclick={() => {
+                            carry = undefined
+                            scene = 'new'
+                        }}><PlusIcon size={16} />{t('새 회차', 'New episode')}</button
                     >
                 </div>
                 {#each book.data.works as w}
@@ -476,6 +522,14 @@
                                         : t('초안', 'Draft')} · {new Date(w.updated).toLocaleDateString()}</small
                                 >
                             </div>
+                            {#if afterEpisode(w, desk.lines, ranked) >= 0}
+                                <button
+                                    onclick={() => {
+                                        carry = w
+                                        scene = 'new'
+                                    }}>{t('다음 회차', 'Continue')}</button
+                                >
+                            {/if}
                             <button onclick={() => create(w)}>{t('편집', 'Edit')}</button>
                             <button onclick={() => create(w, true)}
                                 ><BookOpenIcon size={15} />{t('읽기', 'Read')}</button
@@ -533,13 +587,37 @@
             close={back}
             {publish}
             locate={go}
+            repair={(panel, letters) => jump(panel, undefined, letters ? 1 : 0)}
         />
     {:else if scene === 'script'}
         <ScriptCheck {ko} bind:work panel={n} items={comparison} close={back} {jump} />
+    {:else if scene === 'versions'}
+        <div class="st-scroll">
+            <ComicVersions {desk} bind:work {n} {sheet} close={back} />
+        </div>
+    {:else if scene === 'bridge'}
+        <div class="st-scroll">
+            <ComicBridge {desk} {work} {n} {sheet} bind:busy close={back} apply={applyBridge} />
+        </div>
+    {:else if scene === 'queue'}
+        <div class="st-scroll">
+            <ComicQueue {desk} initial={queueIds} bind:work bind:busy {persist} close={back} {settings} />
+        </div>
     {:else if scene !== 'edit'}
         <div class="st-scroll">
             {#key scene}
-                <ComicSource {desk} bind:work {n} {sheet} mode={scene} close={back} {attach} {persist} bind:busy />
+                <ComicSource
+                    {desk}
+                    bind:work
+                    {n}
+                    {sheet}
+                    mode={scene}
+                    close={back}
+                    {attach}
+                    {persist}
+                    {settings}
+                    bind:busy
+                />
             {/key}
         </div>
     {:else}
@@ -564,6 +642,14 @@
         <div class="studio" class:small>
             {#if !small}{@render navigator()}{/if}
             <div class="stage">
+                {#if current.composition && !current.ref && !current.textOnly}
+                    <small class="st-muted" style="text-align:center;padding:4px 8px;font-size:12px"
+                        >{t(
+                            '구도 스케치 · 인물과 소품은 예시예요. 저장본에는 들어가지 않아요.',
+                            'Camera guide · Example cast and props. Excluded from export.'
+                        )}</small
+                    >
+                {/if}
                 <div class="artboard" bind:this={frame}>
                     <div class="artwidth" class:page>
                         {#key sheet.frames[0].cut.id}
@@ -607,6 +693,14 @@
                         disabled={n === work.cuts.length - 1}
                         onclick={() => go(n + 1)}><ChevronRightIcon size={16} /></button
                     >
+                    <button
+                        onclick={() => (scene = 'bridge')}
+                        aria-label={page ? t('쪽 추가', 'Insert pages') : t('사이 장면 추가', 'Insert sequence')}
+                        title={page ? t('쪽 추가', 'Insert pages') : t('사이 장면 추가', 'Insert sequence')}
+                    >
+                        <PlusIcon size={16} />
+                        {#if width > 650}{page ? t('쪽 추가', 'Insert pages') : t('사이 장면', 'Insert sequence')}{/if}
+                    </button>
                 </div>
                 {#if issues.length}
                     <button
@@ -632,7 +726,16 @@
                         'No automatic image requests'
                     )}</small
                 >{/if}
-            <button class="st-push compare" onclick={() => (scene = 'script')}
+            {#if !hidden && work.cuts.some((c) => !c.ref && !c.textOnly)}
+                <button
+                    class="st-push"
+                    onclick={() => {
+                        queueIds = []
+                        scene = 'queue'
+                    }}>{t('빈칸 이어 그리기', 'Draw empty panels')}</button
+                >
+            {/if}
+            <button class="compare" onclick={() => (scene = 'script')}
                 >{t('원문 대조', 'Check script')}{warnings ? ' · ' + warnings : ''}</button
             >
         </footer>

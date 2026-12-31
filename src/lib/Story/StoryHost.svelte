@@ -19,6 +19,7 @@
     import { shelfFor } from 'src/ts/story/library.svelte'
     import { locate, storyLines, readEnd } from 'src/ts/story/passages'
     import { entryPoint, type Desk } from 'src/ts/story/desk'
+    import PixelPreferences from './PixelPreferences.svelte'
     import './story.css'
 
     let { page }: { page: StoryRoute } = $props()
@@ -158,6 +159,7 @@
                             </button>
                         {/each}
                     </div>
+                    <PixelPreferences {ko} hub />
                     {#if page.at != null}
                         <div class="st-row">
                             <small>#{page.at + 1}{page.paragraph ? ' · ¶' + page.paragraph : ''}</small>

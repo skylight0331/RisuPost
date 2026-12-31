@@ -1,12 +1,20 @@
+import { freshFraming, replaceArt } from './comicArt'
 import { type Episode, type Cut, angles, between } from './edition'
 import { type Sheet, inPercent } from './comicLayout'
+import { actingCards, actingOnPage } from './comicBlocking'
+import { framingLine } from './storyboard'
 import { artRequest, joinTags, normalizeLook } from '../postTools/illustrations'
 
 export function visualLine(cut: Cut) {
     const shot = angles[cut.shot][2]
     const letter = cut.letters.find((l) => l.text.trim())
     const side = letter ? (letter.y < 50 ? 'upper' : 'lower') + ' ' + (letter.x < 50 ? 'left' : 'right') : ''
-    return [shot, cut.visual.trim(), side ? 'Leave open negative space at the ' + side + ' for later lettering.' : '']
+    return [
+        shot,
+        framingLine(cut.composition),
+        cut.visual.trim(),
+        side ? 'Leave open negative space at the ' + side + ' for later lettering.' : ''
+    ]
         .filter(Boolean)
         .join(' ')
 }
@@ -22,8 +30,13 @@ export function picturePlan(work: Episode, targets: Cut[], page: Sheet | undefin
           (work.rtl ? 'read right to left' : 'read left to right') +
           ' and top to bottom. Match the panel rectangles below, with straight black borders and narrow white gutters. Keep faces and clothing consistent.'
         : 'A single borderless scene, not a grid.'
+    const people = actingCards(work, targets, !!page)
     const descriptions = targets.map((cut, i) => {
-        if (!page) return visualLine(cut)
+        const set = work.continuity?.locations.find((s) => s.id === cut.location)
+        const view = [visualLine(cut), set?.description?.trim() ? 'Recurring setting. ' + set.description.trim() : '']
+            .filter(Boolean)
+            .join(' ')
+        if (!page) return view
         const b = inPercent(page.frames[i].box, page)
         return (
             'Panel ' +
@@ -37,7 +50,7 @@ export function picturePlan(work: Episode, targets: Cut[], page: Sheet | undefin
             '%, height ' +
             Math.round(b.h) +
             '%. ' +
-            visualLine(cut)
+            [view, actingOnPage(cut, work, people)].filter(Boolean).join(' ')
         )
     })
     const scene = [
@@ -46,14 +59,13 @@ export function picturePlan(work: Episode, targets: Cut[], page: Sheet | undefin
         ...descriptions,
         'Artwork only. No writing, subtitles, balloons, sound effects or visible lettering.'
     ].join(' ')
-    const ids = new Set(targets.flatMap((t) => t.actors))
     const look = normalizeLook({
         ...work.look,
         composition: 'single',
         shot: 'auto',
         style: 'free',
         negative: joinTags(work.look.negative, 'text, speech bubble, subtitle, watermark, lettering, signature'),
-        characters: work.cast.filter((p) => ids.has(p.id) && p.enabled),
+        characters: people,
         orientation: page
             ? 'portrait'
             : targets[0].ratio > 1.12
@@ -74,7 +86,7 @@ export function placePage(cuts: Cut[], sheet: Sheet, ref: string) {
     return cuts.map((c) => {
         const box = sheet.frames.find((f) => f.cut.id === c.id)?.box
         if (!box) return c
-        return { ...c, crop: inPercent(box, sheet), ref, textOnly: false, fit: true, zoom: 1, x: 50, y: 50 }
+        return replaceArt(c, freshFraming(ref, inPercent(box, sheet), true))
     })
 }
 export function adjustCrop(cut: Cut) {

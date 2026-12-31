@@ -23,6 +23,7 @@ import { notificationGroup } from './model'
 import { countReply, phaseFromCounts, ReplyCounter, type ReplyCounts } from './replyCounter'
 import { UpstreamReplyReader, type UpstreamCounts } from './upstreamReply'
 import { awaitedProviderGenerations, isInAwaitedPluginHook } from '../process/generationState'
+import { activityAction } from './modelActivity'
 import { language } from '../../lang'
 import * as stores from '../stores.svelte'
 import { mobileShell } from '../native/mobileWork'
@@ -660,6 +661,7 @@ export function alertGenerationError(chatKey: string, error: unknown, show: (err
 
 /** Card hover/focus: hold a finished card on screen. */
 export function holdGenerationCard(id: string, held: boolean): void {
+    if (id.startsWith('activity-')) return activityAction(id, held ? 'hold' : 'release')
     const l = live.get(id)
     if (!l) return
     l.held = held
@@ -732,6 +734,7 @@ export function tapProviderResponse(res: Response): Response {
 
 /** The card's stop button: same as the chat's Stop (escalates if ignored). */
 export async function stopGenerationFromCard(id: string): Promise<void> {
+    if (id.startsWith('activity-')) return activityAction(id, 'stop')
     const l = live.get(id)
     if (!l || isFinished(l.rec.phase)) return
     try {
@@ -741,6 +744,7 @@ export async function stopGenerationFromCard(id: string): Promise<void> {
 }
 
 export function dismissGenerationCard(id: string): void {
+    if (id.startsWith('activity-')) return activityAction(id, 'dismiss')
     const l = live.get(id)
     if (!l) return
     // A finished card goes; a live one hides and its reply is still recorded.

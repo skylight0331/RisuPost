@@ -37,6 +37,7 @@ export interface StatusBadge {
 }
 
 export interface RequestStatusEntry {
+    activityId?: string
     id: string                             // per-request key = generationId (issued upstream; we only consume)
     chatId?: string                        // real chat.id of the generating chat (absent for aux requests)
     kind: RequestKind                      // chip: main / translate / memory / emotion / sub
@@ -173,6 +174,7 @@ function update(id: string, fn: (e: RequestStatusEntry) => RequestStatusEntry): 
 }
 
 export interface StartStatusInit {
+    activityId?: string
     kind: RequestKind
     label: string
     chatId?: string
@@ -186,6 +188,7 @@ export function startStatus(id: string, init: StartStatusInit): void {
         next.set(id, {
             id,
             chatId: init.chatId,
+            ...(init.activityId?{activityId:init.activityId}:{}),
             kind: init.kind,
             label: init.label,
             phase: init.phase ?? 'connecting',

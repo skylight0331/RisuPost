@@ -167,6 +167,53 @@ describe('fork adapters', () => {
             await book.close()
         }
     })
+    it('keeps Kei and Fastify root collections when separate tables have not been populated', async () => {
+        const kei = await openArchive(
+            sqlArchive(
+                'CREATE TABLE app_data_state(initialized); INSERT INTO app_data_state VALUES(1);' +
+                    'CREATE TABLE app_characters(character_id,position,payload); CREATE TABLE app_chats(character_id,chat_id,position,stub_payload);' +
+                    'CREATE TABLE app_messages(character_id,chat_id,position,payload); CREATE TABLE app_root_fields(field_key,payload);' +
+                    'CREATE TABLE app_personas(position,payload); CREATE TABLE app_modules(position,payload);',
+                (db) => {
+                    for (const kind of ['modules', 'personas'])
+                        db.prepare('INSERT INTO app_root_fields VALUES(?,?)').run(
+                            kind,
+                            pack([{ id: kind, name: kind }])
+                        )
+                }
+            ),
+            wasm
+        )
+        try {
+            expect(kei.extras.map((r) => r.name)).toEqual(['personas', 'modules'])
+        } finally {
+            await kei.close()
+        }
+        const fast = await openArchive(
+            sqlArchive(
+                'CREATE TABLE settings(id,data_json); CREATE TABLE characters(id,position,data_json);' +
+                    'CREATE TABLE chats(id,character_id,position,data_json);CREATE TABLE personas(data_json,position);' +
+                    'CREATE TABLE modules(data_json,position);',
+                (db) => {
+                    db.prepare('INSERT INTO settings VALUES(1,?)').run(
+                        JSON.stringify({
+                            personas: [{ name: '화자' }],
+                            modules: [{ name: '업데이트 전' }],
+                            themePresets: [{ name: '밤' }]
+                        })
+                    )
+                    db.prepare('INSERT INTO modules VALUES(?,0)').run('{"name":"업데이트 후"}')
+                }
+            ),
+            wasm
+        )
+        try {
+            expect(fast.extras.map((r) => r.name)).toEqual(['화자', '업데이트 후', '밤'])
+        } finally {
+            await fast.close()
+        }
+    })
+
     it('limits Nest to the active generation and checks contiguous page indexes', async () => {
         const source = sqlArchive(
             "CREATE TABLE meta(key,value);INSERT INTO meta VALUES('activeGeneration','\"live\"');CREATE TABLE characters(generation,configured_index,character_id,name,compact_detail,external_fields); INSERT INTO characters VALUES('live',0,'s','서윤','{}','[]'),('old',0,'s','과거','{}','[]'); CREATE TABLE conversations(generation,character_id,configured_index,conversation_id,name,message_count,detail); INSERT INTO conversations VALUES('live','s',0,'t','장면',1,'{}');CREATE TABLE messages(generation,character_id,conversation_id,message_index,message_id,value); CREATE TABLE message_page_indexes(generation,character_id,conversation_id,page_start,message_count); INSERT INTO message_page_indexes VALUES('live','s','t',0,1)",

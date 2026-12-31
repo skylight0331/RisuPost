@@ -20,6 +20,7 @@ export interface Item {
 export interface Room extends Item {
     kind: 'chats'
     count?: number
+    bytes?: number
     blocked?: string
     load: () => Promise<Raw>
 }
@@ -31,7 +32,9 @@ export interface Card extends Item {
 export interface Extra extends Item {
     kind: ExtraKind
 }
+type ReadRoom = (room: Room) => Promise<Raw>
 export interface Catalog {
+    batch?: (rooms: Room[]) => Promise<ReadRoom>
     format: string
     archive: Archive
     cards: Card[]
@@ -86,29 +89,78 @@ export function addRoom(card: Card, raw: Raw, load?: () => Promise<Raw>, count?:
         id,
         name: str(raw.name) || id,
         raw,
-        count: count ?? (Array.isArray(raw.message) ? raw.message.length : undefined),
-        load: async () => {
-            const r = load ? await load() : raw
-            if (
-                !isObject(r) ||
-                !Array.isArray(r.message) ||
-                r._stub ||
-                (r.id && r.id !== id) ||
-                (count != null && count !== r.message.length) ||
-                r.message.some(
-                    (m: any) => !isObject(m) || typeof m.data !== 'string' || !['char', 'user'].includes(m.role)
-                ) ||
-                (r.message.length === 1 && /^\[Chat data could not be loaded\. Chat ID:/.test(r.message[0].data))
-            ) {
-                throw new Error('missing')
-            }
-            return r
-        }
+        count: count ?? (!load && Array.isArray(raw.message) ? raw.message.length : undefined),
+        load: async () => checkedRoom(room, load ? await load() : raw)
     }
     if (!load && (raw._stub || !Array.isArray(raw.message))) room.blocked = 'missing'
     card.rooms.push(room)
     return room
 }
+function checkedRoom(room: Room, r: Raw) {
+    if (
+        !isObject(r) ||
+        !Array.isArray(r.message) ||
+        r._stub ||
+        (r.id && r.id !== room.id) ||
+        (room.count != null && room.count !== r.message.length) ||
+        r.message.some((m: any) => !isObject(m) || typeof m.data !== 'string' || !['char', 'user'].includes(m.role)) ||
+        (r.message.length === 1 && /^\[Chat data could not be loaded\. Chat ID:/.test(r.message[0].data))
+    )
+        throw new Error('missing')
+    return r
+}
+
+// Both the preview of one room and the selected-only batch go through
+// checkedRoom, including message counts, stub and corruption checks.
+export function batchRooms<T>(book: Catalog, read: (keys: T[]) => Promise<(key: T) => Raw | Promise<Raw>>) {
+    const byRoom = new WeakMap<Room, T>()
+    book.batch = async (rooms) => {
+        const load = await read(rooms.map((room) => byRoom.get(room)))
+        return async (room) => checkedRoom(room, await load(byRoom.get(room)))
+    }
+    return (card: Card, raw: Raw, key: T, count?: number) => {
+        const room = addRoom(card, raw, async () => (await read([key]))(key), count)
+        byRoom.set(room, key)
+        return room
+    }
+}
+
+export function selectedRooms(book: Catalog, keys: Set<string>): ReadRoom {
+    const single: ReadRoom = (room) => room.load()
+    if (!book.batch) return single
+    const queue = book.cards.flatMap((c) => c.rooms.filter((room) => !room.blocked && keys.has(room.key)))
+    let cursor = 0,
+        end = 0
+    let read = single
+    return async (room) => {
+        if (queue[cursor] !== room) return single(room)
+        if (cursor === end) {
+            let count = 0,
+                bytes = 0
+            do {
+                bytes += queue[end].bytes ?? 0
+                count += queue[end++].count ?? 0
+            } while (
+                end < queue.length &&
+                end - cursor < 48 &&
+                count + (queue[end].count ?? 0) <= 8192 &&
+                bytes + (queue[end].bytes ?? 0) <= 8 * 1024 ** 2
+            )
+            read = single // Release the previous window before decoding the next.
+            if (end > cursor + 1) {
+                try {
+                    read = await book.batch(queue.slice(cursor, end))
+                } catch (error) {
+                    // A broken or unusually large group must not hide healthy siblings.
+                    if (!['limit', 'missing', 'damaged'].includes(error?.message)) throw error
+                }
+            }
+        }
+        cursor++
+        return read(room)
+    }
+}
+
 export function addExtras(book: Catalog, root: Raw) {
     for (const kind of extraKinds) {
         for (const raw of array(root[kind])) {

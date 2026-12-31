@@ -1,39 +1,80 @@
 <script lang="ts">
-    import { untrack } from 'svelte'
+    import SendPreview from './SendPreview.svelte'
+    import DirectorRoute from './DirectorRoute.svelte'
+    import { directorRoute } from 'src/ts/story/directorRoute'
+    import { assist, jobError, submodel } from 'src/ts/story/assist'
+    import { sameSource } from 'src/ts/story/passages'
+    import {
+        tempos,
+        scriptGroups,
+        adaptRequest,
+        panelRequest,
+        adaptEpisode,
+        localEpisode,
+        type Preferences
+    } from 'src/ts/story/adaptation'
+    import { drawingKey, type Draft } from 'src/ts/story/adaptation'
+    import { partialPanels } from 'src/ts/story/partialRows'
+    import { compositionRequest } from 'src/ts/story/storyboard'
+    import { readDevice, writeDevice } from 'src/ts/story/device'
+    import { onDestroy, untrack } from 'svelte'
     import { CheckIcon, ArrowRightIcon, ArrowDownIcon, ArrowLeftIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import type { Desk } from 'src/ts/story/desk'
+    import { selectedLore } from 'src/ts/story/director'
+    import { afterEpisode, carryEpisode, closingShots } from 'src/ts/story/comicContinuity'
     import { lineKey } from 'src/ts/story/evidence'
     import { settingLook, scopedCards, effectiveCards } from 'src/ts/postTools/artOptions'
     import { maxCast } from 'src/ts/postTools/artCast'
     import { type Episode, type Shot, type Format, angles, composeEpisode } from 'src/ts/story/edition'
-    let { desk, create, count }: { desk: Desk; create: (episode: Episode) => void; count: number } = $props()
+    let {
+        desk,
+        create,
+        count,
+        previous
+    }: { previous?: Episode; desk: Desk; create: (episode: Episode) => void; count: number } = $props()
     const ko = $derived(desk.ko)
     const t = (a: string, b: string) => (ko ? a : b)
     const max = $derived(desk.lines.at(-1)?.at + 1 || 1)
-    const initial = untrack(() => desk.page.at ?? (desk.end < 0 ? max - 1 : desk.end))
-    let start = $state(untrack(() => (desk.page.at == null ? Math.max(1, initial - 2) : initial + 1)))
+    const offset = $derived(previous ? afterEpisode(previous, desk.lines) : 0)
+    const first = $derived(previous ? (desk.lines[offset]?.at ?? max) + 1 : 1)
+    let carry = $state(untrack(() => !!previous))
+    const initial = untrack(() =>
+        previous
+            ? Math.max(first - 1, Math.min(first + 1, desk.end < 0 ? first - 1 : desk.end))
+            : (desk.page.at ?? (desk.end < 0 ? max - 1 : desk.end))
+    )
+    let start = $state(
+        untrack(() => (previous ? first : desk.page.at == null ? Math.max(1, initial - 2) : initial + 1))
+    )
     let end = $state(initial + 1)
     let title = $state(untrack(() => desk.chat.name + ' · ' + String(count + 1).padStart(2, '0')))
-    let format = $state<Format>('webtoon')
+    let format = $state<Format>(untrack(() => previous?.format ?? 'webtoon'))
     let shot = $state<Shot>('auto')
     let quotes = $state(true),
-        auto = $state(true),
-        low = $state(2),
-        high = $state(4)
+        auto = $state(untrack(() => !previous || (previous.min === 1 && previous.max === 6))),
+        low = $state(untrack(() => previous?.min ?? 2)),
+        high = $state(untrack(() => previous?.max ?? 4))
     let filter = $state(''),
         limit = $state(60)
     let initialPara = $state(untrack(() => desk.page.paragraph))
     let omitted = $state<string[]>([])
     const scope = $derived(
-        desk.lines.filter((p) => p.at >= start - 1 && p.at < end && (!initialPara || p.paragraph === initialPara))
+        desk.lines.filter(
+            (p, i) =>
+                offset >= 0 &&
+                i >= offset &&
+                p.at >= start - 1 &&
+                p.at < end &&
+                (!initialPara || p.paragraph === initialPara)
+        )
     )
     const selected = $derived(scope.filter((p) => !omitted.includes(lineKey(p))))
     const matches = $derived(scope.filter((p) => !filter || p.text.toLowerCase().includes(filter.toLowerCase())))
     const valid = $derived(
         selected.length > 0 &&
             selected.length <= 600 &&
-            start >= 1 &&
+            start >= first &&
             end <= max &&
             title.trim() &&
             (auto || low <= high)
@@ -43,31 +84,239 @@
         omitted = []
         limit = 60
     }
-    function submit() {
-        if (!valid) return
+    let tempo = $state<Preferences['tempo']>('natural')
+    let show = $state(false)
+    let guide = $state(''),
+        keepAll = $state(false),
+        discover = $state(true),
+        useNotes = $state(false)
+    const castNotes = $derived(
+        discover && useNotes
+            ? selectedLore(
+                  [...(desk.char.globalLore ?? []), ...(desk.chat.localLore ?? [])],
+                  selected.map((row) => row.text).join('\n')
+              ).slice(0, 4)
+            : undefined
+    )
+    let slot = $state(untrack(() => directorRoute(previous?.directorSlot)))
+    let draft = $state.raw<Draft>()
+    let failedSave = $state(false)
+    let lookup = $state(false)
+    let controller = $state<AbortController>()
+    let progress = $state('')
+    let error = $state('')
+    const model = $derived(submodel(desk.chat, slot))
+    const options = $derived({
+        shot,
+        dialogue: quotes,
+        tempo,
+        planPages: true,
+        guide,
+        discover,
+        castNotes,
+        previousEpisode: carry && previous ? closingShots(previous) : undefined,
+        keepAll: quotes && keepAll
+    })
+    function make(rows = selected) {
         const look = settingLook(desk.chat.postArt?.look)
         const cast = effectiveCards(scopedCards(DBState.db, desk.char, desk.chat), undefined, maxCast)
-        create(
-            composeEpisode(title.trim(), format, selected, look, cast, auto ? 1 : low, auto ? 4 : high, shot, quotes)
+        const work = composeEpisode(
+            title.trim(),
+            format,
+            rows,
+            look,
+            cast,
+            auto ? 1 : low,
+            auto ? 6 : high,
+            shot,
+            quotes
         )
+        work.directorSlot = slot
+        return carry && previous ? carryEpisode(work, previous) : work
+    }
+    const groups = $derived(valid ? scriptGroups(selected) : [])
+    const stamp = $derived(
+        JSON.stringify([
+            title,
+            format,
+            auto,
+            low,
+            high,
+            ...(slot === 'submodel' ? [] : [slot]),
+            options,
+            selected.map((p) => [lineKey(p), p.version])
+        ])
+    )
+    const base = $derived(valid ? make([]) : undefined)
+    const checkpoint = $derived(valid ? drawingKey(desk.shelf.key, model.key, stamp, base) : '')
+    const missing = $derived(
+        draft?.panels?.length
+            ? draft.beats.map((_, i) => i + 1).filter((n) => !draft.panels.some((p) => p.beat === n))
+            : []
+    )
+    const skipped = $derived((draft?.batch ?? 0) * 3 + Number(!!draft?.beats) + Number(!!draft?.plan))
+    const remaining = $derived(Math.max(0, groups.length * 3 - skipped))
+    $effect(() => {
+        const key = checkpoint
+        draft = undefined
+        lookup = !!key
+        if (!key) return
+        let alive = true
+        const timer = setTimeout(() => {
+            void readDevice<Draft>(key)
+                .then(
+                    (record) => {
+                        if (!alive) return
+                        if (record?.saved > Date.now() - 30 * 86400000 && Array.isArray(record.cuts)) draft = record
+                        else if (record) void writeDevice(key, null).catch(() => {})
+                    },
+                    () => {
+                        if (alive) failedSave = true
+                    }
+                )
+                .finally(() => {
+                    if (alive) lookup = false
+                })
+        }, 120)
+        return () => {
+            alive = false
+            clearTimeout(timer)
+        }
+    })
+    async function reset() {
+        draft = undefined
+        await writeDevice(checkpoint, null).catch(() => {
+            failedSave = true
+        })
+    }
+    const requests = $derived.by(() => {
+        if (!show || !valid) return []
+        const current = { ...base, cast: draft?.cast ?? base.cast, continuity: draft?.continuity ?? base.continuity }
+        return groups
+            .flatMap((g, i) => {
+                const part = draft?.batch === i ? draft : undefined
+                const previous = part?.cuts ?? []
+                return [
+                    adaptRequest(current, g, options, previous),
+                    compositionRequest(current, part?.beats ?? [], options, previous),
+                    panelRequest(current, part?.beats ?? [], options, previous, part?.plan, part?.panels)
+                ]
+            })
+            .slice(skipped)
+    })
+    async function adapt() {
+        if (!valid || controller || lookup || !model.canDirect) return
+        const token = new AbortController(),
+            guard = stamp,
+            lines = selected,
+            { char, chat } = desk
+        const route = model.key,
+            key = checkpoint
+        controller = token
+        error = ''
+        const safe = () =>
+            guard === stamp &&
+            key === checkpoint &&
+            route === model.key &&
+            !token.signal.aborted &&
+            lines.every((p) => sameSource(p, chat.message[p.at]))
+        try {
+            const result = await adaptEpisode(
+                make(),
+                lines,
+                options,
+                (request, step, i) => {
+                    progress =
+                        i +
+                        1 +
+                        ' / ' +
+                        groups.length +
+                        ' · ' +
+                        (step === 'beats'
+                            ? t('지문을 장면으로 각색하는 중', 'Adapting story beats')
+                            : step === 'pages'
+                              ? t('페이지와 강조 컷 배치 중', 'Staging emphasis and pages')
+                              : t('구도와 시선, 여백 정리 중', 'Directing panels'))
+                    return assist({
+                        activity: step === 'beats' ? 'beats' : step === 'pages' ? 'board' : 'artPlan',
+                        char,
+                        chat,
+                        slot,
+                        model: route,
+                        signal: token.signal,
+                        request,
+                        safe,
+                        recoverJson: step === 'panels' ? partialPanels : undefined
+                    })
+                },
+                {
+                    draft,
+                    save: async (record) => {
+                        if (!safe()) throw Error('changed')
+                        const copy = JSON.parse(JSON.stringify(record)) as Draft
+                        draft = copy
+                        await writeDevice(key, copy).catch(() => {
+                            failedSave = true
+                        })
+                    }
+                }
+            )
+            if (safe()) {
+                create(result)
+                void writeDevice(key, null).catch(() => {})
+            }
+        } catch (e) {
+            error =
+                missing.length && e.message === 'format'
+                    ? t(
+                          '일부 컷의 작화 지시를 받지 못했어요. 확인된 컷은 유지했어요.',
+                          'Some directions were missing. Valid panels have been kept.'
+                      )
+                    : jobError(e, ko)
+        } finally {
+            progress = ''
+            controller = undefined
+        }
+    }
+    onDestroy(() => controller?.abort())
+    function submit() {
+        if (valid && !controller) create(localEpisode(make(), selected, options))
     }
 </script>
 
 <div class="st-stack">
-    <div class="st-row">
+    <div class="st-row" inert={!!controller}>
         <h3>{t('새 회차', 'New episode')}</h3>
         <input class="st-fill" maxlength="100" aria-label={t('회차 제목', 'Title')} bind:value={title} />
     </div>
-    <div class="columns">
+    {#if previous}
+        <div class="st-note" inert={!!controller}>
+            <strong>{previous.title} · {t('다음 회차', 'Continue')}</strong>
+            {#if offset < 0}
+                <p class="st-warning">
+                    {t('앞 회차의 원문이나 답변 후보가 바뀌었어요.', 'Previous source is no longer active.')}
+                </p>
+            {:else}
+                <p>#{first} · ¶{desk.lines[offset].paragraph} {t('부터 고를 수 있어요.', 'and later.')}</p>
+                <label
+                    ><input type="checkbox" bind:checked={carry} />{t(
+                        '인물·의상·장소와 화풍 이어 쓰기 · AI 각색 시 직전 두 컷의 묘사 포함',
+                        'Carry cast, wardrobe, locations and style. AI receives the last two panel descriptions.'
+                    )}</label
+                >
+            {/if}
+        </div>
+    {/if}
+    <div class="columns" inert={!!controller}>
         <section class="st-stack st-card">
             <div class="st-row">
                 <h3>01　{t('대화 고르기', 'Pick source text')}</h3>
                 <small class="st-push">{selected.length}{t('문단', ' paragraphs')}</small>
             </div>
             <div class="st-row">
-                <label>#{' '}<input type="number" min="1" {max} bind:value={start} oninput={change} /></label>
+                <label>#{' '}<input type="number" min={first} {max} bind:value={start} oninput={change} /></label>
                 <label>– <input type="number" min={start} {max} bind:value={end} oninput={change} /></label>
-                {#if desk.end >= 0}<button
+                {#if desk.end >= first - 1}<button
                         onclick={() => {
                             change()
                             end = desk.end + 1
@@ -152,15 +401,32 @@
             >
             <label
                 ><input type="checkbox" bind:checked={quotes} />{t(
-                    '원문 대사와 지문으로 시작',
-                    'Start with original dialogue and narration'
+                    '필요한 대사만 말풍선에 넣기',
+                    'Select dialogue for balloons'
                 )}</label
             >
+            {#if quotes}
+                <label
+                    ><input type="checkbox" bind:checked={keepAll} />{t(
+                        '원문 대사 빠짐없이 넣기',
+                        'Keep every line of dialogue'
+                    )}</label
+                >
+            {/if}
+            <label
+                >{t('장면 호흡', 'Pacing')}
+                <select bind:value={tempo}
+                    >{#each Object.entries(tempos) as [id, name]}<option value={id}>{name[ko ? 0 : 1]}</option
+                        >{/each}</select
+                >
+            </label>
             <small
-                >{t(
-                    '문단마다 한 컷으로 시작해요. 다음 화면에서 합치거나 나눌 수 있어요. 보조 모델과 V5는 따로 요청할 때만 사용해요.',
-                    'Start with one panel per paragraph, then split or combine. Requests to your submodel and V5 are separate.'
-                )}</small
+                >{format === 'webtoon'
+                    ? t('스크롤 길이와 여백으로 동작과 여운을 나눠요.', 'Pace each beat with height and gaps.')
+                    : t(
+                          '큰 칸과 작은 칸을 섞고 오른쪽에서 왼쪽으로 시선을 이어요.',
+                          'Vary panel size and lead the eye from right to left.'
+                      )}</small
             >
             {#if selected.length > 600}<p class="st-warning">
                     {t(
@@ -168,14 +434,109 @@
                         'Choose a shorter range, up to 600 paragraphs per episode.'
                     )}
                 </p>{/if}
-            <button class="st-primary" disabled={!valid} onclick={submit}
-                >{t('기기에서 콘티 만들기', 'Build storyboard locally')} <ArrowRightIcon size={17} /></button
+            <h3>03　{t('AI 콘티 만들기', 'AI storyboard')}</h3>
+            <p>
+                {t(
+                    '지문을 동작과 표정으로 각색하고, 컷 배치와 시선 흐름을 잡아 V5에 보낼 그림 묘사까지 작성해요. 그림 생성은 콘티 확인 후에 요청할 수 있어요.',
+                    'Adapt prose to acting, plan the reading path, then write each V5 image prompt. Request art after reviewing the board.'
+                )}
+            </p>
+            <DirectorRoute {ko} chat={desk.chat} value={slot} choose={(id) => (slot = id)} disabled={!!controller} />
+            <textarea
+                rows="2"
+                maxlength="700"
+                aria-label={t('연출 메모', 'Art direction notes')}
+                placeholder={t(
+                    '연출 메모 · 예) 주인공의 표정은 마지막 컷에만 보여 줘.',
+                    'Optional directions for the artist'
+                )}
+                bind:value={guide}
+            ></textarea>
+            <label
+                ><input type="checkbox" bind:checked={discover} />{t(
+                    '이 회차의 인물·의상·장소 자동 정리',
+                    'Track cast, outfits and locations in this episode'
+                )}</label
+            >
+            {#if discover}
+                <small
+                    >{t(
+                        '각색할 때 함께 정리해요. 삽화 설정의 원본 카드는 바뀌지 않아요.',
+                        'Part of adaptation. Original illustration cards stay unchanged.'
+                    )}</small
+                >
+                <label
+                    ><input type="checkbox" bind:checked={useNotes} />{t(
+                        '관련 로어북 내용도 모델에 보내기',
+                        'Send matching lore to the director'
+                    )}{useNotes ? ' · ' + (castNotes?.length ?? 0) : ''}</label
+                >
+            {/if}
+            {#if draft}
+                <div class="st-note">
+                    {t('저장된 연출부터 이어서 만들어요.', 'Continue from the saved plan.')}
+                    {skipped} / {groups.length * 3}
+                    {#if missing.length}
+                        <p>
+                            {draft.batch + 1}{t('번째 묶음 · ', ' · Group · ')}{draft.panels.length} / {draft.beats
+                                .length}{t('컷 저장', ' panels saved')}
+                        </p>
+                        <p>{missing.join(', ')}{t('번 컷만 다시 요청해요.', ' · Request only these panels again.')}</p>
+                    {/if}
+                    <button disabled={!!controller} onclick={reset}>{t('처음부터 다시', 'Start over')}</button>
+                </div>
+            {/if}
+            <small
+                >{model.label || t('연출할 모델을 연결해 주세요.', 'Connect a language model.')} · {groups.length}{t(
+                    '묶음',
+                    ' groups'
+                )} · {t('최대 ', 'Up to ')}{remaining}{t(
+                    '회 요청 · 비용이 발생할 수 있어요.',
+                    ' requests · charges may apply.'
+                )}</small
+            >
+            {#if failedSave}<p class="st-warning">
+                    {t(
+                        '기기 저장소에 콘티 진행 상황을 저장하지 못했어요. 이 화면에서는 이어서 진행할 수 있어요.',
+                        'Could not save progress on this device. You can continue in this view.'
+                    )}
+                </p>{/if}
+            {#if error}<p class="st-warning" role="status">{error}</p>{/if}
+            <button class="st-primary" disabled={!valid || !model.canDirect || lookup || !!controller} onclick={adapt}>
+                {draft ? t('이어서 콘티 만들기', 'Resume storyboard') : t('AI로 콘티 만들기', 'Create AI storyboard')}
+                <ArrowRightIcon size={17} />
+            </button>
+            <button disabled={!valid} aria-pressed={show} onclick={() => (show = !show)}
+                >{t('보낼 내용 미리 보기', 'Preview requests')}</button
+            >
+            {#if show && valid}
+                <small
+                    >{t(
+                        '두 번째 요청부터 각색한 장면을 넣고, 세 번째에는 구도와 회차에서 찾은 인물·장소 특징을 추가해요. 다음 묶음에는 직전 두 컷의 묘사를 넣어요.',
+                        'The layout pass adds adapted beats, then the drawing pass adds framing and discovered character and location traits. Later groups receive the previous two images’ descriptions.'
+                    )}</small
+                >
+                <SendPreview {ko} {model} {requests} />
+            {/if}
+            <button disabled={!valid || !!controller} onclick={submit}
+                >{t('기기에서 콘티 만들기', 'Build storyboard locally')}</button
             >
         </section>
     </div>
+    {#if controller}
+        <div class="st-note st-row waiting">
+            <strong role="status">{progress}</strong>
+            <button class="st-push" onclick={() => controller.abort()}>{t('중지', 'Stop')}</button>
+        </div>
+    {/if}
 </div>
 
 <style>
+    .waiting {
+        position: sticky;
+        bottom: 0;
+        background: var(--st-raise);
+    }
     .columns,
     .choices {
         display: grid;

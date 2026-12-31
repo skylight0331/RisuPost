@@ -3,7 +3,7 @@
     import { language } from "src/lang";
     import TextInput from "src/lib/UI/GUI/TextInput.svelte";
     import type { loreBook } from "src/ts/storage/database.svelte";
-    import LoreBookList from "src/lib/SideBars/LoreBook/LoreBookList.svelte";
+    import LoreFinder from "src/lib/SideBars/LoreBook/LoreFinder.svelte";
     import { type CCLorebook, convertExternalLorebook } from "src/ts/process/lorebook.svelte";
     import type { RisuModule } from "src/ts/process/modules";
     import { DownloadIcon, FolderPlusIcon, HardDriveUploadIcon, ImageIcon, PlusIcon, TrashIcon } from "@lucide/svelte";
@@ -312,7 +312,9 @@
     </div>
 {/if}
 {#if submenu === 1 && (Array.isArray(currentModule.lorebook))}
-    <LoreBookList externalLoreBooks={currentModule.lorebook} />
+    {#key currentModule}
+        <LoreFinder books={currentModule.lorebook} />
+    {/key}
     <div class="mt-2 flex gap-1">
         <ShButton variant="ghost" size="icon-sm" aria-label="Add" onclick={() => {addLorebook()}}><PlusIcon /></ShButton>
         <ShButton variant="ghost" size="icon-sm" aria-label="Export" onclick={() => {exportLoreBook()}}><DownloadIcon /></ShButton>

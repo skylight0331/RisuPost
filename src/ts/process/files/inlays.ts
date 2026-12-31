@@ -646,6 +646,11 @@ export async function listInlayExplorerItems(forceRefresh = false): Promise<Inla
     return items
 }
 
+/** Bulk transfers assign fresh IDs outside the single-item writer. */
+export function invalidateInlayExplorer() {
+    _explorerItemsCache = null
+}
+
 export async function setInlayAsset(id: string, img: InlayAsset, owner?: InlayOwner) {
     const existingMeta = await getInlayMeta(id)
     const nextMeta = buildInlayMeta(existingMeta, owner)
@@ -760,7 +765,11 @@ export function scanLocalInlayReferences(): InlayScanResult {
             refCounts[id] = (refCounts[id] ?? 0) + 1
         }
     }
-    if (Array.isArray(db?.illustrationReferences)) for (const entry of db.illustrationReferences) scan(entry?.ref)
+    if (Array.isArray(db?.illustrationTagPresets)) for (const style of db.illustrationTagPresets) scan(style?.cover)
+    if (Array.isArray(db?.illustrationReferences)) for (const entry of db.illustrationReferences) {
+        scan(entry?.ref)
+        scan(entry?.sourceRef)
+    }
     for (const char of characters) {
         if (!Array.isArray(char?.chats)) continue
         for (const chat of char.chats) {

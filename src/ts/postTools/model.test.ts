@@ -9,7 +9,7 @@ import { getStopStrings, stringlizeAINChat, unstringlizeChat } from '../process/
 
 const ctx = vi.hoisted(() => ({
     char: { name: 'privateBot' } as character, chat: { id: 'local' } as Chat,
-    dispatch: vi.fn<(arg: RequestDataArgumentExtended) => Promise<{ type: string, result: string }>>(),
+    dispatch: vi.fn<(arg: RequestDataArgumentExtended) => Promise<{ type: string, result: string | ReadableStream<Record<string,string>> }>>(),
     getUserName: vi.fn(() => 'privatePersona'),
     current: vi.fn(() => ({ name: 'privateBot' })),
 }))
@@ -60,6 +60,20 @@ describe('auxiliary tool prompt privacy', () => {
         expect(getStopStrings()).toEqual(expect.arrayContaining(['privatePrefix', 'privateProfile:']))
         expect(stringlizeNAIChat(messages, 'bot', false)).toBe('privatePersona: "Guide"\nbot:')
         expect(unstringlizeChat('first privatePersona: second', messages, 'bot')).toBe('first')
+    })
+
+    it('drains a streaming provider once and uses its complete text for tools', async () => {
+        const body=new ReadableStream<Record<string,string>>({start(c){
+            c.enqueue({__trace:'ignore',answer:'{"sc'})
+            c.enqueue({answer:'{"scenes":[]}'})
+            c.close()
+        }})
+        ctx.dispatch.mockResolvedValue({type:'streaming',result:body})
+        const answer=await askStudio(ctx.char,ctx.chat,messages,new AbortController().signal,1000,'submodel','vn')
+        expect(answer).toBe('{"scenes":[]}')
+        expect(ctx.dispatch).toHaveBeenCalledTimes(1)
+        expect(ctx.dispatch.mock.calls[0][0].activity).toEqual({kind:'vn'})
+        expect(body.locked).toBe(false)
     })
 
     it('does not send a stale request after changing chats', async () => {

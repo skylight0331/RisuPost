@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount, onDestroy, untrack, tick } from 'svelte'
     import { DownloadIcon, ChevronLeftIcon, ChevronRightIcon, ArrowLeftIcon, BookOpenIcon } from '@lucide/svelte'
-    import type { Episode } from 'src/ts/story/edition'
+    import { type Episode, unfinished } from 'src/ts/story/edition'
     import { type Sheet, sheets, singleSheet } from 'src/ts/story/comicLayout'
     import { paint, printPages, type PageIssue } from 'src/ts/story/ink'
     import { DBState } from 'src/ts/stores.svelte'
@@ -13,6 +13,7 @@
         publish,
         initial,
         locate,
+        repair,
         warnings,
         check
     }: {
@@ -22,6 +23,7 @@
         publish: () => Promise<boolean>
         initial: number
         locate: (n: number) => void
+        repair: (panel: number, letters: boolean) => void
         warnings: number
         check: () => void
     } = $props()
@@ -55,9 +57,10 @@
         actual.find((s) => s.frames.some((f) => f.cut.id === pages[index]?.frames[0].cut.id)) ?? actual[0]
     )
     const hidden = $derived(DBState.db.hideAllImages)
-    const gaps = $derived(
-        work.cuts.filter((c) => (!c.ref && !c.textOnly) || (c.textOnly && !c.letters.some((l) => l.text.trim()))).length
-    )
+    const gaps = $derived(work.cuts.filter(unfinished).length)
+    const gap = $derived(work.cuts.findIndex(unfinished))
+    let issuePanel = $state(-1)
+    let issueLetter = $state(false)
     const why = (issue: string) =>
         ({
             empty: t('그림을 채우거나 글 컷을 확정해 주세요.', 'Finish empty panels.'),
@@ -111,6 +114,7 @@
         const ctrl = new AbortController()
         busy = ctrl
         problem = ''
+        issuePanel = -1
         status = ''
         const pages = kind === 'png' ? [current] : actual
         const set = (n: number) => (progress = n + ' / ' + actual.length)
@@ -118,18 +122,23 @@
             if (kind === 'finish') {
                 const canvas = document.createElement('canvas')
                 let overlaps = 0
+                let firstOverlap = ''
                 for (const sheet of pages) {
                     set(sheet.number)
                     const result = await paint(canvas, sheet, work, ctrl.signal)
                     const issue = result.issues.find((i) => i.type !== 'overlap')
                     if (issue) {
-                        problem =
-                            work.cuts.findIndex((c) => c.id === issue.id) + 1 + t('번 컷 · ', ' · ') + why(issue.type)
+                        issuePanel = work.cuts.findIndex((c) => c.id === issue.id)
+                        issueLetter = issue.type === 'overflow'
+                        problem = issuePanel + 1 + t('번 컷 · ', ' · ') + why(issue.type)
                         return
                     }
+                    firstOverlap ||= result.issues[0]?.id || ''
                     overlaps += result.issues.length
                 }
                 if (overlaps && !stage) {
+                    issuePanel = work.cuts.findIndex((c) => c.id === firstOverlap)
+                    issueLetter = true
                     problem = overlaps + t('곳 · ', ' · ') + why('overlap')
                     stage = true
                     return
@@ -181,7 +190,18 @@
                     disabled={!!busy}>{t('원문 대조', 'Check script')}</button
                 >
             </div>{/if}
-        {#if gaps}<p class="st-warning">{gaps}{t('개 빈 칸 · ', ' unfinished · ')}{why('empty')}</p>{/if}
+        {#if gaps}
+            <div class="st-row st-warning">
+                <span
+                    >{gaps}{t('개 빈 칸 · ', ' unfinished · ')}{work.cuts[gap]?.textOnly
+                        ? t('글 컷에 문구를 넣어 주세요.', 'Add text to the panel.')
+                        : why('empty')}</span
+                >
+                <button disabled={!!busy} onclick={() => repair(gap, false)}
+                    >{gap + 1}{t('번 컷 채우기', ' · Fill panel')}</button
+                >
+            </div>
+        {/if}
         {#if busy}
             <div class="st-row" role="status">
                 {progress}<button onclick={() => busy.abort()}>{t('중지', 'Stop')}</button>
@@ -199,7 +219,14 @@
                 >
             </div>
         {/if}
-        {#if problem}<p class="st-warning" role="alert">{problem}</p>{/if}
+        {#if problem}
+            <div class="st-row st-warning" role="alert">
+                <span>{problem}</span>
+                {#if issuePanel >= 0}<button onclick={() => repair(issuePanel, issueLetter)}
+                        >{issuePanel + 1}{t('번 컷 수정', ' · Edit panel')}</button
+                    >{/if}
+            </div>
+        {/if}
         {#if status}<p class="st-note" role="status">{status}</p>{/if}
     </div>
 {/if}

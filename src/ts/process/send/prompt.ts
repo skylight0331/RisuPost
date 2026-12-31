@@ -2,6 +2,9 @@
 // Moved from src/ts/process/index.svelte.ts (sendChatPinned) without other
 // changes: the locals the stages share are ctx.<name> (send/context.ts), a
 // stage returns undefined to go on or the value the send returns.
+import { get as readStore } from 'svelte/store'
+import { prefs as storyPrefs } from '../../story/preferences'
+import { forAssistantHistory } from '../../story/stageNotation'
 import { getResolvedMemoryPreset } from '../memory/memoryPresets'
 import { yieldTask } from '../../gui/yieldTask'
 import { setGenerationStage, endGeneration } from "../generationState";
@@ -555,6 +558,7 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
     }
 
     let ms:Message[] = makeMs(ctx.currentChat)
+    const stripDirection = readStore(storyPrefs).vnStripTags
 
     if(!msReseted && !ctx.currentChat.firstMessageDisabled){
         const firstMsg = ctx.currentChat.fmIndex === -1 ? ctx.nowChatroom.firstMessage : ctx.nowChatroom.alternateGreetings[ctx.currentChat.fmIndex]
@@ -608,7 +612,7 @@ export async function sendCollectMessages(ctx: SendContext): Promise<boolean | u
         }
         // risuChatParser here runs right after the previous message's await,
         // which owned() checked; this send holds the lock.
-        let formatedChat = (await ctx.owned(processScriptFull(ctx.nowChatroom,risuChatParser(msg.data, {chara: ctx.currentChar, role: msg.role}), 'editprocess', index, {
+        let formatedChat = (await ctx.owned(processScriptFull(ctx.nowChatroom,risuChatParser(forAssistantHistory(msg.data, msg.role, stripDirection), {chara: ctx.currentChar, role: msg.role}), 'editprocess', index, {
             chatRole: msg.role,
         }, ctx.hold))).data
         if(!msg.chatId){

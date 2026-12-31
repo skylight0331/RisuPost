@@ -45,6 +45,7 @@
 
     // Main name only ("gemini-4-argon"); the full id is in the tooltip.
     const model = $derived(displayModelName(rec.model))
+    const title = $derived(rec.activity ? [rec.charName, model].filter(Boolean).join(' · ') : model || rec.charName)
     const tooltip = $derived([rec.model ? t.genModelFull(rec.model) : '', rec.charName, rec.chatName].filter(Boolean).join('\n'))
 
     // Output tokens, secondary: only a count the provider / status channel (or,
@@ -111,19 +112,19 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if collapsed}
-<div class="nt-gen-pill-wrap" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase} data-collapsed="true"
+<div class="nt-gen-pill-wrap" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-activity={rec.activity} data-generation-phase={rec.phase} data-collapsed="true"
     onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
     onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-pill" data-gen-pill aria-expanded="false" onclick={() => ontogglecollapse?.()}
-        aria-label={`${t.genExpand}: ${[model || rec.charName, phaseLabel, pill === phaseLabel ? '' : pill].filter(Boolean).join(' · ')}`}
+        aria-label={`${t.genExpand}: ${[title, phaseLabel, pill === phaseLabel ? '' : pill].filter(Boolean).join(' · ')}`}
         title={[t.genExpand, tooltip].filter(Boolean).join('\n')} aria-live={finished ? 'polite' : 'off'}>
         <span class="nt-gen-dot" data-live={!finished} aria-hidden="true"></span>
-        <span class="nt-gen-pill-text">{pill}</span>
+        <span class="nt-gen-pill-text">{rec.activity ? rec.charName + ' · ' : ''}{pill}</span>
     </button>
 </div>
 {:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="nt-card nt-gen-card" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-generation-phase={rec.phase}
+<div class="nt-card nt-gen-card" use:contextMenu={{ items: cardMenu, label: language.contextMenu.generationMenu }} data-gen-draggable data-level={level} data-toast="generation" data-activity={rec.activity} data-generation-phase={rec.phase}
     onpointerenter={(e) => { if (pointerHolds(e.pointerType)) holdGenerationCard(rec.id, true) }} onpointerleave={() => holdGenerationCard(rec.id, false)}
     onfocusin={(e) => { if (focusHolds(e.target)) holdGenerationCard(rec.id, true) }} onfocusout={() => holdGenerationCard(rec.id, false)}>
     <button type="button" class="nt-gen-grip" data-drag-handle aria-label={`${t.genMoveHandle} — ${t.genMoveHint}`} title={t.genMoveHint}>
@@ -133,7 +134,7 @@
         aria-live={finished ? 'polite' : 'off'}>
         <span class="nt-card-title">
             {#if !finished}<span class="nt-gen-pulse" aria-hidden="true"></span>{/if}
-            <span class="nt-gen-model">{model || rec.charName}</span>
+            <span class="nt-gen-model">{title}</span>
             <span class="nt-phase" data-phase={rec.phase}>{phaseLabel}</span>
             <span class="nt-time">{formatDuration(summary.durationMs)}</span>
         </span>
@@ -145,7 +146,7 @@
         {#if rec.phase === 'silent'}
             <span class="nt-card-body">{t.genSilentHint}</span>
         {/if}
-        {#if detailed && (rec.charName || rec.chatName)}
+        {#if detailed && !rec.activity && (rec.charName || rec.chatName)}
             <span class="nt-card-body">{[model ? rec.charName : '', rec.chatName].filter(Boolean).join(' · ')}</span>
         {/if}
         {#if rec.phase === 'failed' && rec.error}

@@ -3,10 +3,11 @@
     // App.svelte, outside both UIs; colors come from the color scheme
     // (--risu-theme-*), so it fits New UI and Classic alike.
     import { onMount, tick } from 'svelte'
-    import { CheckIcon, ChevronRightIcon } from '@lucide/svelte'
+    import { ArrowLeftIcon, CheckIcon, ChevronRightIcon } from '@lucide/svelte'
+    import { language } from 'src/lang'
     import { closeMenu, menuState, registerMenuElement, selectEntry, setEscapeHook } from './contextMenu.svelte'
     import {
-        firstIndex, isAction, isSelectable, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeAtTouch, placeSubmenu, typeaheadIndex,
+        firstIndex, isAction, isSelectable, lastIndex, moveIndex, placeAtAnchor, placeAtPoint, placeAtTouch, placeSubmenu, placeSubpage, typeaheadIndex,
         type MenuAction, type MenuEntry,
     } from './menuModel'
     import { installAppContextMenuPolicy } from './appContextMenu'
@@ -22,11 +23,19 @@
     let subOpen = $state(-1)
     let subActive = $state(-1)
     let flipped = $state('')
+    let stacked = $state(false)
+    const onChild = $derived(stacked && subOpen >= 0 && !!subPos)
 
     const entries = $derived(menuState.entries)
     const subEntries = $derived.by((): MenuEntry[] => {
         const e = entries[subOpen]
-        return isAction(e) && e.submenu ? e.submenu : []
+        if (!isAction(e) || !e.submenu) return []
+        if (!stacked) return e.submenu
+        return [
+            { id: 'menu-back', label: e.label, icon: ArrowLeftIcon, hint: language.contextMenu.menuBack },
+            { type: 'separator' },
+            ...e.submenu,
+        ]
     })
 
     onMount(() => {
@@ -64,6 +73,8 @@
                 ? (menuState.source === 'touch' ? placeAtTouch(menuState.point, size, viewport) : placeAtPoint(menuState.point, size, viewport))
                 : placeAtAnchor(menuState.anchor ?? { left: 8, top: 8, right: 8, bottom: 8 }, size, viewport, menuState.align)
             pos = { x: Math.round(placed.x), y: Math.round(placed.y) }
+            stacked = menuState.source === 'touch' || viewport.width < 640 ||
+                Math.max(placed.x, viewport.width - placed.x - size.width) < 326
             flipped = [placed.flippedX ? 'x' : '', placed.flippedY ? 'y' : ''].join('')
             if (menuState.source === 'keyboard' || menuState.source === 'button') active = firstIndex(entries)
             void tick().then(focusActive)
@@ -85,12 +96,14 @@
         const e = entries[index]
         if (!isAction(e) || !e.submenu || e.disabled) return
         subOpen = index
-        subActive = focusFirst ? firstIndex(e.submenu) : -1
+        subActive = focusFirst ? (stacked ? moveIndex(subEntries, 0, 1) : firstIndex(e.submenu)) : -1
         subPos = null
         void tick().then(() => {
             const anchor = itemEl(index)?.getBoundingClientRect()
-            if (!subPanel || !anchor) return
-            const placed = placeSubmenu(anchor, { width: subPanel.offsetWidth, height: subPanel.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+            if (subOpen !== index || !subPanel || !panel || !anchor) return
+            const size = { width: subPanel.offsetWidth, height: subPanel.offsetHeight }
+            const viewport = { width: window.innerWidth, height: window.innerHeight }
+            const placed = stacked ? placeSubpage(panel.getBoundingClientRect(), size, viewport) : placeSubmenu(anchor, size, viewport)
             subPos = { x: Math.round(placed.x), y: Math.round(placed.y) }
             if (focusFirst) void tick().then(focusActive)
         })
@@ -106,6 +119,7 @@
 
     function choose(e: MenuEntry, index: number, sub: boolean) {
         if (!isSelectable(e)) return
+        if (sub && stacked && index === 0) { closeSub(true); return }
         if (!sub && e.submenu) { openSub(index, true); return }
         selectEntry(e)
     }
@@ -150,6 +164,7 @@
 
     function hover(index: number, sub: boolean) {
         if (sub) { subActive = index; return }
+        if (stacked) { active = index; return }
         active = index
         const e = entries[index]
         if (isAction(e) && e.submenu && !e.disabled) { if (subOpen !== index) openSub(index, false) }
@@ -173,10 +188,10 @@
             data-menu-item={e.id}
             data-danger={e.danger ? 'true' : undefined}
             data-active={(sub ? subActive : active) === i ? 'true' : undefined}
-            onpointermove={() => { if ((sub ? subActive : active) !== i) hover(i, sub) }}
+            onpointermove={(ev) => { if (ev.pointerType !== 'touch' && (sub ? subActive : active) !== i) hover(i, sub) }}
             onclick={() => choose(e, i, sub)}>
             <span class="rp-menu-icon" aria-hidden="true">
-                {#if e.checked}<CheckIcon size={16} />{:else if Icon}<Icon size={16} />{/if}
+                {#if e.checked}<CheckIcon size={16} />{:else if Icon}<Icon size={16} {...e.iconProps} />{/if}
             </span>
             <span class="rp-menu-label">{e.label}</span>
             {#if e.shortcut}<kbd class="rp-menu-kbd">{e.shortcut}</kbd>{/if}
@@ -193,7 +208,8 @@
         data-touch={menuState.source === 'touch' ? 'true' : undefined}
         style:left={pos ? pos.x + 'px' : '-9999px'}
         style:top={pos ? pos.y + 'px' : '-9999px'}
-        style:visibility={pos ? 'visible' : 'hidden'}
+        inert={onChild}
+        style:visibility={pos && !onChild ? 'visible' : 'hidden'}
         onkeydown={onKeydown}
         oncontextmenu={(e) => e.preventDefault()}>
         {#each entries as e, i (i)}
@@ -204,7 +220,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="rp-menu rp-menu-submenu" role="menu" tabindex="-1" bind:this={subPanel}
             aria-label={(entries[subOpen] as MenuAction)?.label}
-            data-rp-menu="sub"
+            data-rp-menu="sub" data-stacked={stacked || undefined}
             data-touch={menuState.source === 'touch' ? 'true' : undefined}
             style:left={subPos ? subPos.x + 'px' : '-9999px'}
             style:top={subPos ? subPos.y + 'px' : '-9999px'}
@@ -254,6 +270,9 @@
         animation: rp-menu-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
         transform-origin: top left;
     }
+    .rp-menu-item[data-menu-item="menu-back"] { font-weight: 650; }
+    .rp-menu-item[data-menu-item="menu-back"] .rp-menu-icon { color: var(--risu-theme-primary); }
+    .rp-menu[data-stacked="true"] { min-width: min(216px, calc(100vw - 16px)); }
     .rp-menu[data-flipped="x"] { transform-origin: top right; }
     .rp-menu[data-flipped="y"] { transform-origin: bottom left; }
     .rp-menu[data-flipped="xy"] { transform-origin: bottom right; }

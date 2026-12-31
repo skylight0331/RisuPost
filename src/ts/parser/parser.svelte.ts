@@ -13,6 +13,7 @@ import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
 import { isRapidCbsEnabled, isRapidCbsReady, tryRenderRapidCbs } from './rapidCbs';
 import { hasPotentialCbs } from './cbsSyntax'
 import { processScriptFull } from '../process/scripts';
+import { stageCopy } from '../story/stageNotation'
 import { get } from 'svelte/store';
 import css, { type CssAtRuleAST } from '@adobe/css-tools'
 import { activeCharIndex, activeChatIndexOf, hasGenerationPin, inCharacterScope, pinnedGenerationRef, withCharacterScope, withShownScope } from '../process/generationPin';
@@ -1219,6 +1220,9 @@ export async function ParseMarkdown(
         if (signal?.aborted) return ''
     }
 
+    // Give enabled plug-ins the original display notation first. Only hide
+    // remaining VN cues on the character's rendered copy, never in storage.
+    if(chatID>=0 && mode!=='back' && cbsConditions.chatRole==='char') data=stageCopy(data,'display',true)
     data = parseInlayAssets(data ?? '')
 
     data = parseThoughtsAndTools(data)
