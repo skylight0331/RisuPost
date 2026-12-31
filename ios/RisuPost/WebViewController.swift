@@ -496,8 +496,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func testPinnedComposer() {
         let js = #"""
         const wait = ms => new Promise(r => setTimeout(r, ms))
-        const until = async (check, reason) => {
-          for (let i = 0; i < 100; ++i) {
+        const until = async (check, reason, tries = 100) => {
+          for (let i = 0; i < tries; ++i) {
             const result = check()
             if (result) return result
             await wait(150)
@@ -572,7 +572,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         window.webkit.messageHandlers.risupostIOS.postMessage({
           type:'composerVerified', result:'scroll', x:(pos.left+pos.width/2)/innerWidth, y:(pos.top+pos.height/2)/innerHeight
         })
-        await until(() => document.activeElement === field, 'input did not focus')
+        await until(() => document.activeElement === field, 'input did not focus', 300)
         // WKWebView reports the keyboard's final visual height before the
         // layout guide and the web page have resized. On a cold simulator
         // that window can be longer than the keyboard animation. Wait for
