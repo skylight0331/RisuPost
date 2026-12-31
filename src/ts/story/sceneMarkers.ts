@@ -27,7 +27,7 @@ export function sceneMarkers(raw: string) {
     const matches: Marker[] = []
     if (!/<bg\s*>/i.test(raw)) return matches
     const probe = raw.replace(
-        /<bg\s*>\s*([a-z0-9-]+(?:[ \t]*\/[ \t]*[a-z0-9-]+){2})\s*<\/bg\s*>/gi,
+        /<bg\s*>\s*([a-z0-9_-]+(?:[ \t]*\/[ \t]*[a-z0-9_-]+){2})\s*<\/bg\s*>/gi,
         (all, key, start) => {
             const scene = key.length <= 88 ? sceneFrom(key) : undefined
             if (!scene) return all

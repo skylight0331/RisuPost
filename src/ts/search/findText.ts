@@ -19,6 +19,8 @@ export function literalMatcher(term: string) {
 }
 
 export type ChatFindCache = WeakMap<object, { raw: string; plain: string }>
+export const MAX_FIND_HITS = 20_000
+const lowerCache = new WeakMap<object, { raw: string; lower: string }>()
 
 /** A new match across markup must start with a nonempty prefix of the
  * query immediately followed by a formatting marker. Skip the expensive
@@ -78,9 +80,12 @@ export function originalHit<T>(hit: FindHit<T>, source: string) {
  * allocate a snippet, lowercased copy or result component per occurrence. */
 export class FindIndex<T> {
     readonly query: string
+    private readonly lowerQuery: string
+    private readonly useFastLower: boolean
     private readonly matcher: RegExp | null
     private readonly documents: DocumentHits<T>[] = []
     total = 0
+    capped = false
 
     private readonly cache?: ChatFindCache
     private split: RegExp | null | undefined
@@ -88,28 +93,71 @@ export class FindIndex<T> {
     constructor(query: string, cache?: ChatFindCache) {
         this.cache = cache
         this.query = query.trim()
+        this.lowerQuery = this.query.toLowerCase()
+        this.useFastLower = !!this.query && this.lowerQuery.length === this.query.length
         this.matcher = this.query ? literalMatcher(this.query) : null
     }
 
-    private offsets(text: string) {
+    private offsets(text: string, message?: object) {
         const offsets: number[] = []
+        if (!this.query || this.capped) return offsets
+        const remaining = MAX_FIND_HITS - this.total
+        if (remaining <= 0) {
+            this.capped = true
+            return offsets
+        }
+        if (this.useFastLower) {
+            let lower: string
+            if (message) {
+                const entry = lowerCache.get(message)
+                if (entry?.raw === text) {
+                    lower = entry.lower
+                } else {
+                    lower = text.toLowerCase()
+                    lowerCache.set(message, { raw: text, lower })
+                }
+            } else {
+                lower = text.toLowerCase()
+            }
+            if (lower.length === text.length) {
+                const step = Math.max(1, this.lowerQuery.length)
+                let pos = 0
+                while ((pos = lower.indexOf(this.lowerQuery, pos)) !== -1) {
+                    offsets.push(pos)
+                    if (offsets.length >= remaining) {
+                        this.capped = true
+                        break
+                    }
+                    pos += step
+                }
+                return offsets
+            }
+        }
         if (this.matcher) {
             this.matcher.lastIndex = 0
             let match: RegExpExecArray | null
-            while ((match = this.matcher.exec(text))) offsets.push(match.index)
+            while ((match = this.matcher.exec(text))) {
+                offsets.push(match.index)
+                if (offsets.length >= remaining) {
+                    this.capped = true
+                    break
+                }
+            }
         }
         return offsets
     }
 
     add(ref: T, text: string, { includeEmpty = false, message }: { includeEmpty?: boolean; message?: object } = {}) {
-        if (typeof text !== 'string') return false
-        let offsets = this.offsets(text)
+        if (typeof text !== 'string' || this.capped) return false
+        let offsets = this.offsets(text, message)
         if (!this.matcher && includeEmpty) offsets.push(0)
         if (message && this.split === undefined) this.split = splitCandidate(this.query)
-        if (message && this.split?.test(text)) {
+        if (message && !this.capped && this.split?.test(text)) {
             const entry = this.cache?.get(message)
             const plain = entry?.raw === text ? entry.plain : inlineText(text)
-            if (this.cache && entry?.raw !== text) this.cache.set(message, { raw: text, plain })
+            if (this.cache && entry?.raw !== text) {
+                this.cache.set(message, { raw: text, plain })
+            }
             if (plain !== text) {
                 const displayed = this.offsets(plain)
                 if (displayed.length > offsets.length) {

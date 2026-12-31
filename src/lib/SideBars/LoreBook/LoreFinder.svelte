@@ -123,16 +123,22 @@
                 }
         }
     }
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    function commitTerm() {
+        clearTimeout(debounceTimer)
+        term = value.trim()
+    }
     $effect(() => {
         const q = value.trim()
         source
         reset()
         if (!q) {
+            clearTimeout(debounceTimer)
             term = ''
             return
         }
-        const timer = setTimeout(() => (term = q), 75)
-        return () => clearTimeout(timer)
+        debounceTimer = setTimeout(() => (term = q), q.length === 1 ? 220 : 140)
+        return () => clearTimeout(debounceTimer)
     })
     $effect(() => {
         const request = intent
@@ -235,13 +241,14 @@
             closeAlways={embedded}
             tools={options}
             onclose={close}
+            oncommit={commitTerm}
             onchoose={choose}
             notice={embedded && !sources.length ? (ko ? '검색할 로어북이 없어요.' : 'No lorebooks available.') : ''}
         />
     </div>
     {#if embedded}
         {#if current && term && term === value.trim()}
-            {#key current.book}
+            {#key `${current.index}:${current.field}`}
                 <div class="rp-found-editor" data-rp-lore-entry={current.index}>
                     <div class="rp-found-name">
                         <span

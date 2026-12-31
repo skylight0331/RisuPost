@@ -1,3 +1,31 @@
+<script lang="ts" module>
+    const artImageHandlers = new WeakMap<Element, (visible: boolean) => void>()
+    let sharedObserver: IntersectionObserver | null = null
+
+    function observeVisibility(el: Element, cb: (visible: boolean) => void): () => void {
+        if (typeof IntersectionObserver === 'undefined') {
+            cb(true)
+            return () => {}
+        }
+        if (!sharedObserver) {
+            sharedObserver = new IntersectionObserver(
+                (entries) => {
+                    for (const entry of entries) {
+                        artImageHandlers.get(entry.target)?.(entry.isIntersecting)
+                    }
+                },
+                { rootMargin: '420px 0px' }
+            )
+        }
+        artImageHandlers.set(el, cb)
+        sharedObserver.observe(el)
+        return () => {
+            artImageHandlers.delete(el)
+            sharedObserver?.unobserve(el)
+        }
+    }
+</script>
+
 <script lang="ts">
     import { standaloneWeb } from "src/ts/web/standalone"
     import { artId, type Illustration } from 'src/ts/postTools/illustrations'
@@ -5,35 +33,59 @@
     import { exportingChat } from 'src/ts/stores.svelte'
     import { ImageIcon } from '@lucide/svelte'
 
-    let { item, ko, compact = false, soften = false }: { item: Pick<Illustration, 'ref' | 'scene' | 'width' | 'height'>, ko: boolean, compact?: boolean, soften?: boolean } = $props()
+    let {
+        item,
+        ko,
+        compact = false,
+        soften = false,
+        onDimensions
+    }: {
+        item: Pick<Illustration, 'ref' | 'scene' | 'width' | 'height'>
+        ko: boolean
+        compact?: boolean
+        soften?: boolean
+        onDimensions?: (w: number, h: number) => void
+    } = $props()
     let box = $state<HTMLElement>()
     let url = $state('')
     let failed = $state(false)
     let decoded = $state(false)
     let fallback = $state('')
     let visible = $state(false)
+    let seen = $state(false)
     $effect(() => {
         if (!box) return
-        if (typeof IntersectionObserver === 'undefined') { visible = true; return }
-        const observer = new IntersectionObserver(([e]) => { visible = e.isIntersecting }, { rootMargin: '420px 0px' })
-        observer.observe(box)
-        return () => observer.disconnect()
+        return observeVisibility(box, (isVisible) => {
+            visible = isVisible
+            if (isVisible) seen = true
+        })
     })
     $effect(() => {
         const id = artId(item.ref)
+        const capture = $exportingChat
+        const useServerAsset = !standaloneWeb && !capture && fallback !== id
+        const shouldLoad = useServerAsset ? seen || visible : visible || capture
+        if (!shouldLoad || !id) {
+            url = ''
+            failed = false
+            decoded = false
+            return
+        }
+        // The server already caches 320px WebP thumbnails. Keep mounted once
+        // seen so scrolling back never unmounts and re-decodes the image.
+        if (useServerAsset) {
+            const prefix = compact ? 'inlay_thumb/' : 'inlay/'
+            const nextUrl = '/api/asset/' + Buffer.from(prefix + id).toString('hex')
+            if (url !== nextUrl) {
+                url = nextUrl
+                failed = false
+                decoded = false
+            }
+            return
+        }
         url = ''
         failed = false
         decoded = false
-        const capture = $exportingChat
-        if ((!visible && !capture) || !id) return
-        // The server already caches 320px WebP thumbnails. Avoid fetching
-        // full originals into JS just to draw the gallery or scroll a chat.
-        // Export needs object URLs, as do old in-memory/legacy inlays.
-        if (!standaloneWeb && !capture && fallback !== id) {
-            const prefix = compact ? 'inlay_thumb/' : 'inlay/'
-            url = '/api/asset/' + Buffer.from(prefix + id).toString('hex')
-            return
-        }
         let stale = false
         let objectUrl = ''
         getInlayAssetBlob(id).then(asset => {
@@ -57,7 +109,11 @@
         {#key url}
             {#if soften&&decoded}<img class="soften" src={url} decoding="async" alt="" aria-hidden="true" />{/if}
             <img src={url} decoding="async" alt={item.scene.slice(0,180)} width={item.width} height={item.height}
-                onload={() => decoded = true}
+                onload={(e) => {
+                    decoded = true
+                    const img = e.currentTarget as HTMLImageElement
+                    if (img.naturalWidth > 1 && img.naturalHeight > 1) onDimensions?.(img.naturalWidth, img.naturalHeight)
+                }}
                 onerror={() => {
                     if (url.startsWith('/api/asset/')) fallback = artId(item.ref)
                     else failed = true

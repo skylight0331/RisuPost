@@ -21,11 +21,101 @@ export function atmosphere(scene: Scene | undefined, cfg: StageSettings) {
     return 'hush'
 }
 export function cueSound(text: string): StageOverride['sound'] {
-    if (/발소리|걸음|또각|발자국|footstep/i.test(text)) return 'step'
-    if (/문을 [닫열]|문이 (?:열|닫)|쾅|door (?:shut|open|close)/i.test(text)) return 'door'
-    if (/종소리|종이 울|초인종|bell rings/i.test(text)) return 'bell'
-    if (/편지를|종이를|쪽지|바스락|paper rustl/i.test(text)) return 'paper'
-    if (/충돌|폭발|부딪|crash|bang/i.test(text)) return 'hit'
+    if (!text) return 'none'
+    if (/(?:천둥|벼락|낙뢰|우르릉|번개[가이]? (?:치|내리)|thunder|lightning strike)/i.test(text)) return 'thunder'
+    if (/(?:총성|총소리|방아쇠|탕!|탕탕|발포|gunshot|shot fired|pistol shot|rifle shot)/i.test(text)) return 'gunshot'
+    if (/(?:칼[을이]? 부딪|검[을이]? 맞대|챙!|챙강|쇠 부딪|검극|sword clash|blades? clash|clang)/i.test(text))
+        return 'sword'
+    if (/(?:서걱|베어 ?냈|참격|검기|칼날이 스|휘둘러 베|slash(?:ed|es|ing)?\b)/i.test(text)) return 'slash'
+    if (
+        /(?:쨍그랑|와장창|(?:유리|유리창|유리잔|창문|거울|컵|접시)[이가]? (?:깨|산산조각|박살)|glass (?:shatter|break|broke|smash))/i.test(
+            text
+        )
+    )
+        return 'glass'
+    if (/(?:노크|똑똑|두드렸|두드리는 소리|knock(?:ed|ing|s)? (?:on|at) (?:the )?door)/i.test(text)) return 'knock'
+    if (
+        /(?:찰칵|잠금|자물쇠|열쇠[를로]? (?:돌|잠|열)|도어락|lock(?:ed|ing)? (?:the )?door|click of a lock|latch)/i.test(
+            text
+        )
+    )
+        return 'lock'
+    if (/(?:문을 [닫열]|문이 (?:열|닫)|쾅[!.]?|철컥|door (?:shut|open|close|slam))/i.test(text)) return 'door'
+    if (/(?:발소리|걸음|또각|발자국|터벅|성큼|타박|footstep|footsteps)/i.test(text)) return 'step'
+    if (/(?:셔터|카메라|찰칵찰칵|사진[을]? 찍|shutter|camera click|took a photo)/i.test(text)) return 'camera'
+    if (/(?:전화[가이]? 울|벨소리|수화기|진동이 울|따르릉|phone rang|phone ring|vibrat(?:ed|ing) phone)/i.test(text))
+        return 'phone'
+    if (/(?:문자[가이]? (?:왔|도착|울)|알림음|카톡|띠링|메시지[가이]? (?:왔|도착)|notification|text message)/i.test(text))
+        return 'message'
+    if (/(?:무전기|지지직|교신|라디오 잡음|walkie|radio static)/i.test(text)) return 'radio'
+    if (/(?:글리치|노이즈|지직거리|전파 방해|화면이 깨|static glitch|distortion)/i.test(text)) return 'glitch'
+    if (/(?:초침|째깍|시계[가이]? (?:울|돌)|틱톡|clock tick|ticking)/i.test(text)) return 'clock'
+    if (/(?:풍경[이가]? (?:울|흔들)|딸랑딸랑|wind chime)/i.test(text)) return 'chime'
+    if (/(?:종소리|종이 울|초인종|차임벨|땡땡|bell rings?|doorbell|school bell)/i.test(text)) return 'bell'
+    if (/(?:동전|코인|짤랑|찰랑|획득|레벨 ?업|coin|coins? clink|level up)/i.test(text)) return 'coin'
+    if (/(?:박수|짝짝|환호|갈채|applause|clapping|clapped)/i.test(text)) return 'applause'
+    if (/(?:찰싹|뺨을 (?:때|후려)|싸대기|slap(?:ped|ping|s)?\b)/i.test(text)) return 'slap'
+    if (/(?:주먹|퍽!|퍽하고|때렸|얻어맞|구타|punch(?:ed|ing)?\b)/i.test(text)) return 'punch'
+    if (/(?:콰광|와르르|무너졌|붕괴|대폭발|crash(?:ed|ing)?\b)/i.test(text)) return 'crash'
+    if (/(?:충돌|폭발|부딪|bang\b|explosion)/i.test(text)) return 'hit'
+    if (/(?:심장[이가]? (?:뛰|두근|쿵쾅|고동)|두근두근|쿵쾅|heartbeat|heart pound|thump)/i.test(text))
+        return 'heartbeat'
+    if (/(?:입을? 맞|입맞춤|키스|쪽[!.,]|kiss(?:ed|ing|es)?\b)/i.test(text)) return 'kiss'
+    if (/(?:비명|꺄악|으아악|비명을? 지르|scream(?:ed|ing|s)?\b|shriek)/i.test(text)) return 'scream'
+    if (/(?:숨을? (?:들이쉬|들이켜|삼켰)|헉[!,. ]|흡[!,. ]|gasp(?:ed|ing)?\b)/i.test(text)) return 'gasp'
+    if (/(?:하하|후후|히히|푸흡|키득|깔깔|웃음[을이]? (?:터뜨|흘렸)|laugh(?:ed|ing|s)?\b|giggle|chuckle)/i.test(text))
+        return 'laugh'
+    if (/(?:한숨[을이]? (?:쉬|내쉬|뱉)|후우|하아\.\.\.|sigh(?:ed|ing|s)?\b)/i.test(text)) return 'sigh'
+    if (/(?:불길|화염|불꽃이 (?:타|일)|타닥타닥|모닥불|화르륵|crackle|flames? roar|fire crackl)/i.test(text))
+        return 'fire'
+    if (/(?:편지를|종이를|쪽지|책장[을이]? 넘|바스락|서류|paper rustl|turn(?:ed|ing) (?:the )?page)/i.test(text))
+        return 'paper'
+    if (/(?:물보라|첨벙|풍덩|물이 (?:튀|흐르|쏟)|빗물|물방울|splash|water drop|rippl)/i.test(text)) return 'water'
+    if (/(?:휘익|쌩|바람이 (?:불|스치|몰아)|강풍|돌풍|wind howl|gust of wind)/i.test(text)) return 'wind'
+    if (/(?:휙|슈욱|스쳐 ?지나|쏜살같이|whoosh|swoosh)/i.test(text)) return 'whoosh'
+    if (/(?:반짝|빛나|영롱|황홀|sparkl(?:ed|ing|es)?\b|shimmer)/i.test(text)) return 'sparkle'
+    if (/(?:마법|주문[을이]?|빛줄기|전격|스파크|spark(?:ed|ing|s)?\b|magic cast)/i.test(text)) return 'spark'
+    if (/(?:경악|깜짝|화들짝|충격적|shock(?:ed)?\b|startl)/i.test(text)) return 'shock'
+    if (/(?:식은땀|땀방울|진땀|sweatdrop)/i.test(text)) return 'sweat'
+    if (/(?:띵[!.,]|아하!|떠올랐|번뜩|ding\b)/i.test(text)) return 'ding'
+    return 'none'
+}
+export function accentSound(accent: StageOverride['accent']): StageOverride['sound'] {
+    switch (accent) {
+        case 'slash':
+            return 'slash'
+        case 'shatter':
+            return 'glass'
+        case 'quake':
+            return 'crash'
+        case 'impact':
+            return 'hit'
+        case 'damage':
+            return 'punch'
+        case 'pulse':
+            return 'heartbeat'
+        case 'glitch':
+            return 'glitch'
+        case 'flash':
+            return 'spark'
+        case 'lines':
+            return 'whoosh'
+        default:
+            return 'none'
+    }
+}
+export function bubbleSound(bubble: string | undefined): StageOverride['sound'] {
+    if (!bubble) return 'none'
+    const s = bubble.trim()
+    if (!s) return 'none'
+    if (/[💧汗]/u.test(s)) return 'sweat'
+    if (/[♥♡💕❤]/u.test(s)) return 'sparkle'
+    if (/[☆✦✧✨]/u.test(s)) return 'chime'
+    if (/💡/u.test(s)) return 'ding'
+    if (/💢/u.test(s)) return 'pop'
+    if (/^[?？!！]{2,}$/.test(s) && /[!！]/.test(s) && /[?？]/.test(s)) return 'shock'
+    if (/^!+$/.test(s)) return 'ding'
+    if (/[♪♫🎵]/u.test(s)) return 'chime'
     return 'none'
 }
 export function speakerPitch(conf: StageSettings, who: string, person: Artist = {}) {
@@ -45,8 +135,8 @@ export function speechText(raw: string) {
 
 export type Effect = NonNullable<StageOverride['sound']>
 type Ambience = ReturnType<typeof atmosphere>
-/** Device-only sound effects. AudioContext creation is lazy and all buses
- * default to silent. One owner per stage, torn down on room changes. */
+/** Device-only sound effects. AudioContext creation is lazy; one owner per
+ * stage, torn down on room changes. */
 export class StageSound {
     private ctx: AudioContext
     private root: GainNode
@@ -58,6 +148,7 @@ export class StageSound {
     private keyTime = 0
     private foley = new Map<Effect, AudioBuffer>()
     private files = new Map<string, Promise<AudioBuffer>>()
+    private noiseCache = new Map<string, AudioBuffer>()
     private stream = new VoicePlayer()
     private utterance: SpeechSynthesisUtterance
     private ttsTimer: ReturnType<typeof setTimeout>
@@ -94,11 +185,18 @@ export class StageSound {
             const binary = atob(file.slice(file.indexOf(',') + 1))
             const bytes = new Uint8Array(binary.length)
             for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
-            this.files.set(file, this.ctx.decodeAudioData(bytes.buffer))
+            const promise = this.ctx.decodeAudioData(bytes.buffer).catch((err) => {
+                if (this.files.get(file) === promise) this.files.delete(file)
+                throw err
+            })
+            this.files.set(file, promise)
         }
         return this.files.get(file)
     }
     private noise(seconds: number, kind: Ambience | 'dry') {
+        const cacheKey = `${kind}:${seconds}`
+        const cached = this.noiseCache.get(cacheKey)
+        if (cached && cached.sampleRate === this.ctx.sampleRate) return cached
         const ctx = this.ctx,
             buffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * seconds), ctx.sampleRate)
         const data = buffer.getChannelData(0)
@@ -119,6 +217,7 @@ export class StageSound {
             if (kind !== 'dry') curve *= Math.min(1, i / 180, (data.length - i) / 180)
             data[i] = smooth * curve * (factor < 0.1 ? 2.1 : 0.76)
         }
+        this.noiseCache.set(cacheKey, buffer)
         return buffer
     }
     async effect(

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { isNaiV5, preciseSupported } from "src/ts/postTools/artReference";
+    import { isNaiV5, isNaiV5Medium, preciseSupported, recommendedNaiSampling } from "src/ts/postTools/artReference";
     import SettingFieldLabel from "src/lib/Setting/Wrappers/SettingFieldLabel.svelte";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import SettingTabs from "src/lib/UI/GUI/SettingTabs.svelte";
@@ -256,6 +256,7 @@
     {#snippet control()}
     <SelectInput className="w-48" size="sm" bind:value={DBState.db.NAIImgModel}>
                 <OptionInput value="nai-diffusion-5-full" >nai-diffusion-5-full</OptionInput>
+                <OptionInput value="nai-diffusion-5-full-medium" >nai-diffusion-5-full-medium (Medium Effort)</OptionInput>
                 <OptionInput value="nai-diffusion-5-curated" >nai-diffusion-5-curated</OptionInput>
                 <OptionInput value="nai-diffusion-4-5-full" >nai-diffusion-4-5-full</OptionInput>
                 <OptionInput value="nai-diffusion-4-5-curated" >nai-diffusion-4-5-curated</OptionInput>
@@ -282,8 +283,7 @@
             || DBState.db.NAIImgModel === 'nai-diffusion-4-curated-preview'
             || DBState.db.NAIImgModel === 'nai-diffusion-4-5-full'
             || DBState.db.NAIImgModel === 'nai-diffusion-4-5-curated'
-            || DBState.db.NAIImgModel === 'nai-diffusion-5-full'
-            || DBState.db.NAIImgModel === 'nai-diffusion-5-curated'}
+            || isNaiV5(DBState.db.NAIImgModel)}
                 <SelectInput className="w-48" size="sm" bind:value={DBState.db.NAIImgConfig.sampler}>
                     <OptionInput value="k_euler_ancestral" >Euler Ancestral</OptionInput>
                     <OptionInput value="k_dpmpp_2s_ancestral" >DPM++ 2S Ancestral</OptionInput>
@@ -323,6 +323,36 @@
             <SettingRowLayout item={f('ob10', `CFG scale`, 'naiCFG')}>
     {#snippet control()}<NumberInput className="w-24" size="sm" padding min={isNaiV5(DBState.db.NAIImgModel) ? 0.1 : 0} max={isNaiV5(DBState.db.NAIImgModel) ? 10 : 2048} bind:value={DBState.db.NAIImgConfig.scale}/>{/snippet}
 </SettingRowLayout>
+            {#if typeof DBState.db.NAIImgConfig.scale === 'number' && DBState.db.NAIImgConfig.scale < 1.5}
+                <div class="mx-1 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-textcolor">
+                    <span>
+                        {DBState.db.language === 'ko'
+                            ? `CFG scale이 ${DBState.db.NAIImgConfig.scale}로 너무 낮습니다 (1.5 미만). NovelAI에서는 1 미만이면 프롬프트가 반영되지 않아 그림이 깨집니다. 권장값은 4.5~6.5입니다.`
+                            : `CFG scale (${DBState.db.NAIImgConfig.scale}) is below 1.5. On NovelAI, values under 1.0 break prompt guidance. Recommended: 4.5–6.5.`}
+                    </span>
+                    <button
+                        type="button"
+                        class="rounded-md bg-red-500/20 px-2.5 py-1 font-medium text-textcolor hover:bg-red-500/30"
+                        onclick={() => {
+                            const preset = recommendedNaiSampling(DBState.db.NAIImgModel)
+                            DBState.db.NAIImgConfig.steps = preset.steps
+                            DBState.db.NAIImgConfig.scale = preset.scale
+                            DBState.db.NAIImgConfig.cfg_rescale = preset.cfg_rescale
+                            DBState.db.NAIImgConfig.sampler = preset.sampler
+                            DBState.db.NAIImgConfig.noise_schedule = preset.noise_schedule
+                        }}
+                    >
+                        {DBState.db.language === 'ko' ? 'V5 권장값 적용' : 'Apply recommended'}
+                    </button>
+                </div>
+            {/if}
+            {#if isNaiV5Medium(DBState.db.NAIImgModel)}
+                <div class="mx-1 mb-2 text-xs text-textcolor2">
+                    {DBState.db.language === 'ko'
+                        ? 'nai-diffusion-5-full-medium (Medium Effort)는 14단계, Euler Ancestral, 내장 품질/UC 프리셋으로 고정 동작합니다.'
+                        : 'nai-diffusion-5-full-medium (Medium Effort) uses fixed 14 steps, Euler Ancestral, and built-in quality/UC presets.'}
+                </div>
+            {/if}
             <SettingRowLayout item={f('ob11', `CFG rescale`, 'naiCFGRescale')}>
     {#snippet control()}<NumberInput className="w-24" size="sm" padding min={0} max={1} bind:value={DBState.db.NAIImgConfig.cfg_rescale}/>{/snippet}
 </SettingRowLayout>
@@ -331,7 +361,7 @@
     {#snippet control()}
     <SelectInput className="w-48" size="sm" bind:value={DBState.db.NAIImgConfig.reference_mode}>
                 <OptionInput value="" >None</OptionInput>
-                {#if DBState.db.NAIImgModel !== 'nai-diffusion-5-full' && DBState.db.NAIImgModel !== 'nai-diffusion-5-curated'}
+                {#if !isNaiV5(DBState.db.NAIImgModel)}
                     <OptionInput value="vibe" >Vibe Trasfer</OptionInput>
                 {/if}
                 {#if preciseSupported(DBState.db.NAIImgModel)}
@@ -342,7 +372,7 @@
 </SettingRowLayout>
 
             {#if DBState.db.NAIImgConfig.reference_mode === 'vibe'
-                && DBState.db.NAIImgModel !== 'nai-diffusion-5-full' && DBState.db.NAIImgModel !== 'nai-diffusion-5-curated'}
+                && !isNaiV5(DBState.db.NAIImgModel)}
                 <div class="relative py-3">
                 <button class="mb-4" onclick={async () => {
                     const file = await selectSingleFile(['naiv4vibe'])

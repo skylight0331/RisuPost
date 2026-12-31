@@ -161,12 +161,13 @@ export async function commit(
         await assets.write(
             files.filter((f) => !f.inlay),
             check,
-            (n) => progress((done += n))
+            (n) => progress((done += n)),
+            signal
         )
         const inlays = files.filter((f) => f.inlay)
         if (inlays.length) {
             try {
-                await assets.writeInlays(inlays, check, (n) => progress((done += n)), writeInlay)
+                await assets.writeInlays(inlays, check, (n) => progress((done += n)), writeInlay, signal)
             } finally {
                 invalidateInlayExplorer()
             }

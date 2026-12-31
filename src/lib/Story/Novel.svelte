@@ -35,6 +35,8 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { withShownScope } from 'src/ts/process/generationPin'
     import { getUserIcon } from 'src/ts/util'
+    import { getFileSrc } from 'src/ts/globalApi.svelte'
+    import { prewarmSprite, trimSettings, maskId } from 'src/ts/story/matte'
     import { studioModel } from 'src/ts/postTools/model'
     import { posesAt, poseTrack } from 'src/ts/story/stagePose'
     import Reactions from './Reactions.svelte'
@@ -67,7 +69,7 @@
     import StageImage from './StageImage.svelte'
     import { backdropDim, combinedSettings, type StagePatch } from 'src/ts/story/stageSettings'
     import { CastBook } from 'src/ts/story/playbook.svelte'
-    import { sceneCues, sceneTrack } from 'src/ts/story/scenery'
+    import { sceneCues, sceneTrack, inferScene, sceneMarkers } from 'src/ts/story/scenery'
     import { sceneFrom, defaults, titleOf, localName, places } from 'src/ts/story/pixel/catalog'
     import PixelStage from './PixelStage.svelte'
     import { novelPixelsEnabled } from 'src/ts/story/pixelPreferences'
@@ -78,8 +80,8 @@
         prepareDirection,
         acceptDirection,
         applyEvent,
-        chargeDirection,
         existingTakes,
+        finalizeSingleCallTake,
         overlay,
         composedStage,
         keepTake,
@@ -95,6 +97,8 @@
         isPicture,
         assetCues,
         resolveName,
+        isSimulatorCover,
+        actorDisplayName,
         costume,
         artist,
         findAsset,
@@ -113,9 +117,27 @@
     import SoundPanel from './SoundPanel.svelte'
     import { decoratedSpans } from 'src/ts/story/stageCues'
     import { voiceRoute, type VoiceGrant, useCharacterVoice, registerReader } from 'src/ts/story/voice'
-    import { StageSound, atmosphere, cueSound, speechText, type Effect } from 'src/ts/story/stageAudio'
+    import {
+        StageSound,
+        atmosphere,
+        cueSound,
+        accentSound,
+        bubbleSound,
+        speechText,
+        type Effect
+    } from 'src/ts/story/stageAudio'
     import { controllerKeys, gesturesOn } from 'src/ts/story/stageInput'
-    import { cadence, phoneLine, spellLine, schools, shout } from 'src/ts/story/performance'
+    import {
+        cadence,
+        phoneLine,
+        spellLine,
+        schools,
+        shout,
+        fallbackAccent,
+        bubbleFor,
+        isMonologue,
+        isOnomatopoeia
+    } from 'src/ts/story/performance'
     import StageCast from './StageCast.svelte'
     import DirectionPanel from './DirectionPanel.svelte'
     import './novel.css'
@@ -145,6 +167,8 @@
         )
     )
     let playbackTab = $state(0)
+    let castTab = $state(0)
+    let rekeyTick = $state(0)
     let started = $state(false)
     let scope = $state<'room' | 'character' | 'device' | 'session'>('room')
     function configure(patch: StagePatch) {
@@ -266,9 +290,21 @@
         count = $state(0)
     const calm = $derived((reduced && config.calm !== 'never') || config.calm === 'always')
     const lineSetting = $derived(page === 'adjust' ? changes : (currentPrefs[b.token] ?? {}))
-    const actor = $derived(displaySpeaker(lineSetting.name ?? b.actor))
+    const rawActor = $derived(displaySpeaker(lineSetting.name ?? b.actor))
+    // For standard 1-on-1 character bots (non-simulator), fall back unattributed quoted dialogue
+    // to the character so nameplate, active highlight, and expression matching still work locally.
+    const soloQuotedFallback = $derived(
+        !rawActor &&
+            !b.narration &&
+            !material.simulator &&
+            !!material.root &&
+            /^[“「『"«]/u.test(spoken(b).trim())
+            ? material.root
+            : ''
+    )
+    const actor = $derived(isSimulatorCover(material, rawActor) ? '' : (rawActor || soloQuotedFallback))
     const narration = $derived(!actor && b.narration)
-    const label = $derived(actor)
+    const label = $derived(actorDisplayName(material, actor))
     let stageTime = $state({ key: '', at: 0 })
     const ordered = $derived(!config.textDelay && config.sequence && !instant && !calm && !!lineSetting.events?.length)
     const timing = $derived(
@@ -281,16 +317,41 @@
               : count
     )
     // Re-compose the scene when an event is reached, not on every glyph.
-    const reached = $derived(lineSetting.events?.findLast((event) => event.at <= timing)?.at ?? 0)
-    const direction = $derived(applyEvent(lineSetting, actor, reached, config.reactions))
-    const subject = $derived(resolveName(direction.subject ?? actor, material))
-    const emotion = $derived(material.entries.filter((c) => c.set === 'face' || c.set === 'portrait'))
-    const backgrounds = $derived(
-        company.owner.additionalAssets?.filter((a) => isPicture(a) && !plates.reserved.has(a[1])) ?? []
+    const reached = $derived(
+        lineSetting.events?.length ? (lineSetting.events.findLast((event) => event.at <= timing)?.at ?? 0) : 0
     )
+    const direction = $derived.by(() => {
+        const applied = applyEvent(lineSetting, actor, reached, config.reactions)
+        if (!config.effects || calm || applied.accent || applied.camera || applied.sound) return applied
+        const fb = fallbackAccent(spoken(b), narration)
+        if (!Object.keys(fb).length) return applied
+        return { ...fb, ...applied }
+    })
+    const subject = $derived.by(() => {
+        if (direction.frame === 'setting') return ''
+        const who = resolveName(direction.subject || actor, material)
+        return isSimulatorCover(material, who) ? '' : who
+    })
+    const emotion = $derived(material.entries.filter((c) => c.set === 'face' || c.set === 'portrait'))
+    const backgrounds = $derived.by(() => {
+        const explicit = material.entries
+            .filter((c) => c.set === 'backdrop' && !plates.reserved.has(c.asset))
+            .map((c) => [c.name, c.asset] as [string, string])
+        if (explicit.length) return explicit
+        const faceAssets = new Set(emotion.map((c) => c.asset))
+        return (
+            company.owner.additionalAssets?.filter(
+                (a) => isPicture(a) && !plates.reserved.has(a[1]) && !faceAssets.has(a[1])
+            ) ?? []
+        )
+    })
     const prior = $derived(beats.slice(Math.max(0, at - 4), at))
+    function rawNameFor(row: Beat) {
+        const who = displaySpeaker(currentPrefs[row.token]?.name ?? row.actor)
+        return isSimulatorCover(material, who) ? '' : who
+    }
     function nameFor(row: Beat) {
-        return displaySpeaker(currentPrefs[row.token]?.name ?? row.actor)
+        return actorDisplayName(material, rawNameFor(row))
     }
     let albumWide = $state(false)
     let albumPick = $state<{ index: number; key: string }>()
@@ -304,10 +365,10 @@
         albumPick = { index: entry.row.index, key: entry.key }
         panel('')
     }
-    function picture(row: Beat, options: StageOverride = currentPrefs[row.token] ?? {}): Picture {
-        if (!row || DBState.db.hideAllImages || options.art === 'none') return
+    function scenePicture(row: Beat, options: StageOverride = currentPrefs[row.token] ?? {}): Picture | undefined {
+        if (!row || hiddenImages || options.art === 'none' || options.art === 'cast') return
         const list = platesFor(row, plates.indexed)
-        if (list?.length && options.art !== 'cast') {
+        if (list?.length) {
             const chosen = albumPick?.index === row.index && list.find((p) => plateKey(p.image) === albumPick.key)
             if (chosen) return chosen.image
             const pinned = options.pinnedShot && list.find((p) => plateKey(p.image) === options.pinnedShot)
@@ -316,13 +377,42 @@
                 return list[0].image
         }
         const cg = material.byKey.get(options.illustration)
-        if (cg && options.art !== 'cast') return { asset: cg.asset }
+        if (cg) return { asset: cg.asset }
+    }
+    function picture(row: Beat, options: StageOverride = currentPrefs[row.token] ?? {}): Picture {
+        if (!row || hiddenImages || options.art === 'none') return
+        const cg = scenePicture(row, options)
+        if (cg) return cg
         if (options.art === 'scene' || options.frame === 'setting') return
-        const who = resolveName(options.subject ?? options.name ?? row.actor, material)
-        if (!who || artist(material, who).hidden || (who === material.user && !config.includeUser)) return
+        const who = resolveName(options.subject || options.name || row.actor, material)
+        if (!who || isSimulatorCover(material, who) || artist(material, who).hidden || (who === material.user && !config.includeUser))
+            return
         const asset = costume(material, who, options, row.text)?.asset
         if (asset) return { asset, person: true }
     }
+    // Precompute O(1) CG hold & backdrop indices once per chat/pref change so tapping never scans thousands of beats
+    const cgIndex = $derived.by(() => {
+        const len = beats.length
+        const holdBefore: (Picture | undefined)[] = new Array(len)
+        const latestScene: (Picture | undefined)[] = new Array(len)
+        if (hiddenImages) return { holdBefore, latestScene }
+        let held: Picture | undefined
+        let latest: Picture | undefined
+        for (let i = 0; i < len; i++) {
+            holdBefore[i] = held
+            const beat = beats[i]
+            const cue = currentPrefs[beat.token] ?? {}
+            const pic = scenePicture(beat, cue)
+            if (pic) {
+                held = pic
+                latest = pic
+            } else if (cue.face || cue.cut || cue.art === 'none' || cue.frame === 'setting') {
+                held = undefined
+            }
+            latestScene[i] = latest
+        }
+        return { holdBefore, latestScene }
+    })
     const art = $derived.by(() => {
         const now = picture(b, direction)
         if (direction.frame === 'setting') return now
@@ -335,13 +425,7 @@
             hiddenImages
         )
             return now
-        for (let i = at - 1; i >= 0; i--) {
-            const cue = currentPrefs[beats[i].token] ?? {}
-            const pic = picture(beats[i], cue)
-            if (pic && !pic.person) return pic
-            if (cue.face || cue.cut || cue.art === 'none' || cue.frame === 'setting') break
-        }
-        return now
+        return cgIndex.holdBefore[at] ?? now
     })
     let windowW = $state(0),
         windowH = $state(0)
@@ -351,66 +435,98 @@
         if (!config.fullCG) return true
         const print = art?.art
         if (!windowW || !windowH || !print || print.width <= 1 || print.height <= 1) return false
-        const ratio = (windowW * print.height) / (windowH * print.width)
-        return ratio < 0.56 || ratio > 1.8
+        const imgAr = print.width / print.height
+        const viewAr = windowW / windowH
+        if ((imgAr > 1.04 && viewAr < 0.98) || (imgAr < 0.96 && viewAr > 1.02)) return true
+        return Math.max(imgAr / viewAr, viewAr / imgAr) > 1.28
     })
     const mode = $derived(novelPixelsEnabled($prefs) ? config.scenery : 'off')
     const cues = $derived(
         mode === 'off' || mode === 'fixed' || hiddenImages ? [] : sceneCues(beats, chat.message, mode === 'auto')
     )
-    const partner = $derived(prior.findLast((p) => nameFor(p) && nameFor(p) !== actor))
-    const postures = $derived(poseTrack(beats, currentPrefs, material, config.reactions))
-    const poses = $derived(posesAt(postures[at] ?? new Map(), lineSetting, actor, material, reached, config.reactions))
+    const reactionsEnabled = $derived(config.reactions)
+    const postures = $derived(poseTrack(beats, currentPrefs, material, reactionsEnabled))
+    const poses = $derived(posesAt(postures[at] ?? new Map(), lineSetting, actor, material, reached, reactionsEnabled))
+    // Only Hardcover (style 2) and Quiet reading (style 7) are book-reading presets.
+    // All other presets (including Cinema / 영사실) run the full unified stage.
+    const isReadingPreset = $derived(style === 2 || style === 7)
     const standing = $derived.by(() => {
-        if (
-            hiddenImages ||
-            (art && !art.person) ||
-            ![0, 1, 3, 5, 8].includes(style) ||
-            (style === 3 && partner && actor)
-        )
-            return []
+        if (hiddenImages || (art && !art.person) || isReadingPreset) return []
         const rows = beats
             .slice(Math.max(0, at - 12), at + 1)
             .reverse()
             .map((beat, i) => ({ beat, cue: i === 0 ? direction : (currentPrefs[beat.token] ?? {}) }))
         return castAt(rows, material, config)
     })
-    const roleNames = $derived([
-        ...new Set(
-            [
-                subject,
-                ...people.keys(),
-                ...standing.map((row) => row.name),
-                ...Object.keys(book.data.artists ?? {}),
-                ...beats.slice(0, at + 1).map((row) => nameFor(row))
-            ].filter(Boolean)
-        )
-    ])
-    const debut = $derived(
-        config.nameCard &&
-            !!subject &&
-            !beats
-                .slice(0, at)
-                .some((row) => resolveName(currentPrefs[row.token]?.subject ?? nameFor(row), material) === subject)
-    )
+    // Precompute actor appearance map & full actor list once per beats/prefs change (O(1) per tap!)
+    const actorIndex = $derived.by(() => {
+        const firstSeen = new Map<string, number>()
+        const seenActors: string[] = []
+        const seenSet = new Set<string>()
+        for (let i = 0; i < beats.length; i++) {
+            const row = beats[i]
+            const who = resolveName(currentPrefs[row.token]?.subject ?? rawNameFor(row), material)
+            if (who && !isSimulatorCover(material, who)) {
+                if (!firstSeen.has(who)) firstSeen.set(who, i)
+                if (!seenSet.has(who)) {
+                    seenSet.add(who)
+                    seenActors.push(who)
+                }
+            }
+        }
+        return { firstSeen, seenActors }
+    })
+    const roleNames = $derived.by(() => {
+        const base = [
+            subject,
+            ...material.expressions.keys(),
+            ...standing.map((row) => row.name),
+            ...actorIndex.seenActors,
+            ...Object.keys(book.data.artists ?? {}),
+            ...people.keys()
+        ].filter(Boolean)
+        const unique = [...new Set(base)]
+        if (material.simulator && material.root) {
+            const rest = unique.filter((n) => n !== material.root)
+            return unique.includes(material.root) ? [...rest, material.root] : rest
+        }
+        return unique
+    })
+    const debut = $derived(config.nameCard && !!subject && actorIndex.firstSeen.get(subject) === at)
     const primaryScene = $derived(config.fallback)
-    const sceneList = $derived(sceneTrack(beats, cues, currentPrefs, mode, sceneFrom(primaryScene) ?? defaults))
+    const greetingScene = $derived.by(() => {
+        if (mode === 'off' || mode === 'fixed' || chat.firstMessageDisabled) return undefined
+        const fmIdx = chat.fmIndex ?? -1
+        const raw = fmIdx === -1 ? char.firstMessage : char.alternateGreetings?.[fmIdx]
+        if (!raw) return undefined
+        const tags = sceneMarkers(raw)
+        if (tags.length) return tags.at(-1)?.scene
+        if (mode === 'auto') {
+            const h = inferScene(raw)
+            if (h.place || h.time || h.weather) {
+                const base = sceneFrom(primaryScene) ?? defaults
+                return {
+                    place: h.place ?? base.place,
+                    weather: h.weather ?? base.weather,
+                    time: h.time ?? base.time
+                }
+            }
+        }
+        return undefined
+    })
+    const sceneList = $derived(
+        sceneTrack(beats, cues, currentPrefs, mode, sceneFrom(primaryScene) ?? defaults, greetingScene)
+    )
     const scene = $derived(sceneList[at] ?? sceneList.at(-1))
     const explicitBackdrop = $derived(backgrounds.find((row) => row[0] === direction.background)?.[1])
     const botBackdrop = $derived(
         backgrounds.find((row) => row[0] === config.backdropAsset)?.[1] ??
             backgrounds.find((row) => /^(?:bg|background|배경)(?:\.\w+)?$/i.test(row[0]))?.[1]
     )
-    const lastArt = $derived.by(() => {
-        if (hiddenImages || config.backdrop !== 'illustration') return
-        for (let i = at; i >= 0; i--) {
-            const pic = picture(beats[i])
-            if (pic && !pic.person) return pic
-        }
-    })
+    const lastArt = $derived(hiddenImages || config.backdrop !== 'illustration' ? undefined : cgIndex.latestScene[at])
     const baseArt = $derived(!hiddenImages && (explicitBackdrop || (config.backdrop === 'asset' && botBackdrop)))
     const overrideCode = $derived(page === 'adjust' ? changes.scenery : direction.scenery)
-    const pixelCode = $derived(
+    const rawPixelCode = $derived(
         hiddenImages || mode === 'off' || explicitBackdrop
             ? ''
             : overrideCode ||
@@ -418,21 +534,21 @@
                       ? scene.key
                       : '')
     )
+    let pixelCode = $state('')
+    $effect(() => {
+        const next = rawPixelCode
+        if (!next || !untrack(() => pixelCode) || page === 'adjust' || page === 'backdrop') {
+            pixelCode = next
+            return
+        }
+        const timer = setTimeout(() => {
+            pixelCode = next
+        }, 120)
+        return () => clearTimeout(timer)
+    })
     const pixelScene = $derived(sceneFrom(pixelCode))
     const back = $derived(!!(pixelScene || baseArt || lastArt))
     let chooseScene = $state(false)
-    const players = $derived.by(() => {
-        const arr = partner && actor ? [partner, b] : [b]
-        return arr.sort((a, c) => Number(a.line.role === 'char') - Number(c.line.role === 'char'))
-    })
-    const clues = $derived(
-        prior
-            .filter((p) => {
-                const pic = picture(p)
-                return pic && !pic.person
-            })
-            .slice(-2)
-    )
     const listed = $derived(
         last
             ? namedChoices(
@@ -464,25 +580,39 @@
     const remaining = $derived(!instant && !calm && config.textDelay > 0 && count < speech.length)
     const statusPins = $derived(shelf.data.statusPins ?? [])
     const statusTags = $derived(panelNames(shelf.data.statusTags ?? []))
-    const statusIndex = $derived(statusHistory(chat, beats, statusTags))
-    const statuses = $derived(page === 'status' || statusPins.length ? statusIndex(at - Number(remaining)) : [])
+    const needStatus = $derived(page === 'status' || statusPins.length > 0)
+    const statusIndex = $derived(needStatus ? statusHistory(chat, beats, statusTags) : undefined)
+    const statuses = $derived(needStatus && statusIndex ? statusIndex(at - Number(remaining)) : [])
     const pinned = $derived(
-        statusPins.map((id) => statuses.flatMap((s) => s.fields).find((r) => r.id === id)).filter(Boolean)
+        statusPins.length
+            ? statusPins.map((id) => statuses.flatMap((s) => s.fields).find((r) => r.id === id)).filter(Boolean)
+            : []
     )
     const fieldHints = $derived(
-        panelHints([
-            { name: char.name, rules: char.customscript },
-            ...(getShownChat() === chat
-                ? getModules('shown')
-                      .filter(Boolean)
-                      .map((m) => ({ name: m.name, rules: m.regex }))
-                : [])
-        ])
+        page === 'status'
+            ? panelHints([
+                  { name: char.name, rules: char.customscript },
+                  ...(getShownChat() === chat
+                      ? getModules('shown')
+                            .filter(Boolean)
+                            .map((m) => ({ name: m.name, rules: m.regex }))
+                      : [])
+              ])
+            : []
     )
     const copy = $derived(remaining ? speech.slice(0, count) : speech)
     const ornament = $derived(decoratedSpans(b, item?.data))
-    const letterStops = $derived(boundaries(speech))
+    const styled = $derived(
+        !!(
+            ornament.length ||
+            (lineSetting.delivery && lineSetting.delivery !== 'none') ||
+            lineSetting.events?.some((event) => event.delivery && event.delivery !== 'none')
+        )
+    )
+    const needsGlyphSpans = $derived(styled || (config.textDelay > 0 && !instant && !calm && config.reveal !== 'type'))
     const lettering = $derived.by(() => {
+        if (!needsGlyphSpans) return []
+        const letterStops = boundaries(speech)
         const events = lineSetting.events ?? []
         let k = 0,
             style = lineSetting.delivery
@@ -497,9 +627,31 @@
             return { start, end, mark: inline && fx ? inline + ' ' + fx : inline || fx }
         })
     })
-    const styled = $derived(
-        ornament.length || lineSetting.delivery || lineSetting.events?.some((event) => event.delivery)
-    )
+    const monologue = $derived(isMonologue(speech))
+    const onom = $derived(isOnomatopoeia(speech))
+    // Precompute reply beat ranges & CG rail positions once per beats/plates change (O(1) per tap)
+    const replyRanges = $derived.by(() => {
+        const ranges = new Map<number, { from: number; total: number; cgMarks: number[] }>()
+        let i = 0
+        while (i < beats.length) {
+            const turnAt = beats[i].line.at
+            const from = i
+            while (i < beats.length && beats[i].line.at === turnAt) i++
+            const total = Math.max(1, i - from)
+            const cgMarks: number[] = []
+            for (let j = from; j < i; j++) {
+                const p = platesFor(beats[j], plates.indexed)
+                if (p?.length) cgMarks.push(((j - from + 0.5) / total) * 100)
+            }
+            ranges.set(turnAt, { from, total, cgMarks })
+        }
+        return ranges
+    })
+    const replyBeats = $derived.by(() => {
+        const info = replyRanges.get(b.line.at)
+        if (!info) return { pct: 100, cgMarks: [] as number[] }
+        return { pct: ((at - info.from + 1) / info.total) * 100, cgMarks: info.cgMarks }
+    })
     const sms = $derived(config.phone && phoneLine(b, direction))
     const skill = $derived(config.spells ? spellLine(b, direction) : undefined)
     const shouting = $derived(direction.mode === 'shout' || (!direction.mode && shout(speech, config)))
@@ -532,7 +684,7 @@
         }
         return recent
     })
-    const phoneContact = $derived(sms && (b.line.role !== 'user' ? actor : nameForContact()))
+    const phoneContact = $derived(sms && (b.line.role !== 'user' ? label : nameForContact()))
     function nameForContact() {
         const entry = priorSms.findLast((row) => row.line.role !== 'user')
         return entry ? nameFor(entry) : ''
@@ -575,14 +727,15 @@
     }
     const curtain = $derived(config.waiting === 'same' ? config.intro : config.waiting)
     const standby = $derived(working && page === 'reply' && curtain !== 'off')
-    const roster = $derived(
-        [...new Set([...standing.map((s) => s.name), ...people.keys()])]
-            .filter((n) => n !== material.user || config.includeUser)
+    const roster = $derived.by(() => {
+        if (!opening && !standby) return []
+        return [...new Set([...standing.map((s) => s.name), ...material.expressions.keys(), ...people.keys()])]
+            .filter((n) => !isSimulatorCover(material, n) && (n !== material.user || config.includeUser))
             .map((name) => {
                 const asset = hiddenImages ? undefined : costume(material, name, {}, '')?.asset
-                return { name, image: asset ? { asset, person: true } : undefined }
+                return { name: actorDisplayName(material, name), image: asset ? { asset, person: true } : undefined }
             })
-    )
+    })
     const openArt = $derived((!hiddenImages && config.introArt && botBackdrop) || undefined)
     function begin() {
         started = true
@@ -783,7 +936,18 @@
                     if (!prev || resolveName(prev, material) !== subject) playFx('entry', 'spark', subject)
                 }
                 if (skill) playFx('skill', 'spark')
-                playFx('fx', direction.sound ?? (sms ? 'message' : cueSound(speech)))
+                const autoSound =
+                    direction.sound ??
+                    (sms
+                        ? 'message'
+                        : (() => {
+                              const byText = cueSound(speech)
+                              if (byText !== 'none') return byText
+                              const byAccent = accentSound(direction.accent)
+                              if (byAccent !== 'none') return byAccent
+                              return config.bubbles ? bubbleSound(direction.bubble || bubbleFor(speech)) : 'none'
+                          })())
+                playFx('fx', autoSound)
             } else if (when > heardEvent) {
                 const fx = lineSetting.events?.findLast(
                     (event) => event.at > heardEvent && event.at <= when && event.sound
@@ -848,6 +1012,7 @@
             begin()
             return
         }
+        const targetEl = e.target as HTMLElement | null
         if (
             e.isComposing ||
             e.metaKey ||
@@ -856,44 +1021,41 @@
             page ||
             blocking ||
             e.repeat ||
-            e.target instanceof HTMLTextAreaElement
+            targetEl instanceof HTMLTextAreaElement ||
+            targetEl instanceof HTMLInputElement ||
+            targetEl instanceof HTMLSelectElement ||
+            targetEl?.isContentEditable
         )
             return
-        if ((e.key === ' ' || e.key === 'Enter') && (e.target as Element)?.closest('button')) return
-        if (
-            [
-                ' ',
-                'Enter',
-                'ArrowRight',
-                'ArrowLeft',
-                'h',
-                'H',
-                'a',
-                'A',
-                's',
-                'S',
-                'l',
-                'L',
-                'g',
-                'G',
-                'i',
-                'I'
-            ].includes(e.key)
-        ) {
+        if ((e.key === ' ' || e.key === 'Enter') && targetEl?.closest('button')) return
+        // Use physical e.code for letter shortcuts so they work seamlessly under Korean IME mode!
+        const code = e.code
+        const isActionKey =
+            e.key === ' ' ||
+            e.key === 'Enter' ||
+            e.key === 'ArrowRight' ||
+            e.key === 'ArrowLeft' ||
+            code === 'KeyH' ||
+            code === 'KeyA' ||
+            code === 'KeyS' ||
+            code === 'KeyL' ||
+            code === 'KeyG' ||
+            code === 'KeyI'
+        if (isActionKey) {
             e.preventDefault()
             e.stopImmediatePropagation()
             if (e.key === 'ArrowLeft') {
                 auto = false
                 move(at - 1)
-            } else if (e.key.toLowerCase() === 'h') {
+            } else if (code === 'KeyH') {
                 auto = false
                 hiding = !hiding
-            } else if (e.key.toLowerCase() === 'a') toggleAuto()
-            else if (e.key.toLowerCase() === 'i') panel('status')
-            else if (e.key.toLowerCase() === 'g') {
+            } else if (code === 'KeyA') toggleAuto()
+            else if (code === 'KeyI') panel('status')
+            else if (code === 'KeyG') {
                 if (!hiddenImages) panel('album')
-            } else if (e.key.toLowerCase() === 'l') panel('history')
-            else if (e.key.toLowerCase() === 's') skip()
+            } else if (code === 'KeyL') panel('history')
+            else if (code === 'KeyS') skip()
             else advance()
         }
     }
@@ -914,24 +1076,103 @@
         if (!beat || !delay || instant || calm || page || blocking) return
         const words = spoken(beat),
             stops = boundaries(words)
-        let n = 0
-        const reveal = () => {
+        if (stops.length <= 1) return
+        // Read pacing from static lineSetting + events (NEVER from direction/emphasis, which
+        // depend on reached -> count and would restart the typewriter into an infinite loop!).
+        const base = lineSetting
+        const events = base.events ?? []
+        const autoShout = shout(words, config)
+        let curMode = base.mode
+        let curDelivery = base.delivery
+        let evIdx = 0
+        // Clock-driven cumulative schedule so frame drops never slow down typing
+        const schedule: number[] = [0]
+        let elapsed = 0
+        for (let i = 0; i < stops.length - 1; i++) {
+            const pos = stops[i]
+            while (evIdx < events.length && events[evIdx].at <= pos) {
+                if (events[evIdx].mode) curMode = events[evIdx].mode
+                if (events[evIdx].delivery) curDelivery = events[evIdx].delivery
+                evIdx++
+            }
+            const curEmphasis = curMode === 'whisper' ? 'whisper' : curMode === 'shout' || (!curMode && autoShout) ? 'shout' : 'regular'
+            const pace = curEmphasis === 'whisper' ? delay * 1.45 : curEmphasis === 'shout' ? delay * 0.78 : delay
+            const speed = curDelivery === 'slow' ? 1.85 : curDelivery === 'fast' ? 0.48 : 1
+            const cur = words.slice(pos, stops[i + 1])
+            const nxt = words.slice(stops[i + 1], stops[i + 2] ?? words.length)
+            elapsed += cadence(cur, nxt, pace * speed, config)
+            schedule.push(elapsed)
+        }
+        const origin = performance.now()
+        let revealedIdx = 0
+        let lastBlip = 0
+        let rafId = 0
+        let hiddenOffset = 0
+        let hiddenAt = 0
+        const step = (now: number) => {
             if (document.hidden) {
-                timer = setTimeout(reveal, 170)
+                if (!hiddenAt) hiddenAt = now
+                rafId = requestAnimationFrame(step)
                 return
             }
-            count = stops[++n] ?? words.length
-            const last = words.slice(stops[n - 1], stops[n])
-            if (last.trim()) playFx('key', 'message')
-            if (n < stops.length - 1) {
-                const next = words.slice(stops[n], stops[n + 1])
-                const pace = emphasis === 'whisper' ? delay * 1.35 : emphasis === 'shout' ? delay * 0.8 : delay
-                const speed = direction.delivery === 'slow' ? 1.85 : direction.delivery === 'fast' ? 0.48 : 1
-                timer = setTimeout(reveal, cadence(last, next, pace * speed, config))
+            if (hiddenAt) {
+                hiddenOffset += now - hiddenAt
+                hiddenAt = 0
+            }
+            const tNow = now - origin - hiddenOffset
+            let nextIdx = revealedIdx
+            while (nextIdx < stops.length - 1 && schedule[nextIdx + 1] <= tNow) nextIdx++
+            if (nextIdx !== revealedIdx) {
+                const chunk = words.slice(stops[revealedIdx], stops[nextIdx])
+                revealedIdx = nextIdx
+                count = stops[revealedIdx] ?? words.length
+                if (chunk.trim() && now - lastBlip >= Math.max(36, config.gap || 55)) {
+                    lastBlip = now
+                    playFx('key', 'message')
+                }
+            }
+            if (revealedIdx < stops.length - 1) rafId = requestAnimationFrame(step)
+        }
+        rafId = requestAnimationFrame(step)
+        return () => cancelAnimationFrame(rafId)
+    })
+    // Idle background sprite pre-warmer: decodes & mats the next 3 beats' portraits while user reads
+    $effect(() => {
+        if (hiddenImages || isReadingPreset || page || blocking || !book.ready) return
+        const upcoming = beats.slice(at + 1, at + 4)
+        if (!upcoming.length) return
+        let cancelled = false
+        const runPrewarm = () => {
+            if (cancelled) return
+            const seenAssets = new Set<string>()
+            for (const nextBeat of upcoming) {
+                const cue = currentPrefs[nextBeat.token] ?? {}
+                const who = resolveName(cue.subject || cue.name || nextBeat.actor, material)
+                if (!who || isSimulatorCover(material, who) || artist(material, who).hidden) continue
+                const c = costume(material, who, cue, nextBeat.text)
+                if (!c?.asset || seenAssets.has(c.asset)) continue
+                seenAssets.add(c.asset)
+                const prof = artist(material, who)
+                const opt = trimSettings(config, prof)
+                const strokes = book.data.masks?.[maskId(c.asset)] ?? []
+                const cacheKey = `${c.asset}|${JSON.stringify([opt, strokes])}`
+                prewarmSprite(c.asset, cacheKey, opt, strokes, getFileSrc)
             }
         }
-        let timer = setTimeout(reveal, delay)
-        return () => clearTimeout(timer)
+        const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+            .requestIdleCallback
+        if (typeof ric === 'function') {
+            const id = ric(runPrewarm, { timeout: 600 })
+            return () => {
+                cancelled = true
+                ;(globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id)
+            }
+        }
+        const timer = setTimeout(runPrewarm, 180)
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
+        }
     })
     $effect(() => {
         if (
@@ -1055,12 +1296,14 @@
         lore: config.directorLore ? [...(char.globalLore ?? []), ...(chat.localLore ?? [])] : [],
         alternatives: currentPrefs
     })
-    const plans = $derived(groups.map((group) => prepareDirection(group, guide)))
+    const provider = $derived(studioModel(chat, config.slot))
+    const available = $derived(!!aux.key && provider.id !== 'classic/echo_model')
+    const plans = $derived(
+        available && (usesDirector || page === 'model') ? groups.map((group) => prepareDirection(group, guide)) : []
+    )
     const missed = $derived(plans.filter((plan) => missingRows(plan, takes?.[plan.group.key]).length))
     const live = $derived(plans.find((p) => p.group.beats.some((row) => row.token === b.token)))
     const turn = $derived(JSON.stringify([b.line.id, b.line.version, b.line.swipe]))
-    const provider = $derived(studioModel(chat, config.slot))
-    const available = $derived(!!aux.key && provider.id !== 'classic/echo_model')
     const grant = $derived(shelf.data.directorGrant)
     const grantScope = $derived(JSON.stringify([config.slot, config.directorLore]))
     const authorized = $derived(
@@ -1070,8 +1313,7 @@
         runningTurn = $state(''),
         progress = $state(''),
         problem = $state(''),
-        spent = $state<number>()
-    let usageLimit = $state(untrack(() => shelf.data.directorGrant?.limit ?? 30))
+        noteHidden = $state(false)
     let repair = $state(untrack(() => shelf.data.directorGrant?.repair ?? false))
     let replacement = $state.raw<{ key: string; after: Take; before?: Take; token: string }>()
     const undoable = $derived(
@@ -1165,11 +1407,11 @@
     function setDirection(mode: 'manual' | 'auto' | 'off') {
         stopDirection()
         problem = ''
-        const limit = Math.max(1, Math.min(500, Math.floor(usageLimit) || 30))
+        noteHidden = false
         shelf.change({
             directorChoice: mode,
             directorGrant:
-                mode === 'auto' ? { key: aux.key, limit, since: Date.now(), config: grantScope, repair } : undefined
+                mode === 'auto' ? { key: aux.key, limit: 999999, since: Date.now(), config: grantScope, repair } : undefined
         })
         if (mode === 'auto') held = ''
     }
@@ -1199,65 +1441,38 @@
         held = guard
         auto = false
         problem = ''
+        noteHidden = false
         runningTurn = guard
         request = job
         try {
-            for (const plan of work) {
+            // Single-call architecture: direct the entire reply in ONE LLM call regardless of length.
+            const plan = work[0]
+            if (!plan || !valid()) throw Error('changed')
+            const group = plan.group
+            const before = takes?.[group.key]
+            const ids = rowSelection(plan, before, which, focus)
+            if (ids.length) {
+                const input = prepareDirection(group, guide)
+                progress = t('1회 연출 중', 'Directing (1 call)')
+                const payload = directionRequest(input, ids, guide, which === 'line' ? note : undefined, false)
                 if (!valid()) throw Error('changed')
-                const group = plan.group
-                const before = takes?.[group.key]
-                let ids = rowSelection(plan, before, which, focus)
-                if (!ids.length) continue
-                let accepted = before
-                for (let retry = 0; ids.length; retry++) {
-                    const input = prepareDirection(group, guide)
-                    progress =
-                        group.index +
-                        1 +
-                        ' / ' +
-                        group.count +
-                        (retry ? ' · ' + t('누락 보완', 'Repair') + ' ' + ids.length : '')
-                    const payload = directionRequest(input, ids, guide, which === 'line' ? note : undefined, retry > 0)
-                    if (!valid()) throw Error('changed')
-                    if (automatic) {
-                        const key = plan.stamp + (retry ? '/repair' : '') + '/' + ids.join('.')
-                        const usage = await chargeDirection(shelf.key, consent.limit, key, valid)
-                        spent = usage.count
-                    }
-                    const canRetry = automatic && consent.repair === true && retry === 0
-                    try {
-                        const response = await assist({
-                            activity: 'vn',
-                            char,
-                            chat,
-                            model: route,
-                            slot,
-                            signal,
-                            safe: valid,
-                            request: payload,
-                            recoverJson: partialDirection
-                        })
-                        if (!valid()) throw Error('changed')
-                        const take = acceptDirection(response, input, ids, accepted)
-                        if (which === 'line') replacement = { key: group.key, before, after: take, token: focus }
-                        shelf.change({ takes: keepTake(takes, group, take) })
-                        accepted = take
-                        ids = ids.filter(
-                            (id) =>
-                                !take.cues[group.beats[id - 1].token] ||
-                                take.cues[group.beats[id - 1].token] === before?.cues[group.beats[id - 1].token]
-                        )
-                    } catch (error) {
-                        if ((error as Error)?.message !== 'format' || !canRetry) throw error
-                    }
-                    if (ids.length && !canRetry) {
-                        problem = t(
-                            '저장한 장면은 유지했어요. 빠진 문장만 다시 연출할 수 있어요.',
-                            'Saved valid shots. You can direct only the missing lines.'
-                        )
-                        return
-                    }
-                }
+                const response = await assist({
+                    activity: 'vn',
+                    char,
+                    chat,
+                    model: route,
+                    slot,
+                    signal,
+                    safe: valid,
+                    request: payload,
+                    noLengthLimit: true,
+                    recoverJson: partialDirection
+                })
+                if (!valid()) throw Error('changed')
+                const accepted = acceptDirection(response, input, ids, before)
+                const take = which === 'line' ? accepted : finalizeSingleCallTake(input, accepted)
+                if (which === 'line') replacement = { key: group.key, before, after: take, token: focus }
+                shelf.change({ takes: keepTake(takes, group, take) })
             }
             if (page === 'model' && which !== 'line') panel('', true)
             if (valid()) {
@@ -1268,7 +1483,10 @@
                 auto = previous
             }
         } catch (err) {
-            if (guard === turn && !signal.aborted) problem = jobError(err, ko)
+            if (guard === turn && !signal.aborted) {
+                problem = jobError(err, ko)
+                noteHidden = false
+            }
         } finally {
             if (request === job) {
                 request = undefined
@@ -1303,6 +1521,7 @@
             if (held !== pageTurn) {
                 held = ''
                 problem = ''
+                noteHidden = false
             }
         })
     })
@@ -1338,28 +1557,35 @@
     <div
         class="vn-speech"
         class:skill={!!skill}
+        class:mono={monologue}
+        class:onom={onom}
         bind:this={reading}
         data-emphasis={emphasis}
         style:--vn-spell={skill && config.spellColor === 'category' ? schools[skill]?.[2] : '#ffdb96'}
         data-spell-font={config.spellFont}
     >
-        {#if label}<button
+        {#if label && !onom}<button
                 class="vn-name"
                 aria-label={t('화자 수정', 'Edit speaker') + ' · ' + label}
                 onclick={() => panel('adjust')}>{label}</button
             >{/if}
         <p>
-            {#if styled || (remaining && config.reveal !== 'type')}
-                {#each lettering as glyph, i}
+            {#if needsGlyphSpans}
+                {#each lettering as glyph, i (glyph.start)}
                     {#if !remaining || glyph.end <= count}
-                        <span class:vn-glyph={remaining && config.reveal !== 'type'} data-in={config.reveal}>
+                        <span
+                            class:vn-glyph={config.textDelay > 0 && !instant && !calm && config.reveal !== 'type'}
+                            data-in={config.reveal}
+                        >
                             {#if glyph.mark}<span class="vn-styled" data-marks={glyph.mark} style:--index={i}
                                     >{speech.slice(glyph.start, glyph.end)}</span
                                 >{:else}{speech.slice(glyph.start, glyph.end)}{/if}
                         </span>
                     {/if}
                 {/each}
-            {:else}{copy}{/if}{#if !remaining}<span class="vn-cue" aria-hidden="true">▾</span>{/if}
+            {:else}{onom ? speech.trim().slice(1, -1) : copy}{/if}{#if !remaining}<span class="vn-cue" aria-hidden="true"
+                >▾</span
+            >{/if}
         </p>
     </div>
 {/snippet}
@@ -1375,13 +1601,14 @@
     </div>
 {/snippet}
 {#snippet visual(pic: Picture, name: string, fit = false)}
-    <div class="vn-art" class:drift={config.drift && !pic?.person && !calm}>
+    <div class="vn-art" class:is-person={!!pic?.person} class:drift={config.drift && !pic?.person && !calm}>
         {#if pic}<StageImage
                 image={pic}
                 {fit}
+                autoFit={!pic.person && direction.shotFit !== 'cover'}
                 {name}
                 {ko}
-                soften={fit && style !== 8 && (!!pic.art || (!back && pic.person))}
+                soften={style !== 8 && (!!pic.art || !pic.person || (!back && pic.person))}
             />
         {:else if !back}<Interlude compact stage={style} {name} number={b.line.at + 1} />{/if}
     </div>
@@ -1392,6 +1619,7 @@
     class:bare={hiding}
     class:noMedia={!art && !back && !standing.length}
     class:still={calm}
+    class:glass={config.textOpacity < 88 && !calm}
     class:withScenery={back}
     class:letterboxed={config.letterbox || camera === 'letterbox'}
     data-palette={config.palette}
@@ -1456,7 +1684,7 @@
     >
         {#if back}
             <div class="vn-back">
-                <div class="vn-world" use:lens={lensCue}>
+                <div class="vn-world" class:blurred={config.grading && config.blur > 0} use:lens={lensCue}>
                     {#if pixelScene}
                         <PixelStage
                             code={pixelCode}
@@ -1483,25 +1711,35 @@
                 {/each}
             </button>
         {/if}
-        {#if standing.length && !sms}
-            <StageCast
-                {ko}
-                {config}
-                {poses}
-                cast={standing}
-                {material}
-                token={b.token}
-                text={speech}
-                cue={direction}
-                still={calm}
-                hide={hiding}
-                masks={book.data.masks}
-                {debut}
-                {reached}
-                {lensCue}
-            />
+        {#if !hiding && !blocking}
+            <div class="vn-rail" aria-hidden="true">
+                <i class="vn-rail-fill" style:width={replyBeats.pct + '%'}></i>
+                {#each replyBeats.cgMarks as mark}<b class="vn-rail-cg" style:left={mark + '%'}></b>{/each}
+            </div>
         {/if}
-        {#if !standing.length && !art && !back && [0, 1, 3, 5, 8].includes(style) && !(style === 3 && partner && actor) && !(style === 8 && partner && people.get(nameFor(partner)))}
+        {#if standing.length && !sms}
+            {#key rekeyTick}
+                <StageCast
+                    {ko}
+                    {config}
+                    {poses}
+                    cast={standing}
+                    {material}
+                    token={b.token}
+                    text={speech}
+                    cue={direction}
+                    still={calm}
+                    hide={hiding}
+                    speaking={remaining || speaking}
+                    paused={!!page || blocking}
+                    masks={book.data.masks}
+                    {debut}
+                    {reached}
+                    {lensCue}
+                />
+            {/key}
+        {/if}
+        {#if !standing.length && !art && !back && !isReadingPreset}
             <Interlude stage={style} name={chat.name || char.name} number={b.line.at + 1} />
         {/if}
         <StageEffects {config} {skill} token={b.token} cue={direction} still={calm} />
@@ -1512,6 +1750,11 @@
             power={calm || !config.camera ? 0 : config.effects / 100}
             paused={!!page || blocking}
         />
+        {#if !sms && style !== 2 && style !== 7 && !standing.length && art}
+            {#key plateKey(art)}
+                {@render visual(art, label, fitArt)}
+            {/key}
+        {/if}
         {#key b.token}
             {#if sms}
                 <section class="vn-sms" class:mine={b.line.role === 'user'}>
@@ -1543,54 +1786,30 @@
                     </div>
                     {@render say()}
                 </section>
-            {:else if style === 2 || style === 4 || style === 9}
+            {:else if style === 2}
                 <div class="vn-side">
                     {@render visual(art, label, !!art?.person)}
                     <div class="vn-caption">
-                        <small>#{b.line.at + 1}</small>{#if label || style === 2}<strong
-                                >{style === 2 ? chat.name : label}</strong
-                            >{/if}
+                        <small>#{b.line.at + 1}</small><strong>{chat.name}</strong>
                     </div>
                 </div>
                 {@render memories()}
-            {:else if style === 3 && partner && actor}
-                <div class="vn-faces">
-                    {#each players as row}
-                        {@const who = row === b ? label : nameFor(row)}
-                        <div class="vn-face" class:focus={row === b}>
-                            {@render visual(row === b ? art : picture(row), who)}
-                            {#if row === b}{@render say()}{:else}
-                                <div class="vn-speech">
-                                    <div class="vn-name">{who}</div>
-                                    <p>{spoken(row)}</p>
-                                </div>
-                            {/if}
-                        </div>
-                    {/each}
-                </div>
-            {:else if style === 6}
-                <div class="vn-panels">
-                    {#each clues as clue}
-                        <div class="vn-inset">
-                            {@render visual(picture(clue), nameFor(clue))}
-                            <span>#{clue.line.at + 1}</span>
-                        </div>
-                    {/each}
-                    <div class="vn-inset focus">
-                        {@render visual(art, label)}
-                        <span>#{b.line.at + 1}</span>
-                    </div>
-                </div>
-                {@render say()}
             {:else if style === 7}
                 {@render memories()}
             {:else}
-                {#if !standing.length && art}
-                    {@render visual(art, label, fitArt)}
-                {/if}
                 {@render say()}
             {/if}
         {/key}
+        {#if hiding}
+            <button
+                type="button"
+                class="vn-unfold"
+                onclick={(e) => {
+                    e.stopPropagation()
+                    hiding = false
+                }}>▲ {t('대사창 펴기', 'Show dialogue')}</button
+            >
+        {/if}
     </div>
     <div class="vn-tools" inert={blocking || !!page}>
         {#if replay != null}<button
@@ -1615,6 +1834,14 @@
         >
             {#if auto}<PauseIcon size={17} />{:else}<PlayIcon size={17} />{/if}<span>{t('자동', 'Auto')}</span>
         </button>
+        <button
+            onclick={() => {
+                auto = false
+                hiding = !hiding
+            }}
+            aria-label={t('대사창 접기', 'Hide UI')}
+            ><EyeOffIcon size={16} /><span>{t('숨기기', 'Hide')}</span></button
+        >
         <button onclick={() => panel('adjust')} aria-label={t('장면 조정', 'Scene')}
             ><SlidersHorizontalIcon size={17} /><span>{t('장면 조정', 'Scene')}</span></button
         >
@@ -1678,28 +1905,16 @@
                             'Opening a reply in this chat directs expressions, blocking, camera and scenery. Saved scenes play without another call.'
                         )}
                     </p>
-                    <small
-                        >{aux.label} · {t('이번 답변', 'This reply')}
-                        {missed.length}{t('회', ' calls')} · {t('하루 최대 ', 'Up to ')}{usageLimit}{t(
-                            '회',
-                            ' calls/day'
-                        )}</small
-                    >
+                    <small>{aux.label} · {t('답변당 1회 호출', '1 call per reply')}</small>
                     <p>
                         {t(
                             '답변과 직전 두 문장, 인물·에셋 이름, 연출 설정',
                             'The reply, two preceding lines, cast and asset labels, direction settings'
                         )}{config.directorLore ? t(', 관련 로어북', ' and matched lore') : ''}{t(
-                            '을 모델에 보내요. 비용이 들 수 있어요.',
-                            ' go to your model. Charges may apply.'
+                            '을 모델에 단 1회 보내요. 비용이 들 수 있어요.',
+                            ' go to your model in a single call. Charges may apply.'
                         )}
                     </p>
-                    <label class="vn-retry"
-                        ><input type="checkbox" bind:checked={repair} />{t(
-                            '형식 오류나 빠진 구도만 자동 보완 · 구간당 최대 1회 추가, 하루 한도 내',
-                            'Fix missing shots or formatting · at most 1 extra call per section within the daily cap'
-                        )}</label
-                    >
                     <button class="vn-go" onclick={approve}>{t('AI 연출로 재생', 'Play with AI')}</button>
                     <div class="vn-choice">
                         <button onclick={() => setDirection('manual')}>{t('요청 없이 읽기', 'Read locally')}</button>
@@ -1720,10 +1935,23 @@
                 >
             </section>
         </div>
-    {:else if !page && (problem || progress)}
-        <button class="vn-note" aria-live="polite" onclick={() => panel('model')}>
-            <ClapperboardIcon size={15} />{problem || t('장면 연출 중', 'Directing') + ' · ' + progress}
-        </button>
+    {:else if !page && !noteHidden && (problem || progress)}
+        <div class="vn-note" role="status" aria-live="polite">
+            <button class="vn-note-body" onclick={() => panel('model')}>
+                <ClapperboardIcon size={15} /><span>{problem || t('장면 연출 중', 'Directing') + ' · ' + progress}</span>
+            </button>
+            <button
+                class="vn-note-close"
+                aria-label={t('알림 닫기', 'Dismiss notification')}
+                onclick={(e) => {
+                    e.stopPropagation()
+                    problem = ''
+                    noteHidden = true
+                }}
+            >
+                <XIcon size={14} />
+            </button>
+        </div>
     {/if}
     {#if page}
         <button class="vn-veil" class:vn-behind={standby} aria-label={t('닫기', 'Close')} onclick={() => panel('')}
@@ -1809,6 +2037,8 @@
                             mood={b.text}
                             face={direction.face}
                             hidden={hiddenImages}
+                            bind:tab={castTab}
+                            onRekey={() => (rekeyTick += 1)}
                         >
                             {#snippet replies()}
                                 {#key b.token}
@@ -1875,10 +2105,11 @@
                             /></label
                         >
                         <div class="st-row">
-                            {#each [...people.keys()] as name}
+                            {#each roleNames.filter((n) => !isSimulatorCover(material, n)) as name}
                                 <button
                                     aria-pressed={name === actor}
-                                    onclick={() => Object.assign(changes, { name, subject: name })}>{name}</button
+                                    onclick={() => Object.assign(changes, { name, subject: name })}
+                                    >{actorDisplayName(material, name)}</button
                                 >
                             {/each}
                             <button onclick={() => (changes.name = '')}>{t('이름 없음', 'Unnamed')}</button>
@@ -1900,7 +2131,7 @@
                             >{t('화면에 보일 인물', 'On screen')}
                             <select value={subject} onchange={(e) => (changes.subject = e.currentTarget.value)}>
                                 <option value="">{t('인물 없음', 'No subject')}</option>
-                                {#each roleNames as name}<option value={name}>{name}</option>{/each}
+                                {#each roleNames as name}<option value={name}>{actorDisplayName(material, name)}</option>{/each}
                             </select>
                         </label>
                         {#if emotion.length}
@@ -2011,8 +2242,6 @@
                             {authorized}
                             {plans}
                             {takes}
-                            bind:limit={usageLimit}
-                            {spent}
                             {progress}
                             {problem}
                             {approve}
@@ -2093,7 +2322,14 @@
                             {ko}
                             {config}
                             change={configure}
-                            open={panel}
+                            open={(name) => {
+                                if (name === 'cast') castTab = 0
+                                panel(name)
+                            }}
+                            openCutout={() => {
+                                castTab = 2
+                                panel('cast')
+                            }}
                             bind:tab={playbackTab}
                             hide={() => {
                                 panel('')
@@ -2245,7 +2481,13 @@
                                 rows="4"
                                 bind:value={writing}
                                 aria-label={t('답장', 'Reply')}
-                                placeholder={t('다음 이야기를 이어 가세요…', 'Continue the story…')}
+                                placeholder={t('다음 이야기를 이어 가세요… (Ctrl+Enter 전송)', 'Continue the story… (Ctrl+Enter to send)')}
+                                onkeydown={(e) => {
+                                    if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                        e.preventDefault()
+                                        if (writing.trim() && model.id && !writing.trim().startsWith('/')) void deliver()
+                                    }
+                                }}
                             ></textarea>
                             <button
                                 class="st-primary"

@@ -11,7 +11,7 @@
     const running = $derived(!!job && job.turn === id)
     const done = $derived(Array.isArray(pending?.frames) ? pending.frames.filter(f => !!f?.ref).length : 0)
     const stage = $derived({
-        prepare: t('준비 중', 'Preparing'), analyze: t('묘사 작성 중', 'Composing prompt'), draw: t('그리는 중', 'Drawing'),
+        prepare: t('준비 중', 'Preparing'), analyze: t('장면·구도·인물 분석 중', 'Planning scenes & cast'), draw: t('그리는 중', 'Drawing'),
         compose: t('만화 조판 중', 'Laying out panels'), save: t('저장 중', 'Saving'),
     }[job?.stage])
 </script>
@@ -38,12 +38,15 @@
     {/if}
 </span>
 <style>
-    .post-art-actions, .post-art-actions > * { display:flex; gap:.38rem; align-items:center; flex-wrap:wrap; }
+    .post-art-actions, .post-art-actions > * { display:inline-flex; gap:.38rem; align-items:center; flex-wrap:wrap; }
     /* A theme can use opposite backgrounds for the two speakers. Follow
        the same local foreground as the other message actions. */
     .post-art-actions { color:inherit; font-size:12px; line-height:1.4; user-select:none }
     .post-art-actions button { min-width:28px; min-height:28px; padding:5px 6px; border-radius:8px; color:inherit; font-size:12px; font-weight:500; line-height:1.4; }
     .post-art-actions button.button-icon-illustration { min-width:20px; min-height:20px; padding:0; border-radius:4px }
+    :global(.rp-msg-story-bar) .post-art-actions button { min-height:29px; padding:4px 8px; border-radius:7px; background:color-mix(in srgb,currentColor 5%,transparent); border:1px solid color-mix(in srgb,currentColor 11%,transparent); }
+    :global(.rp-msg-story-bar) .post-art-actions button.button-icon-illustration { min-width:29px; min-height:29px; padding:4px 7px; border-radius:7px; justify-content:center; }
+    :global(.rp-msg-story-bar) .post-art-actions button:is(:hover,:focus-visible,.important,.chosen):enabled { background:color-mix(in srgb,currentColor 13%,transparent) }
     .post-art-actions span { font-size:12px; margin-left:.3rem }
     .post-art-actions button:is(:hover,:focus-visible,.important,.chosen):enabled { background:color-mix(in srgb,currentColor 12%,transparent) }
     .post-art-actions button:is(.important,.chosen):enabled { outline:1px solid color-mix(in srgb,currentColor 42%,transparent); outline-offset:-1px }

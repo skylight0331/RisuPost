@@ -43,8 +43,6 @@
         undoable,
         undo,
         adjust,
-        limit = $bindable(),
-        spent,
         progress,
         problem,
         approve,
@@ -76,8 +74,6 @@
         authorized: boolean
         plans: Plan[]
         takes: Recordings
-        limit: number
-        spent?: number
         progress: string
         problem: string
         approve: () => void
@@ -225,28 +221,11 @@
                     ></textarea>
                 </label>
             {/if}
-            <label class="vn-field"
-                >{t('이 채팅의 하루 자동 호출 한도', 'Automatic calls per day')}<input
-                    style="width:6rem"
-                    type="number"
-                    min="1"
-                    max="500"
-                    bind:value={limit}
-                /></label
-            >
-            <label
-                ><input type="checkbox" bind:checked={repair} disabled={!!progress} />{t(
-                    '빠진 구도 자동 보완 · 구간당 최대 1회 추가',
-                    'Repair missing shots · up to 1 extra call per section'
-                )}</label
-            >
             <small class="st-muted"
                 >{t(
-                    '모델을 바꾸거나 로어북 사용을 바꾼 뒤에는 자동 연출을 다시 켜 주세요. 호출 한도와 자동 보완도 켤 때 저장돼요.',
-                    'Enable again to apply a new model, lore setting daily cap, or repair preference.'
-                )}
-                {#if spent != null}
-                    · {t('오늘 사용', 'Used today')} {spent}{/if}</small
+                    '답변당 1회 호출로 전체 장면을 한 번에 연출합니다. 모델·로어북 변경 시 자동 연출을 다시 켜 주세요.',
+                    'Each reply is directed in a single call. Re-enable after changing model or lore settings.'
+                )}</small
             >
         </section>
     {:else}
@@ -255,30 +234,22 @@
             {#if plans.length}
                 <p class="st-muted">
                     {t(
-                        '현재 구간, 바로 앞 두 문장, 인물·에셋 이름과 연출 설정을 보냅니다. 그림 파일은 전송하지 않아요. 직접 바꾼 항목이 우선해요.',
-                        'Includes this section, up to two preceding lines, cast, asset labels and direction settings. Images stay local. Your edits take precedence.'
+                        '답변 길이에 상관없이 단 1회 호출로 전체 장면을 연출합니다. 인물·에셋 이름과 연출 설정만 보내며 그림 파일은 전송하지 않아요.',
+                        'Directs this entire reply in 1 single call regardless of length. Only cast/asset labels and settings are sent; image files stay local.'
                     )}
                 </p>
                 <SendPreview {ko} {model} requests={preview} />
                 {#if todo.length}
                     <button class="st-primary" disabled={!available || !!progress} onclick={() => run('new')}>
-                        <CheckIcon size={15} />{t('남은 구간만 연출', 'Direct missing sections')} · {todo.length}{t(
-                            '회',
-                            ' calls'
-                        )}</button
+                        <CheckIcon size={15} />{t('이 답변 연출하기 · 1회', 'Direct this reply · 1 call')}</button
                     >
                 {/if}
-                <button disabled={!available || !!progress} onclick={() => run('part')}
+                <button disabled={!available || !!progress} onclick={() => run('redo')}
                     ><RefreshCwIcon size={15} />{t(
-                        '현재 구간 다시 연출 · 1회',
-                        'Redirect this section · 1 call'
+                        '답변 전체 다시 연출 · 1회',
+                        'Redo entire reply · 1 call'
                     )}</button
                 >
-                {#if plans.length > 1 && todo.length !== plans.length}
-                    <button disabled={!available || !!progress} onclick={() => run('redo')}
-                        >{t('답변 전체 다시 연출', 'Redo entire reply')} · {plans.length}{t('회', ' calls')}</button
-                    >
-                {/if}
                 {#each plans as plan}
                     {@const ids = missingRows(plan, takes?.[plan.group.key])}
                     <div class="board">

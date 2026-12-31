@@ -122,7 +122,7 @@ export function followScenes(
               })
         report({ turn, offset: bottom ? Infinity : (active?.offset ?? 0) })
     }
-    function queue(delay = 45) {
+    function queue(delay = 60) {
         clearTimeout(timer)
         cancelAnimationFrame(frame)
         timer = setTimeout(() => {
@@ -130,7 +130,9 @@ export function followScenes(
         }, delay)
     }
     function scroll() {
-        queue(90)
+        // Match pixel-bg plugin's calm 220ms scroll debounce so flicking through
+        // chat history never churns intermediate rasterizations.
+        queue(220)
     }
     function refresh() {
         const first = viewport.querySelector<HTMLElement>('.risu-chat[data-chat-index="-1"]')

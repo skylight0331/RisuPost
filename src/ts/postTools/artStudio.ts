@@ -80,6 +80,17 @@ export function embeddedScenes(chat: Chat, end: number, uuid: () => string): Sce
     return found.sort((a,b) => a.at - b.at)
 }
 
+async function blobToBase64(blob: Blob, signal: AbortSignal): Promise<string> {
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    signal.throwIfAborted()
+    let binary = ''
+    const chunk = 0x8000
+    for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    }
+    return btoa(binary)
+}
+
 /** A gallery reference is opt-in for one editing session. Store the
  * rendered image in the gallery, never the base64 or an automatic upload. */
 export async function referencePng(ref: string, load: (id: string) => Promise<{type: string, data: Blob} | null>, signal: AbortSignal) {
@@ -89,18 +100,24 @@ export async function referencePng(ref: string, load: (id: string) => Promise<{t
     signal.throwIfAborted()
     if (!asset || asset.type !== 'image' || !asset.data?.size || asset.data.size > 32 * 1024 * 1024) throw Error('Image unavailable')
     const url = URL.createObjectURL(asset.data)
+    const canvas = document.createElement('canvas')
     try {
         const img = new Image()
         img.src = url
         await img.decode()
         signal.throwIfAborted()
         const scale = Math.min(1, 1536 / Math.max(img.naturalWidth, img.naturalHeight))
-        const canvas = document.createElement('canvas')
         canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
         canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
         const ctx = canvas.getContext('2d')
         if (!ctx) throw Error('Cannot prepare reference')
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+        signal.throwIfAborted()
+        if (pngBlob) return await blobToBase64(pngBlob, signal)
         return canvas.toDataURL('image/png').split(',')[1]
-    } finally { URL.revokeObjectURL(url) }
+    } finally {
+        URL.revokeObjectURL(url)
+        canvas.width = canvas.height = 1
+    }
 }

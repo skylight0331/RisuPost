@@ -44,6 +44,13 @@
         last = $state('')
     const source = $derived(sourceIndex(desk.lines, Infinity).rows)
     const collection = $derived(sheets(work))
+    const sheetByCut = $derived.by(() => {
+        const map = new Map<string, (typeof collection)[number]>()
+        for (const s of collection) {
+            for (const f of s.frames) map.set(f.cut.id, s)
+        }
+        return map
+    })
     const pending = $derived(emptyFrames(work, collection, together))
     const placed = $derived(work.cuts.filter((c) => !!c.ref && !c.textOnly).length)
     const drawn = $derived(last ? gallery(desk.chat).find((i) => i.ref === last) : undefined)
@@ -266,8 +273,7 @@
                             <PanelSketch
                                 cut={row.cuts[0]}
                                 manga={work.format === 'manga'}
-                                sheet={row.sheet ??
-                                    collection.find((s) => s.frames.some((f) => f.cut.id === row.cuts[0].id))}
+                                sheet={row.sheet ?? sheetByCut.get(row.cuts[0].id)}
                                 page={!!row.sheet}
                                 label={t('구도 참고용 스케치', 'Framing guide')}
                             />

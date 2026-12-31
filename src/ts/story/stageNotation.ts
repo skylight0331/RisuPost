@@ -43,26 +43,39 @@ const place = /<bg>\s*[\p{L}\d _/-]{1,150}\s*<\/bg>/giu
 /** The spoken words remain in place when just a performance is suppressed.
  * These transforms only ever run on a copy of a character turn. */
 export function stageCopy(raw: string, forUse: 'display' | 'history', toggle: boolean) {
-    if (!raw || !/[<*!{[]/.test(raw)) return raw
+    if (!raw) return raw
     const strip = forUse === 'history' ? toggle : !toggle
     const visual = forUse === 'display' || strip
-    const content =
-        forUse === 'display'
-            ? raw
-                  .replace(meta, '')
-                  .replace(/<dm[-_]memo(?:\s+[^<>]*)?>[\s\S]*?(?:<\/dm[-_]memo\s*>|$)/gi, '')
-                  .replace(place, '')
-            : raw.replace(meta, '')
+    const hasMeta = raw.includes('s2d-vn:')
+    const hasAngle = raw.includes('<')
+    const hasMemo = forUse === 'display' && hasAngle && /<dm[-_]memo/i.test(raw)
+    const hasBg = hasAngle && (raw.includes('<bg>') || /<bg>/i.test(raw))
+    const hasFx = visual && /(?:fx|sfx)/i.test(raw)
+    const hasStyled = visual && raw.includes('[')
+    const hasPic = strip && (raw.includes('{{') || raw.includes('<img') || raw.includes('!['))
+    const hasJsonScript = raw.includes('"vn') || (/^\s*(?:\x60{3})?\s*(?:\{|\[\s*\{)/.test(raw) && /"(?:text|TEXT|Text|content)"/.test(raw))
+    if (!hasMeta && !hasMemo && !hasBg && !hasFx && !hasStyled && !hasPic && !hasJsonScript) return raw
+
+    let content = raw
+    if (hasMeta) content = content.replace(meta, '')
+    if (hasMemo) content = content.replace(/<dm[-_]memo(?:\s+[^<>]*)?>[\s\S]*?(?:<\/dm[-_]memo\s*>|$)/gi, '')
+    if (forUse === 'display' && hasBg) content = content.replace(place, '')
     if (!visual && !content.includes('"vn')) return content
     function filter(line: string) {
-        let result = visual ? styledText(line, (s) => s).replace(directionsPattern, '') : line
-        if (strip)
-            result = result
-                .replace(picturePattern, (found, kind, name, asset, md) => {
+        let result = line
+        if (visual) {
+            if (result.includes('[')) result = styledText(result, (s) => s)
+            if (/(?:fx|sfx)/i.test(result)) result = result.replace(directionsPattern, '')
+        }
+        if (strip) {
+            if (result.includes('{{') || result.includes('<img') || result.includes('![')) {
+                result = result.replace(picturePattern, (found, kind, name, asset, md) => {
                     const key = String(name ?? asset ?? md).trim()
                     return !key || /^(?:[a-z]+:|\/\/|[\\/])|[\u0000-\u001f]/i.test(key) ? found : ''
                 })
-                .replace(place, '')
+            }
+            if (result.includes('<')) result = result.replace(place, '')
+        }
         return result
     }
     const json = content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '')

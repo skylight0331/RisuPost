@@ -475,6 +475,54 @@ fn cloud_sync_client() -> &'static reqwest::Client {
     })
 }
 
+fn should_forward_cloud_request_header(name: &str) -> bool {
+    !matches!(
+        name.to_ascii_lowercase().as_str(),
+        "host" | "content-length" | "transfer-encoding" | "connection"
+    )
+}
+
+fn copy_cloud_response_headers(src: &reqwest::header::HeaderMap, dst: &mut axum::http::HeaderMap) {
+    let ct = src
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream");
+    if let Ok(ct_val) = HeaderValue::from_str(ct) {
+        dst.insert(axum::http::header::CONTENT_TYPE, ct_val);
+    }
+    if let Some(cl_val) = src
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| HeaderValue::from_str(s).ok())
+    {
+        dst.insert(axum::http::header::CONTENT_LENGTH, cl_val);
+    }
+    if let Some(etag) = src
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| HeaderValue::from_str(s).ok())
+    {
+        dst.insert(axum::http::header::ETAG, etag.clone());
+        // Mirror ETag into a custom header so reverse proxies/CDNs cannot strip or weaken it.
+        dst.insert(HeaderName::from_static("x-cloud-etag"), etag);
+    }
+    for key in ["x-amz-request-id", "x-amz-id-2", "retry-after"] {
+        if let Some(val) = src
+            .get(key)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| HeaderValue::from_str(s).ok())
+        {
+            if let Ok(hn) = HeaderName::from_bytes(key.as_bytes()) {
+                dst.insert(hn, val);
+            }
+        }
+    }
+    dst.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-transform"),
+    );
+}
+
 async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
     if let Err(r) = s.check_auth(req.headers()) {
         return r;
@@ -499,6 +547,11 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("{}")
         .to_string();
+    let explicit_empty = req
+        .headers()
+        .get("x-cloud-empty-body")
+        .and_then(|v| v.to_str().ok())
+        == Some("1");
     let incoming_content_len = req
         .headers()
         .get(axum::http::header::CONTENT_LENGTH)
@@ -522,6 +575,9 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
     let mut builder = client.request(method.clone(), parsed);
     if let Ok(map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&headers_json) {
         for (k, v) in map {
+            if !should_forward_cloud_request_header(&k) {
+                continue;
+            }
             if let Some(vs) = v.as_str() {
                 if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(vs)) {
                     builder = builder.header(hn, hv);
@@ -529,42 +585,31 @@ async fn cloud_sync_proxy(State(s): State<AppState>, req: Request) -> Resp {
             }
         }
     }
-    // Stream upload bodies directly without buffering up to 256 MiB in server RAM.
-    let has_body = matches!(
+    // Stream upload bodies directly without buffering in server RAM.
+    let body_capable = matches!(
         method.as_str(),
         "PUT" | "POST" | "PROPFIND" | "MKCOL"
-    ) && incoming_content_len != Some(0);
+    );
+    let has_body = body_capable && !explicit_empty && incoming_content_len != Some(0);
     if has_body {
         if let Some(len) = incoming_content_len {
             builder = builder.header(reqwest::header::CONTENT_LENGTH, len);
         }
         let body_stream = req.into_body().into_data_stream();
         builder = builder.body(reqwest::Body::wrap_stream(body_stream));
+    } else if matches!(method.as_str(), "PUT" | "POST") {
+        // Strict S3/R2 gateways require Content-Length: 0 for empty POST (?uploads=) / PUT requests.
+        builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
     }
     match builder.send().await {
         Ok(resp) => {
             let status = resp.status();
-            let ct = resp
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_string();
-            let cl = resp.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
+            let src_headers = resp.headers().clone();
             let stream = resp.bytes_stream();
             let mut out = axum::response::Response::new(axum::body::Body::from_stream(stream));
             *out.status_mut() = axum::http::StatusCode::from_u16(status.as_u16())
                 .unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
-            if let Ok(ct_val) = HeaderValue::from_str(&ct) {
-                out.headers_mut().insert(axum::http::header::CONTENT_TYPE, ct_val);
-            }
-            if let Some(cl_val) = cl.and_then(|v| v.to_str().ok().and_then(|s| HeaderValue::from_str(s).ok())) {
-                out.headers_mut().insert(axum::http::header::CONTENT_LENGTH, cl_val);
-            }
-            out.headers_mut().insert(
-                axum::http::header::CACHE_CONTROL,
-                HeaderValue::from_static("no-store, no-transform"),
-            );
+            copy_cloud_response_headers(&src_headers, out.headers_mut());
             out
         }
         Err(e) => express::error(502, format!("Cloud sync request failed: {e}")),
@@ -597,5 +642,29 @@ mod tests {
         assert_eq!(encrypted.len(), 86 + 31);
         assert_eq!(encrypted[20], 65);
         assert_eq!(encrypted[21], 0x04);
+    }
+
+    #[test]
+    fn cloud_proxy_forwards_etag_and_filters_hop_headers() {
+        assert!(!should_forward_cloud_request_header("Host"));
+        assert!(!should_forward_cloud_request_header("content-length"));
+        assert!(!should_forward_cloud_request_header("Transfer-Encoding"));
+        assert!(should_forward_cloud_request_header("Authorization"));
+        assert!(should_forward_cloud_request_header("x-amz-content-sha256"));
+
+        let mut src = reqwest::header::HeaderMap::new();
+        src.insert(reqwest::header::CONTENT_TYPE, reqwest::header::HeaderValue::from_static("application/xml"));
+        src.insert(reqwest::header::ETAG, reqwest::header::HeaderValue::from_static("\"abc123etag\""));
+        src.insert("x-amz-request-id", reqwest::header::HeaderValue::from_static("req-999"));
+        src.insert("retry-after", reqwest::header::HeaderValue::from_static("3"));
+
+        let mut dst = axum::http::HeaderMap::new();
+        copy_cloud_response_headers(&src, &mut dst);
+
+        assert_eq!(dst.get(axum::http::header::ETAG).unwrap(), "\"abc123etag\"");
+        assert_eq!(dst.get("x-cloud-etag").unwrap(), "\"abc123etag\"");
+        assert_eq!(dst.get("x-amz-request-id").unwrap(), "req-999");
+        assert_eq!(dst.get("retry-after").unwrap(), "3");
+        assert_eq!(dst.get(axum::http::header::CACHE_CONTROL).unwrap(), "no-store, no-transform");
     }
 }

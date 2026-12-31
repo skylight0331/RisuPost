@@ -243,6 +243,10 @@ export const pluginAlertModalStore = $state({
     errors: [] as PluginSafetyErrors[]
 })
 
+export const onboardingModalStore = $state({
+    open: false
+})
+
 // App editors (fullscreen composer, partial-edit modals) open inside the
 // isolated chat layer. ChatScreen lifts the layer while any is open.
 export const chatEditorOverlay = $state({ count: 0 })

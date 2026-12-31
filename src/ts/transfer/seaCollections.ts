@@ -1,10 +1,18 @@
 import { addExtras, extraKinds, isObject, str, type Catalog, type Raw } from './catalog'
 import type { ReadDatabase, Row } from './sqlite'
 
+const utf16Decoder = new TextDecoder('utf-16le', { ignoreBOM: true })
+
 export function utf16(value: unknown): string {
-    const bytes = typeof value === 'string' ? Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0)) : value
+    let bytes: unknown = value
+    if (typeof value === 'string') {
+        const bin = atob(value)
+        const out = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+        bytes = out
+    }
     if (!(bytes instanceof Uint8Array) || bytes.length % 2) throw new Error('damaged')
-    return new TextDecoder('utf-16le', { ignoreBOM: true }).decode(bytes)
+    return utf16Decoder.decode(bytes)
 }
 
 function atom(r: Row): any {

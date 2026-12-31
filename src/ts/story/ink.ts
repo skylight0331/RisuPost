@@ -84,22 +84,87 @@ function bubble(ctx: Context, p: Placed, b: Box, textOnly = false) {
     })
     ctx.restore()
 }
+const IMAGE_CACHE_MAX = 24
+const imageCache = new Map<string, Promise<HTMLImageElement>>()
+const dotTileCache = new Map<number, HTMLCanvasElement>()
+const interludeTileCache = new Map<boolean, HTMLCanvasElement>()
+
+function loadImageCached(id: string) {
+    const existing = imageCache.get(id)
+    if (existing) {
+        imageCache.delete(id)
+        imageCache.set(id, existing)
+        return existing
+    }
+    const pending = (async () => {
+        const data = await getInlayAssetBlob(id)
+        if (!data || data.type !== 'image') throw Error('asset')
+        const url = URL.createObjectURL(data.data)
+        try {
+            const img = new Image()
+            img.src = url
+            await img.decode()
+            return img
+        } finally {
+            URL.revokeObjectURL(url)
+        }
+    })()
+    pending.catch(() => {
+        if (imageCache.get(id) === pending) imageCache.delete(id)
+    })
+    imageCache.set(id, pending)
+    while (imageCache.size > IMAGE_CACHE_MAX) {
+        const oldest = imageCache.keys().next().value
+        if (oldest === undefined) break
+        imageCache.delete(oldest)
+    }
+    return pending
+}
+
 async function image(ref: string, signal: AbortSignal) {
     const id = artId(ref)
     if (!id) throw Error('asset')
-    const data = await getInlayAssetBlob(id)
     signal.throwIfAborted()
-    if (!data || data.type !== 'image') throw Error('asset')
-    const url = URL.createObjectURL(data.data)
-    try {
-        const img = new Image()
-        img.src = url
-        await img.decode()
-        signal.throwIfAborted()
-        return img
-    } finally {
-        URL.revokeObjectURL(url)
+    const img = await loadImageCached(id)
+    signal.throwIfAborted()
+    return img
+}
+
+function dotTile(dots: number) {
+    let tile = dotTileCache.get(dots)
+    if (!tile) {
+        tile = document.createElement('canvas')
+        tile.width = tile.height = 10
+        const c = tile.getContext('2d')
+        if (c) {
+            c.fillStyle = 'rgba(15,15,20,.32)'
+            c.beginPath()
+            c.arc(5, 5, 0.04 * dots, 0, Math.PI * 2)
+            c.fill()
+        }
+        if (dotTileCache.size >= 32) dotTileCache.clear()
+        dotTileCache.set(dots, tile)
     }
+    return tile
+}
+
+function interludeTile(night: boolean) {
+    let tile = interludeTileCache.get(night)
+    if (!tile) {
+        tile = document.createElement('canvas')
+        tile.width = tile.height = 18
+        const dot = tile.getContext('2d')
+        if (dot) {
+            dot.fillStyle = night ? '#fff' : '#151515'
+            for (const n of [4.5, 13.5]) {
+                dot.beginPath()
+                dot.arc(n, n, 3, 0, Math.PI * 2)
+                dot.fill()
+            }
+        }
+        interludeTileCache.set(night, tile)
+    }
+    return tile
 }
 
 export type PageLook = Pick<Episode, 'tone' | 'dots' | 'format' | 'paper'>
@@ -136,15 +201,11 @@ function draw(ctx: Context, img: HTMLImageElement, { cut, box: b }: Frame, look:
         ctx.putImageData(data, b.x, b.y)
     }
     if (look.dots > 0) {
-        const tile = document.createElement('canvas')
-        tile.width = tile.height = 10
-        const c = tile.getContext('2d')
-        c.fillStyle = 'rgba(15,15,20,.32)'
-        c.beginPath()
-        c.arc(5, 5, 0.04 * look.dots, 0, Math.PI * 2)
-        c.fill()
-        ctx.fillStyle = ctx.createPattern(tile, 'repeat')
-        ctx.fillRect(b.x, b.y, b.w, b.h)
+        const pat = ctx.createPattern(dotTile(look.dots), 'repeat')
+        if (pat) {
+            ctx.fillStyle = pat
+            ctx.fillRect(b.x, b.y, b.w, b.h)
+        }
     }
 }
 
@@ -169,18 +230,12 @@ function interlude(ctx: Context, { cut, box: b }: Frame, look: PageLook) {
     if (cut.textBackground === 'blank') return
     ctx.save()
     if (mono) {
-        const tile = document.createElement('canvas')
-        tile.width = tile.height = 18
-        const dot = tile.getContext('2d')
-        dot.fillStyle = night ? '#fff' : '#151515'
-        for (const n of [4.5, 13.5]) {
-            dot.beginPath()
-            dot.arc(n, n, 3, 0, Math.PI * 2)
-            dot.fill()
-        }
         ctx.globalAlpha = night ? 0.16 : 0.29
-        ctx.fillStyle = ctx.createPattern(tile, 'repeat')
-        ctx.fillRect(b.x, b.y, b.w, b.h)
+        const pat = ctx.createPattern(interludeTile(night), 'repeat')
+        if (pat) {
+            ctx.fillStyle = pat
+            ctx.fillRect(b.x, b.y, b.w, b.h)
+        }
         ctx.globalAlpha = 1
         const fade = ctx.createLinearGradient(b.x, b.y, b.x + b.w * 0.2, b.y + b.h)
         fade.addColorStop(0, 'transparent')

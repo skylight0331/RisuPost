@@ -104,7 +104,8 @@ export const initialPreferences = {
     reader: base,
     looks: [] as { name: string; look: ReaderLook }[],
     vnSize: 21,
-    vnSpeed: 0,
+    vnSpeed: 18,
+    vnSpeedMigrated: true,
     vnWait: 3.5,
     vnOpacity: 85,
     vnVoices: false,
@@ -123,9 +124,15 @@ const key = 'risupost.story.preferences.2'
 function initial(): Preferences {
     try {
         const data = JSON.parse(localStorage.getItem(key) || '{}')
+        const migratedSpeed =
+            !data.vnSpeedMigrated && data.vnSpeed === 0 && data.production?.textDelay === undefined
+                ? initialPreferences.vnSpeed
+                : (data.vnSpeed ?? initialPreferences.vnSpeed)
         return {
             ...initialPreferences,
             ...data,
+            vnSpeed: migratedSpeed,
+            vnSpeedMigrated: true,
             chatPixels: chatPixelSettings(data.chatPixels),
             vnPixels: typeof data.vnPixels === 'boolean' ? data.vnPixels : undefined,
             reader: { ...base, ...data.reader },

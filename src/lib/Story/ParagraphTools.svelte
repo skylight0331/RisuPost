@@ -2,7 +2,53 @@
     import type { EditTarget } from 'src/ts/story/patches'
     import { forgetDraft, remember, recoverDraft, type Draft } from 'src/ts/story/editDrafts'
     let active: HTMLElement
-    let hot: () => void
+    let hot: (() => void) | undefined
+
+    type FixedEntry = { el: HTMLElement; clear: () => void; follow: () => void }
+    const fixedEntries = new Set<FixedEntry>()
+    let sharedListenersAttached = false
+    let scrollRaf = 0
+
+    function onSharedScroll() {
+        if (hot) hot()
+        if (!fixedEntries.size || scrollRaf) return
+        scrollRaf = requestAnimationFrame(() => {
+            scrollRaf = 0
+            if (document.hidden) return
+            const mid = innerHeight * 0.4
+            for (const entry of fixedEntries) {
+                const rect = entry.el.getBoundingClientRect()
+                if (rect.bottom >= mid && rect.top <= mid) {
+                    entry.follow()
+                    break
+                }
+            }
+        })
+    }
+
+    function onSharedResize() {
+        if (hot) hot()
+    }
+
+    function ensureSharedListeners() {
+        if (sharedListenersAttached || typeof window === 'undefined') return
+        sharedListenersAttached = true
+        window.addEventListener('scroll', onSharedScroll, { capture: true, passive: true })
+        window.addEventListener('resize', onSharedResize, { passive: true })
+    }
+
+    function releaseSharedListenersIfIdle() {
+        if (!sharedListenersAttached || fixedEntries.size > 0 || activeInstances > 0) return
+        sharedListenersAttached = false
+        if (scrollRaf) {
+            cancelAnimationFrame(scrollRaf)
+            scrollRaf = 0
+        }
+        window.removeEventListener('scroll', onSharedScroll, true)
+        window.removeEventListener('resize', onSharedResize)
+    }
+
+    let activeInstances = 0
 </script>
 
 <script lang="ts">
@@ -158,22 +204,27 @@
             const item = b && blockOf(el, b)
             if (item) hoverAt(item, x, y)
         }
-        el.addEventListener('pointermove', move)
+        const fixedEntry: FixedEntry = { el, clear, follow: followLine }
+        activeInstances++
+        ensureSharedListeners()
+        if ($prefs.pencil === 'fixed') {
+            fixedEntries.add(fixedEntry)
+            requestAnimationFrame(followLine)
+        }
+        el.addEventListener('pointermove', move, { passive: true })
         el.addEventListener('pointerleave', leave)
         el.addEventListener('pointerdown', startTap, { passive: true })
         el.addEventListener('pointerup', endTap, { passive: true })
-        window.addEventListener('scroll', followLine, true)
-        window.addEventListener('resize', clear)
-        if ($prefs.pencil === 'fixed') requestAnimationFrame(followLine)
         return () => {
             clear()
+            fixedEntries.delete(fixedEntry)
+            activeInstances = Math.max(0, activeInstances - 1)
             el.removeEventListener('pointermove', move)
             el.removeEventListener('pointerleave', leave)
             el.removeEventListener('pointerdown', startTap)
             el.removeEventListener('pointerup', endTap)
-            window.removeEventListener('scroll', followLine, true)
-            window.removeEventListener('resize', clear)
             if (hot === clear) hot = undefined
+            releaseSharedListenersIfIdle()
         }
     })
 

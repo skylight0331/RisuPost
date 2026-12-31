@@ -2,20 +2,99 @@ import { narrativeText } from '../story/narrative'
 import type { Chat, character } from '../storage/databaseTypes'
 import { type IllustrationLook, artId, imageSeed, normalizeLook } from './illustrations'
 import { type ComicFrame, dialogue } from './comic'
-import { shots } from './artDirection'
+import { lighting, shots } from './artDirection'
 import { allowsPanels, panelRange, readingOrder } from './panelOptions'
-import { matchCast, readCasting } from './artCast'
+import { matchCast, readCasting, type CastMember } from './artCast'
 import { type ArtOptions, artOptions } from './artOptions'
-import { chooseMoments, directScenes, type Scene } from './storyboard'
+import { lookForBeat, readBeat, type ArtBeat, type CanvasShape, type Placement } from './artBoard'
+import { chooseMoments, directScenes, frameLook, maxScenes, type Scene } from './storyboard'
 import { recentScenes, sceneParagraphs, sourceOf, withoutHiddenBlocks, type Source } from './sceneSources'
-import { embeddedScenes } from './artStudio'
+import { embeddedScenes, variationSeed } from './artStudio'
 
-export type PlannedImage = Pick<Scene, 'scene' | 'shot' | 'casting'> & Partial<Pick<ComicFrame,'text' | 'kind' | 'spot'>> & {
-    seed?: number, ref?: string
-}
+export type PlannedImage = Pick<Scene, 'scene' | 'shot' | 'casting'> &
+    Partial<Pick<ComicFrame, 'text' | 'kind' | 'spot'>> & {
+        seed?: number
+        ref?: string
+        paragraph?: number
+        light?: string
+        shape?: CanvasShape
+        people?: Placement[]
+        place?: 'paragraph' | 'footer' | 'gallery'
+        beat?: number
+    }
 export type PrintRun = {
-    source: Source, provider: string, model?: string, options: ArtOptions, look: IllustrationLook,
-    frames: PlannedImage[], usedReference: boolean, awaiting?: boolean
+    source: Source
+    provider: string
+    model?: string
+    options: ArtOptions
+    look: IllustrationLook
+    frames: PlannedImage[]
+    usedReference: boolean
+    awaiting?: boolean
+    mode?: 'beats'
+}
+
+function clonePlacement(p: Placement): Placement {
+    return {
+        ...p,
+        ...(p.center ? { center: { ...p.center } } : {}),
+        ...(p.interactions?.length ? { interactions: [...p.interactions] } : {}),
+        ...(p.guest ? { guest: { ...p.guest } } : {})
+    }
+}
+
+export function framesFromBeats(
+    beats: ArtBeat[],
+    options: ArtOptions,
+    supportSeed: boolean,
+    randomSeed: () => number,
+    variants = 1
+): PlannedImage[] {
+    if (!beats.length) return []
+    if (beats.length === 1 && variants > 1) {
+        const beat = beats[0]
+        return Array.from({ length: variants }, (_, i) => ({
+            paragraph: beat.paragraph,
+            beat: beat.paragraph,
+            scene: beat.scene,
+            shot: beat.shot,
+            light: beat.light,
+            shape: beat.shape,
+            people: beat.people.map(clonePlacement),
+            place: i === 0 ? (beat.place ?? 'paragraph') : 'gallery',
+            seed: supportSeed ? variationSeed(beat.seed || options.seed, i, randomSeed) : undefined
+        }))
+    }
+    return beats.map((beat, i) => ({
+        paragraph: beat.paragraph,
+        beat: beat.paragraph,
+        scene: beat.scene,
+        shot: beat.shot,
+        light: beat.light,
+        shape: beat.shape,
+        people: beat.people.map(clonePlacement),
+        place: beat.place ?? 'paragraph',
+        seed: supportSeed ? variationSeed(beat.seed || options.seed, i, randomSeed) : undefined
+    }))
+}
+
+export function lookForFrame(look: IllustrationLook, frame: PlannedImage, cards: CastMember[]): IllustrationLook {
+    if (Array.isArray(frame.people)) {
+        return lookForBeat(
+            look,
+            {
+                paragraph: frame.paragraph ?? 1,
+                scene: frame.scene,
+                shot: frame.shot ?? 'auto',
+                light: frame.light ?? 'auto',
+                shape: frame.shape,
+                people: frame.people,
+                seed: ''
+            },
+            cards
+        )
+    }
+    return frameLook(look, frame)
 }
 
 export function inputForArt(chat: Chat, at: number, options: ArtOptions, tags: boolean) {
@@ -109,18 +188,37 @@ export function pendingRun(chat: Chat, at: number) {
     const run = chat.postArt?.pending
     const msg = chat.message[at]
     if (!run || !msg?.chatId || run.source?.id !== msg.chatId || run.source.hash !== sourceOf(msg).hash ||
-        !Array.isArray(run.frames)) return
+        !Array.isArray(run.frames) || !run.frames.length) return
     const options = artOptions(run.options)
-    if (options.output === 'comic' ? !allowsPanels(options.panels,run.frames.length) : run.frames.length !== options.variants) return
+    const isBeats = run.mode === 'beats' || run.frames.some((f) => f?.paragraph != null || Array.isArray(f?.people))
+    if (options.output === 'comic') {
+        if (!allowsPanels(options.panels, run.frames.length)) return
+    } else if (isBeats) {
+        if (run.frames.length > maxScenes) return
+    } else if (run.frames.length !== options.variants) {
+        return
+    }
+    const totalParagraphs = isBeats ? sceneParagraphs(chat, at).length : 0
     if (!run.frames.every(f => typeof f?.scene === 'string' && f.scene.trim() && f.scene.length <= 4000 &&
-        (!f.ref || artId(f.ref)) && (f.seed == null || Number.isFinite(imageSeed(String(f.seed)))))) return
+        (!f.ref || artId(f.ref)) && (f.seed == null || Number.isFinite(imageSeed(String(f.seed)))) &&
+        (f.paragraph == null || (Number.isSafeInteger(f.paragraph) && f.paragraph >= 1 && f.paragraph <= totalParagraphs)))) return
     return {
         source: sourceOf(msg), provider: run.provider, model: run.model, usedReference: run.usedReference === true,
         awaiting: run.awaiting === true && run.provider === 'novelai',
-        options, look: normalizeLook(run.look), frames: run.frames.map(f => ({
-            scene: f.scene, ref: f.ref, seed: f.seed == null ? undefined : imageSeed(String(f.seed)),
-            casting: readCasting(f.casting), shot: shots.find(s => s[0] === f.shot)?.[0],
-            kind: f.kind, text: typeof f.text === 'string' ? f.text.slice(0,120) : '', spot: f.spot,
-        })),
+        ...(isBeats ? { mode: 'beats' as const } : {}),
+        options, look: normalizeLook(run.look), frames: run.frames.map(f => {
+            const beat = isBeats && f.paragraph != null
+                ? readBeat({ paragraph: f.paragraph, scene: f.scene, shot: f.shot, light: f.light, shape: f.shape, people: f.people, place: f.place, seed: '' }, totalParagraphs)
+                : undefined
+            return {
+                scene: f.scene, ref: f.ref, seed: f.seed == null ? undefined : imageSeed(String(f.seed)),
+                casting: readCasting(f.casting),
+                shot: beat?.shot ?? shots.find(s => s[0] === f.shot)?.[0],
+                light: beat?.light ?? lighting.find(l => l[0] === f.light)?.[0],
+                shape: beat?.shape,
+                ...(beat ? { paragraph: beat.paragraph, people: beat.people, place: beat.place, beat: beat.paragraph } : {}),
+                kind: f.kind, text: typeof f.text === 'string' ? f.text.slice(0,120) : '', spot: f.spot,
+            }
+        }),
     } satisfies PrintRun
 }

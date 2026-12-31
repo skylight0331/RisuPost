@@ -18,8 +18,8 @@ export interface Stage {
     strength: number
     still: boolean
 }
-export type Draw = { time: number; stage?: Stage }
-export type Send = { bitmap: ImageBitmap } | { failed: true }
+export type Draw = { time: number; stage?: Stage; token?: number }
+export type Send = { bitmap: ImageBitmap; token?: number } | { failed: true; token?: number }
 
 export function displaySettings(
     scene: Scene,
@@ -53,10 +53,42 @@ export function raster(
 ) {
     const art = illustrate(scene, view),
         target = new Layer()
-    const plane = (target.fine = new NativePlane(view))
+    const plane = new NativePlane(view)
+    target.crop(plane)
+    target.fineOnly = true
+    // Pre-populate static logical pixels once so animations reading floor/glass colors
+    // (e.g., atrium shoppers, wet street reflections) stay exact without per-frame copies.
+    target.pixels.set(art.back.pixels)
+    const fg = art.front.pixels
+    for (let i = 0; i < fg.length; i++) if (fg[i]) target.pixels[i] = fg[i]
+    let hasFront = false
+    if (art.front.fine) {
+        const ff = art.front.fine.pixels
+        for (let i = 0; i < ff.length; i++) {
+            if (ff[i]) {
+                hasFront = true
+                break
+            }
+        }
+    }
+    const indoorEffect = ['bubbles', 'energy', 'embers', 'sparks', 'dust', 'fireflies'].includes(scene.weather)
+    const outside = art.indoor && !indoorEffect
+    let baseFine: Uint32Array | undefined
+    if (
+        !still &&
+        hasFront &&
+        art.back.fine &&
+        art.front.fine &&
+        art.back.motion.length === 0 &&
+        (!outside || scene.weather === 'clear' || strength === 0 || art.is('metro'))
+    ) {
+        baseFine = art.back.fine.pixels.slice()
+        const ff = art.front.fine.pixels
+        for (let i = 0; i < ff.length; i++) if (ff[i]) baseFine[i] = ff[i]
+    }
     const image = ctx.createImageData(view.width, view.height)
     return (time: number) => {
-        frame(art, time, target, strength, still)
+        frame(art, time, target, strength, still, baseFine, !hasFront)
         plane.rgba(image.data)
         ctx.putImageData(image, 0, 0)
     }

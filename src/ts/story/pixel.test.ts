@@ -59,14 +59,45 @@ describe('pixel stage', () => {
         ).toBe(true)
     })
     it('separates actual places, seasons and time without an auxiliary request', () => {
-        expect(inferScene('한밤중, 학교 복도에 빗소리가 울렸다.')).toEqual({
+        expect(inferScene('한밤중, 학교 복도에 빗소리가 울렸다.')).toMatchObject({
             place: 'school-hallway',
             time: 'midnight',
             weather: 'rain'
         })
         expect(inferScene('눈을 크게 떴다.')).toEqual({})
         expect(inferScene('공연장에 가자.').place).toBeUndefined()
-        expect(inferScene('A quiet classroom in the morning')).toEqual({ place: 'classroom', time: 'morning' })
+        expect(inferScene('A quiet classroom in the morning')).toMatchObject({ place: 'classroom', time: 'morning' })
+        // Dialogue quotes, metaphors, negations, distant views and bare English non-places must not hijack scenes
+        expect(inferScene('그녀가 웃으며 말했다. "어제 점심에 바다 가고 싶다!"')).toEqual({})
+        expect(inferScene('눈동자의 심연 속에서 달빛 같은 은발이 흔들렸다.')).toEqual({})
+        expect(inferScene('창밖으로 한강이 보였고, 비가 내리지 않았다.')).toEqual({})
+        expect(inferScene("That's mine, give me some space in plain sight.")).toEqual({})
+        // Strongest/latest weather wins over fixed array order
+        expect(inferScene('비가 그치긴커녕 폭우가 쏟아졌다.').weather).toBe('downpour')
+        // Curated pixel-bg aliases resolve cleanly while rejecting nonsense
+        expect(sceneFrom('bedroom/sunny/evening')).toEqual({ place: 'room', weather: 'sunbeams', time: 'dusk' })
+        expect(sceneFrom('tea-room/sakura/day')).toEqual({ place: 'teahouse', weather: 'petals', time: 'noon' })
+        expect(sceneFrom('school_hallway/thunderstorm/late_night')).toEqual({
+            place: 'school-hallway',
+            weather: 'storm',
+            time: 'midnight'
+        })
+        // Explicit <bg> tags in a turn are never overwritten by local inference on later beats
+        const taggedTurn = room('카페에 들어섰다.\n\n학교 복도 얘기를 꺼냈다.\n\n<bg>cafe/clear/afternoon</bg>')
+        const taggedBeats = splitBeats(storyLines(taggedTurn, { user: 'U', char: 'C' }))
+        const taggedCues = sceneCues(taggedBeats, taggedTurn.message, true)
+        expect(sceneTrack(taggedBeats, taggedCues, {}, 'auto', defaults).every((t) => t.key === 'cafe/clear/afternoon')).toBe(
+            true
+        )
+        // AI Director scene continuity in a turn is not overwritten by auto word inference
+        const directedTurn = room('도서관에 앉았다.\n\n학교 복도에 빗소리가 울렸다.')
+        const directedBeats = splitBeats(storyLines(directedTurn, { user: 'U', char: 'C' }))
+        const directedCues = sceneCues(directedBeats, directedTurn.message, true)
+        expect(
+            sceneTrack(directedBeats, directedCues, { [directedBeats[0].token]: { scenery: 'library/clear/morning' } }, 'auto', defaults).every(
+                (t) => t.key === 'library/clear/morning'
+            )
+        ).toBe(true)
     })
     it('rerasterizes rather than stretching portrait crops and enforces device memory budgets', () => {
         const scene: Scene = { place: 'tram-tracks', weather: 'clear', time: 'afternoon' }

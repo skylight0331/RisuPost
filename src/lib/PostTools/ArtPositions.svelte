@@ -10,6 +10,8 @@
         ko,
         precise,
         disabled,
+        coordsMode = 'auto',
+        onToggleCoords,
         select
     }: {
         beat: ArtBeat
@@ -17,13 +19,15 @@
         ko: boolean
         precise: boolean
         disabled: boolean
+        coordsMode?: 'auto' | 'fixed'
+        onToggleCoords?: () => void
         select: (id: string) => void
     } = $props()
     const t = (k: string, en: string) => (ko ? k : en)
     let board = $state<HTMLDivElement>()
     let moving = $state('')
     const actor = (p: Placement) => cards.find((a) => a.id === p.id)
-    const tag = (p: Placement, i: number) => actor(p)?.name || t('인물 ', 'Actor ') + (i + 1)
+    const tag = (p: Placement, i: number) => actor(p)?.name || p.guest?.name || t('인물 ', 'Actor ') + (i + 1)
     const at = (p: Placement, i: number) =>
         p.center ?? {
             x: { left: 0.2, center: 0.5, right: 0.8 }[actor(p)?.position] ?? (i + 1) / (beat.people.length + 1),
@@ -59,12 +63,25 @@
 <section class="layout-board">
     <div class="line spread">
         <strong><MoveIcon size={14} />{t('인물 배치', 'Blocking')}</strong>
-        <button
-            class="ghost"
-            disabled={disabled || !beat.people.some((p) => p.center)}
-            onclick={() => beat.people.forEach((p) => delete p.center)}
-            ><RotateCcwIcon size={12} />{t('배치 초기화', 'Reset')}</button
-        >
+        <div class="line">
+            {#if precise && onToggleCoords}
+                <button
+                    class="ghost"
+                    type="button"
+                    {disabled}
+                    aria-pressed={coordsMode === 'fixed'}
+                    onclick={onToggleCoords}
+                >
+                    {coordsMode === 'fixed' ? t('지정 좌표 사용 중', 'Fixed coords') : t('AI 자동 배치', "AI's Choice")}
+                </button>
+            {/if}
+            <button
+                class="ghost"
+                disabled={disabled || !beat.people.some((p) => p.center)}
+                onclick={() => beat.people.forEach((p) => delete p.center)}
+                ><RotateCcwIcon size={12} />{t('배치 초기화', 'Reset')}</button
+            >
+        </div>
     </div>
     <div class="field">
         <div class="board" bind:this={board} data-shape={beat.shape ?? 'default'}>
@@ -100,10 +117,15 @@
     </div>
     <small
         >{precise
-            ? t(
-                  '끌거나 방향키로 위치를 옮겨요. 인물별 좌표를 함께 보내요.',
-                  'Drag or use arrow keys. Each subject has its own coordinates.'
-              )
+            ? coordsMode === 'fixed'
+                ? t(
+                      '끌거나 방향키로 위치를 옮겨요. 지정한 인물별 좌표를 그대로 보내요.',
+                      'Drag or use arrow keys. Fixed subject coordinates are sent.'
+                  )
+                : t(
+                      '현재 AI 자동 배치(권장) 모드예요. 좌표를 강제하려면 위의 버튼을 눌러 지정 좌표로 전환하세요.',
+                      "AI's Choice mode is active. Switch to Fixed coords above to enforce custom coordinates."
+                  )
             : t(
                   '가로 위치를 왼쪽·가운데·오른쪽으로 묘사해요.',
                   'Horizontal positions are converted to left, center and right.'

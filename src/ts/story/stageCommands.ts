@@ -115,7 +115,8 @@ const sounds: Record<string, StageOverride['sound']> = {
     steps: 'step',
     walk: 'step',
     run: 'step',
-    knock: 'door',
+    knock: 'knock',
+    'door-knock': 'knock',
     'door-open': 'door',
     'door-close': 'door',
     ring: 'bell',
@@ -123,7 +124,24 @@ const sounds: Record<string, StageOverride['sound']> = {
     notify: 'message',
     impact: 'hit',
     bang: 'hit',
-    magic: 'spark'
+    magic: 'spark',
+    lightning: 'thunder',
+    storm: 'thunder',
+    blade: 'sword',
+    clang: 'sword',
+    smooch: 'kiss',
+    giggle: 'laugh',
+    chuckle: 'laugh',
+    exhale: 'sigh',
+    click: 'lock',
+    unlock: 'lock',
+    flame: 'fire',
+    shutter: 'camera',
+    photo: 'camera',
+    clap: 'applause',
+    clapping: 'applause',
+    gold: 'coin',
+    shriek: 'scream'
 }
 function visual(key: string): StageOverride | undefined {
     if (Object.hasOwn(aliases, key)) return aliases[key]

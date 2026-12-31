@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { maxSourceChars } from './directorBudget'
 import { displaySpeaker, splitBeats, spoken } from './novel'
 import { storyLines } from './passages'
-import { library, assetCues, castAt, resolveName, costume } from './vnCast'
+import { library, assetCues, castAt, resolveName, costume, isSimulatorCover, actorDisplayName } from './vnCast'
 import { productionDefaults as config } from './stageSettings'
 import {
     acceptDirection,
@@ -14,6 +14,7 @@ import {
     decodeDirection,
     directionGroups,
     existingTakes,
+    finalizeSingleCallTake,
     overlay,
     composedStage,
     keepTake,
@@ -212,9 +213,13 @@ describe('VN stage', () => {
             existingTakes(stored, read('윤: “선장님이 오셨어.”', '나래: “설마 이 배를 타고?”\n\n눈이 왔다.'))
         ).toEqual({})
     })
-    it('carries the final acting cues between groups without leaking object keys or an unshown reaction', () => {
-        const long = read(Array.from({ length: 18 }, (_, i) => '나래: “윤, ' + i + '번 열차야.”').join('\n\n'))
-        const [a, b] = directionGroups(long, 0)
+    it('carries the final acting cues across replies without leaking object keys or an unshown reaction', () => {
+        const twoTurns = read(
+            '나래: “윤, 1번 열차야.”',
+            '윤: “알겠어.”\n\n나래: “서두르자.”'
+        )
+        const [a] = directionGroups(twoTurns, 0)
+        const [b] = directionGroups(twoTurns, 1)
         const last = a.beats.at(-1),
             smile = lib.expressions.get('나래')[1]
         const previous = {
@@ -261,17 +266,274 @@ describe('VN stage', () => {
         )
         expect(cleared.cues[b.beats[0].token].pos).toBeUndefined()
     })
-    it('makes resumable groups and a shared daily request budget', () => {
-        const long = read(Array.from({ length: 42 }, (_, i) => '나래: ' + i + '번').join('\n\n'))
-        const from = directionGroups(long, 21)
-        expect(from.map((p) => p.beats.length)).toEqual([16, 16, 10])
+    it('directs an entire reply in ONE single group (1 LLM call per output) with a shared daily budget', () => {
+        const long = read(Array.from({ length: 207 }, (_, i) => '나래: ' + i + '번 대사입니다.').join('\n\n'))
+        const from = directionGroups(long, 100)
+        expect(from).toHaveLength(1)
+        expect(from[0].beats).toHaveLength(207)
         expect(directionGroups(long, 0).map((p) => p.key)).toEqual(from.map((p) => p.key))
+        // Sparse single-call response completes the whole reply without triggering follow-up calls
+        const sparsePlan = prepareDirection(from[0], { config, lib, ko: true })
+        expect(sparsePlan.input.tokens).toBeGreaterThanOrEqual(12000)
+        expect(sparsePlan.input.tokens).toBeLessThanOrEqual(16384)
+        const partial = acceptDirection({ scenes: [{ id: 1, subject: '나래', camera: 'near', pos: 'left' }] }, sparsePlan, [1])
+        const finalized = finalizeSingleCallTake(sparsePlan, partial)
+        expect(missingRows(sparsePlan, finalized)).toEqual([])
+        expect(finalized.cues[from[0].beats[206].token]?.pos).toBe('left')
         const now = new Date(2025, 1, 15)
         const a = useCredit(undefined, 2, 'test', now)
         expect(() => useCredit(a, 2, 'test', now)).toThrow('duplicate')
         const b = useCredit(a, 2, 'later', now)
         expect(() => useCredit(b, 2, 'limit', now)).toThrow('limit')
         expect(useCredit(b, 2, 'test', new Date(2025, 1, 16)).count).toBe(1)
+    })
+    it('never misclassifies character emotion assets as CG illustrations', () => {
+        const simLib = library(
+            [
+                {
+                    name: '학원 시뮬레이터',
+                    additionalAssets: [
+                        ['수아_정색.webp', 'a/sua1.webp', 'webp'],
+                        ['수아_윙크.webp', 'a/sua2.webp', 'webp'],
+                        ['pout.png', 'a/pout.png', 'png'],
+                        ['bg_classroom.png', 'a/bg.png', 'png'],
+                        ['cg_sunset_kiss.webp', 'a/cg1.webp', 'webp'],
+                        ['ui_frame_gold.png', 'a/ui.png', 'png']
+                    ]
+                }
+            ],
+            undefined,
+            {}
+        )
+        expect(simLib.byLabel.get('수아_정색')).toMatchObject({ set: 'face', owner: '수아' })
+        expect(simLib.byLabel.get('수아_윙크')).toMatchObject({ set: 'face', owner: '수아' })
+        expect(simLib.byLabel.get('pout')).toMatchObject({ set: 'face', owner: '학원 시뮬레이터' })
+        expect(simLib.byLabel.get('bg_classroom')).toMatchObject({ set: 'backdrop' })
+        expect(simLib.byLabel.get('cg_sunset_kiss')).toMatchObject({ set: 'art', owner: '' })
+        expect(simLib.byLabel.get('ui_frame_gold')).toBeUndefined()
+
+        const raw = '{{img::수아_정색}}수아: “진짜야?”\n\n{{emotion::pout}}수아: “흥!”'
+        const msgBeats = read(raw)
+        const cues = assetCues(msgBeats, room(raw).message, simLib)
+        expect(cues[msgBeats[0].token].illustration).toBeUndefined()
+        expect(cues[msgBeats[0].token].face).toBe(simLib.byLabel.get('수아_정색')?.key)
+        expect(cues[msgBeats[1].token].illustration).toBeUndefined()
+        expect(cues[msgBeats[1].token].face).toBe(simLib.byLabel.get('pout')?.key)
+    })
+    it('links double-quoted dialogue speakers reliably across empty speaker/subject, aliases, previous turns, omitted beats, and >32-scene partial recovery', () => {
+        const simLib = library(
+            [
+                {
+                    name: '김연우의 원룸',
+                    additionalAssets: [
+                        ['유하_기본.webp', 'a/yuha_0.webp', 'webp'],
+                        ['유하_웃음.webp', 'a/yuha_1.webp', 'webp'],
+                        ['루시안_기본.webp', 'a/lucian_0.webp', 'webp'],
+                        ['루시안_진지.webp', 'a/lucian_1.webp', 'webp'],
+                        ['벨리온_기본.webp', 'a/bellion_0.webp', 'webp']
+                    ]
+                },
+                { name: '김연우', user: true }
+            ],
+            undefined,
+            { artists: { 유하: { alias: '유하양' } } }
+        )
+        const reply1 = '벨리온이 조용히 고개를 숙였다. "대기하고 있겠습니다."'
+        const reply2 = [
+            '"오늘 일정은 끝났습니다."',
+            '루시안이 문을 닫았다. "괜찮으세요?" 유하가 걱정스러운 얼굴로 물었다.',
+            '"응, 이제 좀 살 것 같아."',
+            '유하가 미소 지으며, "다행이다!"',
+            '루시안이 나지막이 "천천히 쉬십시오."'
+        ].join('\n\n')
+        const allBeats = splitBeats(
+            storyLines(room(reply1, reply2), { char: '김연우의 원룸', user: '김연우' })
+        )
+        const startOfReply2 = allBeats.findIndex((b) => b.line.at === 1)
+        const group = directionGroups(allBeats, startOfReply2)[0]
+        const simPlan = prepareDirection(group, { config, lib: simLib, ko: true })
+
+        // All sprite owners (including 벨리온 not named in reply2 text) are exposed in cast
+        expect(simPlan.names).toEqual(expect.arrayContaining(['유하', '루시안', '벨리온']))
+        const yuhaSmileId = simPlan.images.findIndex((c) => c.owner === '유하' && c.name.includes('웃음')) + 1
+        const lucianBaseId = simPlan.images.findIndex((c) => c.owner === '루시안' && c.name.includes('기본')) + 1
+
+        // Simulate real-world messy LLM output:
+        // - id 1: speaker from previous turn ("벨리온") with empty subject ""
+        // - id 3: quoted dialogue with empty speaker "" and parenthetical subject "유하 (인간)" + face
+        // - remaining lines omitted (long single-call reply) -> finalized via neighbor attribution & continuity
+        const partial = acceptDirection(
+            {
+                scenes: [
+                    { id: 1, speaker: '벨리온', subject: '', camera: 'near' },
+                    { id: 3, speaker: '', subject: '유하 (인간)', face: yuhaSmileId }
+                ]
+            },
+            simPlan,
+            group.beats.map((_, i) => i + 1)
+        )
+        const finalTake = finalizeSingleCallTake(simPlan, partial)
+        const b = group.beats
+        // Beat 0: '"오늘 일정은 끝났습니다."' -> 벨리온 (from previous turn!) for BOTH name & subject
+        expect(finalTake.cues[b[0].token]).toMatchObject({ name: '벨리온', subject: '벨리온' })
+        // Beat 2: '"괜찮으세요?"' -> 유하 (empty speaker rescued from parenthetical subject + face preserved!)
+        expect(finalTake.cues[b[2].token]).toMatchObject({
+            name: '유하',
+            subject: '유하',
+            face: simLib.byLabel.get('유하_웃음')?.key
+        })
+        // Beat 4: '"응, 이제 좀 살 것 같아."' -> omitted quote inherits 유하
+        expect(finalTake.cues[b[4].token]).toMatchObject({ name: '유하', subject: '유하' })
+        // Beat 6: '"다행이다!"' -> omitted quote after '유하가 미소 지으며,' links to 유하
+        expect(finalTake.cues[b[6].token]).toMatchObject({ name: '유하', subject: '유하' })
+        // Beat 8: '"천천히 쉬십시오."' -> omitted quote after '루시안이 나지막이' links to 루시안
+        expect(finalTake.cues[b[8].token]).toMatchObject({ name: '루시안', subject: '루시안' })
+
+        // Verify post-quote attribution when beat 2 itself is omitted too
+        const onlyFirst = acceptDirection(
+            { scenes: [{ id: 1, speaker: '벨리온', subject: '벨리온', face: lucianBaseId }] },
+            simPlan,
+            group.beats.map((_, i) => i + 1)
+        )
+        const inferredTake = finalizeSingleCallTake(simPlan, onlyFirst)
+        // Beat 2 ('"괜찮으세요?"') preceded by '루시안이 문을 닫았다.' and followed by '유하가 걱정스러운 얼굴로 물었다.' -> picks 유하!
+        expect(inferredTake.cues[b[2].token]).toMatchObject({ name: '유하', subject: '유하' })
+
+        // partialDirection recovers >32 complete rows (up to 512) without truncating long single-call replies
+        const many =
+            '{"scenes":[' +
+            Array.from({ length: 60 }, (_, i) => JSON.stringify({ id: i + 1, speaker: '유하', subject: '유하' })).join(
+                ','
+            ) +
+            ',{"id":61,"speaker":"루시'
+        expect(partialDirection(many).scenes).toHaveLength(60)
+    })
+    it('excludes simulator bot cover from speaking/stage and detects quote-less Korean narration ending in a fragment', () => {
+        const clubLib = library(
+            [
+                {
+                    name: '온종이 독서모임',
+                    image: 'cover/bookclub.png',
+                    additionalAssets: [
+                        ['서연_기본.webp', 's/seoyeon_0.webp', 'webp'],
+                        ['서연_미소.webp', 's/seoyeon_1.webp', 'webp'],
+                        ['민준_기본.webp', 's/minjun_0.webp', 'webp'],
+                        ['민준_화남.webp', 's/minjun_1.webp', 'webp'],
+                        ['하은_기본.webp', 's/haeun_0.webp', 'webp']
+                    ]
+                },
+                { name: '나', user: true }
+            ],
+            undefined,
+            {}
+        )
+        expect(clubLib.simulator).toBe(true)
+        expect(isSimulatorCover(clubLib, '온종이 독서모임')).toBe(true)
+        expect(isSimulatorCover(clubLib, '서연')).toBe(false)
+        expect(costume(clubLib, '온종이 독서모임', {}, '안녕')).toBeUndefined()
+
+        const sample =
+            '일 년 넘게 살던 302호 원룸이 이렇게 낯설어 보인 적은 처음이었다. 완전히 이사해서 방을 빼는 건 아니었다. 당분간만 피신하는 셈이었다. 옷가지와 세면도구, B6 스케치북과 0.'
+        const beats = splitBeats(storyLines(room(sample), { char: '온종이 독서모임', user: '나' }))
+        expect(beats[0].narration).toBe(true)
+        expect(beats[0].actor).toBe('')
+
+        // Even if an explicit actor fell back to the simulator title, castAt and director never place the cover on stage
+        const fakeRow = { beat: { ...beats[0], actor: '온종이 독서모임', narration: false }, cue: {} }
+        expect(castAt([fakeRow], clubLib, config)).toEqual([])
+
+        const group = directionGroups(beats, 0)[0]
+        const simPlan = prepareDirection(group, { config, lib: clubLib, ko: true })
+        expect(simPlan.names).not.toContain('온종이 독서모임')
+        expect(simPlan.names).toEqual(expect.arrayContaining(['서연', '민준', '하은']))
+        const decoded = decodeDirection(
+            { scenes: [{ id: 1, speaker: '온종이 독서모임', subject: '온종이 독서모임' }] },
+            simPlan
+        )
+        expect(decoded.cues[beats[0].token].name).toBe('')
+        expect(decoded.cues[beats[0].token].subject).toBeUndefined()
+    })
+
+    it('supports character display-name renaming via Artist.custom while preserving sprite resolution', () => {
+        const renamedLib = library(
+            [
+                {
+                    name: '시뮬레이션',
+                    additionalAssets: [
+                        ['유하_기본.webp', 'a/yuha_0.webp', 'webp'],
+                        ['유하_윙크.webp', 'a/yuha_wink.webp', 'webp'],
+                        ['루시안_기본.webp', 'a/lucian_0.webp', 'webp']
+                    ]
+                }
+            ],
+            undefined,
+            { artists: { 유하: { custom: '한유하' } } }
+        )
+        expect(actorDisplayName(renamedLib, '유하')).toBe('한유하')
+        expect(resolveName('한유하', renamedLib)).toBe('유하')
+        expect(costume(renamedLib, resolveName('한유하', renamedLib), {}, '윙크했다.')?.asset).toBe('a/yuha_wink.webp')
+    })
+
+    it('selects nuanced expressions, outfit variants, adjacent narration context, and flexible director face names', () => {
+        const richLib = library(
+            [
+                {
+                    name: '학원 일상',
+                    additionalAssets: [
+                        ['유하_교복_기본.webp', 'y/u_base.webp', 'webp'],
+                        ['유하_교복_미소.webp', 'y/u_smile.webp', 'webp'],
+                        ['유하_교복_능글.webp', 'y/u_smug.webp', 'webp'],
+                        ['유하_교복_홍조.webp', 'y/u_blush.webp', 'webp'],
+                        ['유하_교복_눈물.webp', 'y/u_cry.webp', 'webp'],
+                        ['유하_교복_삐짐.webp', 'y/u_pout.webp', 'webp'],
+                        ['유하_사복_기본.webp', 'y/c_base.webp', 'webp'],
+                        ['유하_사복_미소.webp', 'y/c_smile.webp', 'webp'],
+                        ['유하_사복_홍조.webp', 'y/c_blush.webp', 'webp'],
+                        ['루시안_기본.webp', 'l/base.webp', 'webp']
+                    ]
+                }
+            ],
+            undefined,
+            {}
+        )
+        // Nuanced emotion differentiation beyond coarse happy/sad
+        expect(costume(richLib, '유하', {}, '후훗, 장난스럽게 능글맞게 씨익 웃었다.')?.asset).toBe('y/u_smug.webp')
+        expect(costume(richLib, '유하', {}, '흥! 바보! 볼을 부풀리며 삐졌다.')?.asset).toBe('y/u_pout.webp')
+        expect(costume(richLib, '유하', {}, '눈물이 글썽이며 흐느꼈다.')?.asset).toBe('y/u_cry.webp')
+
+        // Outfit matching + continuity across subsequent beats
+        const casualSmile = costume(richLib, '유하', {}, '사복 차림으로 다정하게 미소 지었다.')
+        expect(casualSmile?.asset).toBe('y/c_smile.webp')
+        const nextBlush = costume(richLib, '유하', {}, '얼굴이 빨개지며 수줍게 고개를 숙였다.', {
+            previous: casualSmile
+        })
+        expect(nextBlush?.asset).toBe('y/c_blush.webp')
+
+        // Short dialogue beat inherits expression & outfit from adjacent narration inside castAt
+        const sceneBeats = splitBeats(
+            storyLines(
+                room('유하가 사복 차림으로 얼굴을 붉히며 부끄러워했다.\n\n유하: "응, 괜찮아."'),
+                { char: '학원 일상', user: '나' }
+            )
+        )
+        const standing = castAt(
+            [
+                { beat: sceneBeats[1], cue: {} },
+                { beat: sceneBeats[0], cue: {} }
+            ],
+            richLib,
+            config
+        )
+        expect(standing[0]?.face?.asset).toBe('y/c_blush.webp')
+
+        // decodeDirection accepts string face names even without file extensions
+        const group = directionGroups(sceneBeats, 0)[0]
+        const richPlan = prepareDirection(group, { config, lib: richLib, ko: true })
+        const decoded = decodeDirection(
+            { scenes: [{ id: 2, speaker: '유하', subject: '유하', face: '유하_사복_미소' }] },
+            richPlan
+        )
+        expect(decoded.cues[sceneBeats[1].token].face).toBe(richLib.byLabel.get('유하_사복_미소')?.key)
     })
 })
 

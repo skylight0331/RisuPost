@@ -3,12 +3,12 @@ import { hiddenTurns } from '../postTools/hiddenTurns'
 import { defaults, sceneFrom, sceneKey, type Scene } from './pixel/catalog'
 import type { ChatPixelSettings } from './pixelPreferences'
 import { sceneMarkers, sceneProse } from './sceneMarkers'
-import { inferScene } from './scenery'
+import { inferScene, isSceneTransitionLine, shouldResetWeather, type Hint } from './scenery'
 
-type Cue = { offset: number; patch: Partial<Scene> }
-type Plan = { cues: Cue[]; summary: Partial<Scene> }
+type Cue = { offset: number; patch: Hint; explicit?: boolean }
+type Plan = { cues: Cue[]; summary: Hint; explicit: boolean }
 type Row = Pick<Message, 'data' | 'role'>
-const empty: Plan = { cues: [], summary: {} }
+const empty: Plan = { cues: [], summary: {}, explicit: false }
 export const glyphs = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
 
 /** A tag closes the whole reply only when it's the sole, trailing tag.
@@ -19,25 +19,45 @@ export function scenePlan(raw: string, infer: boolean): Plan {
     if (!markers.length && !infer) return empty
     const prose = sceneProse(raw)
     const cues: Cue[] = []
-    const summary: Partial<Scene> = {}
+    const summary: Hint = {}
     let from = 0,
         offset = 0
-    function add(start: number, patch: Partial<Scene>) {
-        if (!patch.place && !patch.weather && !patch.time) return
+    function add(start: number, patch: Hint, explicit = false) {
+        if (!patch.place && !patch.weather && !patch.time && !patch.timeJump) return
         offset += glyphs(prose.slice(from, start)).length
         from = start
         Object.assign(summary, patch)
         if (cues.at(-1)?.offset === offset) Object.assign(cues.at(-1).patch, patch)
-        else cues.push({ offset, patch })
+        else cues.push({ offset, patch, explicit })
     }
     if (markers.length) {
-        for (const tag of markers) add(markers.length === 1 && !prose.slice(tag.end).trim() ? 0 : tag.start, tag.scene)
-    } else {
-        for (const line of prose.matchAll(/[^\r\n]+/g)) {
-            if (line[0].trim()) add(line.index, inferScene(line[0]))
+        for (const tag of markers) {
+            add(markers.length === 1 && !prose.slice(tag.end).trim() ? 0 : tag.start, tag.scene, true)
+        }
+        return { cues, summary, explicit: true }
+    }
+    // Segment narration by explicit scene breaks / movement transitions instead of
+    // switching backgrounds line-by-line while scrolling through one turn.
+    const lines = [...prose.matchAll(/[^\r\n]+/g)].filter((m) => m[0].trim())
+    if (!lines.length) return empty
+    let segStart = 0
+    const flush = (a: number, b: number) => {
+        if (a >= b) return
+        const block = lines
+            .slice(a, b)
+            .map((m) => m[0])
+            .join('\n')
+        const hint = inferScene(block)
+        add(lines[a].index ?? 0, hint, false)
+    }
+    for (let i = 1; i < lines.length; i++) {
+        if (isSceneTransitionLine(lines[i][0])) {
+            flush(segStart, i)
+            segStart = i
         }
     }
-    return { cues, summary }
+    flush(segStart, lines.length)
+    return { cues, summary, explicit: false }
 }
 
 // Bounded by the room's own message lifetime. Keep no reconstructed prose
@@ -59,8 +79,8 @@ export function sceneOffsets(text: string, infer: boolean, row: Row) {
     return cues.some((c) => c.offset > 0) ? { prose: glyphs(sceneProse(text)), cues } : undefined
 }
 
-/** Walk back only until each component has been supplied. Yield on long
- * histories and abandon work on room changes, scrolling or disabling. */
+/** Walk back until the active scene is resolved, respecting tag continuity and
+ * preventing stale inferred weather from leaking across day/location jumps. */
 export async function chatSceneAt(
     chat: Chat,
     greeting: Row,
@@ -74,6 +94,7 @@ export async function chatSceneAt(
     const infer = settings.mode === 'auto'
     const hidden = hiddenTurns(chat)
     const resolved: Partial<Scene> = {}
+    let blockWeatherCarry = false
     let start = performance.now()
     for (let i = Math.min(point.turn, chat.message.length - 1); i >= -1; i--) {
         if (performance.now() - start > 6) {
@@ -95,7 +116,7 @@ export async function chatSceneAt(
         )
             continue
         const plan = lookup(i < 0 ? greeting : m, infer)
-        let patch = plan.summary
+        let patch: Hint = plan.summary
         if (i === point.turn && point.offset !== Infinity) {
             patch = {}
             for (const cue of plan.cues) {
@@ -105,7 +126,24 @@ export async function chatSceneAt(
         }
         if (patch.place && !resolved.place) resolved.place = patch.place
         if (patch.time && !resolved.time) resolved.time = patch.time
-        if (patch.weather && !resolved.weather) resolved.weather = patch.weather
+        if (patch.weather && !resolved.weather && !blockWeatherCarry) {
+            const candidate: Scene = {
+                place: patch.place ?? resolved.place ?? base.place,
+                time: patch.time ?? resolved.time ?? base.time,
+                weather: patch.weather
+            }
+            const newerHint: Hint = {
+                place: resolved.place,
+                time: resolved.time
+            }
+            if (plan.explicit || !shouldResetWeather(candidate, newerHint)) {
+                resolved.weather = patch.weather
+            }
+        }
+        if (patch.timeJump && !resolved.weather) {
+            resolved.weather = 'clear'
+            blockWeatherCarry = true
+        }
         if (resolved.place && resolved.time && resolved.weather) break
     }
     return settings.fill || resolved.place || resolved.time || resolved.weather

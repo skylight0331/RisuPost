@@ -9,13 +9,17 @@ export type Playback = Display & {
     paused?: boolean
     pixelRatio?: number
     worker?: () => Worker
+    sharedWorker?: Worker
     onReady?: () => void
 }
+
+let nextWorkerToken = 1
 
 export function play(canvas: HTMLCanvasElement, scene: Scene, options: Playback = {}) {
     const context = canvas.getContext('2d', { alpha: false })
     if (!context) throw new Error('Canvas 2D unavailable')
     const ctx = context
+    const runToken = nextWorkerToken++
     let time = 1.23,
         prior = 0,
         id = 0,
@@ -27,7 +31,10 @@ export function play(canvas: HTMLCanvasElement, scene: Scene, options: Playback 
         busy = false,
         dirty = false,
         ready = false
-    let worker: Worker | undefined, stage: Stage | undefined, paint: ReturnType<typeof raster> | undefined
+    let worker: Worker | undefined,
+        ownsWorker = false,
+        stage: Stage | undefined,
+        paint: ReturnType<typeof raster> | undefined
     const fps = Math.max(1, Math.min(30, options.fps ?? 15))
     const canRun = () => !destroyed && !paused && !document.hidden && visible && !options.still
     function frameSize(w: number, h: number) {
@@ -48,7 +55,7 @@ export function play(canvas: HTMLCanvasElement, scene: Scene, options: Playback 
             busy = true
             const next = dirty ? stage : undefined
             dirty = false
-            worker.postMessage({ time, stage: next })
+            worker.postMessage({ time, stage: next, token: runToken })
             return
         }
         if (dirty || !paint) {
@@ -60,36 +67,57 @@ export function play(canvas: HTMLCanvasElement, scene: Scene, options: Playback 
         paint(time)
         received()
     }
-    function fallback() {
-        worker?.terminate()
+    function detachWorker() {
+        if (!worker) return
+        if (ownsWorker) worker.terminate()
+        else {
+            worker.onerror = null
+            worker.onmessageerror = null
+            worker.onmessage = null
+        }
         worker = undefined
+        ownsWorker = false
+    }
+    function fallback() {
+        detachWorker()
         busy = false
         dirty = true
         render()
     }
-    if (options.worker && typeof OffscreenCanvas === 'function') {
+    if ((options.sharedWorker || options.worker) && typeof OffscreenCanvas === 'function') {
         try {
-            worker = options.worker()
-            worker.onerror = fallback
-            worker.onmessageerror = fallback
-            worker.onmessage = ({ data }: MessageEvent<Send>) => {
-                if ('failed' in data) {
-                    fallback()
-                    return
+            if (options.sharedWorker) {
+                worker = options.sharedWorker
+                ownsWorker = false
+            } else if (options.worker) {
+                worker = options.worker()
+                ownsWorker = true
+            }
+            if (worker) {
+                worker.onerror = fallback
+                worker.onmessageerror = fallback
+                worker.onmessage = ({ data }: MessageEvent<Send>) => {
+                    if (data.token !== undefined && data.token !== runToken) {
+                        if ('bitmap' in data) data.bitmap.close()
+                        return
+                    }
+                    if ('failed' in data) {
+                        fallback()
+                        return
+                    }
+                    busy = false
+                    const bitmap = data.bitmap
+                    if (!destroyed && !dirty) {
+                        frameSize(bitmap.width, bitmap.height)
+                        ctx.drawImage(bitmap, 0, 0)
+                        received()
+                    }
+                    bitmap.close()
+                    if (dirty) render()
                 }
-                busy = false
-                const bitmap = data.bitmap
-                if (!destroyed && !dirty) {
-                    frameSize(bitmap.width, bitmap.height)
-                    ctx.drawImage(bitmap, 0, 0)
-                    received()
-                }
-                bitmap.close()
-                if (dirty) render()
             }
         } catch {
-            worker?.terminate()
-            worker = undefined
+            detachWorker()
         }
     }
     function resize() {
@@ -157,7 +185,7 @@ export function play(canvas: HTMLCanvasElement, scene: Scene, options: Playback 
             destroyed = true
             stop()
             clearTimeout(resizeTimer)
-            worker?.terminate()
+            detachWorker()
             paint = undefined
             observer?.disconnect()
             sizing?.disconnect()

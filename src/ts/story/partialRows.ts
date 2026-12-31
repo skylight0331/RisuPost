@@ -18,7 +18,7 @@ function completeRows(raw: string, kind: 'scenes' | 'panels') {
         start = -1,
         quoted = false
     const rows: unknown[] = []
-    for (; pos < input.length && rows.length < 32; pos++) {
+    for (; pos < input.length && rows.length < 512; pos++) {
         const c = input[pos]
         if (quoted) {
             if (c === '\\') pos++

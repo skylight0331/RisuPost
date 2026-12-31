@@ -177,13 +177,17 @@ export function sceneAlbum(
 ) {
     const out: AlbumShot[] = [],
         seen = new Set<string>()
+    const emotionPaths = new Set<string>()
+    for (const entry of lib.entries) {
+        if (entry.set === 'face' || entry.set === 'portrait') emotionPaths.add(entry.asset)
+    }
     for (let i = 0; i <= through && i < beats.length; i++) {
         const row = beats[i],
             cue = cues[row.token]
         if (cue?.art === 'none' || cue?.art === 'cast') continue
         const add = (plate: Plate) => {
             const key = plateKey(plate.image)
-            if (!key || seen.has(key)) return
+            if (!key || seen.has(key) || (plate.source === 'stage' && emotionPaths.has(key))) return
             seen.add(key)
             out.push({ ...plate, key, at: i, row, name: displaySpeaker(cue?.name ?? row.actor), caption: spoken(row) })
         }

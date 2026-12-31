@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ClapperboardIcon, EyeOffIcon, MountainIcon, UsersIcon, Volume2Icon } from '@lucide/svelte'
+    import { ClapperboardIcon, EyeOffIcon, LayoutGridIcon, MountainIcon, ScanFaceIcon, UsersIcon, Volume2Icon } from '@lucide/svelte'
     import { prefs, preferences } from 'src/ts/story/preferences'
     import type { StageSettings, StagePatch, SpellLook } from 'src/ts/story/stageSettings'
     import { schools } from 'src/ts/story/performance'
@@ -9,6 +9,7 @@
         config,
         change,
         open,
+        openCutout,
         hide,
         preview,
         tab = $bindable(0)
@@ -16,7 +17,8 @@
         ko: boolean
         config: StageSettings
         change: (patch: StagePatch) => void
-        open: (name: 'backdrop' | 'cast' | 'model' | 'sound') => void
+        open: (name: 'backdrop' | 'cast' | 'design' | 'model' | 'sound') => void
+        openCutout?: () => void
         hide: () => void
         preview: () => void
         tab: number
@@ -50,9 +52,13 @@
     <div class="vn-links">
         <button onclick={() => open('model')}><ClapperboardIcon size={16} />{t('AI 연출', 'AI direction')}</button>
         <button onclick={() => open('cast')}><UsersIcon size={16} />{t('등장인물', 'Cast')}</button>
+        {#if openCutout}
+            <button onclick={openCutout}><ScanFaceIcon size={16} />{t('누끼 조정', 'Cutout')}</button>
+        {/if}
         <button onclick={() => open('backdrop')}><MountainIcon size={16} />{t('배경 설정', 'Backdrop settings')}</button
         >
         <button onclick={() => open('sound')}><Volume2Icon size={16} />{t('소리와 음성', 'Audio & voice')}</button>
+        <button onclick={() => open('design')}><LayoutGridIcon size={16} />{t('화면 모양', 'Stage designs')}</button>
     </div>
     <div class="vn-choice">
         {#each [['대사', 'Text'], ['화면', 'Stage'], ['효과', 'Effects'], ['조작', 'Input'], ['채팅', 'Chat']] as item, i}
@@ -83,8 +89,8 @@
                 ><input
                     type="checkbox"
                     checked={!!config.textDelay}
-                    onchange={(e) => change({ textDelay: e.currentTarget.checked ? 25 : 0 })}
-                />{t('타이핑 효과', 'Typewriter effect')}</label
+                    onchange={(e) => change({ textDelay: e.currentTarget.checked ? 18 : 0 })}
+                />{t('타이핑 효과 (차례대로 출력)', 'Typewriter effect')}</label
             >
             {#if config.textDelay}
                 {@render stageField('textDelay', '한 글자당 시간', 'Delay per glyph', 5, 105, 'ms', 5)}

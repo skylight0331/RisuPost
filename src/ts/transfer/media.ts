@@ -39,7 +39,9 @@ export function embeddedData(url: string) {
     if (!/^data:(image|video|audio)\/[\w+.-]+;base64,/i.test(url) || url.length > MAX_MEDIA * 1.4) return
     try {
         const bin = atob(url.slice(url.indexOf(',') + 1))
-        return Uint8Array.from(bin, (v) => v.charCodeAt(0))
+        const out = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+        return out
     } catch {
         return
     }
@@ -71,15 +73,18 @@ export class Attachments {
         private assets?: AssetTransfer
     ) {}
 
+    private ensureDiskInlays() {
+        if (this.indexed) return
+        for (const name of this.source.archive.files.keys()) {
+            const m = /^inlays\/([\w-]+)\.(?:jpe?g|webp|gif|png|avif|wav|mp3|mp4|ogg|webm)$/i.exec(name)
+            if (m) this.diskInlays.set(m[1], name)
+        }
+        this.indexed = true
+    }
+
     private async inlay(id: string) {
         if (!idPattern.test(id)) return
-        if (!this.indexed) {
-            for (const name of this.source.archive.files.keys()) {
-                const m = /^inlays\/([\w-]+)\.(?:jpe?g|webp|gif|png|avif|wav|mp3|mp4|ogg|webm)$/i.exec(name)
-                if (m) this.diskInlays.set(m[1], name)
-            }
-            this.indexed = true
-        }
+        this.ensureDiskInlays()
         const path = this.diskInlays.get(id)
         if (path) return bytes(this.source.archive.files.get(path), MAX_MEDIA)
         const data = await this.source.media('inlay/' + id)
@@ -96,7 +101,8 @@ export class Attachments {
     private reader(key: string, inlay: boolean, data: Uint8Array, checksum: string, reuse: boolean) {
         if (!reuse && (this.source.archive.fetchKey || this.cached + data.length <= this.cacheLimit)) {
             this.cached += data.length
-            const copy = new Uint8Array(data)
+            const copy =
+                data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data : new Uint8Array(data)
             return async () => copy
         }
         return this.verifiedReader(key, inlay, checksum)
@@ -188,6 +194,34 @@ export class Attachments {
         this.lists = []
     }
 
+    private async resolveInlays(ids: string[], owner?: Attachment['owner']) {
+        const unique: string[] = []
+        const seen = new Set<string>()
+        for (const id of ids) {
+            if (!id || seen.has(id) || this.refs.has('i:' + id) || this.absent.has('i:' + id)) continue
+            seen.add(id)
+            unique.push(id)
+        }
+        if (!unique.length) return
+        if (unique.length === 1) {
+            await this.resolve(unique[0], true, owner)
+            return
+        }
+        this.ensureDiskInlays()
+        await mapFiles(
+            unique,
+            async (id) => {
+                this.signal.throwIfAborted()
+                await this.resolve(id, true, owner)
+            },
+            (id) => {
+                const path = this.diskInlays.get(id)
+                return (path ? this.source.archive.files.get(path)?.size : undefined) ?? 512 * 1024
+            },
+            16
+        )
+    }
+
     async rewrite(raw: Raw, owner?: Attachment['owner']) {
         for (const k of ['image', 'icon', 'customBackground']) {
             if (typeof raw[k] !== 'string' || !raw[k]) continue
@@ -217,8 +251,13 @@ export class Attachments {
             }
         }
         scan(raw)
+        if (!fields.length) return
+        const inlayIds: string[] = []
         for (const [item, key] of fields) {
-            for (const m of item[key].matchAll(token)) await this.resolve(m[2], true, owner)
+            for (const m of item[key].matchAll(token)) inlayIds.push(m[2])
+        }
+        await this.resolveInlays(inlayIds, owner)
+        for (const [item, key] of fields) {
             item[key] = item[key].replace(token, (_v: string, kind: string, id: string) => {
                 const renamed = this.refs.get('i:' + id)
                 return renamed ? '{{' + kind + '::' + renamed + '}}' : '[image unavailable]'
@@ -226,22 +265,37 @@ export class Attachments {
         }
     }
     async art(raw: Raw, chat: Chat, ids: Map<string, string>, charId: string) {
-        if (!array(raw.postArt?.items).length) return
+        const rawArts = array(raw.postArt?.items)
+        if (!rawArts.length) return
+        const owner = { charId, chatId: chat.id }
+        const toResolve: string[] = []
+        for (const art of rawArts) {
+            const old = artId(art?.ref)
+            if (old) toResolve.push(old)
+            const comic = comicPage(art?.comic)
+            if (comic) {
+                for (const f of comic.frames) {
+                    const frameId = artId(f.ref)
+                    if (frameId) toResolve.push(frameId)
+                }
+            }
+        }
+        await this.resolveInlays(toResolve, owner)
         const items: Illustration[] = []
         const messages = new Map(chat.message.map((m) => [m.chatId, m]))
         const originals = new Map<string, Chat['message'][number]>(raw.message.map((m: Raw) => [m.chatId, m]))
-        const mapped = async (ref: string) => {
+        const mapped = (ref: string) => {
             const old = artId(ref)
             if (!old) return ''
-            const id = await this.resolve(old, true, { charId, chatId: chat.id })
+            const id = this.refs.get('i:' + old)
             return id ? '{{inlay::' + id + '}}' : ''
         }
-        for (const art of array(raw.postArt?.items)) {
-            const ref = await mapped(art?.ref)
+        for (const art of rawArts) {
+            const ref = mapped(art?.ref)
             if (!ref) continue
             let comic = comicPage(art.comic)
             if (comic) {
-                for (const f of comic.frames) f.ref = await mapped(f.ref)
+                for (const f of comic.frames) f.ref = mapped(f.ref)
                 comic = comicPage(comic)
             }
             const source = messages.get(ids.get(art.source?.id))

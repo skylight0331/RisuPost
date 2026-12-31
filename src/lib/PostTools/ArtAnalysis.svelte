@@ -63,7 +63,7 @@
                         </p>{/if}
                     <details>
                         <summary>{t('입력 원문', 'Raw input')}</summary>
-                        <pre>{JSON.stringify(data, null, 2)}</pre>
+                        <pre>{JSON.stringify(preview.wireInput ?? data, null, 2)}</pre>
                     </details>
                 {/if}
             </div>

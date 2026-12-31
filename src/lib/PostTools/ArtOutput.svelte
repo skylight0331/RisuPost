@@ -4,7 +4,7 @@
     import { panelGrid } from 'src/ts/postTools/comic'
     import { comicLayout, maxPanels, panelLabel, panelRange, readingOrder } from 'src/ts/postTools/panelOptions'
     import type { IllustrationLook } from 'src/ts/postTools/illustrations'
-    import type { ArtOptions } from 'src/ts/postTools/artOptions'
+    import { sceneCountLabel, sceneCountRange, type ArtOptions } from 'src/ts/postTools/artOptions'
 
     let { ko, options = $bindable(), look = $bindable(), shape }: {
         ko:boolean, options:ArtOptions, look:IllustrationLook, shape:boolean
@@ -24,6 +24,9 @@
     const autoCount = $derived(options.panels === 'auto')
     const range = $derived(panelRange(options.panels))
     let custom = $state({ min:2, max:4 })
+    const autoScenes = $derived(options.sceneCount === 'auto')
+    const sceneRange = $derived(sceneCountRange(options.sceneCount))
+    let customScenes = $state({ min:1, max:3 })
     const previewCount = $derived(Math.max(range.min,Math.min(3,range.max)))
     const grid = $derived(panelGrid({
         layout: comicLayout(options.layout, previewCount, look.orientation),
@@ -39,6 +42,23 @@
             custom = { ...range }
             options.panels = 'auto'
         } else options.panels = { ...custom }
+    }
+    function setSceneBound(side: 'min'|'max', event: Event) {
+        const n = Number((event.currentTarget as HTMLSelectElement).value)
+        const next = side === 'min' ? { min:n, max:Math.max(n,sceneRange.max) } : { min:Math.min(n,sceneRange.min), max:n }
+        options.sceneCount = next
+        options.moments = next.min === next.max ? next.min : 0
+    }
+    function sceneMode(auto: boolean) {
+        if (auto === autoScenes) return
+        if (auto) {
+            customScenes = { ...sceneRange }
+            options.sceneCount = 'auto'
+            options.moments = 0
+        } else {
+            options.sceneCount = { ...customScenes }
+            options.moments = customScenes.min === customScenes.max ? customScenes.min : 0
+        }
     }
 </script>
 
@@ -108,26 +128,49 @@
         <div class="compact-flow">
             <h4>{t('삽화 버튼을 누르면','When you press Illustrate')}</h4>
             <div class="choice modes">
-                <button aria-pressed={options.creation==='instant'} onclick={()=>options.creation='instant'}>{t('바로 그리기','Draw now')}</button>
+                <button aria-pressed={options.creation==='instant'} onclick={()=>options.creation='instant'}>{t('자동 바로 생성','Auto draw')}</button>
                 <button aria-pressed={options.creation==='review'} onclick={()=>options.creation='review'}>{t('보고 그리기','Review')}</button>
-                <button aria-pressed={options.creation==='series'} onclick={()=>options.creation='series'}>{t('문단별 삽화','By paragraph')}</button>
+                <button aria-pressed={options.creation==='series'} onclick={()=>options.creation='series'}>{t('문단별 편집','Edit beats')}</button>
             </div>
-            {#if options.creation==='series'}
-                <label>{t('한 답변에서 고를 장면 수','Moments per reply')}
-                    <select aria-label={t('한 답변에서 고를 장면 수','Moments per reply')} bind:value={options.moments}>
-                        <option value={0}>{t('자동 · 최대 6장','Auto · up to 6')}</option>
-                        {#each counts as n}<option value={n}>{n}{t('장','')}</option>{/each}
-                    </select>
-                </label>
-                <small class="sub">{t('장면마다 구도와 인물을 따로 정하고 해당 문단에 한 장씩 붙여요. 같은 문단은 한 번만 골라요.','Pick distinct moments, stage them separately, and attach one image at each paragraph.')}</small>
-            {:else if options.creation==='review'}
+            {#if options.creation==='review'}
                 <small class="sub">{t('그리기 전에 구도, 표정, 옷, 참조 이미지와 실제 보낼 내용을 확인해요.','Check the shot, expressions, outfits, references, and prompt before drawing.')}</small>
             {:else}
-            <h4>{t('메시지당 시안 수','Variations per message')}</h4>
-            <div class="choice">
-                {#each [1,2,3,4] as n}<button aria-pressed={options.variants === n} onclick={() => options.variants = n}>{n}{t('장','')}</button>{/each}
-            </div>
-            {#if options.variants > 1}<p class="sub">{t('첫 그림만 대화에 붙이고 모두 보관함에 저장합니다.','The first appears in chat. All are saved to the gallery.')}</p>{/if}
+                <div class="compact-flow">
+                    <div class="line spread">
+                        <h4>{t('삽화 장수 범위','Image count')}</h4>
+                        <span class="range-count" aria-live="polite">{sceneCountLabel(options.sceneCount)}{t('장',sceneRange.max === 1 ? ' image' : ' images')}</span>
+                    </div>
+                    <div class="choice" role="group" aria-label={t('삽화 장수 범위','Image count')}>
+                        <button aria-pressed={!autoScenes} onclick={() => sceneMode(false)}>{t('범위 지정','Set range')}</button>
+                        <button aria-pressed={autoScenes} onclick={() => sceneMode(true)}>{t('자동 · 1–6','Auto · 1–6')}</button>
+                    </div>
+                    {#if !autoScenes}
+                        <div class="pair">
+                            <label>{t('최소 장수','Min images')}
+                                <select aria-label={t('최소 장수','Min images')} value={sceneRange.min} onchange={e => setSceneBound('min',e)}>
+                                    {#each counts as n}<option value={n}>{n}{t('장','')}</option>{/each}
+                                </select>
+                            </label>
+                            <label>{t('최대 장수','Max images')}
+                                <select aria-label={t('최대 장수','Max images')} value={sceneRange.max} onchange={e => setSceneBound('max',e)}>
+                                    {#each counts as n}<option value={n}>{n}{t('장','')}</option>{/each}
+                                </select>
+                            </label>
+                        </div>
+                    {/if}
+                    {#if options.creation==='instant'}
+                        <small class="sub">{t('버튼 한 번으로 AI가 1회 호출해 삽입 문단·구도·등장인물·의상을 정하고, 설정한 장수 범위대로 삽화를 바로 생성합니다. 두 값을 같게 두면 장수가 고정됩니다.','One click calls the AI once to pick insertion paragraphs, framing, cast, and outfits within this range, then generates and places all images automatically.')}</small>
+                    {:else}
+                        <small class="sub">{t('문단별 편집에서 AI가 1회 호출로 고를 장면 수 범위입니다. 연출을 확인한 뒤 한 장씩 또는 한번에 그릴 수 있어요.','Range for single-call scene planning in the beat editor. Review and draw one by one or all at once.')}</small>
+                    {/if}
+                </div>
+                {#if options.creation==='instant' && !autoScenes && sceneRange.min === 1 && sceneRange.max === 1}
+                    <h4>{t('1장 시안 수','Variations')}</h4>
+                    <div class="choice">
+                        {#each [1,2,3,4] as n}<button aria-pressed={options.variants === n} onclick={() => options.variants = n}>{n}{t('장','')}</button>{/each}
+                    </div>
+                    {#if options.variants > 1}<p class="sub">{t('첫 그림만 해당 문단에 붙이고 모두 보관함에 저장합니다.','The first attaches to the paragraph. All are saved to the gallery.')}</p>{/if}
+                {/if}
             {/if}
         </div>
     {/if}

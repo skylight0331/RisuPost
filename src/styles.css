@@ -850,6 +850,11 @@ html.rp-low-spec *::after {
   -webkit-backdrop-filter: none !important;
   scroll-behavior: auto !important;
 }
+html.rp-low-spec .rp-turn,
+html.rp-low-spec .rp-turn-body {
+  filter: none !important;
+  text-shadow: none !important;
+}
 
 /* Immersion / Novel Reader Mode & Reading Profiles */
 html.rp-reading-active .chattext {
@@ -871,13 +876,24 @@ html.rp-reading-immersion .rs-sidebar {
 html.rp-reading-amoled .rp-thread {
   --risu-theme-bgcolor: #0a0a0c !important;
   --risu-theme-darkbg: #000000 !important;
+  --risu-theme-selected: #18181f !important;
   --risu-theme-borderc: #222228 !important;
   --risu-theme-darkborderc: #1c1c22 !important;
+  --risu-theme-textcolor: #e6e7ec !important;
+  --risu-theme-textcolor2: #9ba0ad !important;
   --color-bgcolor: #0a0a0c !important;
   --color-darkbg: #000000 !important;
+  --color-selected: #18181f !important;
   --color-borderc: #222228 !important;
   --color-darkborderc: #1c1c22 !important;
+  --color-textcolor: #e6e7ec !important;
+  --color-textcolor2: #9ba0ad !important;
+  --FontColorStandard: #e6e7ec !important;
+  --FontColorItalic: #b6bcc9 !important;
+  --FontColorQuote1: #c7d9ff !important;
+  --FontColorQuote2: #b9e5d1 !important;
   background-color: #000000 !important;
+  color: #e6e7ec !important;
 }
 html.rp-reading-sepia .rp-thread {
   --risu-theme-bgcolor: #faf4e4 !important;
@@ -905,4 +921,53 @@ html.rp-reading-sepia .rp-thread .chattext,
 html.rp-reading-sepia .rp-thread .chattext p,
 html.rp-reading-sepia .rp-thread .risu-chat {
   color: #2c2419 !important;
+}
+
+/* Per-device chat message font override (src/ts/gui/chatFont.svelte.ts).
+   Overrides classic UI and all New UI theme chat body fonts while preserving
+   code blocks, KaTeX math, and surrounding app chrome. */
+html[data-rp-chat-font="1"] .chattext,
+html[data-rp-chat-font="1"] .nu-root .rp-turn-body,
+html[data-rp-chat-font="1"] .nu-root [data-role] .rp-turn-body,
+html[data-rp-chat-font="1"] .nu-root .rp-turn-body .chattext,
+html[data-rp-chat-font="1"] .nu-root .rp-turn-body .chattext > p {
+  --risu-font-family: var(--rp-chat-font);
+  font-family: var(--rp-chat-font) !important;
+}
+html[data-rp-chat-font="1"] .chattext :where(pre, code, kbd, samp) {
+  --risu-font-family: var(--rp-mono, ui-monospace, "Cascadia Mono", Consolas, "D2Coding", monospace);
+  font-family: var(--risu-font-family) !important;
+}
+html[data-rp-chat-font="1"] .chattext :where(.katex, .katex *) {
+  --risu-font-family: initial;
+  font-family: KaTeX_Main, "Times New Roman", serif !important;
+}
+html[data-rp-chat-font-weight] .chattext,
+html[data-rp-chat-font-weight] .nu-root .rp-turn-body .chattext {
+  font-weight: var(--rp-chat-font-weight);
+}
+html[data-rp-chat-font-weight="600"] .chattext :where(strong, b) {
+  font-weight: 800;
+}
+
+.rp-msg-story-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 10px 2px;
+}
+.rp-msg-story-bar:empty {
+  display: none;
+}
+.rp-msg-story-bar .post-art-actions button.button-icon-illustration svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* chat-view-fold injects a redundant circular scroll-to-bottom button;
+   RisuPost already provides built-in scroll controls (rp-scroll-controls). */
+[x-cvf-bottom-btn] {
+  display: none !important;
+  pointer-events: none !important;
 }

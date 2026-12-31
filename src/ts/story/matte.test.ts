@@ -40,16 +40,38 @@ describe('VN portrait masks', () => {
         expect(draw(true).alpha[at(64, 90)]).toBe(255)
         expect(pixels[at(64, 90) * 4 + 3]).toBe(255)
     })
-    it('uses a soft edge and an independent outline, including native transparency', () => {
+    it('uses a soft edge and an independent rounded white outline, including native transparency', () => {
         const pixels = create()
         const m = matte(pixels, width, height, { ...opt, outline: 5, feather: 2 })
         expect(m.border[at(35, 40)]).toBe(255)
         expect(m.alpha[at(35, 40)]).toBeGreaterThan(0)
         expect(m.alpha[at(35, 40)]).toBeLessThan(255)
+        // Octagonal outline rounds far diagonal corners instead of forming a hard square
+        expect(m.border[at(31, 5)]).toBe(0)
         for (let i = 0; i < width * height; i++) if (i % width < 20) pixels[i * 4 + 3] = 0
         const next = matte(pixels, width, height, opt)
         expect(next.alpha[at(0, 179)]).toBe(0)
         expect(next.alpha[at(80, 179)]).toBe(255)
+    })
+    it('removes smooth gradient backdrops with Cutout v2 planar model', () => {
+        const grad = new Uint8ClampedArray(width * height * 4)
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const r = Math.round(220 + (x / width) * 28)
+                const g = Math.round(225 + (y / height) * 24)
+                const b = Math.round(235 + ((x + y) / (width + height)) * 18)
+                grad.set([r, g, b, 255], (y * width + x) * 4)
+            }
+        }
+        // Dark character silhouette in center touching bottom
+        for (let y = 24; y < height; y++) {
+            for (let x = 44; x < 116; x++) grad.set([38, 30, 52, 255], (y * width + x) * 4)
+        }
+        const m = matte(grad, width, height, opt)
+        expect(m.alpha[at(2, 2)]).toBe(0)
+        expect(m.alpha[at(157, 170)]).toBe(0)
+        expect(m.alpha[at(80, 80)]).toBe(255)
+        expect(m.alpha[at(80, 179)]).toBe(255)
     })
     it('preserves headroom and left/right order on tall and wide screens', () => {
         const b = { ...frameBounds, top: 0.13, center: 0.63, head: 0.23, opaque: false }

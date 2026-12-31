@@ -17,10 +17,13 @@ const latest = (room: Chat) =>
 
 describe('pixel background switches', () => {
     it('keeps the chat opt-in and normalizes malformed device preferences', () => {
-        expect(chatPixelSettings()).toMatchObject({ enabled: false, dim: 64, mode: 'auto', quality: 'auto' })
+        expect(chatPixelSettings()).toMatchObject({ enabled: false, dim: 64, blur: 0, mode: 'auto', quality: 'auto' })
         expect(chatPixelSettings({ dim: 0 }).dim).toBe(0)
         expect(chatPixelSettings({ dim: 109 }).dim).toBe(100)
         expect(chatPixelSettings({ dim: NaN }).dim).toBe(64)
+        expect(chatPixelSettings({ blur: 3.4 }).blur).toBe(3.5)
+        expect(chatPixelSettings({ blur: 25 }).blur).toBe(12)
+        expect(chatPixelSettings({ blur: -2 }).blur).toBe(0)
         expect(chatPixelSettings({ fallback: 'https://example.com/invalid' }).fallback).toBe(
             chatPixelSettings().fallback
         )

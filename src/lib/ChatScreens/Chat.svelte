@@ -95,12 +95,13 @@
 
 <script lang="ts">
     import ArtButton from '../PostTools/ArtButton.svelte'
-    import { illustrationAction } from 'src/ts/postTools/artActivity'
+    import { artJobs, illustrationAction } from 'src/ts/postTools/artActivity'
     import { branchChat } from "src/ts/chatClone";
     import { recordBranchLink } from "src/ts/chatManage/branchTree";
     import { pushChatUndo } from "src/ts/chatManage/undoStack.svelte";
+    import { trackChatForSave } from "src/ts/storage/saveLoop.svelte";
     import { inlineIllustrations } from "src/ts/postTools/illustrations"
-    import { ArrowLeft, ArrowLeftRightIcon, ArrowRight, BookmarkIcon, BotIcon, CopyIcon, PowerOff, GitBranch, HamburgerIcon, LanguagesIcon, MenuIcon, PencilIcon, RefreshCcwIcon, SplitIcon, TrashIcon, UserIcon, Volume2Icon, Scissors, EyeOff } from "@lucide/svelte"
+    import { ArrowLeft, ArrowLeftRightIcon, ArrowRight, BookmarkIcon, BotIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, PaintbrushIcon, PowerOff, GitBranch, HamburgerIcon, LanguagesIcon, MenuIcon, PencilIcon, RefreshCcwIcon, SparklesIcon, SplitIcon, TrashIcon, UserIcon, Volume2Icon, Scissors, EyeOff } from "@lucide/svelte"
     import { aiLawApplies, changeChatTo, foldChatToMessage, getFileSrc, createChatCopyName } from "src/ts/globalApi.svelte"
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme"
     import { innerHeight } from "svelte/reactivity/window"
@@ -119,7 +120,8 @@
     import { v4 as uuidv4, v4 } from 'uuid'
     import { language } from "../../lang"
     import { alertClear, alertConfirm, alertConfirmMulti, alertInput, alertRequestData, alertWait, notifyInfo, notifySuccess, type AlertAction } from "../../ts/alert"
-    import { ParseMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
+    import { ParseMarkdown, inlayIdForUrl, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
+    import { copyImageBlobToClipboard, downloadImageBlob, fetchImgElementBlob, inlayIdFromImg, removeImageFromMessageData } from "src/ts/postTools/chatImageMenu"
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { getShownCharacter, type MessageGenerationInfo, type StreamingDisplayOptimizationMode } from "../../ts/storage/database.svelte"
     import { cloneVars, getTurnSnapshots, replaceTurnSnapshots, snapshotsForMessages } from "src/ts/chatTools/rpgStateSnapshots"
@@ -141,6 +143,7 @@
     import { bottomButtonsWanted, themeHasTopButtonRow } from "./messageButtons";
     import { contextMenu } from "src/lib/UI/ContextMenu/contextMenuAction";
     import { messageMenuEntries } from "src/ts/contextMenus/entries";
+    import { tidyEntries, type MenuEntry } from "src/lib/UI/ContextMenu/menuModel";
 
     let translating = $state(false)
     let editMode = $state(false)
@@ -148,7 +151,7 @@
     let retranslate = $state(false)
     let editTranslationMode = $state(false)
     let loadingTranslationEdit = $state(false)
-    import { editingTurns } from 'src/ts/sync/screenRest.svelte'
+    import { editingTurns, screenRest } from 'src/ts/sync/screenRest.svelte'
     $effect(() => {
         if (!editMode && !editTranslationMode && !loadingTranslationEdit) return
         editingTurns.update(n => n + 1)
@@ -229,7 +232,7 @@
         return Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 5) : undefined
     })
     const inlineArt = $derived.by(() => {
-        if (idx < 0 || DBState.db.hideAllImages) return
+        if (idx < 0 || DBState.db.hideAllImages || isStreaming || isOptimizedStreamingMessage) return
         const room = selectedChat
         if (!room?.postArt) return
         return inlineIllustrations(room, room.message[idx])
@@ -716,6 +719,141 @@
             toggleCutAbove: () => { void toggleCutAbove() },
             remove: () => { void rm() },
         })
+    }
+
+    function chatImageMenu(imgEl: HTMLElement): MenuEntry[] {
+        if (!(imgEl instanceof HTMLImageElement)) return []
+        const imageNode = imgEl
+        if (imageNode.closest('[data-risu-art]')) return []
+        const rect = imageNode.getBoundingClientRect()
+        if (rect.width > 0 && rect.width < 28 && rect.height > 0 && rect.height < 28) return []
+        const ko = DBState.db.language === 'ko'
+        const src = imageNode.currentSrc || imageNode.getAttribute('src') || ''
+        if (!src) return []
+        const inlayId = inlayIdFromImg(imageNode, inlayIdForUrl)
+        const alt = imageNode.getAttribute('alt') || undefined
+        const canEditMsg =
+            idx >= 0 &&
+            !!currentMsg &&
+            !isStreaming &&
+            !isOptimizedStreamingMessage &&
+            !editMode &&
+            !editTranslationMode
+        const removalPreview = canEditMsg
+            ? removeImageFromMessageData(currentMsg.data, { inlayId, src, alt })
+            : null
+        const baseName = (alt?.trim() || inlayId || 'chat-image').replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 48) || 'chat-image'
+        const pickedBlock = bodyRoot && !translated && !translating ? blockOf(bodyRoot, imageNode) : undefined
+
+        async function saveImage() {
+            try {
+                const { blob, ext } = await fetchImgElementBlob(imageNode, inlayIdForUrl)
+                await downloadImageBlob(blob, baseName, ext)
+                notifySuccess(ko ? '이미지를 저장했어요.' : 'Image saved.')
+            } catch {
+                notifyInfo(ko ? '이미지를 불러오지 못했어요.' : 'Could not load image.')
+            }
+        }
+
+        async function copyImage() {
+            try {
+                const { blob } = await fetchImgElementBlob(imageNode, inlayIdForUrl)
+                await copyImageBlobToClipboard(blob)
+                notifySuccess(ko ? '이미지를 복사했어요.' : 'Image copied.')
+            } catch {
+                notifyInfo(ko ? '클립보드 복사를 지원하지 않는 환경이에요.' : 'Clipboard image copy is not supported here.')
+            }
+        }
+
+        async function deleteImage() {
+            if (!canEditMsg || !selectedChar || !selectedChat) return
+            const targetChar = selectedChar
+            const targetChat = selectedChat
+            const targetMsg = currentMsg
+            const ok = await alertConfirm(
+                ko ? '이 그림을 메시지에서 삭제할까요?' : 'Remove this image from the message?'
+            )
+            if (!ok) return
+            const msg = targetChat.message[idx]
+            if (!msg || msg !== targetMsg) return
+            const res = removeImageFromMessageData(msg.data, { inlayId, src, alt })
+            if (!res.removed) {
+                notifyInfo(ko ? '원본 메시지에서 해당 그림을 찾지 못했어요.' : 'Could not locate this image in the message.')
+                return
+            }
+            pushChatUndo(
+                targetChar.chaId,
+                targetChat.id,
+                targetChat.message,
+                ko ? '그림 삭제' : 'Image removed'
+            )
+            replaceTurnSnapshots(
+                targetChat.id,
+                getTurnSnapshots(targetChat.id).filter((s) => s.turnIndex < idx)
+            )
+            message = res.next
+            msg.data = res.next
+            if (msg.swipes && msg.swipeId !== undefined) {
+                msg.swipes[msg.swipeId] = res.next
+            }
+            trackChatForSave(targetChar.chaId, targetChat.id)
+            chatBodyRevision += 1
+            notifySuccess(ko ? '그림을 삭제했어요.' : 'Image removed.')
+        }
+
+        const artLocked = !selectedChat || artJobs.has(selectedChat) || screenRest.resting
+        const entries: (MenuEntry | null | false | undefined)[] = [
+            {
+                id: 'chat-img-open',
+                label: ko ? '새 탭에서 크게 보기' : 'Open image in new tab',
+                icon: ExternalLinkIcon,
+                onSelect: () => {
+                    window.open(src, '_blank', 'noopener,noreferrer')
+                }
+            },
+            {
+                id: 'chat-img-save',
+                label: ko ? '원본 저장' : 'Save image',
+                icon: DownloadIcon,
+                onSelect: () => { void saveImage() }
+            },
+            {
+                id: 'chat-img-copy',
+                label: ko ? '이미지 복사' : 'Copy image',
+                icon: CopyIcon,
+                onSelect: () => { void copyImage() }
+            },
+            canDraw ? { type: 'separator' } : null,
+            canDraw && currentMsg?.chatId
+                ? {
+                      id: 'chat-img-stage-art',
+                      label: ko ? '이 문단에 삽화 그리기' : 'Illustrate this paragraph',
+                      icon: PaintbrushIcon,
+                      disabled: artLocked,
+                      onSelect: () => { void stageIllustration(pickedBlock) }
+                  }
+                : null,
+            canDraw
+                ? {
+                      id: 'chat-img-auto-art',
+                      label: ko ? '자동 삽화 생성' : 'Auto-illustrate reply',
+                      icon: SparklesIcon,
+                      disabled: artLocked,
+                      onSelect: () => { void drawIllustration() }
+                  }
+                : null,
+            removalPreview?.removed ? { type: 'separator' } : null,
+            removalPreview?.removed
+                ? {
+                      id: 'chat-img-delete',
+                      label: ko ? '이 그림 삭제' : 'Delete image',
+                      icon: TrashIcon,
+                      danger: true,
+                      onSelect: () => { void deleteImage() }
+                  }
+                : null
+        ]
+        return tidyEntries(entries)
     }
 
     async function edit(){
@@ -1217,6 +1355,13 @@
             class:hidden={editTranslationMode}
             class:prose-invert={$ColorSchemeTypeStore === 'dark'}
             bind:this={bodyRoot}
+            use:contextMenu={{
+                itemSelector: 'img',
+                items: chatImageMenu,
+                native: ['editable', 'selection'],
+                touchText: '.chattext',
+                label: DBState.db.language === 'ko' ? '그림 메뉴' : 'Image menu'
+            }}
             onclick={(event) => {
             if((event.target as Element)?.closest('[data-rp-editor]'))return
             if(DBState.db.clickToEdit && idx > -1 && !isOptimizedStreamingMessage){
@@ -1257,12 +1402,16 @@
                         root={translated || translating ? undefined : bodyRoot} />
                 {/await}
             {/if}
-            {#if canDraw && DBState.db.theme !== ''}
-                <ArtButton chat={selectedChat} at={idx} id={currentMsg.chatId} ko={DBState.db.language === 'ko'} draw={drawIllustration} />
-            {/if}
         {/if}
-        {#if showVisualNovel}
-            <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel}/>
+        {#if (!editMode && !editTranslationMode && canDraw && DBState.db.theme !== '') || showVisualNovel}
+            <div class="rp-msg-story-bar">
+                {#if !editMode && !editTranslationMode && canDraw && DBState.db.theme !== ''}
+                    <ArtButton chat={selectedChat} at={idx} id={currentMsg.chatId} ko={DBState.db.language === 'ko'} draw={drawIllustration} />
+                {/if}
+                {#if showVisualNovel}
+                    <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel}/>
+                {/if}
+            </div>
         {/if}
         {#if canEditParagraph && bodyRoot}
             <ParagraphTools bind:this={paragraphTools} root={bodyRoot} chat={selectedChat} cha={selectedChar.chaId} at={idx}

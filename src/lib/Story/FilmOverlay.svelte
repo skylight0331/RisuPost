@@ -14,7 +14,7 @@
         power: number
         paused: boolean
     } = $props()
-    const count = $derived(cue.foreground === 'rain' ? 36 : cue.foreground === 'petals' ? 16 : 23)
+    const count = $derived(cue.foreground === 'rain' ? 24 : cue.foreground === 'petals' ? 14 : 16)
 </script>
 
 {#if power > 0}
@@ -68,6 +68,7 @@
         z-index: -1;
         opacity: var(--amount);
         isolation: isolate;
+        contain: strict;
     }
     .air i {
         position: absolute;
@@ -80,6 +81,7 @@
         border-radius: 50%;
         scale: var(--size);
         rotate: var(--turn);
+        will-change: transform, opacity;
         animation: drift calc(var(--rate) * var(--travel)) linear infinite;
         animation-delay: calc(var(--travel) * var(--rate) * var(--gap) * -1);
     }
@@ -87,7 +89,9 @@
         --travel: 7.4s;
     }
     [data-foreground='snow'] i {
-        box-shadow: 0 0 6px #edfbff;
+        background: radial-gradient(circle, #ffffff 35%, #edfbff88 70%, transparent 100%);
+        width: 7px;
+        height: 7px;
     }
     [data-foreground='petals'] i {
         width: 12px;
@@ -110,20 +114,18 @@
         --travel: 4.8s;
     }
     [data-foreground='embers'] i {
-        width: 3px;
-        height: 6px;
-        background: #ffcca6;
-        box-shadow: 0 0 7px #fd6639;
+        width: 5px;
+        height: 8px;
+        background: radial-gradient(circle, #fff0d4 35%, #fd6639aa 75%, transparent 100%);
         animation-name: rise;
     }
     [data-foreground='dust'] {
         --travel: 15s;
     }
     [data-foreground='dust'] i {
-        width: 3px;
-        height: 3px;
-        background: #fff2cb99;
-        box-shadow: 0 0 6px #ffe3c3;
+        width: 5px;
+        height: 5px;
+        background: radial-gradient(circle, #fff2cbcc 35%, #ffe3c366 75%, transparent 100%);
         animation-name: rise;
     }
     .change {

@@ -120,7 +120,11 @@ export function speaker(line: Passage) {
         /다[.。…](?:[.。…]*[)'”’]*)$/.test(raw) ||
         /(?:했다|있었다|였다|렸다|었다|았다|졌다|섰다|간다|보았다|건넸다|냈다|켰다|웠다|혔다|췄다|눴다|갔다|왔다|났다|이다|한다)[.。…]?$/.test(
             raw
-        )
+        ) ||
+        (!/[“”「」『』"]/u.test(raw) &&
+            /(?:했다|있었다|이었다|였다|아니었다|보였다|들렸다|느껴졌다|남았다|놓였다|지나갔다|흘렀다|졌다|섰다|었다|았다|렸다|는다|이다)[.。…](?:\s|$)/.test(
+                raw
+            ))
     )
         return { actor: '', narration: true }
     return { actor: line.speaker, narration: false }

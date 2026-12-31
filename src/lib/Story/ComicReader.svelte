@@ -81,10 +81,29 @@
         update(forward ? Math.min(pages.length - 1, pos + visible.length) : Math.max(0, pos - (two && pos > 1 ? 2 : 1)))
         reader.scrollTop = 0
     }
+    let trackRaf = 0
     function key(e: KeyboardEvent) {
-        if ((!page && !single) || !['ArrowLeft', 'ArrowRight'].includes(e.key) || downloading) return
-        e.preventDefault()
-        step((e.key === 'ArrowLeft') === work.rtl)
+        if (e.isComposing) return
+        const target = e.target as HTMLElement | null
+        if (target?.closest('input, textarea, select, [contenteditable]')) return
+        if (e.key === 'Escape') {
+            if (busy) return
+            e.preventDefault()
+            if (downloading) downloading = false
+            else end()
+            return
+        }
+        if ((!page && !single) || downloading) return
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault()
+            step((e.key === 'ArrowLeft') === work.rtl)
+        } else if (e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) {
+            e.preventDefault()
+            step(true)
+        } else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) {
+            e.preventDefault()
+            step(false)
+        }
     }
     async function mode() {
         const id = pages[index].frames[0].cut.id
@@ -94,11 +113,15 @@
         jump()
     }
     function track() {
-        if (!reader || page || single || downloading) return
-        const bound = reader.getBoundingClientRect()
-        const children = [...reader.querySelectorAll<HTMLElement>('[data-sheet]')]
-        const item = children.find((el) => el.getBoundingClientRect().bottom > bound.y + bound.height * 0.35)
-        if (item) update(+item.dataset.sheet)
+        if (!reader || page || single || downloading || trackRaf) return
+        trackRaf = requestAnimationFrame(() => {
+            trackRaf = 0
+            if (!reader || page || single || downloading) return
+            const bound = reader.getBoundingClientRect()
+            const children = [...reader.querySelectorAll<HTMLElement>('[data-sheet]')]
+            const item = children.find((el) => el.getBoundingClientRect().bottom > bound.y + bound.height * 0.35)
+            if (item) update(+item.dataset.sheet)
+        })
     }
     function jump() {
         if (!reader || page || single) return
@@ -121,30 +144,34 @@
         try {
             if (kind === 'finish') {
                 const canvas = document.createElement('canvas')
-                let overlaps = 0
-                let firstOverlap = ''
-                for (const sheet of pages) {
-                    set(sheet.number)
-                    const result = await paint(canvas, sheet, work, ctrl.signal)
-                    const issue = result.issues.find((i) => i.type !== 'overlap')
-                    if (issue) {
-                        issuePanel = work.cuts.findIndex((c) => c.id === issue.id)
-                        issueLetter = issue.type === 'overflow'
-                        problem = issuePanel + 1 + t('번 컷 · ', ' · ') + why(issue.type)
+                try {
+                    let overlaps = 0
+                    let firstOverlap = ''
+                    for (const sheet of pages) {
+                        set(sheet.number)
+                        const result = await paint(canvas, sheet, work, ctrl.signal)
+                        const issue = result.issues.find((i) => i.type !== 'overlap')
+                        if (issue) {
+                            issuePanel = work.cuts.findIndex((c) => c.id === issue.id)
+                            issueLetter = issue.type === 'overflow'
+                            problem = issuePanel + 1 + t('번 컷 · ', ' · ') + why(issue.type)
+                            return
+                        }
+                        firstOverlap ||= result.issues[0]?.id || ''
+                        overlaps += result.issues.length
+                    }
+                    if (overlaps && !stage) {
+                        issuePanel = work.cuts.findIndex((c) => c.id === firstOverlap)
+                        issueLetter = true
+                        problem = overlaps + t('곳 · ', ' · ') + why('overlap')
+                        stage = true
                         return
                     }
-                    firstOverlap ||= result.issues[0]?.id || ''
-                    overlaps += result.issues.length
+                    if (await publish())
+                        status = t('완성본을 이 기기에 저장했어요.', 'Saved to your library on this device.')
+                } finally {
+                    canvas.width = canvas.height = 1
                 }
-                if (overlaps && !stage) {
-                    issuePanel = work.cuts.findIndex((c) => c.id === firstOverlap)
-                    issueLetter = true
-                    problem = overlaps + t('곳 · ', ' · ') + why('overlap')
-                    stage = true
-                    return
-                }
-                if (await publish())
-                    status = t('완성본을 이 기기에 저장했어요.', 'Saved to your library on this device.')
             } else {
                 await printPages(work, pages, ctrl.signal, set, kind === 'zip')
                 status = t('파일을 준비했어요.', 'Download ready.')
@@ -161,7 +188,10 @@
     onMount(() => {
         void tick().then(jump)
     })
-    onDestroy(() => busy?.abort())
+    onDestroy(() => {
+        cancelAnimationFrame(trackRaf)
+        busy?.abort()
+    })
 </script>
 
 <svelte:window onkeydown={key} />

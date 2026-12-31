@@ -8,7 +8,7 @@ vi.mock('./processzip', () => ({ processZip: vi.fn() }))
 vi.mock('./request/request', () => ({ requestChatData: vi.fn() }))
 vi.mock('../requestLog', () => ({ recordRequestLog: vi.fn() }))
 
-import { applyImageOrientation, generateAIImage } from './stableDiff'
+import { applyImageOrientation, formatNaiPrompt, generateAIImage } from './stableDiff'
 import { getDatabase } from '../storage/database.svelte'
 import { globalFetch } from '../globalApi.svelte'
 
@@ -131,5 +131,89 @@ describe('one-shot studio controls', () => {
     config.NAIImgConfig.reference_mode = 'none'
     await generateAIImage('night',{} as any,'','inlay')
     expect(vi.mocked(globalFetch).mock.calls.at(-1)[1].body).toMatchObject({action:'generate',parameters:{image:undefined,steps:26}})
+  })
+
+  test('preserves Danbooru tags and V5 weight blocks, supports AI Choice coords, Medium Effort, and prevents global character reference leaks', async () => {
+    expect(formatNaiPrompt('0.95::artist:sho (sho lwlw) ::, 1990s (style), toon_(style), (hair), [1boy, solo]', true))
+      .toBe('0.95::artist:sho (sho lwlw) ::, 1990s (style), toon_(style), {hair}, [1boy, solo]')
+    expect(formatNaiPrompt('(hair), artist:sho (sho lwlw)', false))
+      .toBe('{hair}, artist:sho {sho lwlw}')
+
+    const config = {
+      sdProvider: 'novelai',
+      NAIImgUrl: 'https://example.invalid/',
+      NAIImgModel: 'nai-diffusion-5-full',
+      NAIImgConfig: {
+        width: 832,
+        height: 1216,
+        steps: 28,
+        scale: 5.5,
+        cfg_rescale: 0.3,
+        sampler: 'k_euler_ancestral',
+        noise_schedule: 'karras',
+        reference_mode: 'character',
+        character_image: true,
+        character_base64image: 'globalBotPortrait'
+      }
+    }
+    vi.mocked(getDatabase).mockReturnValue(config as any)
+    vi.mocked(globalFetch).mockResolvedValue({ ok: true, data: new Uint8Array(), status: 200, headers: {} })
+    const capture = () => vi.mocked(globalFetch).mock.calls.at(-1)[1].body as any
+
+    await generateAIImage('0.95::artist:sho (sho lwlw) ::, bright room', {} as any, 'blur', 'inlay', {
+      activity: 'illustration',
+      useCoords: false,
+      portraits: [
+        { prompt: 'boy, short hair', negative: '', position: 'left', center: { x: 0.2, y: 0.5 } },
+        { prompt: 'girl, long hair', negative: '', position: 'right', center: { x: 0.8, y: 0.5 } }
+      ]
+    })
+    expect(capture().input).toBe('0.95::artist:sho (sho lwlw) ::, bright room')
+    expect(capture().parameters).toMatchObject({
+      add_original_image: false,
+      use_coords: false,
+      director_reference_images: [],
+      v4_prompt: {
+        use_coords: false,
+        caption: {
+          base_caption: '0.95::artist:sho (sho lwlw) ::, bright room',
+          char_captions: [
+            { char_caption: 'boy, short hair', centers: [{ x: 0, y: 0 }] },
+            { char_caption: 'girl, long hair', centers: [{ x: 0, y: 0 }] }
+          ]
+        }
+      }
+    })
+
+    // V5 Full Medium Effort payload alignment
+    config.NAIImgModel = 'nai-diffusion-5-full-medium'
+    await generateAIImage('sunny park', {} as any, 'worst quality', 'inlay', {
+      activity: 'illustration',
+      useCoords: false,
+      portraits: [{ prompt: 'girl, smiling', negative: 'hat', position: 'auto' }]
+    })
+    const medium = capture()
+    expect(medium.model).toBe('nai-diffusion-5-full-medium')
+    expect(medium.parameters).toMatchObject({
+      params_version: 4,
+      steps: 14,
+      sampler: 'k_euler_ancestral',
+      negative_prompt: '',
+      ucPresetId: 'heavy',
+      qualityPresetId: 'standard',
+      tag_hint_qt: 1,
+      tag_hint_uc_preset: 2,
+      straight_alpha: true,
+      image_format: 'png',
+      v4_negative_prompt: {
+        caption: {
+          base_caption: '',
+          char_captions: [{ char_caption: '', centers: [{ x: 0, y: 0 }] }]
+        }
+      }
+    })
+    expect(medium.parameters).not.toHaveProperty('cfg_rescale')
+    expect(medium.parameters).not.toHaveProperty('qualityToggle')
+    expect(medium.parameters).not.toHaveProperty('skip_cfg_above_sigma')
   })
 })

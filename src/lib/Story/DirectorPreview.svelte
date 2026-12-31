@@ -4,7 +4,7 @@
     import { spoken, displaySpeaker } from 'src/ts/story/novel'
     import type { Standing } from 'src/ts/story/vnCast'
     import type { Guide } from 'src/ts/story/director'
-    import type { Playbook } from 'src/ts/story/stageSettings'
+    import { backdropDim, type Playbook } from 'src/ts/story/stageSettings'
     import { sceneFrom, titleOf } from 'src/ts/story/pixel/catalog'
     import StageImage from './StageImage.svelte'
     import StageCast from './StageCast.svelte'
@@ -51,8 +51,10 @@
     <div class="view">
         {#if where}
             <PixelStage code={pixelCode} config={guide.config} ko={guide.ko} sample />
+            <div class="dim" style:opacity={backdropDim(guide.config, where.time)}></div>
         {:else if baseArt}
             <StageImage image={{ asset: baseArt }} name="" ko={guide.ko} />
+            <div class="dim" style:opacity={backdropDim(guide.config)}></div>
         {/if}
         {#if standing.length}
             <StageCast
@@ -69,7 +71,7 @@
                 masks={book.masks}
             />
         {:else if art}
-            <StageImage image={art} name="" ko={guide.ko} fit={!!art.person || !guide.config.fullCG} />
+            <StageImage image={art} name="" ko={guide.ko} fit={!!art.person || !guide.config.fullCG} autoFit={!art.person} />
         {/if}
         {#if where}<small>{titleOf(where, guide.ko)}</small>{/if}
     </div>
@@ -106,6 +108,12 @@
         overflow: hidden;
         aspect-ratio: 1.86;
         background: linear-gradient(135deg, #101b31, #533546);
+    }
+    .view > .dim {
+        position: absolute;
+        inset: 0;
+        background: #000;
+        pointer-events: none;
     }
     .view > small {
         position: absolute;

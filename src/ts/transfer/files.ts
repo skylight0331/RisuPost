@@ -2,6 +2,8 @@
 export interface SourceFile {
     size: number
     modified?: number
+    /** True for in-memory or browser File/Blob sources that support single-shot reads. */
+    directRead?: boolean
     read(start: number, length: number): Promise<Uint8Array>
 }
 export interface Archive {
@@ -35,12 +37,13 @@ export function validKey(key: string) {
 }
 
 export function memoryFile(data: Uint8Array): SourceFile {
-    return { size: data.length, read: async (from, len) => data.subarray(from, from + len) }
+    return { size: data.length, directRead: true, read: async (from, len) => data.subarray(from, from + len) }
 }
 export function blobFile(blob: Blob, modified?: number): SourceFile {
     return {
         size: blob.size,
         modified,
+        directRead: true,
         read: async (start, len) => {
             const part = start === 0 && len === blob.size ? blob : blob.slice(start, start + len)
             return new Uint8Array(await part.arrayBuffer())
@@ -78,7 +81,7 @@ export async function bytes(file: SourceFile, max = MAX_DATA) {
     if (!file) throw new Error('missing')
     if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > max) throw new Error('limit')
     const chunk = 4 * 1024 ** 2
-    if (file.size <= chunk) {
+    if (file.directRead || file.size <= chunk) {
         const data = await file.read(0, file.size)
         if (data?.byteLength !== file.size) throw new Error('changed')
         return data
@@ -93,9 +96,11 @@ export async function bytes(file: SourceFile, max = MAX_DATA) {
     return out
 }
 
-export const decodeText = (b: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(b)
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+const utf8Encoder = new TextEncoder()
+export const decodeText = (b: Uint8Array) => utf8Decoder.decode(b)
 export const encodedKey = (s: string) =>
-    Array.from(new TextEncoder().encode(s), (x) => x.toString(16).padStart(2, '0')).join('')
+    Array.from(utf8Encoder.encode(s), (x) => x.toString(16).padStart(2, '0')).join('')
 export function entry(arc: Archive, name: string) {
     if (!validKey(name)) return undefined
     return arc.files.get(name) || arc.files.get(encodedKey(name))
@@ -190,6 +195,7 @@ export function selectedFolder(input: File[]): Archive {
         if (!validKey(key) || !f.webkitRelativePath.startsWith(name + '/')) continue
         if (files.has(key)) throw new Error('ambiguous')
         files.set(key, {
+            directRead: true,
             // File metadata may require a blocking browser-to-OS stat per
             // entry. Never stat unreferenced backups, media or user data.
             get size() {

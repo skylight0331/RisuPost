@@ -3,6 +3,7 @@ import type { Chat } from '../storage/databaseTypes'
 import type { Illustration } from './illustrations'
 import { sourceOf } from './sceneSources'
 import { readDraft } from './artDraft'
+import { artOptions, sceneCountLabel } from './artOptions'
 import { writable } from 'svelte/store'
 
 type Job = {
@@ -32,9 +33,9 @@ export function illustrationAction(chat: Chat, at: number, id: string | undefine
     const job = artJobs.get(chat)
     const waiting = !job && id && unsavedArt.get(chat)?.item.source?.id === id
     const pending = !job && id && chat.postArt?.pending?.source?.id === id ? chat.postArt.pending : undefined
-    const options = pending?.options ?? chat.postArt?.options
-    const comic = options?.output === 'comic'
-    const review = !pending && !comic && (options?.creation === 'series' || options?.creation === 'review')
+    const options = artOptions(pending?.options ?? chat.postArt?.options)
+    const comic = options.output === 'comic'
+    const review = !pending && !comic && (options.creation === 'series' || options.creation === 'review')
     const plans = chat.postArt?.studies
     const plan =
         review && !job && id && chat.message[at]?.chatId === id && Array.isArray(plans)
@@ -43,12 +44,18 @@ export function illustrationAction(chat: Chat, at: number, id: string | undefine
     const planned = Array.isArray(plan?.beats) ? plan.beats.slice(0, 6) : []
     const remaining = planned.filter((b) => b && !b.result).length
     const prepared = !review && !job && !pending && provider === 'novelai' ? readDraft(chat, at) : undefined
+    const pendingBeats = pending?.mode === 'beats' || !!pending?.frames?.some((f) => f?.paragraph != null)
+    const pendingStarted = Array.isArray(pending?.frames) && pending.frames.some((f) => !!f?.ref)
     const action = waiting
         ? t('삽화 저장 대기', 'Finish saving image')
         : pending?.awaiting
           ? comic
               ? t('다음 컷 그리기', 'Draw next panel')
-              : t('다음 시안 그리기', 'Draw next variation')
+              : pendingBeats
+                ? pendingStarted
+                    ? t('이어서 그리기', 'Resume illustrations')
+                    : t('준비한 삽화 그리기', 'Draw planned illustrations')
+                : t('다음 시안 그리기', 'Draw next variation')
           : pending
             ? t('이어서 그리기', 'Resume illustration')
             : remaining
@@ -62,12 +69,16 @@ export function illustrationAction(chat: Chat, at: number, id: string | undefine
                       ? t('첫 컷 그리기', 'Draw first panel')
                       : t('준비한 삽화 그리기', 'Draw prepared illustration')
                   : undefined
+    const rangeLabel = sceneCountLabel(options.sceneCount)
     const label = action ?? (comic ? t('만화 생성', 'Generate comic') : t('삽화 생성', 'Generate illustration'))
     const title =
         action ??
         (comic
             ? t('이 메시지로 만화 그리기', 'Draw comic from this message')
-            : t('이 메시지에 삽화 그리기', 'Illustrate this message'))
+            : t(
+                  '이 메시지에 자동 삽화 생성 (' + rangeLabel + '장)',
+                  'Auto-illustrate this message (' + rangeLabel + ')'
+              ))
     return { job, waiting, pending, prepared, remaining, comic, label, title, busy: !!job || !!chat.isStreaming }
 }
 

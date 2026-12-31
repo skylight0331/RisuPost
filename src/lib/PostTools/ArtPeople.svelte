@@ -13,7 +13,9 @@
         precise,
         disabled,
         limit,
-        seedSupported
+        seedSupported,
+        coordsMode,
+        onToggleCoords
     }: {
         beat: ArtBeat
         previous?: ArtBeat
@@ -23,6 +25,8 @@
         disabled: boolean
         limit: number
         seedSupported: boolean
+        coordsMode?: 'auto' | 'fixed'
+        onToggleCoords?: () => void
     } = $props()
     const t = (k: string, en: string) => (ko ? k : en)
     let opened = $state('')
@@ -65,6 +69,14 @@
             }}>{t('인물 없이', 'No cast')}</button
         >
     </div>
+    {#if !cards.length}
+        <small class="sub"
+            >{t(
+                '삽화 설정에서 인물을 등록하면 장면별로 외형과 옷, 위치를 바꿀 수 있어요.',
+                'Add people in Illustration settings to place and dress them per scene.'
+            )}</small
+        >
+    {/if}
     {#if cards.length}
         <div class="chips">
             {#each cards as card, i (card.id)}
@@ -94,8 +106,12 @@
                 {t('앞 장면의 인물·옷·배치 가져오기', 'Use previous cast and blocking')}
             </button>
         {/if}
-        <ArtPositions bind:beat {cards} {ko} {precise} {disabled} select={(id) => (opened = id)} />
-        <ArtBlockingImport bind:beat {cards} {ko} {disabled} {seedSupported} />
+    {/if}
+    {#if cards.length || beat.people.length}
+        <ArtPositions bind:beat {cards} {ko} {precise} {disabled} {coordsMode} {onToggleCoords} select={(id) => (opened = id)} />
+        {#if cards.length}
+            <ArtBlockingImport bind:beat {cards} {ko} {disabled} {seedSupported} />
+        {/if}
         {#each beat.people as mark, i (mark.id)}
             {@const base = cards.find((row) => row.id === mark.id)}
             {@const person = actorFor(base, mark)}
@@ -167,19 +183,45 @@
                         </div>
                     {/if}
                 </div>
+            {:else if mark.guest}
+                <div class="actor" class:active={active === mark.id}>
+                    <button
+                        class="strip"
+                        aria-expanded={active === mark.id}
+                        onclick={() => (opened = active === mark.id ? '-' : mark.id)}
+                    >
+                        <b>{mark.guest.name || t('임시 인물 ', 'Guest ') + (i + 1)}</b><small>{t('AI 생성 인물', 'AI guest')}</small><ChevronDownIcon size={14} />
+                    </button>
+                    {#if active === mark.id}
+                        <div class="detail compact-flow">
+                            <label
+                                >{t('고정 외형 태그', 'Appearance tags')}<textarea
+                                    {disabled}
+                                    rows="2"
+                                    maxlength="480"
+                                    bind:value={mark.guest.tags}
+                                ></textarea></label
+                            >
+                            <label
+                                >{t('표정과 동작', 'Expression & action')}<textarea
+                                    {disabled}
+                                    rows="2"
+                                    maxlength="320"
+                                    bind:value={mark.action}
+                                ></textarea></label
+                            >
+                            <button class="ghost" {disabled} onclick={() => (beat.people = beat.people.filter((p) => p !== mark))}
+                                >{t('이 장면에서 제외', 'Remove from scene')}</button
+                            >
+                        </div>
+                    {/if}
+                </div>
             {:else}
                 <button class="bad" {disabled} onclick={() => (beat.people = beat.people.filter((p) => p !== mark))}
                     >{t('없는 외형 · 눌러서 제외', 'Unavailable form · click to remove')}</button
                 >
             {/if}
         {/each}
-    {:else}
-        <small class="sub"
-            >{t(
-                '삽화 설정에서 인물을 등록하면 장면별로 외형과 옷, 위치를 바꿀 수 있어요.',
-                'Add people in Illustration settings to place and dress them per scene.'
-            )}</small
-        >
     {/if}
 </section>
 

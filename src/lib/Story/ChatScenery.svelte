@@ -40,7 +40,7 @@
     })
     const greeting = $derived({ role: 'char' as const, data: first })
     const mode = $derived(settings.mode)
-    // Dimming and animation sliders only affect paint. Keep history lookups
+    // Dimming, blur and animation sliders only affect paint. Keep history lookups
     // independent so long, tag-free chats don't rescan on every slider tick.
     const enabled = $derived(settings.enabled)
     const fallback = $derived(settings.fallback)
@@ -89,11 +89,39 @@
             retired = true
         }
     })
+
+    /** Mount the pixel backdrop full-bleed onto `.rp-chat-shell` so it completely
+     * covers custom/bot background HTML & side gutters (classicMaxWidth, waifu, NewUI). */
+    function coverShell(node: HTMLElement) {
+        const thread = node.closest<HTMLElement>('.rp-thread')
+        const shell = node.closest<HTMLElement>('.rp-chat-shell')
+        if (thread) thread.dataset.rpPixelScene = '1'
+        if (shell) {
+            shell.dataset.rpPixelScene = '1'
+            shell.prepend(node)
+        }
+        return {
+            destroy() {
+                if (thread) delete thread.dataset.rpPixelScene
+                if (shell) delete shell.dataset.rpPixelScene
+                node.remove()
+            }
+        }
+    }
 </script>
 
 {#if code}
-    <div class="rp-chat-scene" aria-hidden="true" data-scene={code} style:--scene-dim={settings.dim / 100}>
-        <PixelStage {ko} {code} {config} {paused} reduced={lowSpecState.on || reduced || !settings.motion} />
+    <div
+        use:coverShell
+        class="rp-chat-scene"
+        aria-hidden="true"
+        data-scene={code}
+        style:--scene-dim={settings.dim / 100}
+        style:--scene-blur={(settings.blur ?? 0) + 'px'}
+    >
+        <div class="rp-chat-scene-canvas" class:blurred={(settings.blur ?? 0) > 0}>
+            <PixelStage {ko} {code} {config} {paused} reduced={lowSpecState.on || reduced || !settings.motion} />
+        </div>
     </div>
 {/if}
 
@@ -101,50 +129,97 @@
     .rp-chat-scene {
         position: absolute;
         inset: 0;
-        z-index: -1;
+        z-index: 0;
         pointer-events: none;
         overflow: hidden;
-        background: var(--rp-paper, var(--risu-theme-bgcolor));
+        background: #0c0d14;
+    }
+    .rp-chat-scene-canvas {
+        position: absolute;
+        inset: 0;
+        contain: layout style paint;
+    }
+    .rp-chat-scene-canvas.blurred {
+        inset: calc(var(--scene-blur, 0px) * -2);
+        filter: blur(var(--scene-blur, 0px));
     }
     .rp-chat-scene::after {
         content: '';
         position: absolute;
         inset: 0;
-        background: rgb(0 0 0 / var(--scene-dim));
+        background:
+            radial-gradient(ellipse at center, transparent 42%, rgb(4 6 12 / 0.36) 100%),
+            rgb(0 0 0 / var(--scene-dim));
+        transition: background-color 0.35s ease;
     }
-    :global(.rp-thread):has(> .rp-chat-scene) {
+    :global(.rp-thread[data-rp-pixel-scene='1']) {
         isolation: isolate;
+        background: transparent !important;
+        backdrop-filter: none !important;
     }
     /* One continuous scrim, including the gutters, spaces between turns
        and the area behind the composer. Never tint individual messages. */
-    .rp-chat-scene ~ :global(div .nodeonly-standard),
-    .rp-chat-scene ~ :global(div .nodeonly-standard :is(.risu-chat, .rp-turn-frame, .rp-turn, .rp-turn-body)) {
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.nodeonly-standard),
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.nodeonly-standard :is(.risu-chat, .rp-turn-frame, .rp-turn, .rp-turn-body)) {
         background: transparent !important;
         box-shadow: none !important;
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard .risu-chat),
-    .rp-chat-scene ~ :global(div .default-chat-screen:not(.nodeonly-standard) .risu-chat > .text-textcolor) {
-        --rp-ink: #f5f5f6;
-        --rp-sub: #d5d5db;
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.risu-chat),
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.risu-chat > .text-textcolor) {
+        --rp-ink: #f5f5f7;
+        --rp-sub: #d7d9e2;
+        --risu-theme-textcolor: #f5f5f7;
+        --risu-theme-textcolor2: #cfd3df;
+        color: #f5f5f7;
         text-shadow: 0 1px 3px #000c;
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard :is(.rp-turn, .rp-turn-head, .rp-turn-head > span, .rp-turn-foot)) {
-        color: var(--rp-ink) !important;
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(:is(.rp-turn, .rp-turn-head, .rp-turn-head > span, .rp-turn-foot)) {
+        color: #f5f5f7 !important;
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard .rp-turn-foot .text-textcolor2) {
-        color: var(--rp-sub);
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.rp-turn-foot .text-textcolor2),
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.risu-chat .text-textcolor2) {
+        color: #d7d9e2 !important;
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard .chattext),
-    .rp-chat-scene ~ :global(div .default-chat-screen:not(.nodeonly-standard) .risu-chat .chattext.prose-invert) {
+    /* Keep VN, Resume (보던 곳부터), Illustration (🖼️+) and turn action buttons clearly readable on all themes */
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.vn-shortcuts button) {
+        color: #f4f6fb !important;
+        background: rgb(14 16 26 / 0.64) !important;
+        border-color: rgb(255 255 255 / 0.24) !important;
+        text-shadow: 0 1px 2px #000c;
+    }
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.vn-shortcuts button:is(:hover, :focus-visible)) {
+        background: rgb(30 34 52 / 0.82) !important;
+        border-color: rgb(255 255 255 / 0.42) !important;
+    }
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.post-art-actions),
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.post-art-actions button),
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.risu-chat button.button-icon-illustration) {
+        color: #f0f2f8 !important;
+        text-shadow: 0 1px 2px #000c;
+    }
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.post-art-actions button.button-icon-illustration) {
+        background: rgb(14 16 26 / 0.64);
+        border: 1px solid rgb(255 255 255 / 0.24);
+        min-height: 29px;
+        min-width: 29px;
+        padding: 4px 7px;
+        border-radius: 7px;
+    }
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.post-art-actions button.button-icon-illustration:hover) {
+        background: rgb(30 34 52 / 0.82);
+        border-color: rgb(255 255 255 / 0.42);
+    }
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.chattext) {
         color: #f2f2f5;
-        --tw-prose-headings: white;
+        --tw-prose-headings: #ffffff;
         --tw-prose-body: #f2f2f5;
+        --tw-prose-bold: #ffffff;
         --tw-prose-links: #acd4ff;
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard .chattext p) {
-        color: color-mix(in srgb, var(--FontColorStandard) 12%, white);
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.chattext > p) {
+        color: color-mix(in srgb, var(--FontColorStandard, #ffffff) 12%, white);
     }
-    .rp-chat-scene ~ :global(div .nodeonly-standard .chattext:not(.prose-invert)) {
+    :global(.rp-thread[data-rp-pixel-scene='1']) :global(.chattext:not(.prose-invert)) {
         --FontColorStandard: #f2f2f5;
         --FontColorBold: #fff;
         --FontColorItalic: #dddbe6;

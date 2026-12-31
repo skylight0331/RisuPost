@@ -110,7 +110,7 @@
                 {/if}
             {/if}
             <label class="strength"
-                >{t('배경 어둡기', 'Background dimming')}
+                >{t('채팅 배경 어둡기', 'Chat dimming')}
                 <input
                     type="range"
                     aria-label={t('일반 채팅 배경 어둡기', 'Chat background dimming')}
@@ -122,6 +122,51 @@
                 />
                 <output>{chat.dim}%</output>
             </label>
+            <label class="strength"
+                >{t('채팅 배경 블러', 'Chat backdrop blur')}
+                <input
+                    type="range"
+                    aria-label={t('일반 채팅 배경 블러', 'Chat background blur')}
+                    min="0"
+                    max="12"
+                    step="0.5"
+                    value={chat.blur}
+                    oninput={(e) => set({ blur: +e.currentTarget.value })}
+                />
+                <output>{chat.blur}px</output>
+            </label>
+            {#if novel}
+                {@const vnDim = $prefs.production?.dim ?? combinedSettings().dim}
+                {@const vnBlur = $prefs.production?.blur ?? combinedSettings().blur}
+                <label class="strength"
+                    >{t('비주얼노벨 배경 어둡기', 'Visual novel dimming')}
+                    <input
+                        type="range"
+                        aria-label={t('비주얼노벨 픽셀 배경 어둡기', 'Visual novel pixel dimming')}
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={vnDim}
+                        oninput={(e) =>
+                            preferences({ production: { ...$prefs.production, dim: +e.currentTarget.value } })}
+                    />
+                    <output>{vnDim}%</output>
+                </label>
+                <label class="strength"
+                    >{t('비주얼노벨 배경 블러', 'Visual novel backdrop blur')}
+                    <input
+                        type="range"
+                        aria-label={t('비주얼노벨 배경 블러', 'Visual novel background blur')}
+                        min="0"
+                        max="12"
+                        step="0.5"
+                        value={vnBlur}
+                        oninput={(e) =>
+                            preferences({ production: { ...$prefs.production, blur: +e.currentTarget.value } })}
+                    />
+                    <output>{vnBlur}px</output>
+                </label>
+            {/if}
             <PixelSwitch
                 label={t('배경 애니메이션', 'Animate scenery')}
                 checked={chat.motion}

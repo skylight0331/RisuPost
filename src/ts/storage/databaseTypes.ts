@@ -1314,6 +1314,8 @@ export interface Chat{
      * (temperature, top_p, penalties, ...). Off (or absent) => preset params only.
      * No effect in classic mode, where prompt-preset params already apply. */
     usePromptPresetParams?: boolean
+    /** True once the user finished or skipped this character's onboarding for this chat. */
+    onboardingDone?: boolean
     /** Runtime-only: true while awaiting hydration from server. Never persisted. */
     _placeholder?: boolean
 }
@@ -1343,8 +1345,7 @@ export interface OnboardingQuestion{
 
 /**
  * A creator-defined set of choices shown before a chat starts (upstream card
- * spec, `extensions.risuai.onboarding`). PocketRisu keeps the data through
- * card import/export but does not show it yet.
+ * spec, `extensions.risuai.onboarding`). Each answer is written to a chat variable.
  */
 export interface CharacterOnboarding{
     enabled:boolean
@@ -1353,8 +1354,12 @@ export interface CharacterOnboarding{
     description?:string
     questions:OnboardingQuestion[]
     html?:string
+    /** When true in HTML mode, renders the popup in a frameless full-viewport canvas. */
+    fullCustomHTML?:boolean
     /** Also shows a floating button on the chat screen that opens the onboarding. */
     floatingButton?:boolean
+    /** Custom HTML rendered inside the top-right floating button when floatingButton is enabled. */
+    floatingButtonHTML?:string
 }
 
 export interface ChatFolder{

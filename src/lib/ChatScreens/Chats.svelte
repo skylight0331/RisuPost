@@ -372,10 +372,11 @@
             const mountedBelow = visibleCount;
             const charsBefore = charsFromNewest;
             // Only the separate streaming effect subscribes to the growing
-            // text. All other fields (swipes, edits, flags) remain tracked.
+            // text (even when display optimization is 'off'), so streaming tokens
+            // never trigger full-list reconciliation or O(N) layout reads.
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
             const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
-            const text = activeStreamingMessage ? untrack(() => message.data) : message.data
+            const text = isStreaming ? untrack(() => message.data) : message.data
             charsFromNewest += typeof text === 'string' ? text.length : 0;
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
@@ -466,7 +467,7 @@
                         messageGenerationInfo: message.generationInfo,
                     })
                 }
-                if (row.reroll || isRerollTarget || row.swipe !== swipe || row.swipeCount !== swipeCount) {
+                if (row.reroll !== isRerollTarget || (isRerollTarget && (row.swipe !== swipe || row.swipeCount !== swipeCount))) {
                     row.reroll = isRerollTarget
                     row.swipe = swipe
                     row.swipeCount = swipeCount
@@ -606,12 +607,14 @@
         if (msg?.role !== 'char') return
         const text = msg.data
         const row = rows.get(i)
-        if (!row?.active || row.id !== msg.chatId || row.text === text) return
+        if (!row?.streaming || row.id !== msg.chatId || row.text === text) return
         row.text = text
         row.inst.updateStreamingDisplay?.({
-            isOptimizedStreamingMessage: true,
+            isOptimizedStreamingMessage: row.active,
             streamingOptimizationMode: row.mode,
             rawStreamingText: text,
+            isStreaming: true,
+            message: text,
         })
     })
 

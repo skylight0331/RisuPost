@@ -18,7 +18,7 @@
     const shelf = $derived($prefs.vnResume ? shelfFor(cha, chat) : null)
     const saved = $derived(
         shelf?.ready && (shelf.data.automatic ?? $prefs.remember)
-            ? shelf.data.vnPositions?.find((r) => r.id === item?.chatId && sameSource(r, item))
+            ? shelf.vnPositions?.find((r) => r.id === item?.chatId && sameSource(r, item))
             : undefined
     )
     const visible = $derived(item?.role === 'char' && (top ? $prefs.vnTop : !$prefs.vnTop || long) && hasProse(item))
@@ -49,12 +49,25 @@
 {/if}
 
 <style>
-    .vn-shortcuts {
+    :global(.rp-msg-story-bar) {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
         gap: 6px;
         margin-block: 10px 2px;
+    }
+    :global(.rp-msg-story-bar:empty) {
+        display: none;
+    }
+    .vn-shortcuts {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-block: 10px 2px;
+    }
+    :global(.rp-msg-story-bar) .vn-shortcuts {
+        margin-block: 0;
     }
     .vn-shortcuts.top {
         margin-block: 1px 10px;

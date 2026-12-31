@@ -873,17 +873,34 @@ export function animateLayer(a: Artwork, g: Layer, src: Layer, t: number, still:
 
 // All expensive scene geometry is baked once. Reuse the grid and pixel
 // buffer on every tick, with no browser dependency in the frame generator.
-export function frame(a: Artwork, t: number, target = new Layer(), strength = 1, still = false) {
+export function frame(
+    a: Artwork,
+    t: number,
+    target = new Layer(),
+    strength = 1,
+    still = false,
+    baseFine?: Uint32Array,
+    skipFront = false
+) {
     if (still) t = 1.23
     const indoorEffect = ['bubbles', 'energy', 'embers', 'sparks', 'dust', 'fireflies'].includes(a.scene.weather)
     const outside = a.indoor && !indoorEffect
+    const fineOnly = target.fineOnly && !!target.fine
+    if (baseFine && target.fine) {
+        target.fine.pixels.set(baseFine)
+        animateLayer(a, target, a.front, t, still)
+        if (!outside) atmosphere(a, target, t, strength, still)
+        return target
+    }
     if (target.fine && a.back.fine) target.fine.pixels.set(a.back.fine.pixels)
-    target.pixels.set(a.back.pixels)
+    if (!fineOnly) target.pixels.set(a.back.pixels)
     animateLayer(a, target, a.back, t, still)
     if (outside && !a.is('metro')) atmosphere(a, target, t, strength, still)
-    const fg = a.front.pixels
-    for (let i = 0; i < fg.length; i++) if (fg[i]) target.pixels[i] = fg[i]
-    if (a.front.fine) target.fine?.over(a.front.fine)
+    if (!fineOnly) {
+        const fg = a.front.pixels
+        for (let i = 0; i < fg.length; i++) if (fg[i]) target.pixels[i] = fg[i]
+    }
+    if (!skipFront && a.front.fine) target.fine?.over(a.front.fine)
     animateLayer(a, target, a.front, t, still)
     if (!outside) atmosphere(a, target, t, strength, still)
     return target

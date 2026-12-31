@@ -5,7 +5,7 @@
 
     import { story, leaveStory } from './ts/story/navigation'
     import { postPanel, closePostPanel } from './ts/postTools/panel'
-    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, newStorageFormatBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, selectedCharID, SettingsMenuIndex } from './ts/stores.svelte';
+    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openCharacterManager, openModelPresetList, openModelProfileBrowser, openPersonaList, personaSelectCallback, openMemoryPresetList, memoryPresetSelectCallback, openThemePresetList, MobileGUI, loadedStore, accountImportBlocking, newStorageFormatBlocking, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, onboardingModalStore, selectedCharID, SettingsMenuIndex } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
     import { DBState } from './ts/stores.svelte';
     import { rapidCbsMode, reconcileRapidCbs } from './ts/parser/rapidCbs'
@@ -18,7 +18,9 @@
     import RenderBoundary from './lib/UI/RenderGuard/RenderBoundary.svelte';
     import { uiMode } from './lib/NewUI/uiMode.svelte';
     import { applyUiScale } from './ts/gui/uiScale.svelte';
+    import { applyChatFont } from './ts/gui/chatFont.svelte';
     applyUiScale();
+    applyChatFont();
     import RisuAccountImportScreen from './lib/Setting/RisuAccountImportScreen.svelte';
     import NewStorageFormatScreen from './lib/Others/NewStorageFormatScreen.svelte';
     import { getDatabase, setDatabase } from './ts/storage/database.svelte';
@@ -57,6 +59,9 @@
     $effect(() => {
         if ($loadedStore && !safeModeBoot) reconcileRapidCbs(cbsMode)
     })
+    $effect(() => {
+        if ($loadedStore && !safeModeBoot) return installAssetMaidFloatingDrag()
+    })
     let bannerHeight = $state(0)
     let safeBannerHeight = $state(0)
     import DeviceSyncPrompts from './lib/Others/DeviceSyncPrompts.svelte';
@@ -68,6 +73,9 @@
     import AppUpdateDialog from './lib/Others/AppUpdateDialog.svelte';
     import GlobalSearch from './lib/Search/GlobalSearch.svelte';
     import ContextMenuHost from './lib/UI/ContextMenu/ContextMenuHost.svelte';
+    import ArtFloatingButton from './lib/PostTools/ArtFloatingButton.svelte';
+    import OnboardingModal from './lib/Others/OnboardingModal.svelte';
+    import { installAssetMaidFloatingDrag } from './lib/PostTools/assetMaidFloatingDrag';
     // Tells whether the App root still updates, and offers a reload when it stopped (0.8.3).
     import FreezeProbe from './lib/UI/RenderGuard/FreezeProbe.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
@@ -397,6 +405,12 @@
     <Toaster />
     <RequestStatusToaster />
     <NotificationLayer />
+    {#if onboardingModalStore.open}
+        <OnboardingModal />
+    {/if}
+    {#if $loadedStore}
+        <ArtFloatingButton />
+    {/if}
     <AppUpdateDialog />
     <GlobalSearch />
     <!-- The one right-click / picker menu of both UIs (src/lib/UI/ContextMenu). -->

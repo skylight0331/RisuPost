@@ -69,15 +69,21 @@
         query = initialQuery
         void tick().then(focus)
     })
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    function commitQuery() {
+        clearTimeout(debounceTimer)
+        term = query.trim()
+    }
     $effect(() => {
         const q = query.trim()
         cursor = 0
         if (!q) {
+            clearTimeout(debounceTimer)
             term = ''
             return
         }
-        const timer = setTimeout(() => (term = q), 75)
-        return () => clearTimeout(timer)
+        debounceTimer = setTimeout(() => (term = q), q.length === 1 ? 220 : 140)
+        return () => clearTimeout(debounceTimer)
     })
     $effect(() => {
         const keyDown = (e: KeyboardEvent) => {
@@ -140,22 +146,25 @@
             if (greeting && (filter === 'all' || /\{\{inlay(?:ed)?::|<img\b/i.test(greeting)))
                 index.add(-1, greeting, { includeEmpty: filter === 'art', message: chara })
         }
+        const isStreaming = !!chat?.isStreaming
+        const lastIdx = messages.length - 1
         for (let i = 0; i < messages.length; i++) {
             const m = messages[i]
             if (!m) continue
+            const text = isStreaming && i === lastIdx ? untrack(() => m.data ?? '') : (m.data ?? '')
             if (filter === 'bookmark') {
                 if (!m.chatId || !bookmarkedIds.has(m.chatId)) continue
             } else if (filter === 'branch') {
                 if (!branchTurnIndexes.has(i) && !m.isComment) continue
             } else if (filter === 'art') {
-                const hasArt = (m.chatId && artTurnIds.has(m.chatId)) || /\{\{inlay(?:ed)?::|<img\b/i.test(m.data ?? '')
+                const hasArt = (m.chatId && artTurnIds.has(m.chatId)) || /\{\{inlay(?:ed)?::|<img\b/i.test(text)
                 if (!hasArt) continue
             } else if (filter === 'truncated') {
                 const gi = m.generationInfo as any
                 const isTrunc = !!(gi?.truncated || gi?.finishReason === 'length' || gi?.stopReason === 'max_tokens')
                 if (!isTrunc) continue
             }
-            index.add(i, m.data ?? '', { includeEmpty: filter !== 'all', message: m })
+            index.add(i, text, { includeEmpty: filter !== 'all', message: m })
         }
         return index
     })
@@ -306,6 +315,8 @@
             closeAlways
             onchoose={choose}
             onclose={onClose}
+            oncommit={commitQuery}
+            filtered={filter !== 'all'}
             tools={tabs}
         />
     {/if}

@@ -32,7 +32,7 @@
             {#if look === 'halo'}
                 {#each [0, 1, 2] as r}<i style:--step={r}></i>{/each}
             {:else if look !== 'mist'}
-                {#each Array(34) as _, i}
+                {#each Array(22) as _, i}
                     <i
                         style:--step={i}
                         style:--dx={((i * 311 + seed) % 104) + '%'}
@@ -54,6 +54,7 @@
         pointer-events: none;
         overflow: hidden;
         z-index: -1;
+        contain: strict;
     }
     [data-light='dusk'] {
         background: linear-gradient(135deg, #ffc16275, #e0634322 52%, #c04a7c47);
@@ -103,11 +104,12 @@
         display: block;
         top: var(--dy);
         left: var(--dx);
-        width: 4px;
-        height: 4px;
-        background: var(--color);
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #fff 20%, var(--color) 65%, transparent 100%);
         opacity: 0;
-        filter: drop-shadow(0 0 7px var(--color));
+        will-change: transform, opacity;
         animation: stars calc(var(--pace) * 1.5) both;
         animation-delay: calc(var(--delay) * var(--pace));
     }

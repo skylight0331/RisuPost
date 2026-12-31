@@ -15,13 +15,19 @@ export function directorBudget(input: ModelInput): ModelInput {
         return raw.length <= maxSourceChars
     }
     if (data.orientation) {
-        // Asset numbers remain valid for retakes. Body text is never cut.
+        // Asset numbers remain valid for retakes. Compact optional context first;
+        // only clip line words if a gigantic single-call reply still exceeds the budget.
         for (const row of data.blocking ?? []) delete row.listeners
         if (!within()) for (const row of data.previous ?? []) row.words = clip(row.words, 78)
         if (!within() && data.characterNotes) data.characterNotes = data.characterNotes.map((v: string) => clip(v, 164))
         if (!within() && data.roles)
             data.roles = data.roles.map(([id, who, set, name]) => [id, who, set, clip(name, 36)])
         if (!within()) delete data.blocking
+        // Preserve speaker clues in narration/dialogue on long single-call replies:
+        // never chop lines down to 54 chars; cap only individually huge lines.
+        if (!within() && Array.isArray(data.lines) && data.lines.length > 24) {
+            for (const row of data.lines) row.words = clip(row.words, 240)
+        }
     } else {
         const history = [
             ...(data.previous ?? []),

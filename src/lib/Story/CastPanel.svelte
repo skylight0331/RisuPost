@@ -1,12 +1,13 @@
 <script lang="ts">
-    import { UsersIcon, ScanFaceIcon, LayersIcon } from '@lucide/svelte'
+    import { UsersIcon, ScanFaceIcon, LayersIcon, RefreshCwIcon } from '@lucide/svelte'
     import { untrack, type Snippet } from 'svelte'
-    import { costume, artist, crowd, type Library } from 'src/ts/story/vnCast'
+    import { costume, artist, crowd, actorDisplayName, type Library } from 'src/ts/story/vnCast'
     import type { CastBook } from 'src/ts/story/playbook.svelte'
     import type { Artist, StageSettings, StagePatch } from 'src/ts/story/stageSettings'
-    import { trimSettings, maskId } from 'src/ts/story/matte'
+    import { trimSettings, maskId, clearSpriteCache } from 'src/ts/story/matte'
     import StageInput from './StageInput.svelte'
     import StandIn from './StandIn.svelte'
+    import PortraitArt from './PortraitArt.svelte'
     import { clothing, clothes } from 'src/ts/story/standCostume'
     import ContactEditor from './ContactEditor.svelte'
     import MaskEditor from './MaskEditor.svelte'
@@ -21,7 +22,9 @@
         mood,
         face,
         hidden,
-        replies
+        replies,
+        tab = $bindable(0),
+        onRekey
     }: {
         ko: boolean
         config: StageSettings
@@ -34,32 +37,52 @@
         face?: string
         hidden: boolean
         replies: Snippet
+        tab?: number
+        onRekey?: () => void
     } = $props()
     const t = (a: string, b: string) => (ko ? a : b)
-    let tab = $state(0)
     function extraActor() {
         if (picture) who = names.find((name) => !costume(material, name, {}, '')) ?? who
         inspect = ''
     }
     let who = $state(untrack(() => active || names[0] || ''))
     let editing = $state(false)
+    let cutoutBrush = $state(false)
+    let cutScope = $state<'all' | 'actor'>('all')
+    let previewBg = $state<'check' | 'dark' | 'light'>('check')
+    let previewAspect = $state(0.74)
+    let rekeyCount = $state(0)
     let resetAll = $state(false)
     let inspect = $state('')
+    const displayFor = (name: string) => {
+        const shown = actorDisplayName(material, name)
+        return shown && shown !== name ? `${shown} (${name})` : name
+    }
+    const isCoverActor = $derived(!!who && who === material.root && material.simulator)
     const role = $derived(clothing(who))
     const profile = $derived(artist(material, who))
     const opt = $derived(trimSettings(config, profile))
+    const globalOpt = $derived(trimSettings(config))
+    const previewOpt = $derived(cutScope === 'actor' ? opt : globalOpt)
     const picture = $derived(costume(material, who, { face: inspect || (who === active ? face : undefined) }, mood))
+    const previewStrokes = $derived(picture ? (book.data.masks?.[maskId(picture.asset)] ?? []) : [])
     function update(patch: Artist) {
         if (who) book.assign(who, patch)
+    }
+    function rekeyNow() {
+        clearSpriteCache()
+        rekeyCount += 1
+        onRekey?.()
     }
     function clearMasks() {
         const artists = { ...book.data.artists }
         for (const [name, value] of Object.entries(artists)) {
-            const { cut, threshold, trim, grow, featherMask, outline, outlineColor, ...rest } = value
+            const { cut, cutStrength, threshold, trim, grow, featherMask, outline, outlineColor, ...rest } = value
             artists[name] = rest
         }
         book.edit({ artists, masks: {} })
         resetAll = false
+        rekeyNow()
     }
 </script>
 
@@ -104,8 +127,26 @@
                         editing = false
                     }}
                 >
-                    {#each names as name}<option value={name}>{name}</option>{/each}
+                    {#each names as name}<option value={name}>{displayFor(name)}</option>{/each}
                 </select>
+            </label>
+            {#if isCoverActor}
+                <small class="st-muted"
+                    >{t(
+                        '이 항목은 시뮬레이터 봇의 대표 표지여서 기본으로 무대에 나오지 않아요. 꼭 표시하려면 아래에서 기본 그림을 지정하세요.',
+                        'This entry is a simulator bot cover and stays off stage by default. Pick a default art below if you want to show it.'
+                    )}</small
+                >
+            {/if}
+            <label
+                >{t('표시 이름 (이름 바꾸기)', 'Display name (rename)')}
+                <input
+                    class="st-fill"
+                    maxlength="60"
+                    placeholder={who}
+                    value={profile.custom ?? ''}
+                    oninput={(e) => update({ custom: e.currentTarget.value.trim() || undefined })}
+                />
             </label>
             <label
                 >{t('다른 이름 · 쉼표로 구분', 'Aliases · comma separated')}
@@ -249,7 +290,8 @@
             {@render item('fade', '그림 아래 페이드', 'Fade lower edge', 0, 50)}
         </section>
         <section class="vn-group">
-            <h3>{t('미세 동작', 'Idle motion')}</h3>
+            <h3>{t('미세 동작 (Idle 모션)', 'Idle motion')}</h3>
+            {@render item('puppet', 'WebGL 메쉬 퍼펫 호흡 · 흔들림', 'WebGL mesh puppet motion')}
             {@render item('breathing', '호흡', 'Breathing')}
             {@render item('sway', '몸 흔들림', 'Sway')}
             {@render item('tilt', '고개 기울임', 'Tilt')}
@@ -259,22 +301,177 @@
         </section>
     {:else if tab === 2}
         <section class="vn-group">
-            <h3><ScanFaceIcon size={17} />{t('인물 배경 제거', 'Portrait cutout')}</h3>
-            {@render item('knockout', '단색 배경 자동 제거', 'Remove solid backgrounds')}
-            <small class="st-muted"
-                >{t(
-                    '그림 가장자리에서 이어지는 색을 찾아 지웁니다. 복잡한 그림은 인물별 탭에서 붓으로 손질해 주세요.',
-                    'Detects background colors along the edges. Refine complicated artwork with the brush on the Profiles tab.'
-                )}</small
-            >
-            {#if config.knockout}
-                {@render item('threshold', '색 허용 범위', 'Color tolerance', 2, 130, '')}
-                {@render item('trim', '테두리 자르기', 'Trim border', 0, 48, 'px')}
-                {@render item('grow', '가장자리 확장', 'Expand edge', -10, 10, 'px')}
-                {@render item('featherMask', '경계 부드럽게', 'Soften edges', 0, 8, 'px')}
+            <h3><ScanFaceIcon size={17} />{t('누끼 조정 · 외곽선', 'Cutout & outline')}</h3>
+            <div class="vn-choice">
+                <button aria-pressed={cutScope === 'all'} onclick={() => (cutScope = 'all')}>
+                    {t('전체 공통', 'All actors')}
+                </button>
+                <button aria-pressed={cutScope === 'actor'} disabled={!who} onclick={() => (cutScope = 'actor')}>
+                    {t('선택 인물만', 'Selected actor')}{#if who} · {actorDisplayName(material, who)}{/if}
+                </button>
+            </div>
+            {#if !hidden && material.entries.length}
+                <div class="cutout-pickers">
+                    {#if names.length > 1}
+                        <label class="vn-field"
+                            >{t('미리 보기 인물', 'Preview actor')}
+                            <select
+                                value={who}
+                                onchange={(e) => {
+                                    who = e.currentTarget.value
+                                    inspect = ''
+                                }}
+                            >
+                                {#each names as name}<option value={name}>{displayFor(name)}</option>{/each}
+                            </select>
+                        </label>
+                    {/if}
+                    {#if picture}
+                        <label class="vn-field"
+                            >{t('미리 보기 표정', 'Preview sprite')}
+                            <select value={picture.key} onchange={(e) => (inspect = e.currentTarget.value)}>
+                                {#each material.entries as c}<option value={c.key}
+                                        >{c.owner ? c.owner + ' · ' : ''}{c.name}</option
+                                    >{/each}
+                            </select>
+                        </label>
+                    {/if}
+                </div>
+                {#if picture}
+                    {#if cutoutBrush}
+                        {#key `${picture.asset}:${rekeyCount}`}
+                            <MaskEditor {ko} {book} opt={previewOpt} asset={picture.asset} name={who || picture.name} />
+                        {/key}
+                    {:else}
+                        <div class="cutout-preview-wrap">
+                            <div
+                                class="cutout-preview"
+                                data-bg={previewBg}
+                                style:aspect-ratio={previewAspect}
+                            >
+                                {#key `${picture.asset}:${rekeyCount}`}
+                                    <PortraitArt
+                                        asset={picture.asset}
+                                        opt={previewOpt}
+                                        strokes={previewStrokes}
+                                        name={who || picture.name}
+                                        still
+                                        report={(w) => (previewAspect = Math.max(0.45, Math.min(1.6, w)))}
+                                    />
+                                {/key}
+                            </div>
+                            <div class="cutout-bg-bar">
+                                <button aria-pressed={previewBg === 'check'} onclick={() => (previewBg = 'check')}
+                                    >{t('체크무늬', 'Checker')}</button
+                                >
+                                <button aria-pressed={previewBg === 'dark'} onclick={() => (previewBg = 'dark')}
+                                    >{t('어두운 배경', 'Dark')}</button
+                                >
+                                <button aria-pressed={previewBg === 'light'} onclick={() => (previewBg = 'light')}
+                                    >{t('밝은 배경', 'Light')}</button
+                                >
+                            </div>
+                        </div>
+                    {/if}
+                    <div class="st-row">
+                        <button aria-pressed={cutoutBrush} onclick={() => (cutoutBrush = !cutoutBrush)}>
+                            <ScanFaceIcon size={15} />{cutoutBrush
+                                ? t('미리 보기로 돌아가기', 'Back to preview')
+                                : t('붓으로 지우기 · 복원', 'Brush erase / restore')}
+                        </button>
+                        <button onclick={rekeyNow}>
+                            <RefreshCwIcon size={15} />{t('다시 따기', 'Re-key now')}
+                        </button>
+                    </div>
+                {/if}
             {/if}
-            {@render item('outline', '외곽선 두께', 'Outline width', 0, 12, 'px')}
-            {#if config.outline}{@render item('outlineColor', '외곽선 색', 'Outline color')}{/if}
+            {#if cutScope === 'all'}
+                {@render item('knockout', '감정 에셋 배경 자동 제거 (누끼)', 'Auto remove portrait backgrounds')}
+                <small class="st-muted"
+                    >{t(
+                        '이미 투명한 PNG는 그대로 유지하고, 단색·그라데이션 배경과 내부 구멍을 자동 제거합니다. 세밀한 부분은 위 붓질로 바로 손질할 수 있어요.',
+                        'Preserves already-transparent PNGs and automatically removes solid/gradient backgrounds with edge defringing.'
+                    )}</small
+                >
+                {#if config.knockout}
+                    <StageInput
+                        {ko}
+                        {config}
+                        {change}
+                        field="cutStrength"
+                        label={['누끼 강도', 'Cutout strength']}
+                        items={[
+                            ['weak', '약하게', 'Weak'],
+                            ['normal', '보통', 'Normal'],
+                            ['strong', '강하게', 'Strong']
+                        ]}
+                    />
+                    {@render item('threshold', '색 허용 범위', 'Color tolerance', 2, 130, '')}
+                    {@render item('grow', '가장자리 확장', 'Expand edge', -10, 10, 'px')}
+                    {@render item('trim', '테두리 자르기', 'Trim border', 0, 48, 'px')}
+                    {@render item('featherMask', '경계 부드럽게', 'Soften edges', 0, 8, 'px')}
+                {/if}
+                {@render item('outline', '외곽선 두께', 'Outline width', 0, 12, 'px')}
+                {#if config.outline}{@render item('outlineColor', '외곽선 색', 'Outline color')}{/if}
+            {:else}
+                <label class="vn-field"
+                    >{t('이 인물 배경 처리', 'Actor cutout mode')}
+                    <select
+                        value={profile.cut ?? 'inherit'}
+                        onchange={(e) => update({ cut: e.currentTarget.value as Artist['cut'] })}
+                    >
+                        <option value="inherit">{t('전체 설정 따르기', 'Inherit global')}</option>
+                        <option value="remove">{t('배경 자동 제거 (누끼)', 'Remove background')}</option>
+                        <option value="keep">{t('원본 배경 유지', 'Keep original')}</option>
+                    </select>
+                </label>
+                {#if opt.remove}
+                    <label class="vn-field"
+                        >{t('누끼 강도', 'Cutout strength')}
+                        <select
+                            value={profile.cutStrength ?? ''}
+                            onchange={(e) =>
+                                update({
+                                    cutStrength: (e.currentTarget.value as Artist['cutStrength']) || undefined
+                                })}
+                        >
+                            <option value="">{t('전체 설정 따르기', 'Inherit global')}</option>
+                            <option value="weak">{t('약하게', 'Weak')}</option>
+                            <option value="normal">{t('보통', 'Normal')}</option>
+                            <option value="strong">{t('강하게', 'Strong')}</option>
+                        </select>
+                    </label>
+                    {@render slider('threshold', t('색 허용 범위', 'Color tolerance'), opt.threshold, 2, 130, '')}
+                    {@render slider('grow', t('가장자리 확장', 'Expand edge'), opt.grow, -10, 10, 'px')}
+                    {@render slider('trim', t('테두리 자르기', 'Trim border'), opt.trim, 0, 48, 'px')}
+                    {@render slider('featherMask', t('경계 부드럽게', 'Soften edges'), opt.feather, 0, 8, 'px')}
+                {/if}
+                {@render slider('outline', t('외곽선 두께', 'Outline width'), opt.outline, 0, 12, 'px')}
+                {#if opt.outline}
+                    <label class="vn-field"
+                        >{t('외곽선 색', 'Outline color')}<input
+                            type="color"
+                            value={opt.color}
+                            oninput={(e) => update({ outlineColor: e.currentTarget.value })}
+                        /></label
+                    >
+                {/if}
+                <button
+                    onclick={() => {
+                        update({
+                            cut: undefined,
+                            cutStrength: undefined,
+                            threshold: undefined,
+                            grow: undefined,
+                            trim: undefined,
+                            featherMask: undefined,
+                            outline: undefined,
+                            outlineColor: undefined
+                        })
+                        rekeyNow()
+                    }}>{t('이 인물 누끼만 전체 설정으로 되돌리기', 'Reset actor cutout to global')}</button
+                >
+            {/if}
             {#if resetAll}
                 <p class="st-warning">
                     {t(
@@ -320,7 +517,7 @@
                             inspect = ''
                         }}
                     >
-                        {#each names as name}<option value={name}>{name}</option>{/each}
+                        {#each names as name}<option value={name}>{displayFor(name)}</option>{/each}
                     </select>
                 </label>
                 {#if who && picture}
@@ -364,7 +561,7 @@
                             inspect = ''
                         }}
                     >
-                        {#each names as name}<option value={name}>{name}</option>{/each}
+                        {#each names as name}<option value={name}>{displayFor(name)}</option>{/each}
                     </select>
                 </label>
                 {#if who && !hidden}
@@ -459,5 +656,40 @@
         min-width: 0;
         width: 100%;
         max-width: none;
+    }
+    .cutout-pickers {
+        display: grid;
+        gap: 6px;
+    }
+    .cutout-preview-wrap {
+        display: grid;
+        gap: 8px;
+        justify-items: center;
+    }
+    .cutout-preview {
+        position: relative;
+        width: min(100%, 240px);
+        max-height: 280px;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid var(--vn-line, #ffffff24);
+        background: repeating-conic-gradient(#5c616b 0% 25%, #44454f 0% 50%) 0 0 / 16px 16px;
+    }
+    .cutout-preview[data-bg='dark'] {
+        background: #14121b;
+    }
+    .cutout-preview[data-bg='light'] {
+        background: #eceae6;
+    }
+    .cutout-bg-bar {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 5px;
+        width: 100%;
+    }
+    .cutout-bg-bar button {
+        font-size: 12px;
+        min-height: 30px;
+        padding: 4px 8px;
     }
 </style>

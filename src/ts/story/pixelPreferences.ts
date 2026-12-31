@@ -10,6 +10,7 @@ export type ChatPixelSettings = {
     fill: boolean
     motion: boolean
     dim: number
+    blur: number
     quality: Quality
     weather: boolean
     scaleTime: boolean
@@ -25,6 +26,7 @@ export function chatPixelSettings(value?: Partial<ChatPixelSettings>): ChatPixel
         fill: value?.fill !== false,
         motion: value?.motion !== false,
         dim: Number.isFinite(value?.dim) ? Math.round(Math.min(100, Math.max(0, value.dim))) : 64,
+        blur: Number.isFinite(value?.blur) ? Math.round(Math.min(12, Math.max(0, value.blur)) * 2) / 2 : 0,
         quality: quality === 'economy' || quality === 'high' || quality === 'ultra' ? quality : 'auto',
         weather: value?.weather !== false,
         scaleTime: value?.scaleTime !== false

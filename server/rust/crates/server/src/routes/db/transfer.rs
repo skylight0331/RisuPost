@@ -432,25 +432,40 @@ pub async fn assets(State(s): State<AppState>, req: Request) -> Resp {
             Err(r) => return r,
         }
     };
-    // Insert-if-absent in a single transaction. Verify by re-reading the
-    // destination, including existing rows and chunked assets. Return only
-    // fingerprints instead of downloading every image to the webview again.
-    let result = s
-        .kv(move |kv| -> crate::kv::KvResult<Vec<Option<String>>> {
+    // Insert-if-absent in a single transaction, then hash readback outside the KV queue
+    // in parallel so large asset batches never hold the KV lock during SHA-256.
+    let stored = s
+        .kv(move |kv| -> crate::kv::KvResult<Vec<Option<Vec<u8>>>> {
             crate::assets::write_many_if_missing(kv, &writes)?;
-            let mut hashes = Vec::with_capacity(keys.len());
+            let mut blobs = Vec::with_capacity(keys.len());
             for key in keys {
-                let data = kv.get(&key)?;
-                hashes.push(
-                    data.filter(|d| !d.is_empty())
-                        .map(|v| hex::encode(Sha256::digest(v))),
-                );
+                let data = kv.get(&key)?.filter(|d| !d.is_empty());
+                blobs.push(data);
             }
-            Ok(hashes)
+            Ok(blobs)
         })
         .await;
-    match result {
-        Ok(hashes) => express::ok_json(serde_json::json!({"hashes": hashes})),
+    let blobs = match stored {
+        Ok(blobs) => blobs,
+        Err(e) => return err500(e),
+    };
+    let hashed = tokio::task::spawn_blocking(move || {
+        crate::transfer_io::file_chunks(
+            &blobs,
+            || "Asset hash worker unavailable",
+            |slice| {
+                Ok(slice
+                    .iter()
+                    .map(|blob| blob.as_ref().map(|v| hex::encode(Sha256::digest(v))))
+                    .collect::<Vec<_>>())
+            },
+        )
+        .map(|chunks| chunks.into_iter().flatten().collect::<Vec<_>>())
+    })
+    .await;
+    match hashed {
+        Ok(Ok(hashes)) => express::ok_json(serde_json::json!({"hashes": hashes})),
+        Ok(Err(e)) => err500(e),
         Err(e) => err500(e),
     }
 }

@@ -152,7 +152,7 @@
                 <button disabled={job.stage === 'save'} onclick={() => job.ctrl.abort()}>{t('중지', 'Stop')}</button>
             {:else if pending}
                 <span class="num">{run?.awaiting ? t('다음 그림 대기 중','Ready to continue') : t('미완료 작업','Unfinished work')} {run ? run.frames.filter(f => f.ref).length + ' / ' + run.frames.length : t('· 원문 변경됨','· Source changed')}</span>
-                {#if run}<button class="pick" disabled={locked} onclick={() => requestIllustration(char,chat,pendingAt,'resume')}><PlayIcon size={13}/>{run.awaiting ? run.options.output === 'comic' ? t('다음 컷 그리기','Draw next panel') : t('다음 시안 그리기','Draw next variation') : t('이어 그리기','Resume')}</button>{/if}
+                {#if run}<button class="pick" disabled={locked} onclick={() => requestIllustration(char,chat,pendingAt,'resume')}><PlayIcon size={13}/>{run.awaiting ? run.options.output === 'comic' ? t('만화 그리기','Draw comic') : run.mode === 'beats' ? t('준비한 삽화 그리기','Draw planned illustrations') : t('다음 시안 그리기','Draw next variation') : t('이어 그리기','Resume')}</button>{/if}
                 <button class="ghost danger" disabled={locked} onclick={() => {
                     if (confirming) { confirming = false; void discardRun(char,chat) }
                     else confirming = true

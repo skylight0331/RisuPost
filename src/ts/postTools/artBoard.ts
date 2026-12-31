@@ -1,13 +1,25 @@
 import type { Chat } from '../storage/databaseTypes'
 import { narrativeText } from '../story/narrative'
 import { artId, gallery, imageSeed, normalizeLook, type Illustration, type IllustrationLook } from './illustrations'
-import { castCards, maxCast, matchCast, type CastMember } from './artCast'
+import { castCards, maxCast, matchCast, type ActorSex, type CastMember } from './artCast'
 import { activeForm, baseForm, safeCenter, wear, type ArtCenter } from './artForms'
 import { lighting, shots } from './artDirection'
 import { chooseMoments, maxScenes } from './storyboard'
 import { allowsScene, paragraphText, sceneWords, sourceOf, type Moment, type Source } from './sceneSources'
 
-export type Placement = { id: string; form: string; outfit: string; center?: ArtCenter; action: string }
+export type GuestActor = { name?: string; tags: string; negative?: string }
+export type Placement = {
+    id: string
+    form: string
+    outfit: string
+    center?: ArtCenter
+    action: string
+    sex?: ActorSex
+    outfitTags?: string
+    facing?: string
+    interactions?: string[]
+    guest?: GuestActor
+}
 export type CanvasShape = NonNullable<IllustrationLook['orientation']>
 export type ArtBeat = {
     paragraph: number
@@ -70,7 +82,8 @@ export function placeActor(card: CastMember): Placement {
         form: card.form || baseForm,
         outfit: card.outfit ?? '',
         center: safeCenter(card.center),
-        action: ''
+        action: '',
+        ...(card.sex ? { sex: card.sex } : {})
     }
 }
 export function localBeats(lines: Moment[], look: IllustrationLook, cast: CastMember[], count: number, match = true) {
@@ -114,12 +127,35 @@ export function readBeat(row: unknown, total: number): ArtBeat | undefined {
     if (Array.isArray(beat.people))
         for (const person of beat.people.slice(0, maxCast)) {
             if (!id(person?.id) || people.some((o) => o.id === person.id)) continue
+            const sex: ActorSex | undefined =
+                person.sex === 'female' || person.sex === 'male' || person.sex === 'other' ? person.sex : undefined
+            const outfitTags = fragment(person.outfitTags, 320)
+            const facing = fragment(person.facing, 48)
+            const interactions = Array.isArray(person.interactions)
+                ? person.interactions
+                      .map((tag) => fragment(tag, 80))
+                      .filter((tag) => /^(?:source|target|mutual)#[a-z0-9 ,._'-]{2,64}$/i.test(tag))
+                      .slice(0, 6)
+                : []
+            const guestTags = person.guest ? visualText(person.guest.tags, 480) : ''
+            const guest = guestTags
+                ? {
+                      ...(fragment(person.guest?.name, 48) ? { name: fragment(person.guest.name, 48) } : {}),
+                      tags: guestTags,
+                      ...(visualText(person.guest?.negative, 240) ? { negative: visualText(person.guest.negative, 240) } : {})
+                  }
+                : undefined
             people.push({
                 id: person.id,
                 form: id(person.form) || baseForm,
                 outfit: id(person.outfit),
                 center: safeCenter(person.center),
-                action: fragment(person.action, 320)
+                action: fragment(person.action, 320),
+                ...(sex ? { sex } : {}),
+                ...(outfitTags ? { outfitTags } : {}),
+                ...(facing ? { facing } : {}),
+                ...(interactions.length ? { interactions } : {}),
+                ...(guest ? { guest } : {})
             })
         }
     return {
@@ -194,14 +230,42 @@ export function actorFor(card: CastMember, position: Placement) {
 export function lookForBeat(look: IllustrationLook, beat: ArtBeat, cards: CastMember[]) {
     const people: CastMember[] = []
     for (const mark of beat.people) {
+        const center = safeCenter(mark.center)
+        const positionFromCenter = center ? (center.x < 0.38 ? 'left' : center.x > 0.62 ? 'right' : 'center') : undefined
+        if (mark.guest?.tags) {
+            people.push({
+                id: mark.id,
+                name: mark.guest.name || mark.id,
+                description: mark.guest.tags,
+                negative: mark.guest.negative || '',
+                enabled: true,
+                center,
+                position: positionFromCenter ?? 'auto',
+                action: mark.action.trim(),
+                ...(mark.sex ? { sex: mark.sex } : {}),
+                ...(mark.outfitTags ? { outfitTags: mark.outfitTags } : {}),
+                ...(mark.facing ? { facing: mark.facing } : {}),
+                ...(mark.interactions?.length ? { interactions: mark.interactions } : {})
+            })
+            continue
+        }
         const actor = actorFor(
             cards.find((c) => c.id === mark.id),
             mark
         )
         if (!actor) continue
-        const center = safeCenter(mark.center)
-        const position = center ? (center.x < 0.38 ? 'left' : center.x > 0.62 ? 'right' : 'center') : actor.position
-        people.push({ ...activeForm(actor), center, position, action: mark.action.trim() })
+        const position = positionFromCenter ?? actor.position
+        const resolvedSex = actor.sex ?? mark.sex
+        people.push({
+            ...activeForm(actor),
+            center,
+            position,
+            action: mark.action.trim(),
+            ...(resolvedSex ? { sex: resolvedSex } : {}),
+            ...(mark.outfitTags ? { outfitTags: mark.outfitTags } : {}),
+            ...(mark.facing ? { facing: mark.facing } : {}),
+            ...(mark.interactions?.length ? { interactions: mark.interactions } : {})
+        })
     }
     return normalizeLook({ ...look, characters: people, orientation: beat.shape, shot: beat.shot, light: beat.light })
 }
@@ -217,7 +281,14 @@ export function fromIllustration(item: Illustration, total: number): ArtBeat {
         light: look.light,
         people: castCards(item.characters)
             .filter((p) => p.enabled)
-            .map((p) => ({ ...placeActor(p), action: p.action || '' })),
+            .map((p) => ({
+                ...placeActor(p),
+                action: p.action || '',
+                ...(p.sex ? { sex: p.sex } : {}),
+                ...(p.outfitTags ? { outfitTags: p.outfitTags } : {}),
+                ...(p.facing ? { facing: p.facing } : {}),
+                ...(p.interactions?.length ? { interactions: p.interactions } : {})
+            })),
         result: artId(item.ref)
     }
 }

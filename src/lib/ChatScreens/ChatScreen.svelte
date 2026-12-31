@@ -24,11 +24,12 @@
     })
 
     const wallPaper = `background: url(${defaultWallpaper})`
-    const externalStyles = 
+    const externalStyles = $derived(
             ("background: " + (DBState.db.textScreenColor ? (DBState.db.textScreenColor + '80') : "rgba(0,0,0,0.8)") + ';\n')
         +   (DBState.db.textBorder ? "text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;" : '')
         +   (DBState.db.textScreenRounded ? "border-radius: 2rem; padding: 1rem;" : '')
         +   (DBState.db.textScreenBorder ? `border: 0.3rem solid ${DBState.db.textScreenBorder};` : '')
+    )
     let bgImg= $state('')
     let lastBg = $state('')
     $effect.pre(() => {
@@ -52,9 +53,9 @@
 
 <!-- `isolate` keeps bot HTML/CSS z-index (panels, tooltips) inside the chat layer so app popups and alerts stay on top. -->
 {#if displayTheme(DBState.db.theme) === 'waifu'}
-    <div class="isolate grow h-full flex justify-center relative" style="{bgImg.length < 4 ? wallPaper : bgImg}" class:z-25={chatLayerLifted}>
+    <div class="rp-chat-shell isolate grow h-full flex justify-center relative" style="{bgImg.length < 4 ? wallPaper : bgImg}" class:z-25={chatLayerLifted}>
         <SideBarArrow />
-        <BackgroundDom />
+        <div class="rp-bg-dom-wrap"><BackgroundDom /></div>
         {#if $selectedCharID >= 0}
             {#if DBState.db.characters[$selectedCharID].viewScreen !== 'none'}
                 <div class="h-full mr-10 flex justify-end halfw" style:width="{42 * (DBState.db.waifuWidth2 / 100)}rem">
@@ -62,19 +63,19 @@
                 </div>
             {/if}
         {/if}
-        <div class="h-full w-2xl" style:width="{42 * (DBState.db.waifuWidth / 100)}rem" class:halfwp={$selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none'}>
-            <DefaultChatScreen customStyle={`${externalStyles}${lowSpecState.on ? '' : 'backdrop-filter: blur(4px);'}`} bind:openChatList bind:openModuleList/>
+        <div class="rp-chat-inner h-full w-2xl" style:width="{42 * (DBState.db.waifuWidth / 100)}rem" class:halfwp={$selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none'}>
+            <DefaultChatScreen customStyle={externalStyles} bind:openChatList bind:openModuleList/>
         </div>
     </div>
 {:else if DBState.db.theme === 'waifuMobile'}
-    <div class="isolate grow h-full relative" style={bgImg.length < 4 ? wallPaper : bgImg} class:z-25={chatLayerLifted}>
+    <div class="rp-chat-shell isolate grow h-full relative" style={bgImg.length < 4 ? wallPaper : bgImg} class:z-25={chatLayerLifted}>
         <SideBarArrow />
-        <BackgroundDom />
-        <div class="w-full absolute z-10 bottom-0 left-0"
+        <div class="rp-bg-dom-wrap"><BackgroundDom /></div>
+        <div class="rp-chat-inner w-full absolute z-10 bottom-0 left-0"
             class:per33={$selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none'}
             class:h-full={!($selectedCharID >= 0 && DBState.db.characters[$selectedCharID].viewScreen !== 'none')}
         >
-            <DefaultChatScreen customStyle={`${externalStyles}${lowSpecState.on ? '' : 'backdrop-filter: blur(4px);'}`} bind:openChatList bind:openModuleList/>
+            <DefaultChatScreen customStyle={externalStyles} bind:openChatList bind:openModuleList/>
         </div>
         {#if $selectedCharID >= 0}
             {#if DBState.db.characters[$selectedCharID].viewScreen !== 'none'}
@@ -85,10 +86,10 @@
         {/if}
     </div>
 {:else}
-    <div class="isolate grow h-full min-w-0 relative justify-center flex" class:z-25={chatLayerLifted}>
+    <div class="rp-chat-shell isolate grow h-full min-w-0 relative justify-center flex" class:z-25={chatLayerLifted}>
         <SideBarArrow />
-        <BackgroundDom />
-        <div style={bgImg} class="h-full w-full" class:max-w-6xl={DBState.db.classicMaxWidth}>
+        <div class="rp-bg-dom-wrap"><BackgroundDom /></div>
+        <div style={bgImg} class="rp-chat-inner h-full w-full" class:max-w-6xl={DBState.db.classicMaxWidth}>
             {#if $selectedCharID >= 0}
                 {#if DBState.db.characters[$selectedCharID].viewScreen !== 'none' && (!(DBState.db.characters[$selectedCharID] as import('src/ts/storage/database.svelte').character).inlayViewScreen)}
                     <ResizeBox />
@@ -113,5 +114,24 @@
     }
     .per33{
         height: 33.333333%;
+    }
+    .rp-bg-dom-wrap {
+        display: contents;
+    }
+    /* When chat pixel scenery is active, completely cover theme/bot background DOM edge-to-edge */
+    .rp-chat-shell:global([data-rp-pixel-scene='1']) {
+        background: transparent !important;
+        overflow: hidden;
+    }
+    .rp-chat-shell:global([data-rp-pixel-scene='1']) > .rp-bg-dom-wrap {
+        display: none !important;
+    }
+    .rp-chat-shell:global([data-rp-pixel-scene='1']) > .rp-chat-inner:not(.absolute) {
+        position: relative;
+        z-index: 1;
+        background: transparent !important;
+    }
+    .rp-chat-shell:global([data-rp-pixel-scene='1']) > .rp-chat-inner.absolute {
+        background: transparent !important;
     }
 </style>

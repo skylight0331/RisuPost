@@ -854,6 +854,15 @@ type InlayCacheEntry = { url: string; type: string; width?: number; height?: num
 type InlayDimensions = { width: number; height: number }
 
 const blobUrlCache = new Map<string, InlayCacheEntry>()
+
+/** Read-only reverse lookup from a rendered blob/asset URL back to its inlay ID. */
+export function inlayIdForUrl(url?: string | null): string | undefined {
+    if (!url) return undefined
+    for (const [id, entry] of blobUrlCache) {
+        if (entry.url === url) return id
+    }
+    return undefined
+}
 const inlayImageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif']
 
 /** Build a direct-serve URL for a KV key via /api/asset/ */
@@ -977,7 +986,8 @@ export function parseInlayAssets(data:string){
                     const pending = !getInlayDimensions(cached) && pendingInlayDimensions.has(id)
                         ? ` data-inlay-pending="${id}"`
                         : ''
-                    data = data.replace(inlay, `${prefix}<img translate="no" src="${url}"${getInlayDimensionAttributes(cached)}${pending}/>${postfix}`)
+                    const safeId = id.replace(/"/g, '&quot;')
+                    data = data.replace(inlay, `${prefix}<img translate="no" data-inlay-id="${safeId}" src="${url}"${getInlayDimensionAttributes(cached)}${pending}/>${postfix}`)
                     break
                 case 'video':
                     data = data.replace(inlay, `${prefix}<video translate="no" controls><source src="${url}" type="video/mp4"></video>${postfix}`)
@@ -1058,6 +1068,7 @@ async function processInlayQueue() {
                     case 'image':
                         if (DBState.db.hideAllImages) { el.remove(); break }
                         const img = document.createElement('img')
+                        img.setAttribute('data-inlay-id', id)
                         img.src = url
                         if (standaloneWeb) {
                             const size = getInlayDimensions(cached)
@@ -1250,6 +1261,37 @@ const trimPurifyConfig = {
     ADD_ATTR: ["allow", "allowfullscreen", "frameborder", "scrolling", "risu-ctrl" ,"risu-btn", 'risu-form', 'risu-trigger', 'risu-mark', 'risu-id', 'x-hl-lang', 'x-hl-text', 'data-inlay-id', 'data-inlay-type', 'data-inlay-pending'],
 }
 
+// Onboarding HTML can bind clicks/inputs to chat variables and trigger modal
+// actions, so it receives the regular message config plus those four attributes.
+// Regular chat messages never allow these attributes.
+const onboardingPurifyConfig = {
+    ...trimPurifyConfig,
+    ADD_ATTR: [
+        ...trimPurifyConfig.ADD_ATTR,
+        'risu-change-var-name',
+        'risu-change-var-value',
+        'risu-change-var-mode',
+        'risu-onboarding-action',
+    ],
+}
+
+/**
+ * Renders a character's onboarding HTML: assets and CBS are resolved, then it
+ * goes through the same DOMPurify + <style> scoping as chat messages.
+ * Scoped styles are prefixed with `.chattext`, so the caller must render the
+ * result inside a `.chattext` element.
+ */
+export async function parseOnboardingHTML(data:string, char:character){
+    let out = data ?? ''
+    if (!out) return ''
+    await hydrateAssetListsForCbs(char, [out], withShownScope(() => getModules()))
+    out = await parseAdditionalAssets(out, char, 'normal', { ch: -1 })
+    out = risuChatParser(out, { chara: char })
+    out = parseInlayAssets(out ?? '')
+    out = encodeStyle(out)
+    return trimMarkdownUncached(out, onboardingPurifyConfig)
+}
+
 // LRU cache for DOMPurify + decodeStyle results.
 // Chat re-renders hit the same message text repeatedly; this avoids redundant DOM parsing.
 // A null value means that sanitizing this exact input with the settings
@@ -1310,13 +1352,13 @@ function rememberTrimmedMarkdown(input: string, cacheKey: string, cached: string
     }
 }
 
-function trimMarkdownUncached(data:string){
+function trimMarkdownUncached(data:string, purifyConfig: typeof trimPurifyConfig = trimPurifyConfig){
     // Without a <risu-style> there is nothing to decode, so the plain string
     // result is already final. Note the tag itself is not trusted input:
     // risu-style is in ADD_TAGS, so cards, model output and user scripts can
     // author one directly. Only its position in the parsed tree is relied on.
     if(!data.includes('<risu-style')){
-        return DOMPurify.sanitize(data, trimPurifyConfig)
+        return DOMPurify.sanitize(data, purifyConfig)
     }
 
     // Decoded CSS must never be handed back to the HTML sanitizer as <style>
@@ -1327,7 +1369,7 @@ function trimMarkdownUncached(data:string){
     // RETURN_DOM hands back the sanitized <body>, typed as Node. It is null only
     // for empty input, which the guard above already excludes.
     const root = DOMPurify.sanitize(data, {
-        ...trimPurifyConfig,
+        ...purifyConfig,
         RETURN_DOM: true,
     }) as HTMLElement | null
     if(!root){

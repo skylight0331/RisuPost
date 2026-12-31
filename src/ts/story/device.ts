@@ -65,6 +65,56 @@ export async function readDevice<T>(key: string) {
     return transaction<T>(key)
 }
 
+/** Store/read raw binary ArrayBuffers directly via IndexedDB structured clone (zero Base64/JSON overhead). */
+export function writeDeviceBinary(key: string, data: ArrayBuffer | null) {
+    const task = (pending.get(key) || Promise.resolve())
+        .catch(() => {})
+        .then(async () => {
+            const db = await openStore()
+            return new Promise<void>((resolve, reject) => {
+                const tx = db.transaction('rooms', 'readwrite')
+                const bucket = tx.objectStore('rooms')
+                if (data === null) bucket.delete(key)
+                else bucket.put(data, key)
+                tx.oncomplete = () => resolve()
+                tx.onabort = () => reject(tx.error || new Error('Storage transaction interrupted'))
+            })
+        })
+    pending.set(key, task)
+    const clear = () => {
+        if (pending.get(key) === task) pending.delete(key)
+    }
+    task.then(clear, clear)
+    return task
+}
+
+export async function readDeviceBinary(key: string): Promise<ArrayBuffer | string | undefined> {
+    await pending.get(key)
+    const db = await openStore()
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction('rooms', 'readonly')
+        const query = tx.objectStore('rooms').get(key)
+        tx.oncomplete = () => {
+            const raw = query.result
+            if (raw instanceof ArrayBuffer) {
+                resolve(raw)
+                return
+            }
+            if (typeof raw === 'string') {
+                try {
+                    const parsed = JSON.parse(raw)
+                    resolve(typeof parsed === 'string' ? parsed : undefined)
+                } catch {
+                    resolve(raw)
+                }
+                return
+            }
+            resolve(undefined)
+        }
+        tx.onabort = () => reject(tx.error || new Error('Storage transaction interrupted'))
+    })
+}
+
 // Compare and replace inside a single IndexedDB transaction. A late model
 // result, another window or a delayed save must not erase newer revisions.
 export async function updateDevice<T>(name: string, evolve: (prior: T | undefined) => T | null) {

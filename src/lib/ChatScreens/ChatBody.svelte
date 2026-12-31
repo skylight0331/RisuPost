@@ -471,7 +471,9 @@
         }
         let active = true
         const current = markParsing(msgDisplay, character, idx, renderRevision)
-        displayed = { md: lastParsed, draft: lastParsedDraft }
+        if (!displayed || displayed.md !== lastParsed || displayed.draft !== lastParsedDraft) {
+            displayed = { md: lastParsed, draft: lastParsedDraft }
+        }
         current.then(async (md) => {
             if (!active) return
             displayed = { md, draft: lastParsedDraft }

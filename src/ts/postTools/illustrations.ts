@@ -4,7 +4,7 @@ import { allowsScene, paragraphText, sourceOf, type Source } from './sceneSource
 import { getImageType } from '../media/imageType'
 
 import { direction, directionPrompt, replaceTags, type Direction } from './artDirection'
-import { appearance, supportsPortraits, type Portrait } from './artCast'
+import { actorCountTags, appearance, dedupeTags, supportsPortraits, type Portrait } from './artCast'
 import type { ArtPreset } from './artStudio'
 
 export const illustrationStyles = [
@@ -76,19 +76,54 @@ export function joinTags(...groups: (string | undefined)[]) {
     return groups.flatMap(group => (group ?? '').split(/\r?\n/))
         .map(line => line.trim().replace(/^,+\s*|\s*,+$/g,'')).filter(Boolean).join(', ')
 }
-export function artPrompt(scene: string, look: IllustrationLook) {
-    const input = joinTags(look.extra, look.subTags, look.auxiliaryTags, scene, look.cast,
-        ...directionPrompt(look), illustrationStyles.find(s => s.key === look.style)?.tags)
-    return replaceTags(input, look.rules)
+const SCENE_LIGHT_RE =
+    /\b(?:daylight|sunlight|moonlight|sunset|sunrise|golden hour|warm lighting|cool lighting|neon|candlelight|bedside lamp|lamplight|streetlamp|lantern light|backlight|backlighting|rim light|rim lighting|chiaroscuro|dimly lit|soft lighting|dramatic lighting|volumetric light|studio lighting|overcast|ambient light)\b/i
+const SCENE_SHOT_RE =
+    /\b(?:close-?up|medium shot|waist-up|upper body|cowboy shot|full body|wide shot|wide establishing|establishing shot|first-person|pov|over the shoulder|high angle|from above|low angle|from below|dutch angle|side profile|two-shot|from behind|rear view)\b/i
+
+function stripDeemphasizedBrackets(text: string): string {
+    return text.replace(/\[[^\]]*\]/g, ' ')
+}
+
+export function artPrompt(scene: string, look: IllustrationLook, options?: { avoidPresetConflict?: boolean }) {
+    let effectiveLook = look
+    if (options?.avoidPresetConflict) {
+        const sceneClean = stripDeemphasizedBrackets(scene)
+        const skipShot = look.shot && look.shot !== 'auto' && SCENE_SHOT_RE.test(sceneClean)
+        const skipLight = look.light && look.light !== 'auto' && SCENE_LIGHT_RE.test(sceneClean)
+        if (skipShot || skipLight) {
+            effectiveLook = {
+                ...look,
+                ...(skipShot ? { shot: 'auto' } : {}),
+                ...(skipLight ? { light: 'auto' } : {})
+            }
+        }
+    }
+    const input = joinTags(
+        look.extra,
+        look.subTags,
+        look.auxiliaryTags,
+        scene,
+        look.cast,
+        ...directionPrompt(effectiveLook),
+        illustrationStyles.find((s) => s.key === look.style)?.tags
+    )
+    return dedupeTags(replaceTags(input, look.rules))
 }
 
 /** Preserve caption boundaries when sharing only selected people. */
-export function artPortraits(look: IllustrationLook) {
+export function artPortraits(look: IllustrationLook, separate = false) {
     const people: Portrait[] = []
     for (const person of look.characters ?? []) {
         if (!person.enabled) continue
-        const prompt = replaceTags(joinTags(appearance(person)), look.rules)
-        if (prompt) people.push({ prompt, negative: joinTags(person.negative), position: person.position ?? 'auto',...(person.center?{center:person.center}:{}) })
+        const prompt = dedupeTags(replaceTags(joinTags(appearance(person, { separate })), look.rules))
+        if (prompt)
+            people.push({
+                prompt,
+                negative: dedupeTags(joinTags(person.negative)),
+                position: person.position ?? 'auto',
+                ...(person.center ? { center: person.center } : {})
+            })
     }
     return people
 }
@@ -98,9 +133,17 @@ export function artPortraits(look: IllustrationLook) {
  * complete prompt, including position and the selected wardrobe. */
 export function artRequest(scene: string, look: IllustrationLook, provider: string, model = '') {
     const separate = supportsPortraits(provider, model)
-    const people = artPortraits(look)
-    const prompt = artPrompt(scene, separate ? { ...look, characters: [] } : look)
-    const negative = artSupport(provider).negative ? joinTags(look.negative, ...(separate ? [] : people.map(p => p.negative))) : ''
+    const people = artPortraits(look, separate)
+    const counts = separate ? actorCountTags(look.characters ?? []) : []
+    const unbracketed = stripDeemphasizedBrackets(joinTags(look.extra, look.subTags, look.auxiliaryTags, scene))
+    const hasCountTag = /\b(?:\d+girls?|\d+boys?|no humans|multiple girls|multiple boys)\b/i.test(unbracketed)
+    const baseScene = counts.length && !hasCountTag ? joinTags(counts.join(', '), scene) : scene
+    const prompt = artPrompt(baseScene, separate ? { ...look, characters: [] } : look, {
+        avoidPresetConflict: separate
+    })
+    const negative = artSupport(provider).negative
+        ? dedupeTags(joinTags(look.negative, ...(separate ? [] : people.map((p) => p.negative))))
+        : ''
     return { prompt, negative, portraits: separate ? people : undefined }
 }
 

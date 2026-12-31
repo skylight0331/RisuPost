@@ -4,14 +4,17 @@ import { activeForm, pinnedWardrobe } from './artForms'
 import { cleanSceneText } from './sceneSources'
 import { castCards, matchCast, legacyCastLimit, type CastMember } from './artCast'
 import { illustrationStyles, imageSeed, normalizeLook, type IllustrationLook } from './illustrations'
-import { normalizePanels, type ComicLayout, type PanelCount, type Reading } from './panelOptions'
-import { type Sequence, sequences } from './storyboard'
+import { normalizePanels, panelLabel, panelRange, type ComicLayout, type PanelCount, type Reading } from './panelOptions'
+import { maxScenes, type Sequence, sequences } from './storyboard'
 
 export type ArtOptions = {
     output: 'image' | 'comic'
     creation?: 'instant' | 'review' | 'series'
     moments?: number
+    sceneCount?: PanelCount
     inlineWidth?: number
+    /** NovelAI V4/V5 character coordinate mode: 'auto' uses AI's Choice (use_coords: false), 'fixed' sends explicit centers. */
+    coords?: 'auto' | 'fixed'
     assist: boolean
     match: boolean
     context: number
@@ -29,13 +32,48 @@ export type ScopedCard = CastMember & { scope?: CardScope }
 const count = (v: number, min: number, max: number, fallback: number) =>
     Number.isInteger(v) && v >= min && v <= max ? v : fallback
 
-export function artOptions(value?: Partial<Omit<ArtOptions, 'panels'>> & { panels?: PanelCount | number }): ArtOptions {
+const validSceneBound = (n: unknown): n is number => Number.isInteger(n) && Number(n) >= 1 && Number(n) <= maxScenes
+
+export function normalizeSceneCount(value: unknown, legacyMoments?: unknown, creation?: string): PanelCount {
+    if (value === 'auto') return 'auto'
+    if (validSceneBound(value)) return { min: value, max: value }
+    if (value && typeof value === 'object' && 'min' in value && 'max' in value) {
+        const { min, max } = value as { min: unknown; max: unknown }
+        if (validSceneBound(min) && validSceneBound(max) && min <= max) return { min, max }
+    }
+    if (validSceneBound(legacyMoments)) return { min: legacyMoments, max: legacyMoments }
+    if (creation === 'series' && legacyMoments === 0) return 'auto'
+    return { min: 1, max: 3 }
+}
+
+export function sceneCountRange(value?: PanelCount, available?: number) {
+    const base = panelRange(value ?? { min: 1, max: 3 })
+    if (available == null) return base
+    const cap = Math.max(0, Math.min(maxScenes, Math.floor(available)))
+    if (cap === 0) return { min: 0, max: 0 }
+    return { min: Math.min(base.min, cap), max: Math.min(base.max, cap) }
+}
+
+export function sceneCountLabel(value?: PanelCount) {
+    return panelLabel(value ?? { min: 1, max: 3 })
+}
+
+export function artOptions(
+    value?: Partial<Omit<ArtOptions, 'panels' | 'sceneCount'>> & {
+        panels?: PanelCount | number
+        sceneCount?: PanelCount | number
+    }
+): ArtOptions {
     const legacy = typeof value?.panels === 'number'
+    const creation = value?.creation === 'series' || value?.creation === 'review' ? value.creation : 'instant'
+    const moments = count(value?.moments, 0, maxScenes, 0)
     return {
         output: value?.output === 'comic' ? 'comic' : 'image',
-        creation: value?.creation === 'series' || value?.creation === 'review' ? value.creation : 'instant',
-        moments: count(value?.moments, 0, 6, 0),
+        creation,
+        moments,
+        sceneCount: normalizeSceneCount(value?.sceneCount, value?.moments, creation),
         inlineWidth: count(value?.inlineWidth, 30, 100, 0),
+        coords: value?.coords === 'fixed' ? 'fixed' : 'auto',
         assist: value?.assist !== false,
         match: value?.match !== false,
         context: count(value?.context, 1, 4, 1),

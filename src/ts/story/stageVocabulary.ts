@@ -99,7 +99,20 @@ export const stageNames = {
         radio: '무전기',
         glitch: '전자 잡음',
         clock: '초침',
-        chime: '풍경'
+        chime: '풍경',
+        thunder: '천둥',
+        sword: '칼 부딪힘',
+        kiss: '입맞춤',
+        gasp: '숨 들이켬',
+        laugh: '웃음',
+        sigh: '한숨',
+        lock: '잠금',
+        fire: '불길',
+        camera: '셔터',
+        applause: '박수',
+        knock: '노크',
+        coin: '동전',
+        scream: '비명'
     },
     transition: {
         iris: '원형으로 열기',

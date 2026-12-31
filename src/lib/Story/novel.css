@@ -77,6 +77,7 @@
     isolation: isolate;
     cursor: pointer;
     overflow: hidden;
+    contain: layout style paint;
     background: radial-gradient(ellipse at 50% 10%, #ae768226, transparent 75%);
 }
 .vn-art,
@@ -85,6 +86,7 @@
     inset: 0;
     z-index: -1;
     overflow: hidden;
+    contain: layout style paint;
 }
 .vn-back {
     z-index: -2;
@@ -133,7 +135,20 @@
     letter-spacing: 0.005em;
     font-family: 'KoPub Batang', 'Noto Serif KR', Batang, serif;
     white-space: pre-wrap;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.novel,
+.novel .vn-stage,
+.novel .vn-speech,
+.novel .vn-echo,
+.novel .vn-name {
+    user-select: none;
+    -webkit-user-select: none;
+}
+.novel :is(input, textarea, .vn-log, .vn-log *) {
     user-select: text;
+    -webkit-user-select: text;
 }
 .vn-cue {
     color: var(--vn-accent);
@@ -162,8 +177,10 @@
     padding-bottom: max(30px, 2.5vw);
     border-top: 1px solid color-mix(in srgb, var(--vn-accent) 64%, transparent);
     background: linear-gradient(110deg, #ffbaa80c, transparent 65%), rgb(14 11 19 / var(--vn-alpha));
-    backdrop-filter: blur(17px);
     border-radius: 0 0 14px 14px;
+}
+.novel.glass:is([data-stage='1'], [data-stage='4'], [data-stage='5'], [data-stage='6'], [data-stage='7'], [data-stage='9'], [data-stage='10']) .vn-speech {
+    backdrop-filter: blur(6px);
 }
 .novel[data-stage='1'] .vn-name:after {
     content: '';
@@ -202,49 +219,68 @@
 .novel.noMedia[data-stage='9'] .vn-party:empty {
     display: none;
 }
-.novel[data-position='left'] .vn-scene > .vn-art {
+.novel[data-position='left'] .vn-scene > .vn-art.is-person {
     right: 36%;
 }
-.novel[data-position='right'] .vn-scene > .vn-art {
+.novel[data-position='right'] .vn-scene > .vn-art.is-person {
     left: 36%;
 }
+/* Stage 2: 영사실 (Cinema) — full-bleed stage with translucent bottom gradient box */
 .novel[data-stage='2'] {
-    --vn-base: #080809;
+    --vn-base: #09090d;
     --vn-accent: #f2d9a6;
 }
 .novel[data-stage='2'] .vn-scene {
-    background: #060606;
-    display: grid;
-    grid-template-rows: 1fr auto;
-    grid-template-columns: 1fr;
-}
-.novel[data-stage='2'] .vn-scene > .vn-art {
-    grid-row: 1;
-    position: relative;
-    inset: auto;
-    min-height: 0;
+    background: radial-gradient(ellipse at 50% 22%, #241e2b66, #060609 78%);
 }
 .novel[data-stage='2'] .vn-speech {
-    grid-row: 2;
+    align-self: flex-end;
     margin: 0;
-    max-height: 38dvh;
-    padding: 17px 8vw 27px;
     width: 100%;
+    max-width: none;
+    max-height: 44dvh;
+    min-height: min(23dvh, 175px);
+    padding: clamp(28px, 4.5vh, 46px) clamp(20px, 12vw, 180px) clamp(20px, 3vh, 32px);
     text-align: center;
     border: none;
     border-radius: 0;
-    background: #060606;
-    min-height: 0;
+    box-shadow: none;
+    background: linear-gradient(
+        to bottom,
+        transparent 0%,
+        rgb(6 6 10 / calc(var(--vn-alpha) * 0.72)) 26%,
+        rgb(6 6 10 / var(--vn-alpha)) 58%
+    );
 }
 .story-ui .novel[data-stage='2'] button.vn-name {
-    font-size: 13px;
-    margin: 0 auto 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-size: clamp(14px, calc(var(--vn-size) * 0.76), 21px);
+    margin: 0 auto 10px;
+    text-align: center;
+    text-shadow: 0 1px 6px #000c;
+}
+.story-ui .novel[data-stage='2'] button.vn-name:before,
+.story-ui .novel[data-stage='2'] button.vn-name:after {
+    content: '';
+    display: inline-block;
+    width: 38px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--vn-accent));
+    opacity: 0.72;
+}
+.story-ui .novel[data-stage='2'] button.vn-name:after {
+    background: linear-gradient(90deg, var(--vn-accent), transparent);
 }
 .novel[data-stage='2'] .vn-speech p {
     font-family: inherit;
-    font-weight: 600;
-    line-height: 1.5;
+    font-weight: 560;
+    line-height: 1.65;
+    text-shadow: 0 1px 4px #000e;
 }
+/* Stage 3: 양장본 (Hardcover) — Book reading preset */
 .novel[data-stage='3'] {
     --vn-base: #f6efe1;
     --vn-ink: #372a20;
@@ -252,10 +288,14 @@
     --vn-line: #7653382b;
     --vn-pale: #86513210;
 }
-.novel:is([data-stage='3'], [data-stage='5'], [data-stage='10']) .vn-scene {
+.novel[data-stage='3'] .vn-scene {
     display: grid;
     grid-template-columns: 43% 57%;
     background: var(--vn-base);
+}
+.novel.withScenery[data-stage='3'] .vn-track {
+    background: rgb(246 239 225 / 0.92);
+    backdrop-filter: blur(8px);
 }
 .vn-side {
     position: relative;
@@ -332,159 +372,109 @@
     border: 1px solid #efe0be8c;
     pointer-events: none;
 }
+/* Stage 4: 마주보기 — unified stage with warm twilight glass box */
 .novel[data-stage='4'] {
     --vn-base: #101722;
     --vn-accent: #f8d6ac;
 }
-.vn-faces {
-    display: flex;
-    flex: 1;
-    min-width: 0;
-    isolation: isolate;
+.novel[data-stage='4'] .vn-scene {
+    background: radial-gradient(ellipse at 50% 18%, #2a3e5e55, #0b1019 78%);
 }
-.vn-face {
-    flex: 1;
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    min-width: 0;
-    min-height: 0;
+.novel[data-stage='4'] .vn-speech {
+    border: 1px solid #f8d6ac3a;
+    border-top: 2px solid var(--vn-accent);
+    background: linear-gradient(180deg, rgb(16 23 36 / calc(var(--vn-alpha) * 0.92)), rgb(10 14 24 / var(--vn-alpha)));
+    border-radius: 12px;
 }
-.vn-face:first-child {
-    clip-path: polygon(0 0, 100% 0, 91% 100%, 0 100%);
-    margin-right: -4.6%;
-    z-index: 1;
-}
-.vn-face:not(.focus) {
-    filter: brightness(0.68);
-}
-.vn-face .vn-speech {
-    border: none;
-    border-radius: 0;
-    background: linear-gradient(transparent, #0b0e18 68%);
-    width: 100%;
-    min-height: 40%;
-    padding: 16dvh 12% 5dvh;
-    margin: 0;
-}
+/* Stage 5: 심야 전파 — Tactical Terminal full stage with cyan corner brackets */
 .novel[data-stage='5'] {
-    --vn-base: #0e1a1a;
+    --vn-base: #0a1418;
     --vn-ink: #dcf6ec;
-    --vn-accent: #8ddac2;
-    --vn-line: #b9f8dd26;
-    --vn-pale: #87f5cf14;
+    --vn-accent: #5eead4;
+    --vn-line: #5eead436;
+    --vn-pale: #5eead418;
 }
 .novel[data-stage='5'] .vn-scene {
-    margin: 3vw;
-    gap: 2%;
-    grid-template-columns: 49% 49%;
-}
-.novel[data-stage='5'] .vn-side {
-    border: 1px solid var(--vn-line);
-    border-radius: 15px;
-    background: #0b1112;
-}
-.novel[data-stage='5'] .vn-track {
-    gap: 16px;
-    padding: 8px;
-}
-.novel[data-stage='5'] .vn-echo {
-    border-block-end: 1px dashed var(--vn-line);
-    padding: 6px;
+    background: radial-gradient(ellipse at 50% 20%, #10323a55, #081014 80%);
 }
 .novel[data-stage='5'] .vn-speech {
-    background: #83dbb812;
-    padding: 20px;
+    background: rgb(10 18 26 / var(--vn-alpha));
+    border: 1px solid #5eead444;
+    border-radius: 4px;
+    box-shadow: 0 12px 44px #0006;
+}
+.novel[data-stage='5'] .vn-speech:before,
+.novel[data-stage='5'] .vn-speech:after {
+    content: '';
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+}
+.novel[data-stage='5'] .vn-speech:before {
+    top: -1px;
+    left: -1px;
+    border-top: 2px solid var(--vn-accent);
+    border-left: 2px solid var(--vn-accent);
+}
+.novel[data-stage='5'] .vn-speech:after {
+    right: -1px;
+    bottom: -1px;
+    border-right: 2px solid var(--vn-accent);
+    border-bottom: 2px solid var(--vn-accent);
+}
+.story-ui .novel[data-stage='5'] button.vn-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.08em;
 }
 .novel[data-stage='5'] .vn-scene p {
     font-family: inherit;
 }
+/* Stage 6: 꽃갈피 — Archive bright pastel full stage */
 .novel[data-stage='6'] {
     --vn-base: #fff4ee;
     --vn-accent: #9c4660;
-    --vn-ink: #502936;
+    --vn-ink: #46232f;
     --vn-line: #85354d35;
     --vn-pale: #ac416213;
 }
 .novel[data-stage='6'] .vn-scene {
-    background: linear-gradient(125deg, #fce4de, #eee7e2 48%, #bd9699);
-    justify-content: flex-start;
-    align-items: center;
-}
-.novel[data-stage='6'] .vn-scene > .vn-art {
-    left: 40%;
-    right: 0;
+    background: linear-gradient(125deg, #fce4de, #eee7e2 48%, #c9a7ab);
 }
 .novel[data-stage='6'] .vn-speech {
-    background: rgb(255 251 245 / var(--vn-alpha));
+    background: rgb(255 252 248 / max(0.88, var(--vn-alpha)));
+    color: var(--vn-ink);
     border: 1px solid #fff;
-    outline: 1px solid #ab71777a;
-    outline-offset: -9px;
-    border-radius: 8px;
-    align-self: center;
-    width: min(46vw, 600px);
-    min-height: 34%;
-    margin: 0 6%;
-    padding: 5vw;
+    border-top: 3px solid var(--vn-accent);
+    border-radius: 14px;
+    box-shadow: 0 12px 42px #4c23302a;
 }
 .novel[data-stage='6'] .vn-speech:before {
     content: '✿  ❧';
     color: #c57182;
-    font-size: 23px;
+    font-size: 16px;
+    display: block;
+    margin-bottom: 4px;
 }
+/* Stage 7: 컷인 — Action full stage with crisp gold accent */
 .novel[data-stage='7'] {
     --vn-base: #0d0c10;
     --vn-accent: #f9d758;
 }
 .novel[data-stage='7'] .vn-scene {
-    flex-direction: column;
-    background: none;
-}
-.vn-panels {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    gap: 7px;
-    overflow: hidden;
-    padding: 10px;
-}
-.vn-inset {
-    isolation: isolate;
-    position: relative;
-    flex: 1;
-    transform: skew(-7deg);
-    background: #26242a;
-    overflow: hidden;
-}
-.vn-inset.focus {
-    flex: 1.9;
-}
-.vn-inset .vn-art {
-    transform: skew(7deg);
-    left: -12%;
-    right: -12%;
-}
-.vn-inset span {
-    position: absolute;
-    inset: 12px auto auto 13%;
-    padding: 3px 9px;
-    background: var(--vn-accent);
-    color: #16130d;
-    font-weight: 800;
+    background: radial-gradient(ellipse at 50% 24%, #31291455, #0a090d 78%);
 }
 .novel[data-stage='7'] .vn-speech {
-    min-height: 0;
-    border: 0;
-    padding: 10px 4vw 0;
-    width: 100%;
-    background: none;
-    box-shadow: none;
-    max-height: 40%;
+    border: 1px solid #f9d75845;
+    border-left: 4px solid var(--vn-accent);
+    border-radius: 4px 14px 14px 4px;
+    background: rgb(14 12 18 / var(--vn-alpha));
 }
 .novel[data-stage='7'] .vn-speech p {
     font-family: inherit;
-    font-weight: 800;
+    font-weight: 700;
 }
+/* Stage 8: 묵독 (Quiet reading) — NVL book reading preset */
 .novel[data-stage='8'] {
     --vn-base: #1e1b20;
     --vn-ink: #f2ebdf;
@@ -498,63 +488,52 @@
     padding: 5%;
     gap: 20px;
 }
+.novel.withScenery[data-stage='8'] .vn-track {
+    background: linear-gradient(90deg, transparent, rgb(12 10 18 / 0.56) 10%, rgb(12 10 18 / 0.56) 90%, transparent);
+    text-shadow: 0 1px 3px #000c;
+}
 .novel[data-stage='8'] .vn-speech {
     margin-bottom: auto;
 }
+/* Stage 9: 동행 — unified ensemble stage */
 .novel[data-stage='9'] {
     --vn-base: #131622;
     --vn-accent: #a8d2ff;
 }
-.vn-party {
-    position: absolute;
-    inset: 3% 4% 0;
-    display: flex;
-    justify-content: center;
-    align-items: stretch;
-    gap: 14px;
-}
-.vn-party > div {
-    flex: 0 1 46%;
-    position: relative;
-    isolation: isolate;
-    filter: brightness(0.62) saturate(0.74);
-}
-.vn-party .focus {
-    filter: none;
-}
 .novel[data-stage='9'] .vn-speech {
     border: 1px solid var(--vn-line);
     border-inline-start: 4px solid var(--vn-accent);
-    backdrop-filter: blur(16px);
     border-radius: 18px;
 }
+/* Stage 10: 수신함 — unified stage with crisp modern blue card */
 .novel[data-stage='10'] {
-    --vn-base: #edf1fa;
-    --vn-ink: #17213c;
-    --vn-accent: #3157a3;
-    --vn-line: #142b5e23;
-    --vn-pale: #1441921c;
+    --vn-base: #141c2e;
+    --vn-ink: #f3f7ff;
+    --vn-accent: #7ab3ff;
+    --vn-line: #7ab3ff38;
+    --vn-pale: #7ab3ff1c;
 }
 .novel[data-stage='10'] .vn-scene {
-    grid-template-columns: 38% 62%;
+    background: linear-gradient(155deg, #1b2a4a, #10182b 72%);
 }
-.novel[data-stage='10'] .vn-track {
-    gap: 14px;
+.novel[data-stage='10'] .vn-speech {
+    background: rgb(22 38 70 / var(--vn-alpha));
+    color: #fff;
+    border: 1px solid #8ebeff45;
+    border-top: 3px solid #60a5fa;
+    border-radius: 14px;
 }
-.novel.noMedia[data-stage='10'] .vn-side {
-    background: linear-gradient(132deg, #244079, #476fa8);
+.story-ui .novel[data-stage='10'] button.vn-name {
+    color: #a9d0ff;
+}
+.novel[data-stage='10'] .vn-scene p {
+    font-family: inherit;
 }
 .novel.noMedia[data-stage='3'] .vn-side {
     background: linear-gradient(110deg, #221913, #3f2721 33%, #35201c);
 }
 .novel.noMedia[data-stage='3'] .vn-track .vn-speech:only-child {
     margin-block: auto;
-}
-.novel.noMedia[data-stage='5'] .vn-track .vn-speech:only-child {
-    margin-block: auto;
-}
-.novel.noMedia[data-stage='10'] .vn-track .vn-speech:only-child {
-    margin-block: 4% auto;
 }
 .vn-caption strong {
     min-width: 0;
@@ -563,31 +542,6 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-}
-.novel[data-stage='10'] .vn-echo,
-.novel[data-stage='10'] .vn-speech {
-    background: white;
-    padding: 14px 20px;
-    border-radius: 6px 18px 18px;
-    max-width: 80%;
-    width: fit-content;
-    border: none;
-    box-shadow: 0 2px 8px #18274a0a;
-    opacity: 1;
-}
-.novel[data-stage='10'] .vn-echo.self {
-    margin-left: auto;
-    border-radius: 18px 6px 18px 18px;
-}
-.novel[data-stage='10'] .vn-speech {
-    background: #24467c;
-    color: #fff;
-}
-.story-ui .novel[data-stage='10'] button.vn-name {
-    color: #cadaff;
-}
-.novel[data-stage='10'] .vn-scene p {
-    font-family: inherit;
 }
 .novel.bare :is(.vn-nav, .vn-tools, .vn-speech, .vn-echo, .vn-caption, .interlude) {
     visibility: hidden;
@@ -749,13 +703,13 @@
     .vn-speech p {
         font-size: min(var(--vn-size), max(17px, 5.6vw));
     }
-    .novel:is([data-stage='3'], [data-stage='5'], [data-stage='10']) .vn-scene {
+    .novel[data-stage='3'] .vn-scene {
         display: grid;
         grid-template-columns: 1fr;
         grid-template-rows: 34% 66%;
         gap: 0;
     }
-    .novel.noMedia:is([data-stage='3'], [data-stage='5'], [data-stage='10']) .vn-scene {
+    .novel.noMedia[data-stage='3'] .vn-scene {
         grid-template-rows: minmax(130px, 38%) minmax(0, 1fr);
     }
     .novel.noMedia .vn-side .vn-caption {
@@ -773,79 +727,14 @@
     .novel.noMedia[data-stage='3'] .vn-caption {
         padding: 22px 23px;
     }
-    .novel.noMedia[data-stage='5'] .vn-side {
-        margin-bottom: 14px;
-    }
-    .novel.noMedia[data-stage='10'] .vn-side {
-        margin: 12px 12px 0;
-        border-radius: 18px;
-    }
     .vn-caption {
         padding: 30px 24px 12px;
     }
     .vn-caption strong {
         font-size: 18px;
     }
-    .vn-faces {
-        flex-direction: column;
-    }
-    .vn-face:first-child {
-        clip-path: none;
-        margin: 0;
-        border-bottom: 1px solid var(--vn-line);
-    }
-    .vn-face.focus {
-        flex: 1.6;
-    }
-    .vn-face .vn-speech {
-        padding: 6dvh 18px 12px;
-        max-height: 90%;
-    }
-    .novel[data-stage='6'] .vn-scene {
-        align-items: end;
-    }
-    .novel[data-stage='6'] .vn-scene > .vn-art {
-        inset: 0 0 19%;
-    }
-    .novel[data-stage='6'] .vn-speech {
-        align-self: end;
-        width: 88%;
-        margin: 0 6% 4%;
-        padding: 22px;
-    }
-    .vn-panels {
-        display: grid;
-        grid-template-rows: auto 1fr;
-        grid-template-columns: 1fr 1fr;
-    }
-    .vn-inset {
-        transform: none;
-        max-height: 16dvh;
-        min-height: 94px;
-    }
-    .vn-inset .vn-art {
-        inset: 0;
-        transform: none;
-    }
-    .vn-inset.focus {
-        max-height: none;
-        grid-column: 1/-1;
-    }
-    .vn-inset:only-child {
-        grid-row: 1/-1;
-    }
     .vn-track .vn-echo {
         max-height: 10vh;
-    }
-    .vn-party {
-        inset: 0 0 22%;
-        gap: 3px;
-    }
-    .vn-party > div {
-        flex-basis: 50%;
-    }
-    .vn-party > div:only-child {
-        flex-basis: 100%;
     }
     .vn-drawer {
         inset: auto 0 0;

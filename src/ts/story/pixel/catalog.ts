@@ -560,21 +560,310 @@ export type Time = keyof typeof times
 export type Scene = { place: Place; weather: Weather; time: Time }
 export const defaults: Scene = { place: 'lake-pier', weather: 'clear', time: 'sunset' }
 export const sceneKey = (s: Scene) => [s.place, s.weather, s.time].join('/')
-export function sceneFrom(input: string): Scene | undefined {
-    if (typeof input !== 'string') return
-    const [place, fx, time, extra] = input
+
+const placeAliases = new Map<string, Place>([
+    ['bedroom', 'room'],
+    ['my-room', 'room'],
+    ['livingroom', 'living-room'],
+    ['living', 'living-room'],
+    ['home', 'living-room'],
+    ['house', 'suburb'],
+    ['apartment', 'studio-flat'],
+    ['flat', 'studio-flat'],
+    ['bath', 'bathroom'],
+    ['coffee', 'cafe'],
+    ['coffee-shop', 'cafe'],
+    ['coffeeshop', 'cafe'],
+    ['palace', 'castle'],
+    ['royal-palace', 'castle'],
+    ['village', 'medieval'],
+    ['town', 'medieval'],
+    ['old-town', 'medieval'],
+    ['woods', 'forest'],
+    ['deep-forest', 'dark-forest'],
+    ['rainforest', 'jungle'],
+    ['bamboo-forest', 'bamboo'],
+    ['pine-forest', 'winter-pine'],
+    ['snow-forest', 'winter-pine'],
+    ['beach', 'coast'],
+    ['seashore', 'coast'],
+    ['sea', 'ocean'],
+    ['lake', 'lake-pier'],
+    ['pier', 'lake-pier'],
+    ['cliff', 'cliff-sea'],
+    ['port', 'harbor'],
+    ['dock', 'harbor'],
+    ['docks', 'harbor'],
+    ['wharf', 'harbor'],
+    ['riverbank', 'river'],
+    ['riverside', 'river'],
+    ['stream', 'river'],
+    ['falls', 'waterfall'],
+    ['island', 'islet'],
+    ['marsh', 'swamp'],
+    ['swampland', 'swamp'],
+    ['school-corridor', 'school-hallway'],
+    ['hallway', 'corridor'],
+    ['rooftop', 'rooftop-school'],
+    ['school-rooftop', 'rooftop-school'],
+    ['dormitory', 'dorm'],
+    ['gaekjan', 'inn-east'],
+    ['tea-room', 'teahouse'],
+    ['shopping-mall', 'mall'],
+    ['convenience-store', 'convenience'],
+    ['supermarket', 'convenience'],
+    ['mart', 'convenience'],
+    ['store', 'shop'],
+    ['subway', 'metro'],
+    ['train-station', 'station'],
+    ['bus-station', 'bus-stop'],
+    ['cyberpunk', 'cyber'],
+    ['futuristic', 'scifi'],
+    ['post-apocalypse', 'apocalypse'],
+    ['ruin', 'ruins'],
+    ['church', 'cathedral'],
+    ['chapel', 'cathedral'],
+    ['laboratory', 'lab'],
+    ['hot-spring', 'onsen'],
+    ['hotspring', 'onsen'],
+    ['cemetery', 'graveyard'],
+    ['grave', 'graveyard'],
+    ['garden', 'garden-palace'],
+    ['plaza', 'city'],
+    ['downtown', 'city'],
+    ['back-alley', 'alley'],
+    ['backstreet', 'alley'],
+    ['dining-room', 'dining'],
+    ['banquet', 'dining'],
+    ['throne-room', 'throne'],
+    ['magic-tower', 'tower'],
+    ['wizard-tower', 'tower-study'],
+    ['alchemy-lab', 'alchemy'],
+    ['blacksmith', 'forge'],
+    ['inn', 'tavern'],
+    ['pub', 'tavern'],
+    ['ship', 'ship-deck'],
+    ['boat', 'ship-deck'],
+    ['deck', 'ship-deck'],
+    ['plane', 'airplane'],
+    ['flight', 'airplane'],
+    ['starship', 'spaceship'],
+    ['field', 'plain'],
+    ['grassland', 'plain'],
+    ['grass', 'meadow'],
+    ['hill', 'highlands'],
+    ['hills', 'highlands'],
+    ['snowfield', 'tundra'],
+    ['mountain-peak', 'mountain'],
+    ['peak', 'mountain'],
+    ['summit', 'mountain'],
+    ['valley', 'ravine'],
+    ['gorge', 'canyon'],
+    ['countryside', 'farm'],
+    ['farmland', 'farm'],
+    ['ranch', 'farm'],
+    ['campground', 'camp'],
+    ['campsite', 'camp'],
+    ['tent', 'camp'],
+    ['amusement-park', 'amusement'],
+    ['theme-park', 'amusement'],
+    ['cherry-blossom', 'sakura'],
+    ['blossom', 'sakura'],
+    ['jail', 'prison'],
+    ['cell', 'prison'],
+    ['sewers', 'sewer'],
+    ['tomb', 'crypt'],
+    ['altar', 'ritual'],
+    ['cavern', 'cave'],
+    ['crystal-cave', 'crystal'],
+    ['volcanic', 'volcano'],
+    ['magma', 'magma-chamber'],
+    ['lava', 'magma-chamber'],
+    ['bazaar', 'arabian'],
+    ['estate', 'mansion'],
+    ['villa', 'mansion'],
+    ['gymnasium', 'gym'],
+    ['swimming-pool', 'pool'],
+    ['concert', 'opera'],
+    ['concert-hall', 'opera'],
+    ['movie-theater', 'cinema'],
+    ['game-center', 'arcade'],
+    ['net-cafe', 'pc-room'],
+    ['pcbang', 'pc-room'],
+    ['ramen-shop', 'ramen'],
+    ['noodle', 'ramen'],
+    ['noodle-shop', 'ramen'],
+    ['florist', 'flower-shop'],
+    ['undersea', 'underwater'],
+    ['deep-sea', 'underwater'],
+    ['outer-space', 'space'],
+    ['cosmos', 'space'],
+    ['galaxy', 'nebula'],
+    ['starfield', 'nebula'],
+    ['sky-island', 'floating-island'],
+    ['clouds', 'cloud-ocean'],
+    ['dreamscape', 'dream'],
+    ['dreamworld', 'dream'],
+    ['nightmare', 'abyss']
+])
+const weatherAliases = new Map<string, Weather>([
+    ['none', 'clear'],
+    ['normal', 'clear'],
+    ['calm', 'clear'],
+    ['fine', 'clear'],
+    ['sunny', 'sunbeams'],
+    ['sun', 'sunbeams'],
+    ['sunbeam', 'sunbeams'],
+    ['bright', 'sunbeams'],
+    ['overcast', 'cloudy'],
+    ['cloud', 'cloudy'],
+    ['clouds', 'cloudy'],
+    ['rainy', 'rain'],
+    ['raining', 'rain'],
+    ['heavy-rain', 'downpour'],
+    ['pouring', 'downpour'],
+    ['light-rain', 'drizzle'],
+    ['shower', 'drizzle'],
+    ['thunder', 'storm'],
+    ['thunderstorm', 'storm'],
+    ['lightning', 'storm'],
+    ['typhoon', 'storm'],
+    ['snowy', 'snow'],
+    ['snowfall', 'snow'],
+    ['heavy-snow', 'blizzard'],
+    ['snowstorm', 'blizzard'],
+    ['foggy', 'fog'],
+    ['haze', 'fog'],
+    ['hazy', 'fog'],
+    ['misty', 'mist'],
+    ['sandstorm', 'sand'],
+    ['dust-storm', 'sand'],
+    ['sakura', 'petals'],
+    ['blossom', 'petals'],
+    ['cherry-blossom', 'petals'],
+    ['flower-petals', 'petals'],
+    ['autumn-leaves', 'leaves'],
+    ['falling-leaves', 'leaves'],
+    ['firefly', 'fireflies'],
+    ['sparkle', 'sparks'],
+    ['sparkles', 'sparks'],
+    ['glitter', 'sparks'],
+    ['magic', 'energy'],
+    ['mana', 'energy'],
+    ['arcane', 'energy'],
+    ['meteor', 'starfall'],
+    ['meteors', 'starfall'],
+    ['shooting-star', 'starfall'],
+    ['stars', 'starfall'],
+    ['firework', 'fireworks'],
+    ['ember', 'embers'],
+    ['flame', 'embers'],
+    ['ashes', 'ash'],
+    ['soot', 'ash'],
+    ['breeze', 'wind'],
+    ['windy', 'wind'],
+    ['gale', 'wind'],
+    ['gust', 'wind'],
+    ['bubble', 'bubbles'],
+    ['light-dust', 'dust']
+])
+const timeAliases = new Map<string, Time>([
+    ['daybreak', 'dawn'],
+    ['early-morning', 'dawn'],
+    ['before-dawn', 'predawn'],
+    ['pre-dawn', 'predawn'],
+    ['day', 'noon'],
+    ['midday', 'noon'],
+    ['lunch', 'noon'],
+    ['daytime', 'afternoon'],
+    ['late-afternoon', 'golden'],
+    ['golden-hour', 'golden'],
+    ['sundown', 'sunset'],
+    ['evening', 'dusk'],
+    ['twilight', 'dusk'],
+    ['blue-hour', 'blue'],
+    ['nighttime', 'night'],
+    ['dark', 'night'],
+    ['late-night', 'midnight'],
+    ['deep-night', 'midnight']
+])
+const genericPlaceTokens = new Set([
+    'room',
+    'shop',
+    'hall',
+    'path',
+    'area',
+    'zone',
+    'place',
+    'side',
+    'view',
+    'inside',
+    'outside',
+    'interior',
+    'exterior',
+    'front',
+    'back'
+])
+
+function normalizeToken(raw: string) {
+    return raw
         .trim()
         .toLowerCase()
-        .split('/')
-        .map((p) => p.trim())
-    if (
-        extra !== undefined ||
-        !places.has(place as Place) ||
-        !Object.hasOwn(weather, fx) ||
-        !Object.hasOwn(times, time)
-    )
-        return
-    return { place: place as Place, weather: fx as Weather, time: time as Time }
+        .replace(/[_\s]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+}
+function resolvePlace(raw: string): Place | undefined {
+    const token = normalizeToken(raw)
+    if (!token) return
+    if (places.has(token as Place)) return token as Place
+    const direct = placeAliases.get(token)
+    if (direct) return direct
+    const flat = token.replaceAll('-', '')
+    if (places.has(flat as Place)) return flat as Place
+    const flatAlias = placeAliases.get(flat)
+    if (flatAlias) return flatAlias
+    if (token.includes('-')) {
+        const parts = token.split('-').filter(Boolean)
+        // Prefer semantic tokens over generic suffixes (e.g., "tea-room" -> teahouse, not room),
+        // matching pixel-bg trigger.lua's compound resolution without accepting nonsense strings.
+        for (let i = parts.length - 1; i >= 0; i--) {
+            const p = parts[i]
+            if (genericPlaceTokens.has(p)) continue
+            if (places.has(p as Place)) return p as Place
+            const hit = placeAliases.get(p)
+            if (hit) return hit
+        }
+        for (let i = parts.length - 1; i >= 0; i--) {
+            const p = parts[i]
+            if (places.has(p as Place)) return p as Place
+            const hit = placeAliases.get(p)
+            if (hit) return hit
+        }
+    }
+    return undefined
+}
+function resolveWeather(raw: string): Weather | undefined {
+    const token = normalizeToken(raw)
+    if (!token) return
+    if (Object.hasOwn(weather, token)) return token as Weather
+    return weatherAliases.get(token)
+}
+function resolveTime(raw: string): Time | undefined {
+    const token = normalizeToken(raw)
+    if (!token) return
+    if (Object.hasOwn(times, token)) return token as Time
+    return timeAliases.get(token)
+}
+
+export function sceneFrom(input: string): Scene | undefined {
+    if (typeof input !== 'string') return
+    const parts = input.trim().split('/')
+    if (parts.length !== 3) return
+    const place = resolvePlace(parts[0])
+    const fx = resolveWeather(parts[1])
+    const time = resolveTime(parts[2])
+    if (!place || !fx || !time) return
+    return { place, weather: fx, time }
 }
 export const localName = (key: string, label: string, ko: boolean) =>
     ko ? label : key.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase())

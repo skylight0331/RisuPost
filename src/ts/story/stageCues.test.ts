@@ -5,7 +5,9 @@ import { narrativeText, safeText } from './narrative'
 import { storyLines } from './passages'
 import { firstUnreadBeat, splitBeats, spoken } from './novel'
 import { library, assetCues } from './vnCast'
-import { atmosphere, cueSound, speakerPitch } from './stageAudio'
+import { atmosphere, cueSound, accentSound, bubbleSound, speakerPitch } from './stageAudio'
+import { synthesize } from './foley'
+import { effectIds } from './stageVocabulary'
 import { productionDefaults as settings } from './stageSettings'
 import type { Chat } from '../storage/databaseTypes'
 import type { Scene } from './pixel/catalog'
@@ -118,7 +120,46 @@ describe('stage directions from a saved conversation', () => {
         expect(atmosphere(scene('harbor'), settings)).toBe('wave')
         expect(atmosphere(scene('harbor', 'rain'), settings)).toBe('drizzle')
         expect(cueSound('발소리가 들린다.')).toBe('step')
+        expect(cueSound('천둥이 치며 벼락이 떨어졌다.')).toBe('thunder')
+        expect(cueSound('두 검이 부딪히며 챙강 소리가 났다.')).toBe('sword')
+        expect(cueSound('부드럽게 입맞춤을 나눴다.')).toBe('kiss')
+        expect(cueSound('헉, 숨을 들이켰다.')).toBe('gasp')
+        expect(cueSound('하하, 웃음을 터뜨렸다.')).toBe('laugh')
+        expect(cueSound('깊은 한숨을 내쉬었다.')).toBe('sigh')
+        expect(cueSound('열쇠를 돌려 자물쇠를 잠갔다.')).toBe('lock')
+        expect(cueSound('모닥불이 타닥타닥 타올랐다.')).toBe('fire')
+        expect(cueSound('카메라 셔터를 눌렀다.')).toBe('camera')
+        expect(cueSound('관객들이 박수를 보냈다.')).toBe('applause')
+        expect(cueSound('문을 똑똑 노크했다.')).toBe('knock')
+        expect(cueSound('동전이 짤랑 떨어졌다.')).toBe('coin')
+        expect(cueSound('그녀가 비명을 질렀다.')).toBe('scream')
+        expect(accentSound('slash')).toBe('slash')
+        expect(accentSound('shatter')).toBe('glass')
+        expect(accentSound('pulse')).toBe('heartbeat')
+        expect(bubbleSound('💧')).toBe('sweat')
+        expect(bubbleSound('♡')).toBe('sparkle')
+        expect(bubbleSound('?!')).toBe('shock')
+        expect(bubbleSound('💢')).toBe('pop')
         expect(speakerPitch(settings, '윤', { pitch: 175 })).toBe(175)
         expect(speakerPitch(settings, '윤')).not.toBe(speakerPitch(settings, '별'))
+    })
+    it('synthesizes finite bounded PCM audio for every registered VN Foley sound effect', () => {
+        const allSounds = effectIds('sound').filter((id) => id !== 'none')
+        expect(allSounds.length).toBeGreaterThanOrEqual(40)
+        for (const id of allSounds) {
+            const pcm = synthesize(id, 22050)
+            expect(pcm.length, `empty PCM for ${id}`).toBeGreaterThan(500)
+            let peak = 0
+            let allFinite = true
+            for (let i = 0; i < pcm.length; i++) {
+                const v = pcm[i]
+                if (!Number.isFinite(v)) allFinite = false
+                const a = Math.abs(v)
+                if (a > peak) peak = a
+            }
+            expect(allFinite, `non-finite sample in ${id}`).toBe(true)
+            expect(peak, `silent PCM for ${id}`).toBeGreaterThan(0.05)
+            expect(peak, `clipped PCM for ${id}`).toBeLessThanOrEqual(1)
+        }
     })
 })

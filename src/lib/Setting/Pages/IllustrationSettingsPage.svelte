@@ -15,9 +15,10 @@
     import { panelLabel } from 'src/ts/postTools/panelOptions'
     import { supportsPortraits } from 'src/ts/postTools/artCast'
     import { artPresets, type ArtPreset } from 'src/ts/postTools/artStudio'
-    import { artOptions, isAuto, setAuto, settingLook, scopedCards, splitCards, type ScopedCard } from 'src/ts/postTools/artOptions'
+    import { artOptions, isAuto, sceneCountLabel, setAuto, settingLook, scopedCards, splitCards, type ScopedCard } from 'src/ts/postTools/artOptions'
     import type { Chat } from 'src/ts/storage/databaseTypes'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
+    import { artFloating, resetArtFloatingPos, setArtFloatingEnabled } from 'src/ts/postTools/artFloating.svelte'
     const lang = $derived(DBState.db.language)
     const ko = $derived(lang === 'ko')
     const tx = (k: string, en: string, ja: string, zh: string) =>
@@ -43,9 +44,9 @@
     let presets = $state<ArtPreset[]>([])
     let owner = $state.raw<Chat>()
     const auto = $derived(ready && isAuto(DBState.db,char,chat))
-    const count = $derived(options.output === 'comic' ? panelLabel(options.panels) : String(options.variants))
+    const count = $derived(options.output === 'comic' ? panelLabel(options.panels) : sceneCountLabel(options.sceneCount))
     const review=$derived(options.output!=='comic'&&(options.creation==='review'||options.creation==='series'))
-    const planned=$derived(options.creation==='series'?String(options.moments||'1–6'):'1')
+    const planned=$derived(options.creation==='series'?sceneCountLabel(options.sceneCount):'1')
     const usingModel = $derived(review||options.assist || auto)
 
     // Only update the scopes actually edited. Browsing this page must not
@@ -109,11 +110,11 @@
                         <p class="sub">{ko?'새 답변마다 분석 모델을 한 번 호출해 '+planned+'장 분량의 연출을 준비합니다. 인물 목록은 보내지 않습니다. 그림은 채팅에서 확인하고 한 장씩 생성합니다. 분석 비용이 발생할 수 있습니다.':
                             'One planning request prepares '+planned+' scene(s) per new reply without sending your cast list. Review and draw one at a time. Planning charges may apply.'}</p>
                     {:else if provider === 'novelai'}
-                        <p class="sub">{ko ? '새 답변마다 분석 모델을 한 번 호출해 ' + count + '장 분량을 준비합니다. NovelAI는 채팅에서 누를 때마다 한 장씩 그립니다. 비용이 발생할 수 있습니다.' :
-                            'One auxiliary request prepares ' + count + (count === '1' ? ' image.' : ' images.') + ' Click in chat to generate each NovelAI image. Charges may apply.'}</p>
+                        <p class="sub">{ko ? '새 답변마다 분석 모델을 1회 호출해 ' + count + '장 분량의 위치·구도·인물을 준비합니다. 채팅에서 버튼을 한 번 누르면 준비된 삽화를 모두 생성합니다. 비용이 발생할 수 있습니다.' :
+                            'One auxiliary request plans ' + count + ' illustration(s) with positions, framing, and cast. Click once in chat to generate all planned NovelAI images. Charges may apply.'}</p>
                     {:else}
-                        <p class="sub">{ko ? '새 답변마다 분석 모델을 한 번 호출하고 그림을 ' + count + '장 생성합니다. 비용이 발생할 수 있습니다.' :
-                            'Each new reply uses one auxiliary request and ' + count + (count === '1' ? ' image request.' : ' image requests.') + ' Charges may apply.'}</p>
+                        <p class="sub">{ko ? '새 답변마다 분석 모델을 1회 호출해 ' + count + '장 분량의 위치·구도·인물을 정하고 삽화를 자동 생성합니다. 비용이 발생할 수 있습니다.' :
+                            'Each new reply uses one planning call and automatically generates ' + count + ' illustration(s). Charges may apply.'}</p>
                     {/if}
                 </div>
                 <button type="button" class="switch" role="switch" aria-label={t('답변 후 자동 삽화','Illustrate new replies')} aria-checked={!!auto}
@@ -149,6 +150,12 @@
                         <ArtOutput {ko} bind:options bind:look shape={support.shape}/>
                         <div class="model compact-flow">
                             <ArtModelPicker {char} {chat} {ko}/>
+                            <div class="line spread">
+                                <label class="toggle"><input type="checkbox" checked={artFloating.enabled} onchange={e => setArtFloatingEnabled(e.currentTarget.checked)}/>{t('채팅 화면에 삽화 플로팅 버튼 표시','Show floating illustration button in chat')}</label>
+                                {#if artFloating.enabled}
+                                    <button type="button" class="ghost" onclick={resetArtFloatingPos}>{t('위치 초기화','Reset position')}</button>
+                                {/if}
+                            </div>
                             {#if !review}<label class="toggle"><input type="checkbox" bind:checked={options.assist}/>{t('수동 생성에도 분석 모델 사용','Use the auxiliary model for manual requests')}</label>{/if}
                             {#if usingModel}
                                 <label>{t('분석 모델에 보낼 메시지','Message context')}
@@ -161,8 +168,8 @@
                             {/if}
                             <p class="sub">{review?
                                 t('메시지 아래 그림 아이콘으로 연출을 엽니다. 원하는 문단을 우클릭하거나 휴대폰에서 눌러 그 문단만 그릴 수도 있어요.', 'Open the planner from the image button. Right-click or tap a paragraph to illustrate just that moment.'):options.assist ?
-                                t('메시지 아래 그림 아이콘을 누르면 분석 모델이 묘사를 쓰고 이미지를 요청합니다.', 'Press the picture icon below a message to compose a prompt and draw it.') :
-                                t('직접 누르면 메시지의 삽화 태그 또는 원문을 사용합니다. 자동 삽화에는 분석 모델을 사용합니다.', 'Manual requests use embedded image tags or message text. Automatic requests still use the auxiliary model.')}</p>
+                                t('메시지 아래 그림 아이콘을 한 번 누르면 분석 모델이 1회 호출로 삽입 문단·구도·등장인물을 정하고 설정한 장수 범위대로 바로 그립니다.', 'Press the picture icon once to plan insertion paragraphs, framing, and cast in one call and generate all illustrations automatically.') :
+                                t('직접 누르면 메시지의 삽화 태그 또는 원문 문단을 사용해 바로 그립니다. 자동 삽화에는 분석 모델을 사용합니다.', 'Manual requests use embedded image tags or paragraphs directly. Automatic requests still use the auxiliary model.')}</p>
                         </div>
                         <button class="provider-link" onclick={() => tab = 2}><Settings2Icon size={15}/>{name}</button>
                     </div>

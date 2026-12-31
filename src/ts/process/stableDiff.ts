@@ -1,5 +1,5 @@
 import { beginActivity } from '../notifications/modelActivity'
-import { isNaiV5, preciseSupported, preciseParameters, precisePng, type PreciseInput } from '../postTools/artReference'
+import { isNaiV5, isNaiV5Medium, preciseSupported, preciseParameters, precisePng, type PreciseInput } from '../postTools/artReference'
 import { maxCast, legacyCastLimit, portraitCaptions, supportsPortraits, type Portrait } from '../postTools/artCast'
 import { boundedNumber } from '../postTools/artDirection'
 import { replaceThoughtBlocks } from '../parser/thoughts'
@@ -13,6 +13,75 @@ import { CharEmotion } from "../stores.svelte"
 import type { OpenAIChat } from "./index.svelte"
 import { processZip } from "./processzip"
 import random from "lodash/random"
+
+/** Format prompt emphasis for NovelAI.
+ * On V4/V4.5/V5, preserve `weight::...::` numeric weight blocks and Danbooru
+ * tag qualifiers like `artist:sho (sho lwlw)` or `1990s (style)` instead of
+ * corrupting literal parentheses into `{...}`, while still converting
+ * standalone WebUI-style `(tag)` emphasis into `{tag}`. */
+export function formatNaiPrompt(prompt: string, isV4Plus: boolean): string {
+    if (!prompt) return ''
+    if (!isV4Plus) {
+        return prompt
+            .replaceAll('\\(', '♧')
+            .replaceAll('\\)', '♤')
+            .replaceAll('(', '{')
+            .replaceAll(')', '}')
+            .replaceAll('♧', '(')
+            .replaceAll('♤', ')')
+    }
+    const convertSegment = (segment: string) => {
+        let out = ''
+        let i = 0
+        while (i < segment.length) {
+            if (segment[i] === '\\' && (segment[i + 1] === '(' || segment[i + 1] === ')')) {
+                out += segment[i + 1]
+                i += 2
+                continue
+            }
+            if (segment[i] === '(') {
+                const prev = out.trimEnd().slice(-1)
+                const isStandalone = !prev || prev === ',' || prev === '{' || prev === '[' || prev === '\n'
+                if (isStandalone) {
+                    let depth = 1
+                    let j = i + 1
+                    while (j < segment.length && depth > 0) {
+                        if (segment[j] === '\\' && j + 1 < segment.length) {
+                            j += 2
+                            continue
+                        }
+                        if (segment[j] === '(') depth++
+                        else if (segment[j] === ')') depth--
+                        j++
+                    }
+                    if (depth === 0) {
+                        const inner = segment.slice(i + 1, j - 1)
+                        out += '{' + convertSegment(inner) + '}'
+                        i = j
+                        continue
+                    }
+                }
+            }
+            out += segment[i]
+            i++
+        }
+        return out
+    }
+
+    let result = ''
+    let cursor = 0
+    const weightBlockRe = /-?\d+(?:\.\d+)?::[\s\S]*?::/g
+    for (const match of prompt.matchAll(weightBlockRe)) {
+        const start = match.index ?? 0
+        if (start > cursor) result += convertSegment(prompt.slice(cursor, start))
+        // Keep everything inside NAI V4+ numeric weight blocks untouched,
+        // only normalizing escaped parentheses.
+        result += match[0].replaceAll('\\(', '(').replaceAll('\\)', ')')
+        cursor = start + match[0].length
+    }
+    if (cursor < prompt.length) result += convertSegment(prompt.slice(cursor))
+    return result
+}
 
 function describeFormData(formData: FormData): string {
     const parts: string[] = []
@@ -170,25 +239,33 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
         const dimensions = applyImageOrientation(db.NAIImgConfig.width, db.NAIImgConfig.height, options?.orientation)
 
         const naiV5Model = isNaiV5(db.NAIImgModel)
+        const naiV5Medium = isNaiV5Medium(db.NAIImgModel)
+        const naiV4Plus = supportsPortraits(db.sdProvider, db.NAIImgModel)
         const precise = preciseParameters(db.NAIImgModel, reference ? [] : options?.preciseReferences)
         const hasCardReferences = precise.director_reference_images.length > 0
-        const sampler = naiV5Model && db.NAIImgConfig.sampler === 'ddim_v3' ? 'k_euler_ancestral' : db.NAIImgConfig.sampler
+        const sampler = naiV5Medium
+            ? 'k_euler_ancestral'
+            : naiV5Model && db.NAIImgConfig.sampler === 'ddim_v3'
+              ? 'k_euler_ancestral'
+              : db.NAIImgConfig.sampler
         const scale = guidance ?? db.NAIImgConfig.scale
-        const naiPrompt = (prompt: string) => prompt
-            .replaceAll('\\(', "♧")
-            .replaceAll('\\)', "♤")
-            .replaceAll('(','{')
-            .replaceAll(')','}')
-            .replaceAll('♧','(')
-            .replaceAll('♤',')')
+        const naiPrompt = (prompt: string) => formatNaiPrompt(prompt, naiV4Plus)
         genPrompt = naiPrompt(genPrompt)
-        const cast = portraitCaptions(supportsPortraits(db.sdProvider, db.NAIImgModel)
-            ? options?.portraits?.map(p => ({ ...p, prompt: naiPrompt(p.prompt) })) : undefined,
-            naiV5Model ? maxCast : legacyCastLimit)
+        const cast = portraitCaptions(
+            naiV4Plus ? options?.portraits?.map(p => ({ ...p, prompt: naiPrompt(p.prompt) })) : undefined,
+            naiV5Model ? maxCast : legacyCastLimit,
+            options?.useCoords === false ? { forceAutoCoords: true } : undefined
+        )
+        const baseSeed = seed ?? random(0, 2**32-1)
+        const extraNoiseSeed = random(0, 2**32-1)
+        const v4NegBase = naiV5Medium ? '' : neg
+        const v4NegChars = naiV5Medium
+            ? cast.negative.map((entry) => ({ ...entry, char_caption: '' }))
+            : cast.negative
 
         let reqlist:any = {}
 
-        const commonReq = {
+        const commonReq: any = {
             body: {
                 "input": genPrompt,
                 "model": db.NAIImgModel,
@@ -198,27 +275,39 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
                     ...(naiV5Model && {
                         image_format: 'png',
                         characterPrompts: cast.positive.map(({char_caption, centers}, i) => ({
-                            prompt: char_caption, uc: cast.negative[i].char_caption, center: centers[0],
+                            prompt: char_caption, uc: v4NegChars[i].char_caption, center: centers[0],
                         })),
                     }),
-                    "add_original_image": true,
-                    "cfg_rescale": db.NAIImgConfig.cfg_rescale,
+                    "add_original_image": false,
+                    ...(naiV5Medium ? {} : { "cfg_rescale": db.NAIImgConfig.cfg_rescale }),
                     "controlnet_strength": 1,
                     "dynamic_thresholding": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') || db.NAIImgModel.includes('nai-diffusion-2') ? db.NAIImgConfig.decrisp : false,
                     "n_samples": 1,
                     "width": dimensions.width,
                     "height": dimensions.height,
                     sampler,
-                    "steps": steps ?? db.NAIImgConfig.steps,
+                    "steps": naiV5Medium ? 14 : (steps ?? db.NAIImgConfig.steps),
                     "scale": naiV5Model ? Math.min(10, Math.max(0.1, scale ?? 5)) : scale,
-                    "negative_prompt": neg,
+                    "negative_prompt": v4NegBase,
                     "sm": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') || db.NAIImgModel.includes('nai-diffusion-2') ? db.NAIImgConfig.sm : undefined,
                     "sm_dyn": db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3') ? db.NAIImgConfig.sm_dyn : undefined,
                     "noise_schedule": db.NAIImgConfig.noise_schedule,
-                    "normalize_reference_strength_multiple":naiV5Model ? undefined : true,
-                    "ucPreset": 3,
+                    "normalize_reference_strength_multiple": naiV5Medium ? true : naiV5Model ? undefined : true,
+                    ...(naiV5Medium
+                        ? {
+                              ucPresetId: 'heavy',
+                              qualityPresetId: 'standard',
+                              tag_hint_qt: 1,
+                              tag_hint_uc_preset: 2,
+                              straight_alpha: true,
+                              inpaintImg2ImgStrength: 1
+                          }
+                        : {
+                              ucPreset: 3,
+                              qualityToggle: false,
+                              skip_cfg_above_sigma: null
+                          }),
                     "uncond_scale": 1,
-                    "qualityToggle": false,
                     "legacy_v3_extend": false,
                     "legacy": false,
                     //add v4
@@ -235,8 +324,8 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
                     },
                     "v4_negative_prompt":{
                         caption:{
-                            base_caption:neg,
-                            char_captions: cast.negative
+                            base_caption: v4NegBase,
+                            char_captions: v4NegChars
                         },
                         legacy_uc: db.NAIImgConfig.legacy_uc,
                     },
@@ -247,12 +336,14 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
                     "strength": undefined,
                     "noise": undefined,
                     //add additional parameters
-                    "seed": seed ?? random(0, 2**32-1),
-                    "extra_noise_seed": seed ?? random(0, 2**32-1),
+                    "seed": baseSeed,
+                    "extra_noise_seed": extraNoiseSeed,
                     "prefer_brownian": !naiV5Model || sampler === 'k_euler_ancestral',
                     "deliberate_euler_ancestral_bug": false,
-                    "skip_cfg_above_sigma": null,
                     ...precise,
+                    ...(!naiV5Model && hasCardReferences
+                        ? { inpaintImg2ImgStrength: 1, normalize_reference_strength_multiple: true }
+                        : {}),
                 }
             },
             headers:{
@@ -261,8 +352,8 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
             rawResponse: true
         }
 
-        // Add Variety+ option 
-        if(db.NAIImgConfig.variety_plus) {
+        // Add Variety+ option (Asset Maid: skip_cfg_above_sigma is cleared when V4.5 character references are active)
+        if(!naiV5Medium && db.NAIImgConfig.variety_plus && !(!naiV5Model && hasCardReferences)) {
             if(db.NAIImgModel.includes('nai-diffusion-4-full') || db.NAIImgModel.includes('nai-diffusion-4-curated')
             || db.NAIImgModel.includes('nai-diffusion-3') || db.NAIImgModel.includes('nai-diffusion-furry-3')) {
                 commonReq.body.parameters.skip_cfg_above_sigma = Math.sqrt(dimensions.width * dimensions.height) * 0.01889;
@@ -314,7 +405,11 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
             }
         }
 
-        if (!options?.listedReferencesOnly && !reference && !hasCardReferences && db.NAIImgConfig.reference_mode === 'character' && preciseSupported(db.NAIImgModel)) {
+        const studioManaged = options?.listedReferencesOnly || options?.activity === 'illustration' || options?.activity === 'comic'
+        // Never leak the global bot cover image as a character reference into
+        // Illustration Studio / comic runs (which manage per-card references
+        // explicitly) or into multi-character scenes.
+        if (!studioManaged && !reference && !hasCardReferences && cast.positive.length <= 1 && db.NAIImgConfig.reference_mode === 'character' && preciseSupported(db.NAIImgModel)) {
             const config = db.NAIImgConfig
             const bytes = config.character_image && config.character_base64image
                 ? Buffer.from(config.character_base64image, 'base64')
@@ -334,7 +429,7 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
             reqlist.body.parameters.image = reference.png
             reqlist.body.parameters.strength = strength
             reqlist.body.parameters.noise = 0
-        } else if(!options?.listedReferencesOnly && db.NAII2I && !hasCardReferences){
+        } else if(!studioManaged && db.NAII2I && !hasCardReferences){
 
             let base64img = ''
             if(!db.NAIImgConfig.image || db.NAIImgConfig.image === ''){
@@ -374,7 +469,12 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
                     return img
                 }
                 else{
-                    if (!signal?.aborted) notifyError(Buffer.from(da.data).toString())
+                    const status = (da as { status?: number }).status
+                    const retryable = !status || status === 408 || status === 429 || status >= 500
+                    options?.onFailure?.({ status, retryable })
+                    if (!signal?.aborted && !(retryable && options?.suppressRetryableError)) {
+                        notifyError(Buffer.from(da.data).toString())
+                    }
                     return ''
                 }
             }
@@ -580,7 +680,8 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
 
             const startTime = Date.now()
             const timeout = db.comfyConfig.timeout * 1000
-            while (!(item = (await (await fetchNative(createUrl('/history'), {
+            const historyPath = `/history/${encodeURIComponent(id)}`
+            while (!(item = (await (await fetchNative(createUrl(historyPath), {
                 signal,
                 headers: { 'Content-Type': 'application/json' },
                 method: 'GET'
@@ -590,7 +691,12 @@ async function drawImage(genPrompt:string, currentChar:character, neg:string, re
                     if (!signal?.aborted) alertError("Error: Image generation took longer than expected.");
                     return false
                 }
-                await new Promise(r => setTimeout(r, 1000))
+                await new Promise<void>((resolve, reject) => {
+                    if (signal?.aborted) { reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); return }
+                    const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new DOMException('Aborted', 'AbortError')) }
+                    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, 1000)
+                    signal?.addEventListener('abort', onAbort, { once: true })
+                })
             } // Check history until the generation is complete.
             // A history entry also appears when the workflow failed, but then it carries
             // no outputs — surface the reported cause instead of dying on undefined.
@@ -983,6 +1089,8 @@ export type ImageOrientation = 'landscape' | 'portrait' | 'square'
 export interface ImageGenerationOptions {
     activity?: 'comic' | 'illustration'
     portraits?: Portrait[]
+    /** When false, use NovelAI V4/V5 "AI's Choice" (`use_coords: false`) instead of fixed centers. */
+    useCoords?: boolean
     orientation?: ImageOrientation
     seed?: number
     steps?: number
@@ -991,6 +1099,10 @@ export interface ImageGenerationOptions {
     preciseReferences?: PreciseInput[]
     /** Only upload references enumerated in the per-image confirmation. */
     listedReferencesOnly?: boolean
+    /** Suppress intermediate error toast on retryable transient statuses (429/5xx). */
+    suppressRetryableError?: boolean
+    /** Reports HTTP failure status & retryability to callers that implement retry loops. */
+    onFailure?: (info: { status?: number; retryable: boolean }) => void
     signal?: AbortSignal
 }
 

@@ -85,4 +85,18 @@ describe('cut dialogue inside a paragraph at visible quote boundaries', () => {
         expect(beats.map((b) => b.narration)).toEqual([true, false, true, false])
         expect(beats.map((b) => b.text).join('')).toEqual(text)
     })
+    it('splits Korean prose-before-quote clauses with straight double quotes while keeping non-dialogue quotes intact', () => {
+        const raw = '유하가 미소 지으며, "어서 와." 루시안이 나지막이 "알겠습니다."'
+        const { beats } = read(raw)
+        expect(beats.map((b) => spoken(b).trim())).toEqual([
+            '유하가 미소 지으며,',
+            '"어서 와."',
+            '루시안이 나지막이',
+            '"알겠습니다."'
+        ])
+        expect(beats.map((b) => b.narration)).toEqual([true, false, true, false])
+        expect(beats.map((b) => b.text).join('')).toBe(raw)
+        // Non-sentence quoted noun after a particle stays intact
+        expect(read('나는 "자유" 에 대해 생각했다.').beats).toHaveLength(1)
+    })
 })

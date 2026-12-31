@@ -12,6 +12,7 @@ type Tag = {
     offset?: number
     image?: string
     back?: boolean
+    emotion?: boolean
     command?: StageCommand
     meta?: 'speakers' | 'touch'
     payload?: unknown
@@ -29,8 +30,14 @@ export function authoredTags(raw: string): Tag[] {
     }
     for (const m of raw.matchAll(picturePattern)) {
         const name = (m[2] ?? m[3] ?? m[4] ?? '').trim()
+        const kind = (m[1] ?? '').toLowerCase()
         if (name && !/^(\w+:|\/|\\)/.test(name))
-            found.push({ at: m.index, image: name, back: /^(?:bg|background)$/i.test(m[1]) })
+            found.push({
+                at: m.index,
+                image: name,
+                back: /^(?:bg|background)$/i.test(kind),
+                emotion: /^(?:emotion|emo|face|portrait|sprite|char|character)$/i.test(kind)
+            })
     }
     for (const m of raw.matchAll(/<!--\s*s2d-vn:(speakers|touch)\s+([\s\S]{1,131072}?)-->/gi)) {
         try {

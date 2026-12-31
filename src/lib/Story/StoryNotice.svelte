@@ -57,7 +57,7 @@
             untrack(
                 () =>
                     current.data.dismissed &&
-                    current.data.dismissed >= Math.max(current.data.visitedAt || 0, current.mark.visited || 0)
+                    current.data.dismissed >= Math.max(current.progress.visitedAt || 0, current.mark.visited || 0)
             )
         )
             return

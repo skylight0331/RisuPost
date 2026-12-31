@@ -163,23 +163,39 @@ export async function renderComic(raw: ComicPage, read: (id: string) => Promise<
     if (!page) throw Error('Invalid comic page')
     signal.throwIfAborted()
     const { width, height, boxes } = panelGrid(page)
+    const assets = await Promise.all(
+        page.frames.map(async (frame) => {
+            const asset = await read(artId(frame.ref))
+            signal.throwIfAborted()
+            if (asset?.type !== 'image' || !asset.data?.size || asset.data.size > 32 * 1024 * 1024)
+                throw Error('Panel image unavailable')
+            return asset.data
+        })
+    )
     const canvas = document.createElement('canvas')
     canvas.width = width
     canvas.height = height
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('Canvas unavailable')
-    ctx.fillStyle = '#fffefc'
-    ctx.fillRect(0, 0, width, height)
-    for (const [i, frame] of page.frames.entries()) {
-        const asset = await read(artId(frame.ref))
+    try {
+        ctx.fillStyle = '#fffefc'
+        ctx.fillRect(0, 0, width, height)
+        const decoded = await Promise.all(
+            assets.map(async (blob) => {
+                const url = URL.createObjectURL(blob)
+                const img = new Image()
+                try {
+                    img.src = url
+                    await img.decode()
+                    return img
+                } finally {
+                    URL.revokeObjectURL(url)
+                }
+            })
+        )
         signal.throwIfAborted()
-        if (asset?.type !== 'image' || !asset.data?.size || asset.data.size > 32 * 1024 * 1024) throw Error('Panel image unavailable')
-        const url = URL.createObjectURL(asset.data)
-        const img = new Image()
-        try {
-            img.src = url
-            await img.decode()
-            signal.throwIfAborted()
+        for (const [i, frame] of page.frames.entries()) {
+            const img = decoded[i]
             const b = boxes[i]
             const scale = Math.max(b.width / img.naturalWidth, b.height / img.naturalHeight)
             const w = img.naturalWidth * scale, h = img.naturalHeight * scale
@@ -193,9 +209,11 @@ export async function renderComic(raw: ComicPage, read: (id: string) => Promise<
             ctx.lineWidth = 5
             ctx.strokeStyle = '#19181d'
             ctx.strokeRect(b.x, b.y, b.width, b.height)
-        } finally { URL.revokeObjectURL(url) }
+        }
+        const data = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PNG export failed')), 'image/png'))
+        signal.throwIfAborted()
+        return { width, height, data, ext: 'png' }
+    } finally {
+        canvas.width = canvas.height = 1
     }
-    const data = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PNG export failed')), 'image/png'))
-    signal.throwIfAborted()
-    return { width, height, data, ext: 'png' }
 }

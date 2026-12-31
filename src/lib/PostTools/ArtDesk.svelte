@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, untrack, tick } from 'svelte'
     import {
+        AlertTriangleIcon,
         ArrowLeftIcon,
         ArrowRightIcon,
         ImagePlusIcon,
@@ -26,14 +27,21 @@
         providers,
         type Illustration
     } from 'src/ts/postTools/illustrations'
-    import { artOptions, scopedCards, settingLook } from 'src/ts/postTools/artOptions'
+    import { artOptions, sceneCountLabel, sceneCountRange, scopedCards, settingLook } from 'src/ts/postTools/artOptions'
     import { beginTool } from 'src/ts/postTools/activity'
     import { artJobs, nextReference, unsavedArt } from 'src/ts/postTools/artActivity'
     import { getStudy, initialStudy, saveStudy, lookForBeat, studyTags, type ArtBeat } from 'src/ts/postTools/artBoard'
     import { eligiblePeople, planArtScenes } from 'src/ts/postTools/artDirector'
     import { isShown } from 'src/ts/postTools/model'
     import { tagPresets, styleImage, type StyleRequest } from 'src/ts/postTools/artTags'
-    import { cardReferences, referenceStamp, isNaiV5, preciseSupported } from 'src/ts/postTools/artReference'
+    import {
+        cardReferences,
+        inspectNaiSampling,
+        referenceStamp,
+        isNaiV5,
+        preciseSupported,
+        recommendedNaiSampling
+    } from 'src/ts/postTools/artReference'
     import { supportsPortraits, maxCast, legacyCastLimit } from 'src/ts/postTools/artCast'
     import { artModelInfo, askIllustrator } from 'src/ts/postTools/artLanguage'
     import { requestIllustration, saveArtChanges } from 'src/ts/postTools/illustrationRun'
@@ -69,6 +77,14 @@
     const source = untrack(() => sourceOf(chat.message[at]))
     const lines = untrack(() => sceneParagraphs(chat, at))
     const options = untrack(() => artOptions(chat.postArt?.options))
+    let coordsMode = $state<'auto' | 'fixed'>(untrack(() => options.coords))
+    function toggleCoordsMode() {
+        const next = coordsMode === 'fixed' ? 'auto' : 'fixed'
+        coordsMode = next
+        const nextOpts = artOptions({ ...chat.postArt?.options, coords: next })
+        chat.postArt = { ...chat.postArt, items: gallery(chat), options: nextOpts }
+        trackChatForSave(char.chaId, chat.id)
+    }
     const draft = untrack(() => getStudy(chat, at))
     const base = untrack(() => settingLook(chat.postArt?.look))
     let look = $state(untrack(() => (original ? settingLook(original) : { ...base, ...draft?.tags })))
@@ -77,12 +93,26 @@
     const support = $derived(artSupport(provider))
     const limit = $derived(isNaiV5(model) ? maxCast : legacyCastLimit)
     const precise = $derived(supportsPortraits(provider, model))
+    const lowNaiScale = $derived(
+        provider === 'novelai'
+            ? inspectNaiSampling(model, DBState.db.NAIImgConfig, { steps: look.steps, guidance: look.guidance }).find(
+                  (w) => w.kind === 'low_scale'
+              )
+            : undefined
+    )
+    function fixNaiScale() {
+        const preset = recommendedNaiSampling(model)
+        if (typeof look.guidance === 'number' && look.guidance < 1.5) look.guidance = undefined
+        if (DBState.db.NAIImgConfig.scale < 1.5) DBState.db.NAIImgConfig.scale = preset.scale
+    }
     const cards = $derived(eligiblePeople(scopedCards(DBState.db, char, chat)))
     const initial = untrack(() => initialStudy(lines, look, cards, options, limit, draft, paragraph, original))
     let beats = $state<ArtBeat[]>(initial.beats)
     let selected = $state(initial.selected)
     let waiting = $state(initial.waiting)
-    let count = $state(Math.min(options.creation === 'series' ? options.moments : 1, lines.length))
+    const initialRange = untrack(() => sceneCountRange(options.sceneCount, lines.length))
+    let rangeMin = $state(Math.max(1, initialRange.min))
+    let rangeMax = $state(Math.max(1, initialRange.max))
     let undo = $state.raw<{ beats: ArtBeat[]; selected: number }>()
     let note = $state('')
     let includePeople = $state(true)
@@ -142,6 +172,9 @@
     const unchangedTags = JSON.stringify(studyTags(base))
     const editedTags = $derived(JSON.stringify(studyTags(look)) !== unchangedTags ? studyTags(look) : undefined)
     const next = $derived(beats.slice(i + 1).find((row) => !row.result) ?? beats.slice(0, i).find((row) => !row.result))
+    const undrawn = $derived(beats.filter((row) => !row.result && row.scene.trim()))
+    const maxDeskCount = $derived(Math.max(1, Math.min(lines.length, 6)))
+    const deskCounts = $derived(Array.from({ length: maxDeskCount }, (_, idx) => idx + 1))
     const blocker = $derived(
         !valid
             ? t('원문이 바뀌었어요. 채팅에서 다시 열어 주세요.', 'The reply changed. Reopen it from chat.')
@@ -240,10 +273,12 @@
     const staged = $derived(keep ?? !!result)
     const plan = (scope: Scope) =>
         planArtScenes(chat, at, options, look, cards, model, {
-            count: scope === 'all' ? count : 1,
+            count: scope === 'all' ? 0 : 1,
+            ...(scope === 'all' ? { range: { min: rangeMin, max: Math.max(rangeMin, rangeMax) } } : {}),
             paragraph: scope === 'single' ? selected : undefined,
             note,
             includePeople,
+            provider,
             picked: scope === 'picked' ? beats : undefined,
             keep: scope !== 'all' && staged,
             previous: scope === 'single' ? beats[i - 1] : undefined,
@@ -253,7 +288,7 @@
                     : undefined
         })
     async function act(kind: 'ai' | 'draw' | 'save', run: (signal: AbortSignal) => Promise<void>) {
-        if (disabled || !isShown(char, chat)) return
+        if (disabled || !isShown(char, chat)) return false
         const ctrl = (busy = new AbortController())
         task = kind
         const release = beginTool('illustration', ctrl.signal)
@@ -266,12 +301,13 @@
             if (kind === 'draw') {
                 // The illustration request already flushed the plan with the gallery item.
                 recorded = fingerprint
-                return
+                return true
             }
             if (!remember()) throw Error(t('원문이 바뀌어 저장을 멈췄어요.', 'The source changed. Saving stopped.'))
             task = 'save'
             await saveArtChanges(char, chat)
             if (!info) info = t('연출을 저장했어요.', 'Plan saved.')
+            return true
         } catch (e) {
             if (ctrl.signal.aborted || e?.name === 'AbortError')
                 info = t('중지했어요. 연출은 그대로예요.', 'Stopped. Your plan is still here.')
@@ -280,6 +316,7 @@
                     e instanceof Error && e.message
                         ? e.message.slice(0, 240)
                         : t('완료하지 못했어요. 설정과 연결을 확인해 주세요.', 'Check your settings and connection.')
+            return false
         } finally {
             release()
             window.removeEventListener('risu-session-deactivated', abort)
@@ -289,8 +326,8 @@
     }
     async function analyze(scope: Scope) {
         const guide = plan(scope)
-        if (!guide) return
-        await act('ai', async (signal) => {
+        if (!guide) return false
+        return await act('ai', async (signal) => {
             if (!artModelInfo(char, chat).id)
                 throw Error(t('삽화 분석 모델을 먼저 선택해 주세요.', 'Select an art planning model.'))
             const raw = await askIllustrator(
@@ -298,7 +335,7 @@
                 chat,
                 [
                     { role: 'system', content: guide.system },
-                    { role: 'user', content: JSON.stringify(guide.input) }
+                    { role: 'user', content: JSON.stringify(guide.wireInput) }
                 ],
                 signal,
                 360 * guide.max + 240
@@ -378,6 +415,39 @@
             await tick()
         })
     }
+    async function drawAll(autoPlanFirst = false) {
+        if (disabled) return
+        if (autoPlanFirst) {
+            const ok = await analyze('all')
+            if (!ok) return
+        }
+        const targets = beats.filter((row) => !row.result && row.scene.trim())
+        if (!targets.length) {
+            info = t('모든 장면에 이미 그림이 있어요.', 'All planned scenes already have images.')
+            return
+        }
+        await act('draw', async (signal) => {
+            if (!remember()) throw Error(t('연출을 먼저 저장해 주세요.', 'Save the plan first.'))
+            await requestIllustration(char, chat, at, 'manual', undefined, undefined, {
+                source,
+                provider,
+                model,
+                look,
+                beats: targets,
+                reference,
+                style: selectedStyle ? { ...style } : undefined,
+                excluded: new Set(excluded),
+                signal
+            })
+            signal.throwIfAborted()
+            const refreshed = getStudy(chat, at)
+            if (refreshed?.beats.length) beats = refreshed.beats
+            undo = undefined
+            choose(beats.find((row) => row.paragraph === selected)?.paragraph ?? beats[0].paragraph, true)
+            info = t('장면을 모두 생성해 문단에 배치했어요.', 'Generated and placed all planned scenes.') + ' · ' + targets.length + t('장', '')
+            await tick()
+        })
+    }
 </script>
 
 <div class="art-desk">
@@ -390,6 +460,17 @@
             ><SaveIcon size={14} />{t('연출 저장', 'Save plan')}</button
         >
     </div>
+    {#if lowNaiScale}
+        <div class="desk-warn line spread" role="alert">
+            <span class="line"
+                ><AlertTriangleIcon size={15} />{t(
+                    `NovelAI CFG 강도(Scale)가 ${lowNaiScale.value}로 너무 낮아 그림이 뭉개질 수 있습니다. (권장 4.5~6.5)`,
+                    `NovelAI CFG Scale is ${lowNaiScale.value} (below 1.5; recommended 4.5–6.5).`
+                )}</span
+            >
+            <button type="button" class="pick" onclick={fixNaiScale}>{t('5.5로 수정', 'Fix to 5.5')}</button>
+        </div>
+    {/if}
     <ArtRecovery
         {chat}
         {char}
@@ -434,21 +515,44 @@
                 <section class="scope compact-flow">
                     <h4 class="line">
                         <ListOrderedIcon size={15} />{t('답변 전체에서 고르기', 'Plan the full reply')}
+                        <span class="num">{sceneCountLabel({ min: rangeMin, max: Math.max(rangeMin, rangeMax) })}{t('장', '')}</span>
                     </h4>
-                    <label class="line spread"
-                        >{t('삽화 수', 'Images')}
-                        <select {disabled} aria-label={t('삽화 수', 'Image count')} bind:value={count}>
-                            <option value={0}>{t('자동', 'Auto')} · 1–{Math.min(lines.length, 6)}</option>
-                            {#each Array(Math.min(lines.length, 6)) as _, n}<option value={n + 1}
-                                    >{n + 1}{t('장', '')}</option
-                                >{/each}
-                        </select>
-                    </label>
+                    <div class="pair">
+                        <label>{t('최소', 'Min')}
+                            <select
+                                {disabled}
+                                aria-label={t('최소 삽화 수', 'Min images')}
+                                value={rangeMin}
+                                onchange={(e) => {
+                                    rangeMin = Number(e.currentTarget.value)
+                                    if (rangeMax < rangeMin) rangeMax = rangeMin
+                                }}
+                            >
+                                {#each deskCounts as n}<option value={n}>{n}{t('장', '')}</option>{/each}
+                            </select>
+                        </label>
+                        <label>{t('최대', 'Max')}
+                            <select
+                                {disabled}
+                                aria-label={t('최대 삽화 수', 'Max images')}
+                                value={rangeMax}
+                                onchange={(e) => {
+                                    rangeMax = Number(e.currentTarget.value)
+                                    if (rangeMin > rangeMax) rangeMin = rangeMax
+                                }}
+                            >
+                                {#each deskCounts as n}<option value={n}>{n}{t('장', '')}</option>{/each}
+                            </select>
+                        </label>
+                    </div>
                     <button class="pick" {disabled} onclick={() => analyze('all')}
                         ><SparklesIcon size={15} />{t('AI로 장면 고르기 · 1회', 'AI · Pick scenes once')}</button
                     >
+                    <button class="solid" disabled={disabled || !Object.hasOwn(providers, provider) || DBState.db.hideAllImages || !!chat.postArt?.pending} onclick={() => drawAll(true)}
+                        ><ImagePlusIcon size={15} />{t('1회 분석 + 바로 전체 생성', 'Plan once & draw all')}</button
+                    >
                     <small class="sub"
-                        >{lines.length}{t('문단을 읽고 연출을 새로 짜요.', ' paragraphs · replaces this plan.')}</small
+                        >{lines.length}{t('문단을 1회 분석해 위치·구도·인물을 정합니다.', ' paragraphs · single-call planning.')}</small
                     >
                 </section>
                 <ArtModelPicker {ko} {char} {chat} {disabled} />
@@ -576,6 +680,8 @@
                         {disabled}
                         {limit}
                         seedSupported={support.seed}
+                        {coordsMode}
+                        onToggleCoords={toggleCoordsMode}
                     />
                 {/key}
                 <ArtProofRefs
@@ -594,6 +700,7 @@
         </div>
     {/if}
     {#if !unsavedArt.has(chat) && (info || error || blocker || undo || busy)}
+        {@const activeJob = artJobs.get(chat)}
         <div class="feedback line spread">
             <span class="flexible" role="status" class:bad={!!error || !!blocker}>
                 {busy
@@ -601,7 +708,9 @@
                         ? t('분석 모델이 연출을 짜고 있어요.', 'Planning…')
                         : task === 'save'
                           ? t('저장 중…', 'Saving…')
-                          : t('한 장 그리는 중…', 'Drawing one image…')
+                          : activeJob && activeJob.total > 1
+                            ? t('삽화 그리는 중…', 'Drawing illustrations…') + ' ' + activeJob.current + ' / ' + activeJob.total
+                            : t('한 장 그리는 중…', 'Drawing one image…')
                     : error || blocker || info}
             </span>
             {#if undo && !busy}
@@ -635,6 +744,11 @@
                     ><SlidersHorizontalIcon size={15} />{t('다시 편집', 'Edit again')}</button
                 >
             {:else}
+                {#if undrawn.length > 1}
+                    <button class="pick" disabled={disabled || !!chat.postArt?.pending || DBState.db.hideAllImages || !Object.hasOwn(providers, provider)} onclick={() => drawAll(false)}
+                        ><SparklesIcon size={15} />{t('남은 장면 모두 그리기', 'Draw all')} · {undrawn.length}{t('장', '')}</button
+                    >
+                {/if}
                 <button class="solid" disabled={disabled || !!blocker} onclick={draw}
                     ><ImagePlusIcon size={16} />{result
                         ? t('다시 그리기', 'Redraw')
@@ -664,6 +778,18 @@
     }
     .desk-head {
         border-bottom: 1px solid var(--edge);
+    }
+    .desk-warn {
+        padding: 8px 16px;
+        border-bottom: 1px solid color-mix(in srgb, #e5484d 45%, var(--edge));
+        background: color-mix(in srgb, #e5484d 10%, var(--surface));
+        font-size: 12.5px;
+        color: var(--ink);
+        gap: 10px;
+    }
+    .desk-warn :global(svg) {
+        color: #e5484d;
+        flex: none;
     }
     .desk-head h3 {
         display: flex;

@@ -21,6 +21,8 @@
         describe: (hit: FindHit<T>) => string
         onchoose: (cursor: number, edit: boolean) => void
         onclose: () => void
+        oncommit?: () => void
+        filtered?: boolean
         tools?: Snippet
         editable?: boolean
         editOnLocation?: boolean
@@ -38,6 +40,8 @@
         describe,
         onchoose,
         onclose,
+        oncommit,
+        filtered = false,
         tools,
         editable = false,
         editOnLocation = true,
@@ -89,6 +93,10 @@
         if (e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault()
             e.stopPropagation()
+            if (pending) {
+                oncommit?.()
+                return
+            }
             step(e.key === 'ArrowUp' || (e.shiftKey && e.key === 'Enter') ? -1 : 1)
         }
     }
@@ -122,9 +130,14 @@
             oncompositionend={() => (composing = false)}
             onkeydown={handleKey}
         />
-        {#if value || index.total}
+        {#if value || index.total || filtered}
             <span class="counter" data-rp-find-count role="status" aria-live="polite">
-                {pending ? '…' : (index.total ? (resumeAt === undefined ? cursor + 1 : '–') : 0) + '/' + index.total}
+                {pending
+                    ? '…'
+                    : (index.total ? (resumeAt === undefined ? cursor + 1 : '–') : 0) +
+                      '/' +
+                      index.total +
+                      (index.capped ? '+' : '')}
             </span>
             <button
                 type="button"
@@ -141,6 +154,19 @@
                 disabled={!current || pending}
                 onclick={() => step(1)}
                 data-rp-find-next><ChevronDownIcon size={17} /></button
+            >
+        {/if}
+        {#if closeAlways && value}
+            <button
+                type="button"
+                title={ko ? '검색어 지우기' : 'Clear search'}
+                aria-label={ko ? '검색어 지우기' : 'Clear search'}
+                onclick={() => {
+                    value = ''
+                    oncommit?.()
+                    focus(false)
+                }}
+                data-rp-find-clear><XIcon size={14} /></button
             >
         {/if}
         {#if closeAlways || value}
@@ -201,7 +227,7 @@
                 >
             {/if}
         </div>
-    {:else if !pending && value.trim()}
+    {:else if !pending && (value.trim() || filtered)}
         <div class="rp-find-status" role="status">{ko ? '일치하는 내용이 없어요.' : 'No matches.'}</div>
     {/if}
     {#if notice && !pending}

@@ -51,11 +51,32 @@ export async function readDirectory(book: Catalog) {
         const dir = leaf(mapped?.directory || id)
         return { id, summary, refs: byId(mapped?.chats), path: dir && 'characters/' + dir + '/' }
     })
-    const details = await mapFiles(
-        entries,
-        ({ path }) => metadata(path && path + 'metadata.json'),
-        ({ path }) => files.get(path + 'metadata.json')?.size ?? 0
-    )
+
+    // Match Bard's orderedIds: sidebar order first, then files introduced
+    // since that index was written. Never search inside backups or trash.
+    const found = new Map([...folders.keys()].map((name) => [name, new Set<string>()]))
+    for (const path of files.keys()) {
+        const m = /^(personas|modules|presets|lorebooks)\/([^/]+)\.json$/.exec(path)
+        if (m && leaf(m[2])) found.get(m[1]).add(m[2])
+    }
+    const collectionPlans = [...folders.entries()].map(([folder, kind]) => {
+        const available = found.get(folder)
+        const ids: string[] = []
+        for (const id of new Set(array(index?.collections?.[kind]))) {
+            if (available.delete(id)) ids.push(id)
+            else book.missing++
+        }
+        const ordered = ids.concat([...available].sort())
+        return { folder, kind, ordered, paths: ordered.map((id) => folder + '/' + id + '.json') }
+    })
+
+    // Read character metadata and all 4 collection folders in one combined pass.
+    const allPaths: string[] = [
+        ...entries.map(({ path }) => (path ? path + 'metadata.json' : '')),
+        ...collectionPlans.flatMap((plan) => plan.paths)
+    ]
+    const allMeta = await mapFiles(allPaths, (p) => metadata(p), (p) => (p ? files.get(p)?.size ?? 0 : 0), 48)
+    const details = allMeta.slice(0, entries.length)
     type Key = { id: string; base: string }
     const register = batchRooms<Key>(book, async (keys) => {
         const results = new Map<Key, Raw | Error>()
@@ -81,7 +102,7 @@ export async function readDirectory(book: Catalog) {
             },
             ({ base }) =>
                 (files.get(base + 'metadata.json')?.size ?? 0) + (files.get(base + 'messages.jsonl')?.size ?? 0),
-            32
+            48
         )
         return (key) => {
             const result = results.get(key)
@@ -117,29 +138,16 @@ export async function readDirectory(book: Catalog) {
         }
     }
 
-    // Match Bard's orderedIds: sidebar order first, then files introduced
-    // since that index was written. Never search inside backups or trash.
-    const found = new Map([...folders.keys()].map((name) => [name, new Set<string>()]))
-    for (const path of files.keys()) {
-        const m = /^(personas|modules|presets|lorebooks)\/([^/]+)\.json$/.exec(path)
-        if (m && leaf(m[2])) found.get(m[1]).add(m[2])
-    }
     const collections: Raw = {}
-    for (const [folder, kind] of folders) {
-        const available = found.get(folder)
-        const ids: string[] = []
-        for (const id of new Set(array(index?.collections?.[kind]))) {
-            if (available.delete(id)) ids.push(id)
-            else book.missing++
-        }
-        const ordered = ids.concat([...available].sort())
-        const paths = ordered.map((id) => folder + '/' + id + '.json')
-        const rows = await mapFiles(paths, metadata, (path) => files.get(path)?.size ?? 0)
-        collections[kind] = []
+    let metaOffset = entries.length
+    for (const plan of collectionPlans) {
+        const rows = allMeta.slice(metaOffset, metaOffset + plan.ordered.length)
+        metaOffset += plan.ordered.length
+        collections[plan.kind] = []
         for (const [i, row] of rows.entries()) {
-            const id = ordered[i]
+            const id = plan.ordered[i]
             if (!row || (row.id && row.id !== id)) book.missing++
-            else collections[kind].push({ ...row, id })
+            else collections[plan.kind].push({ ...row, id })
         }
     }
     addExtras(book, collections)

@@ -11,19 +11,18 @@ import { screenRest } from '../sync/screenRest.svelte'
 import { isShown, parseModelJson } from './model'
 import { askIllustrator } from './artLanguage'
 import { openPostPanel } from './panel'
-import { planArtScenes } from './artDirector'
-import { getStudy, saveStudy } from './artBoard'
+import { eligiblePeople, planArtScenes } from './artDirector'
+import { getStudy, localBeats, saveStudy, type ArtBeat } from './artBoard'
 import { artJobs, beginDrawing, nextReference, unsavedArt, type UnsavedArt } from './artActivity'
-import { artOptions, effectiveCards, isAuto, scopedCards, settingLook } from './artOptions'
-import { inputForArt, pendingRun, planImages, type PrintRun } from './artPlan'
-import { referencePng, variationSeed } from './artStudio'
-import { frameLook } from './storyboard'
+import { artOptions, effectiveCards, isAuto, sceneCountRange, scopedCards, settingLook } from './artOptions'
+import { framesFromBeats, inputForArt, lookForFrame, pendingRun, planImages, type PrintRun } from './artPlan'
+import { embeddedScenes, referencePng, variationSeed } from './artStudio'
 import { allowsPanels, comicLayout, panelLabel, panelRange, readingOrder } from './panelOptions'
-import { allowsScene, recentScenes, sourceOf } from './sceneSources'
+import { allowsScene, recentScenes, sceneParagraphs, sourceOf } from './sceneSources'
 import { readDraft, removeDraft, saveDraft } from './artDraft'
 import { maxCast, legacyCastLimit } from './artCast'
 import { styleImage, type StyleRequest } from './artTags'
-import { cardReferences, referenceStamp, referenceRecord, isNaiV5, precisePng, type PreciseInput } from './artReference'
+import { cardReferences, referenceStamp, referenceRecord, isNaiV5, isNaiV5Medium, precisePng, type PreciseInput } from './artReference'
 import {
     artId,
     normalizeLook,
@@ -79,7 +78,52 @@ export type ArtProof = {
     referenceStamp: string
     signal: AbortSignal
 }
+export type ArtBatch = {
+    source: ReturnType<typeof sourceOf>
+    provider: string
+    model?: string
+    look: IllustrationLook
+    beats: ArtBeat[]
+    style?: StyleRequest
+    reference?: ReturnType<typeof nextReference.get>
+    excluded?: Set<string>
+    signal: AbortSignal
+}
 export type StagePrint = { target: StageTarget; prompt: string; context: string; version: string; id: string }
+
+function waitPace(ms: number, signal: AbortSignal) {
+    if (ms <= 0) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+            return
+        }
+        const onAbort = () => {
+            clearTimeout(timer)
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+        }
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+        }, ms)
+        signal.addEventListener('abort', onAbort, { once: true })
+    })
+}
+
+function recordBeatResult(chat: Chat, item: Illustration, beatParagraph?: number) {
+    if (!beatParagraph) return
+    const id = artId(item.ref)
+    if (!id) return
+    const studies = chat.postArt?.studies
+    const study =
+        Array.isArray(studies) &&
+        studies.find((s) => s?.source?.id === item.source?.id && s.source.hash === item.source?.hash)
+    const beat = study && Array.isArray(study.beats) && study.beats.find((b) => b?.paragraph === beatParagraph)
+    if (beat && beat.scene.trim() === item.scene.trim()) {
+        beat.result = id
+        if (item.seed != null) beat.seed = String(item.seed)
+    }
+}
 
 const pendingSaveMessage = () =>
     t(
@@ -116,15 +160,7 @@ async function storeSingle(char: character, chat: Chat, ticket: UnsavedArt, sign
         }
     }
     if (ticket.beat) {
-        const studies = chat.postArt?.studies
-        const study =
-            Array.isArray(studies) &&
-            studies.find((s) => s?.source?.id === item.source.id && s.source.hash === item.source.hash)
-        const beat = study && Array.isArray(study.beats) && study.beats.find((b) => b?.paragraph === ticket.beat)
-        if (beat && beat.scene.trim() === item.scene.trim()) {
-            beat.result = id
-            if (item.seed != null) beat.seed = String(item.seed)
-        }
+        recordBeatResult(chat, saved, ticket.beat)
     } else removeDraft(chat, item.source.id)
     await saveArtChanges(char, chat)
     if (unsavedArt.get(chat) === ticket) unsavedArt.delete(chat)
@@ -151,12 +187,13 @@ export async function requestIllustration(
     at: number,
     mode: 'manual' | 'auto' | 'resume' = 'manual',
     print?: StagePrint,
-    proof?: ArtProof
+    proof?: ArtProof,
+    batch?: ArtBatch
 ) {
     if (!chat || !char || !isShown(char, chat) || screenRest.resting || artJobs.has(chat) || chat.isStreaming) return
     const auto = mode === 'auto'
     if (unsavedArt.has(chat)) {
-        if (proof || print) throw Error(pendingSaveMessage())
+        if (proof || print || batch) throw Error(pendingSaveMessage())
         if (!auto) openPostPanel('illustration', at)
         return
     }
@@ -227,24 +264,48 @@ export async function requestIllustration(
             proof.signal.aborted)
     )
         return
+    if (
+        batch &&
+        (print ||
+            proof ||
+            mode !== 'manual' ||
+            batch.provider !== provider ||
+            batch.model !== model ||
+            source.id !== batch.source.id ||
+            source.hash !== batch.source.hash ||
+            !batch.beats.length ||
+            batch.signal.aborted)
+    )
+        return
     if (print || proof) {
         options.output = 'image'
         options.variants = 1
         options.assist = false
+    } else if (batch) {
+        options.output = 'image'
     }
     const comic = options.output === 'comic'
-    const review = !proof && !print && !comic && mode !== 'resume' && options.creation !== 'instant'
+    const review = !proof && !print && !batch && !comic && mode !== 'resume' && options.creation !== 'instant'
+    const autoBeats = !proof && !print && !batch && !comic && !review && mode !== 'resume'
     if (review && !auto) {
         openPostPanel('illustration', at, undefined, { compose: true })
         return
     }
-    const maxImages = comic ? panelRange(options.panels).max : options.variants
+    const maxImages = comic
+        ? panelRange(options.panels).max
+        : batch
+          ? batch.beats.length
+          : autoBeats
+            ? sceneCountRange(options.sceneCount).max
+            : options.variants
     const support = artSupport(provider)
     const reference = proof
         ? proof.reference
-        : !auto && support.reference && (!plan || plan.usedReference)
-          ? nextReference.get(chat)
-          : undefined
+        : batch
+          ? batch.reference
+          : !auto && support.reference && (!plan || plan.usedReference)
+            ? nextReference.get(chat)
+            : undefined
     if (plan?.usedReference && !reference && plan.frames.some((f) => !f.ref)) {
         notifyInfo(
             t(
@@ -258,8 +319,9 @@ export async function requestIllustration(
     if (!job) return
     const { signal, progress } = job
     let completed: Illustration | undefined
-    const cancelProof = () => artJobs.get(chat)?.ctrl.abort()
-    proof?.signal.addEventListener('abort', cancelProof, { once: true })
+    const externalSignal = proof?.signal ?? batch?.signal
+    const cancelExternal = () => artJobs.get(chat)?.ctrl.abort()
+    externalSignal?.addEventListener('abort', cancelExternal, { once: true })
     function check() {
         signal.throwIfAborted()
         if (
@@ -284,7 +346,7 @@ export async function requestIllustration(
     }
     function checkpoint() {
         // Keep successful frames, including their exact seeds, across reloads.
-        if (comic || plan.frames.length > 1)
+        if (comic || plan.frames.length > 1 || plan.awaiting)
             chat.postArt = {
                 ...chat.postArt,
                 items: gallery(chat),
@@ -307,8 +369,10 @@ export async function requestIllustration(
             const look = settingLook(chat.postArt?.look)
             const guide = planArtScenes(chat, at, options, look, scopedCards(DBState.db, char, chat), model, {
                 count: options.creation === 'series' ? options.moments : 1,
+                ...(options.creation === 'series' ? { range: sceneCountRange(options.sceneCount) } : {}),
                 // Don't share a roster just because automatic preparation is on.
-                includePeople: false
+                includePeople: false,
+                provider
             })
             if (!guide || getStudy(chat, at)) return
             progress('analyze')
@@ -317,15 +381,33 @@ export async function requestIllustration(
                 chat,
                 [
                     { role: 'system', content: guide.system },
-                    { role: 'user', content: JSON.stringify(guide.input) }
+                    { role: 'user', content: JSON.stringify(guide.wireInput) }
                 ],
                 signal,
-                360 * guide.max + 240
+                Math.min(4096, 420 * guide.max + 320)
             )
             check()
             const beats = guide.parse(raw)
             if (!getStudy(chat, at) && saveStudy(chat, at, source, beats)) await saveArtChanges(char, chat)
             return
+        }
+        if (batch) {
+            const frames = framesFromBeats(
+                batch.beats,
+                options,
+                support.seed,
+                () => crypto.getRandomValues(new Uint32Array(1))[0]
+            )
+            plan = {
+                source,
+                provider,
+                model,
+                look: normalizeLook(batch.look),
+                options,
+                usedReference: !!reference,
+                mode: 'beats',
+                frames
+            }
         }
         if (proof) {
             const seed = imageSeed(proof.seed)
@@ -345,6 +427,80 @@ export async function requestIllustration(
                             : undefined
                     }
                 ]
+            }
+        }
+        if (!plan && autoBeats) {
+            const look = settingLook(chat.postArt?.look)
+            const allCast = eligiblePeople(scopedCards(DBState.db, char, chat))
+            const paragraphs = sceneParagraphs(chat, at)
+            if (!paragraphs.length) throw Error(t('메시지에 읽을 수 있는 본문이 없습니다.', 'No visible message text.'))
+            const range = sceneCountRange(options.sceneCount, paragraphs.length)
+            let beats: ArtBeat[]
+            if (auto || options.assist) {
+                const guide = planArtScenes(chat, at, options, look, allCast, model, {
+                    count: 0,
+                    range,
+                    includePeople: true,
+                    provider
+                })
+                if (!guide) throw Error(t('메시지에 읽을 수 있는 본문이 없습니다.', 'No visible message text.'))
+                progress('analyze', 0, guide.max)
+                const raw = await askIllustrator(
+                    char,
+                    chat,
+                    [
+                        { role: 'system', content: guide.system },
+                        { role: 'user', content: JSON.stringify(guide.wireInput) }
+                    ],
+                    signal,
+                    Math.min(4096, 420 * guide.max + 320)
+                )
+                check()
+                beats = guide.parse(raw)
+                saveStudy(chat, at, source, beats)
+            } else {
+                const embedded = embeddedScenes(chat, at, () => 'source').filter((s) => s.at === at)
+                if (embedded.length) {
+                    const desired = Math.min(range.max, embedded.length)
+                    beats = localBeats(paragraphs, look, allCast, desired, options.match).map((beat, idx) => ({
+                        ...beat,
+                        scene: embedded[idx]?.scene || beat.scene
+                    }))
+                } else {
+                    const desired = Math.max(range.min, Math.min(range.max, Math.ceil(paragraphs.length / 4)))
+                    beats = localBeats(paragraphs, look, allCast, desired, options.match)
+                }
+            }
+            if (!beats.length)
+                throw Error(
+                    t(
+                        '삽화 묘사를 읽지 못했습니다. 보조 모델 응답과 원문을 확인하세요.',
+                        'Could not read the prompt. Check the auxiliary model and source message.'
+                    )
+                )
+            const variants = beats.length === 1 && range.max === 1 && options.variants > 1 ? options.variants : 1
+            const frames = framesFromBeats(
+                beats,
+                options,
+                support.seed,
+                () => crypto.getRandomValues(new Uint32Array(1))[0],
+                variants
+            )
+            plan = {
+                source,
+                provider,
+                model,
+                options,
+                look,
+                frames,
+                usedReference: !!reference,
+                mode: 'beats'
+            }
+            if (auto && manualStep) {
+                plan.awaiting = true
+                checkpoint()
+                await saveArtChanges(char, chat)
+                return
             }
         }
         if (!plan) {
@@ -449,12 +605,43 @@ export async function requestIllustration(
         }
         const orientation = support.shape ? look.orientation : undefined
         const boxes = comic && support.shape && !orientation ? panelGrid({ layout, reading, frames }).boxes : undefined
-        const base = { model, provider, orientation, source, usedReference: plan.usedReference }
+        const beatMode = plan.mode === 'beats'
+        let drawnNow = 0
+        let warnedLowScale = false
+        // Cache encoded reference PNGs across frames within one run so recurring
+        // characters and style covers are only decoded & PNG-encoded once.
+        const encodedRefCache = new Map<string, Promise<string>>()
+        const loadPrecisePng = (refKey: string) => {
+            let pendingPng = encodedRefCache.get(refKey)
+            if (!pendingPng) {
+                pendingPng = (async () => {
+                    const asset = await getInlayAssetBlob(artId(refKey))
+                    if (asset?.type !== 'image')
+                        throw Error(t('캐릭터 참조 이미지를 찾을 수 없습니다.', 'Character reference unavailable.'))
+                    return precisePng(asset.data, model, signal)
+                })()
+                pendingPng.catch(() => {
+                    if (encodedRefCache.get(refKey) === pendingPng) encodedRefCache.delete(refKey)
+                })
+                encodedRefCache.set(refKey, pendingPng)
+            }
+            return pendingPng
+        }
         for (const [i, frame] of frames.entries()) {
             if (frame.ref) continue
+            if (drawnNow > 0 && manualStep) await waitPace(350, signal)
             check()
-            progress('draw', i + 1)
-            const direction = frameLook(look, frame)
+            progress('draw', i + 1, count)
+            const allCards = scopedCards(DBState.db, char, chat)
+            const direction = lookForFrame(look, frame, eligiblePeople(allCards))
+            const frameOrientation = boxes
+                ? boxes[i].width > boxes[i].height
+                    ? 'landscape'
+                    : 'portrait'
+                : support.shape
+                  ? (direction.orientation ?? orientation)
+                  : undefined
+            const base = { model, provider, orientation: frameOrientation, source, usedReference: plan.usedReference }
             const payload = artRequest(frame.scene, direction, provider, model)
             if (!payload.prompt.trim())
                 throw Error(
@@ -469,12 +656,17 @@ export async function requestIllustration(
                         DBState.db,
                         char,
                         chat,
-                        scopedCards(DBState.db, char, chat),
+                        allCards,
                         actors,
                         model,
                         direction.characters
-                    ).filter((ref) => !proof || proof.included.has(JSON.stringify([ref.owner, ref.ref])))
-                    const style = styleImage(DBState.db.illustrationTagPresets, direction.extra, proof?.style)
+                    ).filter((ref) => {
+                        const key = JSON.stringify([ref.owner, ref.ref])
+                        if (proof && !proof.included.has(key)) return false
+                        if (batch?.excluded?.has(key)) return false
+                        return true
+                    })
+                    const style = styleImage(DBState.db.illustrationTagPresets, direction.extra, proof?.style ?? batch?.style)
                     if (style) refs.push(style)
                     return refs
                 }
@@ -488,15 +680,12 @@ export async function requestIllustration(
                             'References changed. Review the images again.'
                         )
                     )
-                for (const ref of refs) {
-                    const asset = await getInlayAssetBlob(artId(ref.ref))
-                    check()
-                    if (asset?.type !== 'image')
-                        throw Error(t('캐릭터 참조 이미지를 찾을 수 없습니다.', 'Character reference unavailable.'))
-                    const png = await precisePng(asset.data, model, signal)
-                    check()
+                const encodedPngs = await Promise.all(refs.map((ref) => loadPrecisePng(ref.ref)))
+                check()
+                for (let idx = 0; idx < refs.length; idx++) {
+                    const ref = refs[idx]
                     preciseReferences.push({
-                        png,
+                        png: encodedPngs[idx],
                         type: ref.type,
                         strength: ref.strength,
                         fidelity: ref.fidelity,
@@ -516,21 +705,61 @@ export async function requestIllustration(
             if (input && (manualStep || i === 0) && nextReference.get(chat) !== reference)
                 throw Error(t('참조 그림 선택이 바뀌었습니다.', 'The reference selection changed.'))
             if (input && (!manualStep || i + 1 === count)) nextReference.delete(chat)
-            const result = await generateAIImage(payload.prompt, char, payload.negative, 'inlay', {
-                activity: comic ? 'comic' : 'illustration',
-                // A VN still has its own reference preview. A global img2img
-                // switch cannot add an unlisted card portrait to this request.
-                listedReferencesOnly: !!print || !!proof,
-                orientation: boxes ? (boxes[i].width > boxes[i].height ? 'landscape' : 'portrait') : orientation,
-                seed: frame.seed,
-                signal,
-                reference: input,
-                portraits: payload.portraits,
-                preciseReferences,
-                steps: support.sampling ? look.steps : undefined,
-                guidance: support.sampling ? look.guidance : undefined
-            })
-            check()
+            let result: string | false = ''
+            let requestGuidance = support.sampling ? look.guidance : undefined
+            if (provider === 'novelai') {
+                const effectiveScale = requestGuidance ?? DBState.db.NAIImgConfig.scale
+                if (typeof effectiveScale === 'number' && Number.isFinite(effectiveScale) && effectiveScale < 1.5) {
+                    requestGuidance = 5
+                    if (!warnedLowScale) {
+                        warnedLowScale = true
+                        notifyInfo(
+                            t(
+                                'NovelAI CFG 강도(Scale)가 ' +
+                                    effectiveScale +
+                                    '로 너무 낮아 그림이 깨질 수 있어 5.0으로 안전 보정해 생성합니다. 삽화 설정 → 이미지 제공자에서 CFG 강도(권장 4.5~6.5)를 확인해 주세요.',
+                                'NovelAI CFG Scale (' +
+                                    effectiveScale +
+                                    ') is too low and causes broken output. Temporarily using 5.0 — please update CFG Scale (4.5–6.5) in Illustration → Provider settings.'
+                            )
+                        )
+                    }
+                }
+            }
+            const useCoords = options.coords === 'fixed'
+            const maxAttempts = 3
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                check()
+                let lastFailure: { status?: number; retryable: boolean } | undefined
+                try {
+                    result = await generateAIImage(payload.prompt, char, payload.negative, 'inlay', {
+                        activity: comic ? 'comic' : 'illustration',
+                        // Illustration Studio manages per-card references and gallery img2img explicitly.
+                        // Never silently inject the global bot cover portrait or NAII2I image.
+                        listedReferencesOnly: true,
+                        useCoords,
+                        orientation: frameOrientation,
+                        seed: frame.seed,
+                        signal,
+                        reference: input,
+                        portraits: payload.portraits,
+                        preciseReferences,
+                        steps: support.sampling ? look.steps : undefined,
+                        guidance: requestGuidance,
+                        suppressRetryableError: attempt < maxAttempts,
+                        onFailure: (info) => {
+                            lastFailure = info
+                        }
+                    })
+                } catch (err) {
+                    if (signal.aborted || attempt >= maxAttempts) throw err
+                    result = ''
+                }
+                check()
+                if (result) break
+                if (lastFailure && !lastFailure.retryable) break
+                if (attempt < maxAttempts) await waitPace(900 * attempt, signal)
+            }
             if (!result)
                 throw Error(
                     t(
@@ -540,7 +769,20 @@ export async function requestIllustration(
                 )
             const image = await decodeIllustration(result, signal)
             check()
-            progress('save', i + 1)
+            drawnNow++
+            progress('save', i + 1, count)
+            const frameAttached = proof
+                ? proof.attach
+                : print
+                  ? false
+                  : beatMode
+                    ? frame.place !== 'gallery'
+                    : !i
+            const frameParagraph = proof
+                ? proof.paragraph
+                : beatMode && frame.place !== 'footer'
+                  ? frame.paragraph
+                  : undefined
             if (!comic && !print && count === 1) {
                 const item: Illustration = {
                     ...direction,
@@ -548,14 +790,21 @@ export async function requestIllustration(
                     scene: frame.scene,
                     seed: frame.seed,
                     at: Date.now(),
-                    attached: proof ? proof.attach : true,
+                    attached: frameAttached,
                     ...(referenceLog ? { referenceLog } : {}),
-                    ...(proof ? { paragraph: proof.paragraph, parentImage: artId(proof.previous) } : {}),
+                    ...(frameParagraph ? { paragraph: frameParagraph } : {}),
+                    ...(proof?.previous ? { parentImage: artId(proof.previous) } : {}),
                     ref: '{{inlay::' + v4() + '}}',
                     width: image.width,
                     height: image.height
                 }
-                const ticket: UnsavedArt = { owner: char.chaId, room: chat.id, item, image, beat: proof?.beat }
+                const ticket: UnsavedArt = {
+                    owner: char.chaId,
+                    room: chat.id,
+                    item,
+                    image,
+                    beat: proof?.beat ?? frame.beat
+                }
                 try {
                     return await storeSingle(char, chat, ticket, signal)
                 } catch {
@@ -571,10 +820,11 @@ export async function requestIllustration(
                     scene: frame.scene,
                     seed: frame.seed,
                     at: Date.now(),
-                    attached: proof ? proof.attach : !print && !i,
+                    attached: frameAttached,
                     ...(print ? { stageTarget: print.target } : {}),
                     ...(referenceLog ? { referenceLog } : {}),
-                    ...(proof ? { paragraph: proof.paragraph, parentImage: artId(proof.previous) } : {}),
+                    ...(frameParagraph ? { paragraph: frameParagraph } : {}),
+                    ...(proof?.previous ? { parentImage: artId(proof.previous) } : {}),
                     ref: frame.ref,
                     width: image.width,
                     height: image.height
@@ -584,13 +834,13 @@ export async function requestIllustration(
                     completed = { ...item, attached: false }
                     saveIllustration(chat, completed)
                 }
+                recordBeatResult(chat, completed, frame.beat)
             }
-            if (!print && !proof) removeDraft(chat, source.id)
-            plan.awaiting = manualStep && i + 1 < count
+            if (!print && !proof && !batch) removeDraft(chat, source.id)
+            plan.awaiting = false
             if (comic || i + 1 < count) checkpoint()
             else if (count > 1) delete chat.postArt.pending
             await saveArtChanges(char, chat)
-            if (plan.awaiting) return
         }
         if (comic) {
             check()
@@ -603,7 +853,11 @@ export async function requestIllustration(
             const ref = await store(image, scene)
             const item: Illustration = {
                 ...look,
-                ...base,
+                model,
+                provider,
+                orientation,
+                source,
+                usedReference: plan.usedReference,
                 comic: page,
                 scene,
                 ref,
@@ -616,12 +870,19 @@ export async function requestIllustration(
             delete chat.postArt.pending
             await saveArtChanges(char, chat)
         }
-        if (isShown(char, chat) && !comic && count > 1)
-            notifySuccess(t('보관함에 저장한 삽화', 'Saved to gallery') + ' · ' + count)
+        if (isShown(char, chat) && !comic && count > 1 && !batch)
+            notifySuccess(
+                (beatMode
+                    ? t('삽화를 생성해 문단에 배치했어요', 'Illustrations generated and placed')
+                    : t('보관함에 저장한 삽화', 'Saved to gallery')) +
+                    ' · ' +
+                    count +
+                    t('장', '')
+            )
         return completed
     } catch (error) {
         if (signal.aborted || !isShown(char, chat) || screenRest.resting) return
-        if (print || proof) throw error
+        if (print || proof || batch) throw error
         const stage = artJobs.get(chat)?.stage
         notifyError(
             stage === 'analyze'
@@ -638,7 +899,7 @@ export async function requestIllustration(
                     t('삽화를 만들 수 없습니다.', 'Could not create the illustration.')
         )
     } finally {
-        proof?.signal.removeEventListener('abort', cancelProof)
+        externalSignal?.removeEventListener('abort', cancelExternal)
         job.finish()
     }
 }
@@ -648,4 +909,52 @@ export function afterReply(room: Chat, id: string, text: string) {
     const last = room?.message?.at(-1)
     if (getShownChat() !== room || !char || last?.role !== 'char' || last.chatId !== id || last.data !== text) return
     return requestIllustration(char, room, room.message.length - 1, 'auto')
+}
+
+/** One-click instant re-generation of an existing illustration with a fresh seed,
+ * preserving its exact paragraph placement, framing, cast, outfits, and prior version. */
+export async function rerollIllustration(char: character, chat: Chat, at: number, item: Illustration) {
+    if (!char || !chat || !item?.scene?.trim() || item.provider === 'local' || item.comic) return
+    const message = chat.message[at]
+    if (!message?.chatId || item.source?.id !== message.chatId) return
+    const provider = DBState.db.sdProvider
+    if (!Object.hasOwn(providers, provider)) {
+        openSettings(SettingsRoute.Illustration)
+        return
+    }
+    const model = engineModel()
+    const source = sourceOf(message)
+    if (source.hash !== item.source.hash) {
+        notifyInfo(t('원문이 바뀌어 이 삽화를 바로 다시 그릴 수 없습니다.', 'The message changed, so this illustration cannot be redrawn directly.'))
+        return
+    }
+    const look = normalizeLook(item)
+    const allCards = scopedCards(DBState.db, char, chat)
+    const actors = new Set((look.characters ?? []).filter((c) => c.enabled).map((c) => c.id))
+    const refs =
+        provider === 'novelai'
+            ? cardReferences(DBState.db, char, chat, allCards, actors, model, look.characters)
+            : []
+    const ctrl = new AbortController()
+    try {
+        const done = await requestIllustration(char, chat, at, 'manual', undefined, {
+            source,
+            provider,
+            model,
+            look,
+            scene: item.scene.trim(),
+            seed: '',
+            paragraph: item.paragraph,
+            attach: item.attached,
+            beat: item.paragraph,
+            previous: item.ref,
+            included: new Set(refs.map((r) => JSON.stringify([r.owner, r.ref]))),
+            referenceStamp: referenceStamp(refs),
+            signal: ctrl.signal
+        })
+        if (done) notifySuccess(t('삽화를 다시 그렸어요.', 'Illustration redrawn.'))
+        return done
+    } catch (error) {
+        if (!ctrl.signal.aborted) notifyError(error)
+    }
 }

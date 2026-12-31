@@ -117,6 +117,9 @@ export type Motion = {
 }
 export class Layer {
     fine?: NativePlane
+    // Skip writes to the 512x256 logical buffer when rendering live frames directly
+    // to a NativePlane (target.pixels still holds the baked scene for floor lookups).
+    fineOnly = false
     pixels = new Uint32Array(W * H)
     // Retain a guard band for refraction and offscreen shadows. Only
     // final scene layers opt in, never a texture that may be projected
@@ -142,25 +145,37 @@ export class Layer {
         return x < 0 || x >= W || y < 0 || y >= H ? 0 : this.pixels[x + y * W]
     }
     dot(x: number, y: number, c: number) {
-        this.fine?.dot(x, y, c)
+        if (this.fine) {
+            this.fine.dot(x, y, c)
+            if (this.fineOnly) return
+        }
         x = round(x)
         y = round(y)
         if (x >= 0 && x < W && y >= 0 && y < H) this.pixels[x + W * y] = c
     }
     shade(x: number, y: number, c: number, opacity: number) {
-        this.fine?.shade(x, y, c, opacity)
+        if (this.fine) {
+            this.fine.shade(x, y, c, opacity)
+            if (this.fineOnly) return
+        }
         const orig = this.at(x, y)
         if (orig) this.pixels[round(x) + round(y) * W] = mix(orig, c, opacity)
     }
     span(x: number, y: number, w: number, c: number) {
-        this.fine?.rect(x, y, w, 1, c)
+        if (this.fine) {
+            this.fine.rect(x, y, w, 1, c)
+            if (this.fineOnly) return
+        }
         const a = max(0, round(x)),
             b = min(W, round(x + w))
         y = round(y)
         if (y >= 0 && y < H && a < b) this.pixels.fill(c, y * W + a, y * W + b)
     }
     rect(x: number, y: number, w: number, h: number, c: number) {
-        this.fine?.rect(x, y, w, h, c)
+        if (this.fine) {
+            this.fine.rect(x, y, w, h, c)
+            if (this.fineOnly) return
+        }
         const a = max(0, round(x)),
             b = min(W, round(x + w)),
             end = min(H, round(y + h))
@@ -171,6 +186,7 @@ export class Layer {
         const plane = this.fine
         if (plane) {
             plane.fade(x, y, w, h, c0, c1, steps)
+            if (this.fineOnly) return
             this.fine = undefined
         }
         const to = min(H, round(y + h))
@@ -190,6 +206,7 @@ export class Layer {
         const plane = this.fine
         if (plane) {
             plane.line(x, y, x2, y2, c, weight)
+            if (this.fineOnly) return
             this.fine = undefined
         }
         x = round(x)
@@ -235,6 +252,7 @@ export class Layer {
         const plane = this.fine
         if (plane) {
             plane.poly(points, c)
+            if (this.fineOnly) return
             this.fine = undefined
         }
         const end = min(H, Math.ceil(hi))
@@ -262,6 +280,7 @@ export class Layer {
         const plane = this.fine
         if (plane) {
             plane.oval(x, y, rx, ry, c)
+            if (this.fineOnly) return
             this.fine = undefined
         }
         ry = max(1, round(ry))
@@ -276,6 +295,7 @@ export class Layer {
         const plane = this.fine
         if (plane) {
             plane.oval(x, y, r, r, c, weight)
+            if (this.fineOnly) return
             this.fine = undefined
         }
         for (let i = 0; i < 6.29; i += 0.66 / r) this.rect(x + cos(i) * r, y + sin(i) * r, weight, weight, c)
@@ -283,7 +303,10 @@ export class Layer {
     }
     glow(x: number, y: number, r: number, c: number, alpha = 0.4, stretch = 1) {
         if (this.outside(x, r)) return
-        this.fine?.glow(x, y, r, c, alpha, stretch)
+        if (this.fine) {
+            this.fine.glow(x, y, r, c, alpha, stretch)
+            if (this.fineOnly) return
+        }
         const lh = r * stretch,
             xx = min(W, Math.ceil(x + r)),
             yy = min(H, Math.ceil(y + lh))

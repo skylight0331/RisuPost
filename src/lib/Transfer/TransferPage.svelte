@@ -73,7 +73,9 @@
         notice = $state(''),
         problem = $state(''),
         busy = $state(''),
-        progress = $state('')
+        progress = $state(''),
+        progressDone = $state<number | null>(null),
+        progressTotal = $state<number | null>(null)
     let choice = $state.raw<Choice>({ keys: new Set(), attach: new Map(), copy: false })
     let book = $state.raw<Catalog>(),
         plan = $state.raw<Plan>(),
@@ -194,11 +196,30 @@
                 )
             case 'damaged':
                 return t('파일이 손상됐거나 끝까지 저장되지 않았어요.', 'An incomplete or damaged file was found.')
-            default:
+            default: {
+                if (e instanceof DOMException && e.name === 'QuotaExceededError') {
+                    return t(
+                        '저장 공간이 부족해요. 불필요한 파일이나 브라우저 저장 공간을 확보한 뒤 다시 시도해 주세요.',
+                        'Storage space is full. Free up disk or browser storage space and try again.'
+                    )
+                }
+                if (e instanceof TypeError && /fetch|network|load failed/i.test(e.message)) {
+                    return t(
+                        '서버 연결이 끊겼어요. RisuPost 서버가 실행 중인지 확인하고 다시 시도해 주세요.',
+                        'Connection lost. Check that the RisuPost server is running and try again.'
+                    )
+                }
+                if (moving || step >= 2) {
+                    return t(
+                        '이사 도중 오류가 발생했어요. 연결과 저장 상태를 확인한 뒤 다시 시도해 주세요.',
+                        'An error occurred during transfer. Check connection and storage, then try again.'
+                    )
+                }
                 return t(
                     '지원되는 저장 내용을 찾지 못했어요. 원본의 데이터 폴더나 기존 RisuAI 백업을 선택해 주세요.',
                     'Could not read this format. Select the data folder or an existing RisuAI backup.'
                 )
+            }
         }
     }
     async function loadHistory() {
@@ -226,6 +247,8 @@
         if (busy) return
         busy = label
         progress = ''
+        progressDone = null
+        progressTotal = null
         notice = ''
         problem = ''
         working = new AbortController()
@@ -236,6 +259,8 @@
         } finally {
             busy = ''
             progress = ''
+            progressDone = null
+            progressTotal = null
             moving = false
             reading = false
         }
@@ -305,7 +330,11 @@
                 book,
                 choice,
                 working.signal,
-                (done, total, n) => (progress = done + ' / ' + total + ' · ' + t('미디어 ', 'Media ') + n)
+                (done, total, n) => {
+                    progressDone = done
+                    progressTotal = total
+                    progress = done + ' / ' + total + ' · ' + t('미디어 ', 'Media ') + n
+                }
             )
             go(2)
         })
@@ -317,12 +346,18 @@
         }
         return run(t('기존 자료에 추가하는 중', 'Copying to your library'), async () => {
             moving = true
+            progressDone = 0
+            progressTotal = files.length || null
             try {
                 outcome = await commit(
                     book,
                     plan,
                     working.signal,
-                    (n) => (progress = t('파일 ', 'Files ') + n + ' / ' + files.length),
+                    (n) => {
+                        progressDone = n
+                        progressTotal = files.length
+                        progress = t('파일 ', 'Files ') + n + ' / ' + files.length
+                    },
                     () => active && profile === targetProfile
                 )
                 go(3)
@@ -456,9 +491,14 @@
     {#if problem}<p class="st-warning" role="alert">{problem}</p>{/if}
     {#if busy}
         <div class="st-message" role="status">
-            <progress></progress><strong>{busy}</strong>
+            {#if progressTotal && progressTotal > 0}
+                <progress value={progressDone ?? 0} max={progressTotal}></progress>
+            {:else}
+                <progress></progress>
+            {/if}
+            <strong>{busy}</strong>
             {#if progress}<span>{progress}</span>{/if}
-            {#if reading || step === 1 || (moving && files.length > 0 && progress !== t('파일 ', 'Files ') + files.length + ' / ' + files.length)}
+            {#if reading || step === 1 || (moving && files.length > 0 && (progressDone ?? 0) < files.length)}
                 <button onclick={cancel}>{t('중단', 'Stop')}</button>
             {/if}
         </div>

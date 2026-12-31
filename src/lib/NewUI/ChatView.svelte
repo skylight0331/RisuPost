@@ -1,14 +1,15 @@
 <script lang="ts">
     import { enterStory } from 'src/ts/story/navigation'
     import { MediaQuery } from 'svelte/reactivity'
-    import { BellIcon, EllipsisIcon, SparklesIcon } from '@lucide/svelte'
+    import { BellIcon, CompassIcon, EllipsisIcon, SparklesIcon } from '@lucide/svelte'
+    import { getActiveOnboarding } from 'src/ts/onboarding'
     import { isMenuOwnedBy, toggleMenu } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { openNotificationPanel, unreadCount } from 'src/ts/notifications/center.svelte'
     import { openPostPanel } from 'src/ts/postTools/panel'
     import AssistantButton from 'src/lib/PostTools/AssistantButton.svelte'
     import { ArrowLeftIcon, ArrowLeftRightIcon, BotIcon, ChevronDownIcon, HashIcon, PanelLeftIcon, PanelRightIcon, SearchIcon, BookOpenIcon } from '@lucide/svelte'
     import { language } from 'src/lang'
-    import { DBState, selectedCharID } from 'src/ts/stores.svelte'
+    import { DBState, onboardingModalStore, selectedCharID } from 'src/ts/stores.svelte'
     import { deselectCharacter } from 'src/ts/characters'
     import ChatScreen from 'src/lib/ChatScreens/ChatScreen.svelte'
     import CharConfig from 'src/lib/SideBars/CharConfig.svelte'
@@ -36,6 +37,7 @@
     let { layout, dockInspector: canDock }: Props = $props()
 
     const chara = $derived(DBState.db.characters[$selectedCharID])
+    const activeOnboarding = $derived(getActiveOnboarding(chara))
     const mode = $derived(normalizeNavigation(DBState.db.newUiNavigation))
     const channels = $derived(mode === 'channels')
     const tight = new MediaQuery('(orientation: portrait), (max-width: 579px)')
@@ -130,6 +132,8 @@
         toggleMenu(owner, [
             { id: 'find-text', icon: SearchIcon, label: ko ? '채팅 · 로어북 검색' : 'Find in chat or lorebooks',
                 onSelect: () => { window.dispatchEvent(new CustomEvent('risupost:open-chat-find')) } },
+            activeOnboarding && { id: 'onboarding', icon: CompassIcon, label: activeOnboarding.title || language.onboarding,
+                onSelect: () => { onboardingModalStore.open = true } },
             { id: 'assistant', icon: SparklesIcon, label: ko ? 'AI 도우미' : 'AI assistant',
                 onSelect: () => openPostPanel('assistant') },
             { type: 'separator' },
@@ -222,6 +226,12 @@
                     <button class="nu-btn nu-btn-icon" title={DBState.db.language === 'ko' ? '채팅 · 로어북 검색 (Ctrl+F)' : 'Find in chat or lorebooks (Ctrl+F)'} aria-label={DBState.db.language === 'ko' ? '채팅 · 로어북 검색' : 'Find in chat or lorebooks'}
                         onclick={() => window.dispatchEvent(new CustomEvent('risupost:open-chat-find'))}>
                         <SearchIcon size={17} />
+                    </button>
+                {/if}
+                {#if activeOnboarding && !compact}
+                    <button class="nu-btn nu-btn-icon" title={activeOnboarding.title || language.onboarding} aria-label={activeOnboarding.title || language.onboarding}
+                        onclick={() => { onboardingModalStore.open = true }}>
+                        <CompassIcon size={17} />
                     </button>
                 {/if}
                 {#if chara}

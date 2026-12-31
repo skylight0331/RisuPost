@@ -63,6 +63,8 @@ export type Job = {
     signal: AbortSignal
     safe: () => boolean
     automatic?: { permit: Permission; task: string }
+    /** When true, skip the legacy 26k character cap so long single-call VN replies are never refused. */
+    noLengthLimit?: boolean
 }
 const running = new Set<string>()
 export async function assist(job: Job) {
@@ -95,7 +97,7 @@ export async function assist(job: Job) {
     try {
         check()
         const rows = textRequest(request)
-        if (rows[1].content.length > maxSourceChars) throw new Error('long')
+        if (!job.noLengthLimit && rows[1].content.length > maxSourceChars) throw new Error('long')
         if (automatic) {
             const usage = await reserve(room, automatic.permit, automatic.task, chat.storyUsage, check)
             check()

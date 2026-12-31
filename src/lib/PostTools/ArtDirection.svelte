@@ -1,11 +1,12 @@
 <script lang="ts">
-    import { DownloadIcon, UploadIcon, XIcon, PlusIcon, SlidersHorizontalIcon, BookMarkedIcon, TagsIcon } from '@lucide/svelte'
+    import { DownloadIcon, UploadIcon, XIcon, PlusIcon, SlidersHorizontalIcon, BookMarkedIcon, TagsIcon, AlertTriangleIcon } from '@lucide/svelte'
     import type { character,Chat } from 'src/ts/storage/databaseTypes'
     import { downloadFile } from 'src/ts/storage/fileIO'
     import { imageSeed, joinTags, normalizeLook, type IllustrationLook } from 'src/ts/postTools/illustrations'
     import ArtMetadata from './ArtMetadata.svelte'
     import ArtTagPresets from './ArtTagPresets.svelte'
-    import { isNaiV5 } from 'src/ts/postTools/artReference'
+    import { inspectNaiSampling, isNaiV5, recommendedNaiSampling } from 'src/ts/postTools/artReference'
+    import { supportsPortraits } from 'src/ts/postTools/artCast'
     import { DBState } from 'src/ts/stores.svelte'
     import { shots, lighting, compositions } from 'src/ts/postTools/artDirection'
     import { settingLook, type ScopedCard, type ArtOptions } from 'src/ts/postTools/artOptions'
@@ -23,6 +24,17 @@
     let tagValue = $state('')
     let file: HTMLInputElement
     const v5 = $derived(DBState.db.sdProvider === 'novelai' && isNaiV5(DBState.db.NAIImgModel))
+    const separate = $derived(supportsPortraits(DBState.db.sdProvider, DBState.db.NAIImgModel))
+    const naiLowScale = $derived(
+        DBState.db.sdProvider === 'novelai'
+            ? inspectNaiSampling(DBState.db.NAIImgModel, DBState.db.NAIImgConfig, { steps: look.steps, guidance: look.guidance }).find(w => w.kind === 'low_scale')
+            : undefined
+    )
+    function fixNaiScale() {
+        const preset = recommendedNaiSampling(DBState.db.NAIImgModel)
+        if (typeof look.guidance === 'number' && look.guidance < 1.5) look.guidance = undefined
+        if (DBState.db.NAIImgConfig.scale < 1.5) DBState.db.NAIImgConfig.scale = preset.scale
+    }
     const match = $derived(presets.find(p => p.name === name.trim()))
     const groups = [
         { id: 'shot', title: ['구도', 'Camera'], entries: shots },
@@ -161,6 +173,23 @@
                 </label>
             {/if}
         </div>
+        {#if separate}
+            <div class="compact-flow">
+                <label>{t('인물 배치 좌표 (NovelAI V4/V5)','Character placement (NovelAI V4/V5)')}
+                    <select bind:value={options.coords}>
+                        <option value="auto">{t('AI 자동 배치 · 권장 (AI\'s Choice)','AI automatic placement · Recommended')}</option>
+                        <option value="fixed">{t('지정 좌표 사용','Use fixed coordinates')}</option>
+                    </select>
+                </label>
+                <small class="sub">{t('AI 자동 배치는 여러 인물이 겹치거나 뭉개지지 않게 모델이 구도를 스스로 정리합니다. 직접 위치를 지정하려면 "지정 좌표 사용"을 선택하세요.', 'AI automatic placement lets NovelAI arrange multiple characters naturally without crowding. Choose fixed coordinates to enforce manual blocking.')}</small>
+            </div>
+        {/if}
+        {#if naiLowScale}
+            <div class="scale-alert line spread" role="alert">
+                <span class="line"><AlertTriangleIcon size={15}/>{t(`현재 NovelAI CFG 강도(Scale)가 ${naiLowScale.value}로 너무 낮아 그림이 깨질 수 있습니다. (권장 4.5~6.5)`, `NovelAI CFG Scale is ${naiLowScale.value} (too low; recommended 4.5–6.5).`)}</span>
+                <button type="button" class="pick" onclick={fixNaiScale}>{t('5.5로 수정','Set to 5.5')}</button>
+            </div>
+        {/if}
         {#if support.seed && Number.isNaN(imageSeed(options.seed))}
             <p role="alert" class="bad">{t('시드는 0부터 4294967295까지의 정수입니다. 수정 전에는 무작위를 사용합니다.', 'Enter an integer from 0 to 4294967295. Invalid seeds use random values.')}</p>
         {/if}
@@ -237,4 +266,6 @@
     .sections { gap:12px }
     .combined p { overflow-wrap:anywhere; user-select:text; margin:0 0 6px }
     .direction .fold > summary { padding:9px 0 }
+    .scale-alert { padding:10px 12px; border-radius:10px; border:1px solid color-mix(in srgb, #e5484d 55%, var(--edge)); background:color-mix(in srgb, #e5484d 10%, var(--surface)); font-size:12.5px; color:var(--ink); gap:10px }
+    .scale-alert :global(svg) { color:#e5484d; flex:none }
 </style>

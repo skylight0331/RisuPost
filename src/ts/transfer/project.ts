@@ -15,13 +15,23 @@ const allowed =
 /** Keep prose and passive substitutions. Do not execute source macros, network
  * embeds, triggers or custom CSS in an existing destination session. */
 export function prose(value: unknown) {
-    return str(value)
-        .replace(/<(script|style|iframe|object|svg|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
-        .replace(/<(?:img|embed|audio|video|source|link|meta|base|input|button|form|a)\b[^>]*>/gi, '')
-        .replace(/<([a-z][\w-]*)\s[^>]*>/gi, '<$1>')
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '[$1]')
-        .replace(/\{\{([^{}]*)\}\}/g, (token, key: string) => (allowed.test(key) ? token : '｛｛' + key + '｝｝'))
-        .replace(/\{\{(?![^{}]*\}\})/g, '｛｛')
+    let s = str(value)
+    if (!s) return ''
+    if (s.includes('<')) {
+        s = s
+            .replace(/<(script|style|iframe|object|svg|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+            .replace(/<(?:img|embed|audio|video|source|link|meta|base|input|button|form|a)\b[^>]*>/gi, '')
+            .replace(/<([a-z][\w-]*)\s[^>]*>/gi, '<$1>')
+    }
+    if (s.includes('![')) {
+        s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, '[$1]')
+    }
+    if (s.includes('{{')) {
+        s = s
+            .replace(/\{\{([^{}]*)\}\}/g, (token, key: string) => (allowed.test(key) ? token : '｛｛' + key + '｝｝'))
+            .replace(/\{\{(?![^{}]*\}\})/g, '｛｛')
+    }
+    return s
 }
 function lore(v: unknown): loreBook[] {
     return array(v)

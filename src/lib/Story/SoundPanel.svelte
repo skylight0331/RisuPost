@@ -164,11 +164,19 @@
                 'Preview plays quiet channels softly and respects master volume.'
             )}</small
         >
-        <label class="vn-field"
-            >{t('효과음 고르기', 'Preview effect')}<select bind:value={effect}>
-                {#each effects as item}<option value={item}>{effectLabel('sound', item, ko)}</option>{/each}
-            </select></label
-        >
+        <div class="mix">
+            <label class="vn-field"
+                >{t('효과음 고르기', 'Preview effect')} ({effects.length})<select bind:value={effect}>
+                    {#each effects as item}<option value={item}>{effectLabel('sound', item, ko)}</option>{/each}
+                </select></label
+            >
+            <button
+                disabled={!config.master}
+                class="st-icon"
+                aria-label={t('선택한 효과음 듣기', 'Play selected effect')}
+                onclick={() => test('fx')}><PlayIcon size={15} /></button
+            >
+        </div>
         <StageInput
             {ko}
             {config}

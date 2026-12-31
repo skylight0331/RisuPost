@@ -269,6 +269,7 @@ fn should_compress(url: &str, headers: &HeaderMap) -> bool {
         || url.starts_with("/api/backup/export")
         || url.starts_with("/api/backup/server/download/")
         || url.starts_with("/api/sync/blobs/read")
+        || url.starts_with("/api/cloud-sync/proxy")
     {
         return false;
     }

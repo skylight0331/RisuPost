@@ -160,7 +160,21 @@
                     <label>{t('이름','Name')}<input maxlength="60" bind:value={person.name} placeholder={t('인물 이름','Character name')}/></label>
                     <label>{t('별칭 · 쉼표로 구분','Aliases · comma separated')}<input maxlength="180" bind:value={person.aliases} placeholder={t('선생님, 서 선생','Ann, Annie')}/></label>
                 </div>
-                <label class="toggle"><input type="checkbox" bind:checked={person.persona}/>{t('내 페르소나로 사용','Use as my persona')}</label>
+                <div class="pair specifics">
+                    <label>{t('성별 (인원 수·태그 기준)','Gender (for count & gender tags)')}
+                        <select value={person.sex ?? ''} onchange={e => {
+                            const v = e.currentTarget.value
+                            if (v === 'female' || v === 'male' || v === 'other') person.sex = v
+                            else delete person.sex
+                        }}>
+                            <option value="">{t('자동 판단','Auto')}</option>
+                            <option value="female">{t('여성 (girl)','Female (girl)')}</option>
+                            <option value="male">{t('남성 (boy)','Male (boy)')}</option>
+                            <option value="other">{t('기타 / 인외','Other')}</option>
+                        </select>
+                    </label>
+                    <label class="toggle"><input type="checkbox" bind:checked={person.persona}/>{t('내 페르소나로 사용','Use as my persona')}</label>
+                </div>
                 {#key person.id}<ArtForms {char} {chat} {ko} bind:person/>{/key}
                 {#key person.id + '/' + person.form}
                     <ArtLore {char} {chat} {ko} bind:person/>

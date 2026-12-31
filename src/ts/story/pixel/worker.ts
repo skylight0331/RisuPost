@@ -4,7 +4,7 @@ import { raster, type Draw } from './raster'
 // change, and browsers with partial OffscreenCanvas support can fall back.
 let canvas: OffscreenCanvas | undefined
 let paint: ReturnType<typeof raster> | undefined
-self.onmessage = ({ data: { stage, time } }: MessageEvent<Draw>) => {
+self.onmessage = ({ data: { stage, time, token } }: MessageEvent<Draw>) => {
     try {
         if (stage) {
             paint = undefined
@@ -16,9 +16,9 @@ self.onmessage = ({ data: { stage, time } }: MessageEvent<Draw>) => {
         if (paint && canvas) {
             paint(time)
             const bitmap = canvas.transferToImageBitmap()
-            self.postMessage({ bitmap }, { transfer: [bitmap] })
+            self.postMessage({ bitmap, token }, { transfer: [bitmap] })
         }
     } catch {
-        self.postMessage({ failed: true })
+        self.postMessage({ failed: true, token })
     }
 }

@@ -31,9 +31,77 @@ export function referenceRecord(row: StoredReference): ArtReferenceRecord {
     }
 }
 export type PreciseInput = PreciseOptions & { png: string }
-export const isNaiV5 = (model: string) => /^nai-diffusion-5-(full|curated)$/.test(model)
+export const isNaiV5Medium = (model: string) => model === 'nai-diffusion-5-full-medium'
+export const isNaiV5 = (model: string) => /^nai-diffusion-5-(?:full(?:-medium)?|curated)$/.test(model)
 export const preciseSupported = (model: string) =>
     isNaiV5(model) || /^nai-diffusion-4-5-(full|curated)(-preview)?$/.test(model)
+
+export type NaiSamplingPreset = {
+    steps: number
+    scale: number
+    cfg_rescale: number
+    sampler: string
+    noise_schedule: string
+}
+
+export function recommendedNaiSampling(model: string): NaiSamplingPreset {
+    if (isNaiV5Medium(model)) {
+        return {
+            steps: 14,
+            scale: 5.5,
+            cfg_rescale: 0,
+            sampler: 'k_euler_ancestral',
+            noise_schedule: 'karras'
+        }
+    }
+    if (isNaiV5(model)) {
+        return {
+            steps: 28,
+            scale: 5.5,
+            cfg_rescale: 0.3,
+            sampler: 'k_euler_ancestral',
+            noise_schedule: 'karras'
+        }
+    }
+    return {
+        steps: 28,
+        scale: 5.5,
+        cfg_rescale: 0.25,
+        sampler: 'k_euler_ancestral',
+        noise_schedule: 'karras'
+    }
+}
+
+export type NaiSamplingWarning = {
+    kind: 'low_scale' | 'high_rescale' | 'low_steps'
+    severe: boolean
+    value: number
+}
+
+/** Detect NovelAI sampling misconfigurations that visibly break image output
+ * (most critically CFG scale < 1.5, which cancels prompt guidance and melts faces/shapes). */
+export function inspectNaiSampling(
+    model: string,
+    config?: { steps?: number; scale?: number; cfg_rescale?: number },
+    override?: { steps?: number; guidance?: number }
+): NaiSamplingWarning[] {
+    if (!config) return []
+    const warnings: NaiSamplingWarning[] = []
+    const medium = isNaiV5Medium(model)
+    const scale = override?.guidance ?? config.scale
+    const steps = override?.steps ?? config.steps
+    const rescale = config.cfg_rescale
+    if (typeof scale === 'number' && Number.isFinite(scale) && scale < 1.5) {
+        warnings.push({ kind: 'low_scale', severe: scale < 1.0, value: scale })
+    }
+    if (!medium && typeof rescale === 'number' && Number.isFinite(rescale) && rescale > 0.75) {
+        warnings.push({ kind: 'high_rescale', severe: rescale > 0.9, value: rescale })
+    }
+    if (!medium && typeof steps === 'number' && Number.isFinite(steps) && steps < 15) {
+        warnings.push({ kind: 'low_steps', severe: steps < 10, value: steps })
+    }
+    return warnings
+}
 
 /** A reference is an explicit, account-local association with one card.
  * A chat, a copied preset or a model completion cannot supply a file path. */

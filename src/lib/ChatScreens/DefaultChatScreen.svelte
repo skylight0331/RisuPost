@@ -27,7 +27,9 @@
     import Suggestion from './Suggestion.svelte';
     // The greeting is drawn in the App root: a render error in it must not freeze the app (RenderGuard/renderGuard.ts).
     import RenderBoundary from '../UI/RenderGuard/RenderBoundary.svelte';
-    import { CameraIcon, ChevronUpIcon, ChevronDownIcon, ChevronsUpIcon, ChevronsDownIcon, DatabaseIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, ZapIcon, Maximize2, Minimize2, SearchIcon, BookOpenIcon, SlidersHorizontalIcon } from "@lucide/svelte";
+    import { CameraIcon, ChevronRightIcon, ChevronUpIcon, ChevronDownIcon, ChevronsUpIcon, ChevronsDownIcon, CompassIcon, DatabaseIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, ZapIcon, Maximize2, Minimize2, SearchIcon, BookOpenIcon, SlidersHorizontalIcon } from "@lucide/svelte";
+    import OnboardingFloatingButton from '../Others/OnboardingFloatingButton.svelte';
+    import { getActiveOnboarding, isOnboardingPending } from 'src/ts/onboarding';
     import QuickRepliesBar from './QuickRepliesBar.svelte';
     import ChatSearchBar from './ChatSearchBar.svelte';
     import { findShortcut } from 'src/ts/search/findText'
@@ -44,7 +46,7 @@
     import { closeMenu, isMenuOpen, isMenuOwnedBy, toggleMenu } from 'src/lib/UI/ContextMenu/contextMenu.svelte'
     import { menuGroup } from 'src/lib/UI/ContextMenu/menuModel'
     import { HashIcon, MessageSquareIcon, PaperclipIcon, PuzzleIcon } from '@lucide/svelte'
-    import { selectedCharID, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, chatDeselected, chatPanelStore, alertStore, holdChatEditorOverlay } from "../../ts/stores.svelte";
+    import { selectedCharID, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, chatDeselected, chatPanelStore, alertStore, holdChatEditorOverlay, onboardingModalStore } from "../../ts/stores.svelte";
     import { getContext, tick, untrack } from 'svelte';
     import Chat from "./Chat.svelte";
     import { getAdditionalChatLoadPages, getInitialChatLoadPages } from 'src/ts/chatLoadPages';
@@ -321,7 +323,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         if (!shelf?.ready || shelf.failed) return null
         // Decide once per visit. A reply arriving in the background is not
         // a new visit, and the notice itself records when it was shown.
-        return untrack(() => arrivalFor(currentChatSlot, shelf.data, shelf.mark, $storyPrefs))
+        return untrack(() => arrivalFor(currentChatSlot, shelf.snapshot, shelf.mark, $storyPrefs))
     })
     let finishedArrival = $state.raw<Arrival | null>(null)
     const returning = $derived(arrival !== finishedArrival ? arrival : null)
@@ -854,7 +856,9 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             }
             // A search near the beginning of a 10,000-turn chat must not
             // mount 9,999 unrelated Svelte roots to find its target.
+            let jumpedWindow = false
             if ((greeting ? range.start > 0 : index < range.start || index >= range.end) || chatsStaging) {
+                jumpedWindow = true
                 requested = focusWindow(historyTotal, Math.max(index, 0))
                 await tick()
             }
@@ -873,7 +877,14 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                 scrollWithinContainer(row, scroller, { block: 'start', behavior: greeting && !find ? 'smooth' : 'instant' })
                 return false
             }
-            align()
+            const alignedFirst = align()
+            if (alignedFirst && !jumpedWindow) {
+                const pendingImg = Array.from(scroller.querySelectorAll<HTMLImageElement>('[data-risu-row] img')).some(img => {
+                    const i = Number(img.closest<HTMLElement>('[data-risu-row]')?.dataset.risuRow)
+                    return !img.complete && img.loading !== 'lazy' && Math.abs(i - index) <= 3 && !insideSkipped(img)
+                })
+                if (!pendingImg) return
+            }
             await tick()
             // Only nearby images can move the target before paint. Keep the
             // existing image load/error handlers and never block on lazy art.
@@ -1779,6 +1790,9 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                     room.modules ??= []
                     openModuleList = true
                 } },
+                getActiveOnboarding(currentCharacter) && { id: 'onboarding', label: getActiveOnboarding(currentCharacter)?.title || language.onboarding, icon: CompassIcon, onSelect: () => {
+                    onboardingModalStore.open = true
+                } },
                 { id: 'rpg-state', label: ko ? 'RPG 상태 HUD · 변수 스냅샷' : 'RPG State HUD & Snapshots', icon: SlidersHorizontalIcon, onSelect: () => { rpgHudOpen = !rpgHudOpen } },
                 sep,
                 { id: 'transfer', label: ko ? '파일로 이어가기' : 'Transfer by file', icon: FileLock2Icon, onSelect: () => openPostPanel('offline') },
@@ -2385,6 +2399,23 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
                 {/if}
             {:else}
 
+            {#if isOnboardingPending(currentCharacter, currentChatSlot)}
+                <div class="mx-4 my-2 flex justify-center">
+                    <button
+                        type="button"
+                        class="w-full max-w-xl flex items-center gap-3 px-4 py-3 rounded-md border border-darkborderc bg-darkbg text-left text-textcolor hover:bg-selected transition-colors cursor-pointer"
+                        onclick={() => { onboardingModalStore.open = true }}
+                    >
+                        <CompassIcon size={20} class="shrink-0 text-textcolor2" />
+                        <span class="flex flex-col min-w-0 flex-1">
+                            <span class="text-sm font-semibold">{getActiveOnboarding(currentCharacter)?.title || language.onboardingAvailable}</span>
+                            <span class="text-xs text-textcolor2">{language.onboardingAvailableDesc}</span>
+                        </span>
+                        <ChevronRightIcon size={18} class="shrink-0 text-textcolor2" />
+                    </button>
+                </div>
+            {/if}
+
             {#if chatFoldedStateMessageIndex.index !== -1}
                 <button class="w-full flex justify-center max-w-full p-4">
                     <Button className="max-w-xl w-full" onclick={() => {
@@ -2485,8 +2516,18 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
     {/if}
 </div>
 
-{#if additionalFloatingActionButtons.length > 0}
-    <div class="fixed top-4 right-4 flex flex-col gap-3 z-50">
+{#if additionalFloatingActionButtons.length > 0 || getActiveOnboarding(currentCharacter)?.floatingButton}
+    {@const activeOnboarding = getActiveOnboarding(currentCharacter)}
+    <div class="fixed top-4 right-4 flex flex-col items-end gap-3 z-50">
+        {#if activeOnboarding?.floatingButton && currentCharacter}
+            <OnboardingFloatingButton
+                char={currentCharacter}
+                onboarding={activeOnboarding}
+                onclick={() => {
+                    onboardingModalStore.open = true
+                }}
+            />
+        {/if}
         {#each additionalFloatingActionButtons as button}
             <button class="bg-primary text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-primary/90 transition-colors" onclick={() => {
                 button.callback()

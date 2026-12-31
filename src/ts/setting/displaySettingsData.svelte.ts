@@ -151,6 +151,12 @@ export const displayThemeSettingsItems: SettingItem[] = [
         keywords: ['custom', 'text', 'color', 'theme'],
     },
     {
+        id: 'display.chatFont',
+        type: 'custom',
+        componentId: 'ChatFontPicker',
+        keywords: ['chat', 'font', 'typeface', 'serif', 'sans', '채팅 글꼴', '글꼴', '폰트', '서체', '명조', '고딕', '바탕'],
+    },
+    {
         id: 'display.font',
         type: 'select',
         labelKey: 'font',
