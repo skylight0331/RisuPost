@@ -52,6 +52,21 @@
     let lastParsed = ''
     let lastParsedDraft: object | undefined
     let displayed = $state.raw<{ md: string, draft?: object } | null>(null)
+    let displayedMd: string | null = null
+    let displayedDraft: object | undefined
+    const setDisplayed = (next: { md: string, draft?: object } | null) => {
+        if (next === null) {
+            if (displayedMd === null && displayedDraft === undefined) return
+            displayedMd = null
+            displayedDraft = undefined
+            displayed = null
+            return
+        }
+        if (displayedMd === next.md && displayedDraft === next.draft) return
+        displayedMd = next.md
+        displayedDraft = next.draft
+        displayed = next
+    }
     let parseSequence = 0
     let activeDraft: object | undefined
     let pendingParse: AbortController | undefined
@@ -466,17 +481,15 @@
             cameFromRawStreaming = true
             lastParsed = ''
             lastParsedDraft = undefined
-            displayed = null
+            setDisplayed(null)
             return
         }
         let active = true
         const current = markParsing(msgDisplay, character, idx, renderRevision)
-        if (!displayed || displayed.md !== lastParsed || displayed.draft !== lastParsedDraft) {
-            displayed = { md: lastParsed, draft: lastParsedDraft }
-        }
+        setDisplayed({ md: lastParsed, draft: lastParsedDraft })
         current.then(async (md) => {
             if (!active) return
-            displayed = { md, draft: lastParsedDraft }
+            setDisplayed({ md, draft: lastParsedDraft })
             // Only this render may retire the raw stream. An earlier async
             // parse can finish after the next stream has already started.
             if (hasRenderableResult(md) && md !== translationLoadingHTML) cameFromRawStreaming = false
