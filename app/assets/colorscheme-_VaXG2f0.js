@@ -1,1 +1,0 @@
-export{u as updateColorScheme,d as updateTextThemeAndCSS}from"./colorscheme-CG8E4p2U.js";
