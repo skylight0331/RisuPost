@@ -7,6 +7,8 @@
     import {
         tempos,
         scriptGroups,
+        scriptGroupsSingle,
+        singlePassRequest,
         adaptRequest,
         panelRequest,
         adaptEpisode,
@@ -14,7 +16,7 @@
         type Preferences
     } from 'src/ts/story/adaptation'
     import { drawingKey, type Draft } from 'src/ts/story/adaptation'
-    import { partialPanels } from 'src/ts/story/partialRows'
+    import { partialComicSingle, partialPanels } from 'src/ts/story/partialRows'
     import { compositionRequest } from 'src/ts/story/storyboard'
     import { readDevice, writeDevice } from 'src/ts/story/device'
     import { onDestroy, untrack } from 'svelte'
@@ -89,7 +91,8 @@
     let guide = $state(''),
         keepAll = $state(false),
         discover = $state(true),
-        useNotes = $state(false)
+        useNotes = $state(false),
+        multiPass = $state(false)
     const castNotes = $derived(
         discover && useNotes
             ? selectedLore(
@@ -111,6 +114,7 @@
         dialogue: quotes,
         tempo,
         planPages: true,
+        singlePass: !multiPass,
         guide,
         discover,
         castNotes,
@@ -134,7 +138,8 @@
         work.directorSlot = slot
         return carry && previous ? carryEpisode(work, previous) : work
     }
-    const groups = $derived(valid ? scriptGroups(selected) : [])
+    const groups = $derived(valid ? (multiPass ? scriptGroups(selected) : scriptGroupsSingle(selected)) : [])
+    const callsPerGroup = $derived(multiPass ? 3 : 1)
     const stamp = $derived(
         JSON.stringify([
             title,
@@ -154,8 +159,8 @@
             ? draft.beats.map((_, i) => i + 1).filter((n) => !draft.panels.some((p) => p.beat === n))
             : []
     )
-    const skipped = $derived((draft?.batch ?? 0) * 3 + Number(!!draft?.beats) + Number(!!draft?.plan))
-    const remaining = $derived(Math.max(0, groups.length * 3 - skipped))
+    const skipped = $derived((draft?.batch ?? 0) * callsPerGroup + Number(!!draft?.beats) + Number(!!draft?.plan))
+    const remaining = $derived(Math.max(0, groups.length * callsPerGroup - skipped))
     $effect(() => {
         const key = checkpoint
         draft = undefined
@@ -192,6 +197,11 @@
     const requests = $derived.by(() => {
         if (!show || !valid) return []
         const current = { ...base, cast: draft?.cast ?? base.cast, continuity: draft?.continuity ?? base.continuity }
+        if (!multiPass) {
+            return groups
+                .map((g, i) => singlePassRequest(current, g, options, draft?.batch === i ? (draft?.cuts ?? []) : []))
+                .slice(skipped)
+        }
         return groups
             .flatMap((g, i) => {
                 const part = draft?.batch === i ? draft : undefined
@@ -227,16 +237,14 @@
                 options,
                 (request, step, i) => {
                     progress =
-                        i +
-                        1 +
-                        ' / ' +
-                        groups.length +
-                        ' · ' +
-                        (step === 'beats'
-                            ? t('지문을 장면으로 각색하는 중', 'Adapting story beats')
-                            : step === 'pages'
-                              ? t('페이지와 강조 컷 배치 중', 'Staging emphasis and pages')
-                              : t('구도와 시선, 여백 정리 중', 'Directing panels'))
+                        (groups.length > 1 ? i + 1 + ' / ' + groups.length + ' · ' : '') +
+                        (step === 'single'
+                            ? t('각색·배치·작화 지시 한 번에 생성 중', 'Adapting, staging and directing in 1 call')
+                            : step === 'beats'
+                              ? t('지문을 장면으로 각색하는 중', 'Adapting story beats')
+                              : step === 'pages'
+                                ? t('페이지와 강조 컷 배치 중', 'Staging emphasis and pages')
+                                : t('구도와 시선, 여백 정리 중', 'Directing panels'))
                     return assist({
                         activity: step === 'beats' ? 'beats' : step === 'pages' ? 'board' : 'artPlan',
                         char,
@@ -246,7 +254,9 @@
                         signal: token.signal,
                         request,
                         safe,
-                        recoverJson: step === 'panels' ? partialPanels : undefined
+                        noLengthLimit: step === 'single',
+                        recoverJson:
+                            step === 'single' ? partialComicSingle : step === 'panels' ? partialPanels : undefined
                     })
                 },
                 {
@@ -475,7 +485,7 @@
             {#if draft}
                 <div class="st-note">
                     {t('저장된 연출부터 이어서 만들어요.', 'Continue from the saved plan.')}
-                    {skipped} / {groups.length * 3}
+                    {skipped} / {groups.length * callsPerGroup}
                     {#if missing.length}
                         <p>
                             {draft.batch + 1}{t('번째 묶음 · ', ' · Group · ')}{draft.panels.length} / {draft.beats
@@ -486,14 +496,20 @@
                     <button disabled={!!controller} onclick={reset}>{t('처음부터 다시', 'Start over')}</button>
                 </div>
             {/if}
+            <label
+                ><input type="checkbox" bind:checked={multiPass} />{t(
+                    '단계별 분리 호출 (각색 · 배치 · 컷 묘사를 3회로 나눠 요청)',
+                    'Split into 3-pass multi-batch calls (beats · layout · panels)'
+                )}</label
+            >
             <small
-                >{model.label || t('연출할 모델을 연결해 주세요.', 'Connect a language model.')} · {groups.length}{t(
-                    '묶음',
-                    ' groups'
-                )} · {t('최대 ', 'Up to ')}{remaining}{t(
-                    '회 요청 · 비용이 발생할 수 있어요.',
-                    ' requests · charges may apply.'
-                )}</small
+                >{model.label || t('연출할 모델을 연결해 주세요.', 'Connect a language model.')} · {#if !multiPass && remaining === 1}{t(
+                        '통합 1회 호출',
+                        '1 unified request'
+                    )}{:else}{groups.length}{t('묶음', ' groups')} · {t('최대 ', 'Up to ')}{remaining}{t(
+                        '회 요청',
+                        ' requests'
+                    )}{/if}{t(' · 비용이 발생할 수 있어요.', ' · charges may apply.')}</small
             >
             {#if failedSave}<p class="st-warning">
                     {t(
@@ -511,10 +527,15 @@
             >
             {#if show && valid}
                 <small
-                    >{t(
-                        '두 번째 요청부터 각색한 장면을 넣고, 세 번째에는 구도와 회차에서 찾은 인물·장소 특징을 추가해요. 다음 묶음에는 직전 두 컷의 묘사를 넣어요.',
-                        'The layout pass adds adapted beats, then the drawing pass adds framing and discovered character and location traits. Later groups receive the previous two images’ descriptions.'
-                    )}</small
+                    >{!multiPass
+                        ? t(
+                              '원고 각색·컷 배치·그림 지시를 단 한 번의 요청으로 통합해 호출 수를 최소화해요.',
+                              'Combines adaptation, layout, and panel prompts into a single request to minimize API calls.'
+                          )
+                        : t(
+                              '두 번째 요청부터 각색한 장면을 넣고, 세 번째에는 구도와 회차에서 찾은 인물·장소 특징을 추가해요. 다음 묶음에는 직전 두 컷의 묘사를 넣어요.',
+                              'The layout pass adds adapted beats, then the drawing pass adds framing and discovered character and location traits. Later groups receive the previous two images’ descriptions.'
+                          )}</small
                 >
                 <SendPreview {ko} {model} {requests} />
             {/if}

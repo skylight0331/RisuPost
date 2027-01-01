@@ -1,6 +1,6 @@
 [package]
 name = "risupost-desktop"
-version = "2.2.1"
+version = "2.2.2"
 description = "RisuPost chat workspace with a local server"
 authors = ["RisuPost contributors"]
 license = "GPL-3.0"

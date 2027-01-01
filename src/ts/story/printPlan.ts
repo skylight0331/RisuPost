@@ -24,11 +24,15 @@ export function picturePlan(work: Episode, targets: Cut[], page: Sheet | undefin
             ? 'A black and white Japanese manga illustration. Expressive black inks, high contrast silhouettes, fine screentone.'
             : 'Full-color Korean webtoon illustration, cinematic light, clear silhouettes and expressive faces.'
     const head = page
-        ? 'One portrait comic page with exactly ' +
-          targets.length +
-          ' distinct panels, ' +
-          (work.rtl ? 'read right to left' : 'read left to right') +
-          ' and top to bottom. Match the panel rectangles below, with straight black borders and narrow white gutters. Keep faces and clothing consistent.'
+        ? work.format === 'webtoon'
+            ? 'One full-color portrait webtoon sheet with exactly ' +
+              targets.length +
+              ' distinct panels, read left to right and top to bottom. Match the panel rectangles below, with straight dark borders and narrow white gutters. Keep faces and clothing consistent.'
+            : 'One portrait comic page with exactly ' +
+              targets.length +
+              ' distinct panels, ' +
+              (work.rtl ? 'read right to left' : 'read left to right') +
+              ' and top to bottom. Match the panel rectangles below, with straight black borders and narrow white gutters. Keep faces and clothing consistent.'
         : 'A single borderless scene, not a grid.'
     const people = actingCards(work, targets, !!page)
     const descriptions = targets.map((cut, i) => {

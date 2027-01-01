@@ -103,7 +103,8 @@ export async function drawPicture(
     preview: ReturnType<typeof imagePreview>,
     target: Cut,
     valid: () => boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    refCache?: Map<string, string>
 ) {
     const { char, chat } = desk
     if (!preview.ready || preview.hasLetter || !valid() || chat.postArt?.pending || artJobs.has(chat))
@@ -132,10 +133,15 @@ export async function drawPicture(
         check()
         const references: PreciseInput[] = []
         for (const ref of preview.refs) {
-            const asset = await getInlayAssetBlob(artId(ref.ref))
-            check()
-            if (asset?.type !== 'image') throw Error('asset')
-            const png = await precisePng(asset.data, preview.model, job.signal)
+            const cacheKey = `${artId(ref.ref)}::${preview.model}`
+            let png = refCache?.get(cacheKey)
+            if (!png) {
+                const asset = await getInlayAssetBlob(artId(ref.ref))
+                check()
+                if (asset?.type !== 'image') throw Error('asset')
+                png = await precisePng(asset.data, preview.model, job.signal)
+                refCache?.set(cacheKey, png)
+            }
             references.push({
                 png,
                 type: ref.type,

@@ -99,4 +99,39 @@ describe('batch panel drawing', () => {
             expect(ops.attach).toHaveBeenCalledTimes(why === 'changed' ? 0 : 1)
         }
     })
+    it('bundles consecutive webtoon panels into balanced 2-4 panel sheets and partial manga pages', () => {
+        const lines = storyLines(
+            {
+                message: [
+                    {
+                        role: 'char',
+                        chatId: 'w',
+                        data: Array.from({ length: 8 }, (_, i) => `장면 ${i + 1}이 펼쳐진다.`).join('\n\n')
+                    }
+                ]
+            } as Chat,
+            { char: '윤', user: '나' }
+        )
+        const webWork = composeEpisode('웹툰', 'webtoon', lines, normalizeLook(), [], 1, 6, 'auto')
+        const bundled = emptyFrames(webWork, sheets(webWork), true, { bundleWebtoon: true, maxBundle: 4 })
+        expect(bundled).toHaveLength(2)
+        expect(bundled.map((g) => g.cuts.length)).toEqual([4, 4])
+        for (const group of bundled) {
+            expect(group.sheet).toBeDefined()
+            expect(group.sheet!.frames).toHaveLength(4)
+            attachDrawing(webWork, group, 'sheet-' + group.number)
+        }
+        expect(webWork.cuts.every((c) => !!c.ref && !!c.crop)).toBe(true)
+
+        // Respect already-drawn and text-only panels when bundling partial manga pages
+        const mangaWork = composeEpisode('망가', 'manga', lines.slice(0, 4), normalizeLook(), [], 4, 4, 'auto')
+        mangaWork.cuts[0].ref = 'already-drawn'
+        const partial = emptyFrames(mangaWork, sheets(mangaWork), true, { bundlePartial: true })
+        expect(partial).toHaveLength(1)
+        expect(partial[0].cuts).toHaveLength(3)
+        expect(partial[0].partial).toBe(true)
+        attachDrawing(mangaWork, partial[0], 'partial-ink')
+        expect(mangaWork.cuts[0].ref).toBe('already-drawn')
+        expect(mangaWork.cuts.slice(1).every((c) => c.ref === 'partial-ink' && !!c.crop)).toBe(true)
+    })
 })

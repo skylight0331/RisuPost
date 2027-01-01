@@ -33,8 +33,16 @@
     } = $props()
     const ko = $derived(desk.ko)
     const t = (a: string, b: string) => (ko ? a : b)
-    let together = $state(false)
-    let checked = $state<string[]>(untrack(() => initial.map((id) => 'panel/' + id))),
+    let together = $state(true)
+    const queueOpts = { bundleWebtoon: true, bundlePartial: true, maxBundle: 4 }
+    let checked = $state<string[]>(
+        untrack(() => {
+            if (!initial.length) return []
+            const initialSet = new Set(initial)
+            const initialPending = emptyFrames(work, sheets(work), true, queueOpts)
+            return initialPending.filter((r) => r.cuts.every((c) => initialSet.has(c.id))).map((r) => r.key)
+        })
+    ),
         limit = $state(24)
     let controller = $state<AbortController>()
     let error = $state(''),
@@ -51,7 +59,7 @@
         }
         return map
     })
-    const pending = $derived(emptyFrames(work, collection, together))
+    const pending = $derived(emptyFrames(work, collection, together, queueOpts))
     const placed = $derived(work.cuts.filter((c) => !!c.ref && !c.textOnly).length)
     const drawn = $derived(last ? gallery(desk.chat).find((i) => i.ref === last) : undefined)
     const busyElsewhere = $derived(artJobs.has(desk.chat) || !!desk.chat.postArt?.pending || desk.chat.isStreaming)
@@ -77,10 +85,32 @@
     const valid = $derived(rows.filter((row) => !row.issue))
     const picks = $derived(valid.filter((row) => selected.has(row.key)))
     const example = $derived(rows[0]?.shot)
+    const selectedCutCount = $derived(picks.reduce((sum, p) => sum + p.cuts.length, 0))
+    const savedCalls = $derived(Math.max(0, selectedCutCount - picks.length))
     function label(row: RenderGroup) {
-        return row.sheet
-            ? row.number + t('쪽', ' · Page') + ' · ' + row.cuts.length + t('컷', ' panels')
-            : row.number + t('번 컷', ' · Panel')
+        if (row.sheet) {
+            if (work.format === 'manga') {
+                return (
+                    row.number +
+                    t('쪽', ' · Page') +
+                    ' · ' +
+                    row.cuts.length +
+                    t('컷', ' panels') +
+                    (row.partial ? t(' (빈칸 묶음)', ' (empty)') : '')
+                )
+            }
+            const firstIdx = work.cuts.findIndex((c) => c.id === row.cuts[0]?.id) + 1
+            const lastIdx = work.cuts.findIndex((c) => c.id === row.cuts.at(-1)?.id) + 1
+            return (
+                row.number +
+                t('묶음', ' · Sheet') +
+                ' · ' +
+                row.cuts.length +
+                t('컷', ' panels') +
+                (firstIdx > 0 && lastIdx >= firstIdx ? ` (#${firstIdx}–${lastIdx})` : '')
+            )
+        }
+        return row.number + t('번 컷', ' · Panel')
     }
     function mode(isPage: boolean) {
         together = isPage
@@ -109,6 +139,7 @@
             url = db.NAIImgUrl
         const config = JSON.stringify(db.NAIImgConfig)
         const chosen = copy(picks)
+        const refCache = new Map<string, string>()
         const job = new AbortController()
         total = chosen.length
         controller = job
@@ -140,7 +171,7 @@
                         JSON.stringify(imagePreview(desk, work, row.cuts, row.sheet)) === JSON.stringify(item.shot)
                     )
                 },
-                render: (item, valid) => drawPicture(desk, item.shot, item.cuts[0], valid, job.signal),
+                render: (item, valid) => drawPicture(desk, item.shot, item.cuts[0], valid, job.signal, refCache),
                 attach: (item, ref) => {
                     attachDrawing(work, item, ref)
                     last = ref
@@ -197,22 +228,27 @@
     {#if DBState.db.hideAllImages}
         <p class="st-muted">{t('그림 숨김이 켜져 있어요.', 'Images are hidden.')}</p>
     {:else if !busy}
-        {#if work.format === 'manga'}
-            <div class="vn-choice">
-                <button aria-pressed={!together} onclick={() => mode(false)}
-                    ><PaintbrushIcon size={15} />{t('컷마다 한 장', 'By panel')}</button
-                >
-                <button aria-pressed={together} onclick={() => mode(true)}
-                    ><PanelTopIcon size={15} />{t('한 쪽에 한 장', 'By page')}</button
-                >
-            </div>
-        {/if}
+        <div class="vn-choice">
+            <button aria-pressed={together} onclick={() => mode(true)}
+                ><PanelTopIcon size={15} />{work.format === 'manga'
+                    ? t('한 쪽에 한 장 (호출 절감)', 'By page (fewer calls)')
+                    : t('최대 4컷 묶어 그리기 (호출 절감)', 'Bundle up to 4 panels (fewer calls)')}</button
+            >
+            <button aria-pressed={!together} onclick={() => mode(false)}
+                ><PaintbrushIcon size={15} />{t('컷마다 한 장', 'By panel')}</button
+            >
+        </div>
         <p class="st-muted">
             {t('그림이 이미 있는 컷과 글 전용 컷은 건너뛰어요.', 'Existing art and text-only panels are skipped.')}
-            {#if together}{t(
-                    '쪽 전체가 비었을 때만 한 장을 요청해 현재 배치로 잘라요.',
-                    'Only entirely empty pages are drawn and cropped to the current layout.'
-                )}{/if}
+            {#if together}{work.format === 'manga'
+                    ? t(
+                          '쪽의 빈 컷들을 한 장으로 묶어 요청하고 현재 배치로 자동 자르기해 호출 수를 줄여요.',
+                          'Draws empty panels on each page in a single request and crops them to the layout.'
+                      )
+                    : t(
+                          '연속된 빈 웹툰 컷 2~4개를 한 장의 시트로 묶어 생성한 뒤 각 컷으로 자동 분할해 이미지 호출 수를 최대 4배 줄여요.',
+                          'Bundles 2–4 consecutive empty webtoon panels into one portrait sheet and auto-crops each panel, cutting image calls up to 4x.'
+                      )}{/if}
         </p>
         {#if !rows.length}
             <p class="st-message">{t('이 방식으로 그릴 빈칸이 없어요.', 'No empty slots in this mode.')}</p>
@@ -223,7 +259,10 @@
                     <small>{example.endpoint}</small>
                 </div>
                 <div>
-                    <strong>{picks.length}{t('장 선택', ' selected')}</strong>
+                    <strong
+                        >{picks.length}{t('회 요청', ' requests')}{#if savedCalls > 0}
+                            · {selectedCutCount}{t('컷', ' panels')} ({savedCalls}{t('회 절감', ' saved')}){/if}</strong
+                    >
                     <small>{t('참조 포함', 'With reference')} · {picks.filter((p) => p.shot.refs.length).length}</small>
                 </div>
                 {#if !example.ready}
@@ -282,7 +321,9 @@
                             {#if row.cuts[0].composition?.intention}<p>{row.cuts[0].composition.intention}</p>{/if}
                             <small
                                 >{row.sheet
-                                    ? t('쪽 전체 구도', 'Page framing')
+                                    ? work.format === 'manga'
+                                        ? t('쪽 전체 구도', 'Page framing')
+                                        : t('묶음 시트 구도 · 자동 분할', 'Bundled sheet · auto-cropped')
                                     : row.cuts[0].visual.slice(0, 100)}</small
                             >
                         </div>

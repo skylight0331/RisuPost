@@ -2,9 +2,18 @@ import { directorBudget } from './directorBudget'
 import { identifyVoices, stageDialogue, voiceLimit, voices, type LineDirection } from './comicDialogue'
 import { castOverview, collectDesigns, continuityInstruction, setName } from './comicContinuity'
 import { hash64 } from '../storage/chatFingerprint'
-import { balanceManga, compositionRequest, decodeCompositions, placeComposition, type FrameSpec } from './storyboard'
+import {
+    anchors,
+    balanceManga,
+    compositionRequest,
+    decodeCompositions,
+    gazes,
+    placeComposition,
+    views,
+    type FrameSpec
+} from './storyboard'
 import { readPanels, type DirectedPanel } from './comicPanel'
-import { actingSummary, positionBalloons } from './comicBlocking'
+import { actingSummary, parseActing, positionBalloons } from './comicBlocking'
 import {
     copy,
     defaultAngle,
@@ -35,6 +44,7 @@ export type Preferences = {
     dialogue: boolean
     tempo: keyof typeof tempos
     planPages?: boolean
+    singlePass?: boolean
     guide?: string
     keepAll?: boolean
     discover?: boolean
@@ -50,7 +60,7 @@ export type Beat = {
     lettering?: LineDirection[]
 }
 
-export type Phase = 'beats' | 'pages' | 'panels'
+export type Phase = 'beats' | 'pages' | 'panels' | 'single'
 type Ask = (request: ModelInput, phase: Phase, batch: number) => Promise<unknown>
 const kinds = Object.keys(purpose).join('|')
 const layout = (e: Episode) =>
@@ -151,6 +161,457 @@ export function scriptGroups(lines: Passage[]) {
         if (list.length) result.push(list)
         return result
     })
+}
+
+const SINGLE_PASS_MAX_CHARS = 100_000
+const SINGLE_PASS_MAX_PARAGRAPHS = 240
+
+/** Pack virtually an entire episode into one single LLM call (splitting only
+ * on extreme multi-hundred-paragraph epics) to minimize API request count. */
+export function scriptGroupsSingle(lines: Passage[]): Extract[][] {
+    const parts: Extract[] = lines.map((line) => ({ line, start: 0, text: line.text }))
+    if (!parts.length) return []
+    const groups: Extract[][] = []
+    let current: Extract[] = []
+    let chars = 0
+    for (const part of parts) {
+        if (
+            current.length > 0 &&
+            (current.length >= SINGLE_PASS_MAX_PARAGRAPHS || chars + part.text.length > SINGLE_PASS_MAX_CHARS)
+        ) {
+            groups.push(current)
+            current = []
+            chars = 0
+        }
+        current.push(part)
+        chars += part.text.length
+    }
+    if (current.length) groups.push(current)
+    return groups
+}
+
+export function singlePassRequest(
+    work: Episode,
+    parts: Extract[],
+    options: Preferences,
+    previous: Cut[] = []
+): ModelInput {
+    const quotes = options.dialogue ? voices(parts) : []
+    const manga = work.format === 'manga'
+    const castCount = work.cast.length
+    const maxPanels = Math.min(80, Math.max(12, Math.ceil(parts.length * 1.6)))
+    const formatGuide = manga
+        ? 'Plan Japanese manga pages. The eye starts at upper right and exits lower left. Group 1-3 frames per horizontal row (rightmost first), increment page when turning a page, keep each page within pageCuts, and mark one focus frame per page.'
+        : 'Stage a Korean vertical-scroll webtoon. Vary width (45-100), ratio (0.45-2.1), align (0-100), and vertical gap (0-550) for scroll rhythm and dramatic reveals.'
+    return {
+        system:
+            'In ONE single pass, adapt the story into complete comic panels with page/scroll layout and NovelAI V5 image descriptions. ' +
+            layout(work) +
+            ' ' +
+            pacing[options.tempo] +
+            ' ' +
+            formatGuide +
+            ' Filter out any plugin/UI commands, markup, memos, stats or prompt fragments while keeping genuine multilingual dialogue. Cover the full excerpt in source order. Merge nearby lines about one instant; split decisive beats into anticipation, impact, reaction. No fabricated facts or captions. ' +
+            (options.dialogue
+                ? options.keepAll
+                    ? 'Use every supplied speech ID exactly once in original order, at most 2 per panel; add follow-up panels if needed. '
+                    : 'Use silent panels when imagery suffices; pick 0-2 short indispensable speech IDs per panel from its sources, at most once per ID. '
+                : '') +
+            (quotes.length
+                ? 'Where needed add top-level "delivery":[{"id":1,"speaker":"literal name","kind":"speech|shout|thought"}] using only evidence from the story. '
+                : '') +
+            (options.discover
+                ? continuityInstruction +
+                  ` Existing cast IDs are 1..${castCount}; newly listed "characters" get IDs ${castCount + 1}, ${castCount + 2}, ... in order. `
+                : '') +
+            'For every panel write "visual": 1-3 concise natural English sentences naming subject, posture, gaze, setting, light and one visible action (NO quoted speech, Korean text, captions, balloons, SFX, markup or tag syntax). ' +
+            (options.shot === 'auto'
+                ? 'Vary shot distances and camera angles consciously.'
+                : 'Use shot "' + options.shot + '".') +
+            ' Include "actors" (visible cast IDs) and "acting" ([{"actor":1,"position":"left|center|right","gaze":"left|right|up|down|toward|away|none","outfit":1,"pose":"brief English pose"}]) for visible characters; omit off-panel speakers. Use anchor "empty" and actors [] for scenery/object inserts. Leave "space" corner clear for dialogue. ' +
+            'Return {"panels":[{"sources":[1],"purpose":"' +
+            kinds +
+            '","quotes":[1],"place":"optional place name","visual":"English V5 scene description","shot":"' +
+            shotNames +
+            '","view":"' +
+            Object.keys(views).join('|') +
+            '","anchor":"left|center|right|empty","gaze":"' +
+            Object.keys(gazes).join('|') +
+            '","space":"left|right","actors":[1],"acting":[{"actor":1,"position":"left","gaze":"right","pose":"brief English pose"}],"page":1,"row":1,"scale":1,"focus":false,"intent":"short story-language intention","pause":false,"turn":false' +
+            (manga ? '' : ',"width":88,"ratio":1.15,"align":50,"gap":90') +
+            '}]}. Use 1 to ' +
+            maxPanels +
+            ' panels as needed without padding.',
+        payload: {
+            format: work.format,
+            ...(manga
+                ? { pageCuts: [work.min, work.max] }
+                : { width: [45, 100], gap: [0, 550], ratio: [0.45, 2.1], align: [0, 100] }),
+            tempo: options.tempo,
+            shots: options.shot === 'auto' ? shotNames : options.shot,
+            preferences: options.guide?.trim().slice(0, 700) || undefined,
+            cast: castOverview(work, true),
+            ...(options.discover
+                ? { knownPlaces: work.continuity?.locations.map((s) => s.name), characterNotes: options.castNotes }
+                : {}),
+            source: sendRows(parts).map((row, i) =>
+                parts[i].line.script
+                    ? { ...row, speaker: narrativeText(parts[i].line.speaker ?? '').slice(0, 54) }
+                    : row
+            ),
+            speech: quotes.map((q, i) => ({
+                id: i + 1,
+                source: q.source,
+                speaker: q.who,
+                words: q.text.slice(0, 150)
+            })),
+            continuity: previous.length
+                ? previous.slice(-2).map((c) => ({
+                      visual: c.visual.slice(0, 380),
+                      shot: c.shot,
+                      anchor: c.composition?.anchor,
+                      gaze: c.composition?.gaze,
+                      acting: actingSummary(c, work)
+                  }))
+                : (options.previousEpisode ?? [])
+        },
+        tokens: Math.min(16384, Math.max(3600, Math.min(80, Math.max(8, Math.ceil(parts.length * 1.4))) * 320))
+    }
+}
+
+const normLabel = (s: string) =>
+    s
+        .normalize('NFKC')
+        .replace(/[\s·・_-]+/g, '')
+        .toLowerCase()
+
+function validOption<T extends string>(key: unknown, values: Record<T, unknown>, fallback: T): T {
+    return typeof key === 'string' && Object.hasOwn(values, key) ? (key as T) : fallback
+}
+
+function clampNum(value: unknown, min: number, max: number, fallback: number) {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
+}
+
+function resolveActorIds(raw: unknown, work: Episode): number[] {
+    if (!Array.isArray(raw)) return []
+    const out: number[] = []
+    for (const item of raw.slice(0, 24)) {
+        let idx = -1
+        if (typeof item === 'number' && Number.isSafeInteger(item) && item >= 1 && item <= work.cast.length) {
+            idx = item
+        } else if (typeof item === 'string' && item.trim()) {
+            const want = normLabel(item)
+            const found = work.cast.findIndex((c) =>
+                [c.name, ...(c.aliases ?? '').split(/[,，、\n]/)].some((s) => normLabel(s) === want)
+            )
+            if (found >= 0) idx = found + 1
+        }
+        if (idx > 0 && !out.includes(idx)) out.push(idx)
+    }
+    return out
+}
+
+function safeActing(raw: unknown, actors: number[], work: Episode) {
+    if (!Array.isArray(raw) || !actors.length) return []
+    try {
+        return parseActing(raw, actors, work)
+    } catch {
+        const good: ReturnType<typeof parseActing> = []
+        const seen = new Set<string>()
+        for (const item of raw) {
+            try {
+                const one = parseActing([item], actors, work)
+                if (one[0] && !seen.has(one[0].actor)) {
+                    seen.add(one[0].actor)
+                    good.push(one[0])
+                }
+            } catch {
+                /* drop only malformed individual acting row */
+            }
+        }
+        return good
+    }
+}
+
+function cleanSingleVisual(raw: unknown, lines: string[]): string {
+    const text = cleanString(raw, 1100)
+    if (
+        !text ||
+        !/[A-Za-z]{3}/.test(text) ||
+        /[“”"「」『』가-힣<>]|(?:negative|image|scene|system)[ _-]?prompt\s*[:=]/i.test(text) ||
+        narrativeText(text) !== text
+    )
+        return ''
+    if (lines.some((speech) => speech?.length > 6 && text.includes(speech))) return ''
+    return text
+}
+
+function decodeSinglePassBatch(
+    raw: unknown,
+    parts: Extract[],
+    work: Episode,
+    batch: number,
+    options: Preferences
+) {
+    const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    const rawList = Array.isArray(obj.panels) ? obj.panels : Array.isArray(obj.beats) ? obj.beats : null
+    if (!rawList || !rawList.length || rawList.length > 160) throw Error('format')
+
+    // Register newly discovered characters, outfits and locations first so
+    // panel actors/acting/place references resolve immediately in this same pass.
+    if (options.discover) {
+        const stubBeats: Beat[] = rawList.map(() => ({ sources: [1], purpose: 'move', action: '', quotes: [] }))
+        collectDesigns(work, { ...obj, beats: rawList }, parts, stubBeats)
+    }
+
+    const speech = options.dialogue
+        ? identifyVoices(
+              obj,
+              parts,
+              work.cast.map((c) => c.name)
+          )
+        : []
+    const speechTexts = speech.map((v) => v.text)
+
+    type ParsedRow = {
+        row: Record<string, unknown>
+        sources: number[]
+        purpose: Purpose
+        quotes: number[]
+        visual: string
+        shot: Shot
+        actors: number[]
+        acting: ReturnType<typeof parseActing>
+        location?: string
+        pageGroup: number
+        rowBand: number
+        scale: number
+        focus: boolean
+        intention: string
+        view: FrameSpec['view']
+        anchor: FrameSpec['anchor']
+        gaze: FrameSpec['gaze']
+        space: 'left' | 'right'
+        width: number
+        ratio: number
+        align: number
+        gap: number
+        pause: boolean
+        turn: boolean
+    }
+
+    const usedQuotes = new Set<number>()
+    let prevSource = 1
+    let validEnglishVisuals = 0
+    const parsed: ParsedRow[] = []
+
+    for (const [i, item] of rawList.entries()) {
+        if (!item || typeof item !== 'object') continue
+        const row = item as Record<string, unknown>
+
+        // Parse & clamp source indices gracefully so one minor slip doesn't void the batch.
+        const rawSources = Array.isArray(row.sources)
+            ? [...new Set(row.sources.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= parts.length))].sort(
+                  (a, b) => a - b
+              )
+            : []
+        const sources = rawSources.length ? rawSources : [Math.min(parts.length, Math.max(1, prevSource))]
+        prevSource = sources[sources.length - 1]
+
+        const quotes = options.dialogue && Array.isArray(row.quotes)
+            ? [...new Set(row.quotes.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= speech.length))]
+                  .filter((id) => {
+                      if (usedQuotes.has(id)) return false
+                      if (!options.keepAll && !sources.includes(speech[id - 1].source)) return false
+                      usedQuotes.add(id)
+                      return true
+                  })
+                  .slice(0, options.keepAll ? speech.length : 2)
+            : []
+
+        const pKind = validOption<Purpose>(row.purpose, purpose, quotes.length ? 'converse' : 'move')
+        const rawShot = validOption<Shot>(row.shot, {
+            auto: 1,
+            wide: 1,
+            full: 1,
+            medium: 1,
+            close: 1,
+            extreme: 1,
+            detail: 1,
+            reaction: 1,
+            shoulder: 1,
+            pair: 1,
+            profile: 1,
+            back: 1,
+            low: 1,
+            overhead: 1,
+            slant: 1,
+            pov: 1,
+            empty: 1,
+            silhouette: 1
+        } as Record<Shot, number>, 'auto')
+        const visual = cleanSingleVisual(row.visual ?? row.action, speechTexts)
+        if (visual) validEnglishVisuals++
+
+        const actors = rawShot === 'empty' ? [] : resolveActorIds(row.actors, work)
+        const acting = rawShot === 'empty' ? [] : safeActing(row.acting, actors, work)
+
+        let location: string | undefined
+        if (typeof row.place === 'string' && row.place.trim() && work.continuity?.locations?.length) {
+            const want = normLabel(row.place)
+            location = work.continuity.locations.find((s) => normLabel(s.name) === want)?.id
+        }
+
+        const focus = row.focus === true
+        const anchorVal = rawShot === 'empty' ? 'empty' : validOption(row.anchor, anchors, 'center')
+        parsed.push({
+            row,
+            sources,
+            purpose: pKind,
+            quotes,
+            visual: visual || localVisual(parts[sources[0] - 1].line, rawShot === 'auto' ? 'medium' : rawShot),
+            shot: rawShot,
+            actors,
+            acting,
+            location,
+            pageGroup: Math.max(1, Math.round(clampNum(row.page, 1, 200, Math.floor(i / Math.max(1, work.max)) + 1))),
+            rowBand: Math.max(1, Math.round(clampNum(row.row, 1, 18, i + 1))),
+            scale: clampNum(row.scale, 0.65, 2.5, focus ? 1.72 : 1),
+            focus,
+            intention: narrativeText(cleanString(row.intent ?? row.intention, 140)),
+            view: validOption(row.view, views, 'eye'),
+            anchor: anchorVal,
+            gaze: anchorVal === 'empty' ? 'none' : validOption(row.gaze, gazes, 'none'),
+            space: row.space === 'left' ? 'left' : 'right',
+            width: clampNum(row.width, 45, 100, focus ? 100 : 86),
+            ratio: clampNum(row.ratio, 0.45, 2.1, focus ? 1.45 : 1.12),
+            align: clampNum(row.align, 0, 100, 50),
+            gap: clampNum(row.gap, 0, 550, focus ? 180 : 70),
+            pause: row.pause === true,
+            turn: row.turn === true
+        })
+    }
+
+    if (!parsed.length || validEnglishVisuals === 0) throw Error('format')
+
+    // If keepAll is enabled, route any omitted dialogue into matching panels
+    // and split panels carrying >2 quotes into paired continuation cuts.
+    let finalRows = parsed
+    if (options.dialogue && options.keepAll && speech.length) {
+        const beats: Beat[] = parsed.map((p) => ({
+            sources: p.sources,
+            purpose: p.purpose,
+            action: p.visual,
+            quotes: p.quotes,
+            location: p.location
+        }))
+        const staged = stageDialogue(beats, speech, true)
+        const expanded: ParsedRow[] = []
+        let srcIdx = 0
+        for (const beat of staged) {
+            const matchIdx =
+                srcIdx < parsed.length && parsed[srcIdx].visual === beat.action ? srcIdx++ : Math.max(0, srcIdx - 1)
+            const base = parsed[matchIdx]
+            expanded.push({
+                ...base,
+                sources: beat.sources,
+                purpose: beat.purpose,
+                quotes: beat.quotes,
+                location: beat.location ?? base.location
+            })
+        }
+        finalRows = expanded
+    }
+
+    // Group page markers & track rows per page so mangaSheet/balanceManga align cleanly.
+    const pageOrder = new Map<number, number>()
+    const bandState = new Map<string, { band: number; across: number; prevRow: number; count: number }>()
+    const maxPerPage = work.format === 'manga' ? Math.max(1, work.max) : 18
+
+    for (const [i, item] of finalRows.entries()) {
+        const previous = work.cuts.at(-1)
+        const n = work.cuts.length
+        const srcParts = item.sources.map((j) => parts[j - 1])
+        const shot =
+            options.shot !== 'auto'
+                ? options.shot
+                : item.shot === 'auto' ||
+                    previous?.shot === item.shot ||
+                    (item.shot === 'wide' && item.purpose === 'response')
+                  ? cameraFor(item.purpose, previous?.shot, n)
+                  : item.shot
+        const cut = localCut(srcParts[0].line, n, work.format, work.cast, shot, false)
+        cut.sources = panelSources(srcParts)
+        cut.visual = item.visual
+        if (item.location) cut.location = item.location
+        cut.actors = item.actors.map((id) => work.cast[id - 1].id)
+        if (item.acting.length) cut.acting = item.acting
+        cut.letters = item.quotes.map((id, j) => {
+            const v = speech[id - 1]
+            const balloon = letter(v.text, v.kind, j, work.rtl, v.who)
+            balloon.source = lineKey(parts[v.source - 1].line)
+            balloon.quote = v.index
+            if (item.quotes.length === 1) balloon.x = item.space === 'right' ? 95 : 5
+            return balloon
+        })
+        if (cut.letters.length === 1 && cut.letters[0].text.length > 120) splitLetter(cut, 0)
+        frameBeat(cut, item.purpose, n, item.pause)
+
+        if (options.planPages !== false) {
+            if (!pageOrder.has(item.pageGroup)) pageOrder.set(item.pageGroup, pageOrder.size)
+            const pgIdx = pageOrder.get(item.pageGroup)!
+            const marker = hash64(work.id + '/' + batch + '/' + pgIdx)
+            const st = bandState.get(marker) ?? { band: 0, across: 0, prevRow: 0, count: 0 }
+            const subPage = Math.floor(st.count / maxPerPage)
+            if (!st.count || item.rowBand !== st.prevRow || st.across >= 3) {
+                st.band++
+                st.across = 0
+            }
+            st.prevRow = item.rowBand
+            st.across++
+            st.count++
+            bandState.set(marker, st)
+
+            const spec: FrameSpec = {
+                id: i + 1,
+                intention: item.intention,
+                focus: item.focus,
+                row: st.band,
+                page: marker + '-' + subPage,
+                shot,
+                scale: item.scale,
+                view: item.view,
+                anchor: item.anchor,
+                gaze: item.gaze,
+                space: item.space,
+                width: item.width,
+                ratio: item.ratio,
+                align: item.align,
+                gap: item.gap
+            }
+            placeComposition(spec, cut, work, work.cuts)
+        } else if (work.format === 'manga' && item.turn && n > 0) {
+            const priorPage = work.cuts.slice(
+                Math.max(
+                    0,
+                    work.cuts.findLastIndex((p) => p.breakBefore)
+                )
+            )
+            if (
+                priorPage.length >= work.min &&
+                (priorPage.length % work.max === 0 || priorPage.length % work.max >= work.min)
+            )
+                cut.breakBefore = true
+        }
+        if (cut.shot === 'empty') {
+            cut.actors = []
+            delete cut.acting
+        }
+        positionBalloons(cut, work)
+        if (work.cuts.length >= 600) throw Error('long')
+        work.cuts.push(cut)
+    }
 }
 export function adaptRequest(work: Episode, parts: Extract[], options: Preferences, previous: Cut[] = []): ModelInput {
     const quotes = options.dialogue ? voices(parts) : []
@@ -378,7 +839,7 @@ export async function adaptEpisode(
     if (draft?.cast) work.cast = copy(draft.cast)
     if (draft?.continuity) work.continuity = copy(draft.continuity)
     work.visualStory = true
-    const groups = scriptGroups(lines)
+    const groups = options.singlePass ? scriptGroupsSingle(lines) : scriptGroups(lines)
     for (const [batch, group] of groups.entries()) {
         if (batch < (draft?.batch ?? 0)) continue
         const current = draft?.batch === batch ? draft : undefined
@@ -393,6 +854,12 @@ export async function adaptEpisode(
                 cast: work.cast,
                 continuity: work.continuity
             })
+        if (options.singlePass) {
+            const answer = await ask(singlePassRequest(work, group, options, work.cuts), 'single', batch)
+            decodeSinglePassBatch(answer, group, work, batch, options)
+            if (batch + 1 < groups.length) await save(undefined, undefined, batch + 1)
+            continue
+        }
         let beats = current?.beats
         if (!beats) {
             const answer = await ask(adaptRequest(work, group, options, work.cuts), 'beats', batch)

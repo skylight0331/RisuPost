@@ -44,3 +44,46 @@ function completeRows(raw: string, kind: 'scenes' | 'panels') {
 
 export const partialDirection = (raw: string) => ({ scenes: completeRows(raw, 'scenes') })
 export const partialPanels = (raw: string) => ({ panels: completeRows(raw, 'panels') })
+
+/** Recover completed panel objects from a truncated single-pass comic response
+ * where `"panels": [...]` may follow `"characters"`, `"places"`, or `"delivery"`. */
+export function partialComicSingle(raw: string) {
+    const cleaned = raw
+        .trim()
+        .replace(
+            /^(?:<(?:think|thinking|thoughts?|analysis)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thoughts?|analysis)>\s*)+/i,
+            ''
+        )
+        .replace(/^\x60{3}(?:json)?\s*/i, '')
+    const match = /"panels"\s*:\s*\[/.exec(cleaned)
+    if (!match) return partialPanels(raw)
+    const panels = completeRows(cleaned.slice(match.index + match[0].length - 1), 'panels')
+    const result: Record<string, unknown> = { panels }
+    for (const key of ['characters', 'places', 'delivery'] as const) {
+        const m = new RegExp(`"${key}"\\s*:\\s*\\[`).exec(cleaned.slice(0, match.index))
+        if (!m) continue
+        const start = m.index + m[0].length - 1
+        let depth = 0,
+            quoted = false
+        for (let i = start; i < match.index; i++) {
+            const c = cleaned[i]
+            if (quoted) {
+                if (c === '\\') i++
+                else if (c === '"') quoted = false
+                continue
+            }
+            if (c === '"') quoted = true
+            else if (c === '[') depth++
+            else if (c === ']' && --depth === 0) {
+                try {
+                    const parsed = JSON.parse(cleaned.slice(start, i + 1))
+                    if (Array.isArray(parsed)) result[key] = parsed
+                } catch {
+                    /* ignore malformed prefix array */
+                }
+                break
+            }
+        }
+    }
+    return result
+}

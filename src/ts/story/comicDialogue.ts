@@ -27,7 +27,7 @@ export function identifyVoices(raw: unknown, parts: Extract[], cast: string[]) {
     if (!Array.isArray(lines)) return dialogue
     const seen = new Set<number>()
     const words = parts.map((p) => p.text).join('\n')
-    for (const item of lines.slice(0, voiceLimit * 2)) {
+    for (const item of lines.slice(0, Math.max(voiceLimit * 2, dialogue.length * 2))) {
         const row = item as { id?: number; speaker?: string; kind?: string }
         const id = row?.id
         if (!Number.isSafeInteger(id) || !dialogue[id - 1] || seen.has(id)) continue

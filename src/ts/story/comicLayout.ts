@@ -149,6 +149,84 @@ export function singleSheet(cut: Cut): Sheet {
         h = Math.round(w * between(cut.ratio, 0.45, 2.1))
     return { number: 1, w, h, frames: [{ cut, box: { x: 0, y: 0, w, h } }] }
 }
+/** Pack 2–4 consecutive webtoon cuts onto one portrait drawing sheet
+ * (1080×1560, matching portrait image aspect) so one image request renders
+ * multiple webtoon panels and `placePage` crops each cleanly. */
+export function webtoonBatchSheet(cuts: Cut[], number: number): Sheet {
+    const w = 1080,
+        h = 1560,
+        margin = 28,
+        gutter = 20
+    const cw = w - 2 * margin,
+        ch = h - 2 * margin
+    const frames: Frame[] = []
+    const add = (cut: Cut, x: number, y: number, bw: number, bh: number) => {
+        frames.push({
+            cut,
+            box: {
+                x: Math.round(margin + x),
+                y: Math.round(margin + y),
+                w: Math.round(bw),
+                h: Math.round(bh)
+            }
+        })
+    }
+    const n = cuts.length
+    if (n === 1) {
+        add(cuts[0], 0, 0, cw, ch)
+    } else if (n === 2) {
+        if (cuts.every((c) => between(c.ratio, 0.45, 2.1) >= 1.18)) {
+            const col = (cw - gutter) / 2
+            add(cuts[0], 0, 0, col, ch)
+            add(cuts[1], col + gutter, 0, cw - col - gutter, ch)
+        } else {
+            const w0 = between(cuts[0].ratio, 0.65, 1.5),
+                w1 = between(cuts[1].ratio, 0.65, 1.5)
+            const h0 = ((ch - gutter) * w0) / (w0 + w1)
+            add(cuts[0], 0, 0, cw, h0)
+            add(cuts[1], 0, h0 + gutter, cw, ch - h0 - gutter)
+        }
+    } else if (n === 3) {
+        const firstWide = between(cuts[0].ratio, 0.45, 2.1) <= 0.85
+        const lastAccent =
+            !firstWide &&
+            (between(cuts[2].ratio, 0.45, 2.1) <= 0.85 || cuts[2].purpose === 'impact' || cuts[2].purpose === 'reveal')
+        if (firstWide) {
+            const top = Math.round((ch - gutter) * 0.42)
+            const bot = ch - top - gutter
+            const col = (cw - gutter) / 2
+            add(cuts[0], 0, 0, cw, top)
+            add(cuts[1], 0, top + gutter, col, bot)
+            add(cuts[2], col + gutter, top + gutter, cw - col - gutter, bot)
+        } else if (lastAccent) {
+            const top = Math.round((ch - gutter) * 0.54)
+            const bot = ch - top - gutter
+            const col = (cw - gutter) / 2
+            add(cuts[0], 0, 0, col, top)
+            add(cuts[1], col + gutter, 0, cw - col - gutter, top)
+            add(cuts[2], 0, top + gutter, cw, bot)
+        } else {
+            const weights = cuts.map((c) => between(c.ratio, 0.7, 1.4))
+            const sum = weights.reduce((a, b) => a + b, 0)
+            const avail = ch - 2 * gutter
+            let y = 0
+            for (let i = 0; i < 3; i++) {
+                const bh = i === 2 ? ch - y : (avail * weights[i]) / sum
+                add(cuts[i], 0, y, cw, bh)
+                y += bh + gutter
+            }
+        }
+    } else {
+        const slice = cuts.slice(0, 4)
+        const col = (cw - gutter) / 2
+        const row = (ch - gutter) / 2
+        add(slice[0], 0, 0, col, row)
+        add(slice[1], col + gutter, 0, cw - col - gutter, row)
+        add(slice[2], 0, row + gutter, col, ch - row - gutter)
+        add(slice[3], col + gutter, row + gutter, cw - col - gutter, ch - row - gutter)
+    }
+    return { w, h, number, frames }
+}
 export function inPercent(box: Box, page: Sheet): Box {
     return {
         x: (box.x * 100) / page.w,

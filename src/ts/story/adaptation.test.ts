@@ -256,3 +256,105 @@ describe('model-directed page plans', () => {
         ).rejects.toThrow('format')
     })
 })
+
+describe('single-pass unified storyboard', () => {
+    it('completes a full episode with discovery, layout, acting, and keepAll dialogue in 1 LLM call', async () => {
+        const longChat = {
+            message: [
+                {
+                    chatId: 's1',
+                    role: 'char',
+                    data: Array.from(
+                        { length: 20 },
+                        (_, i) =>
+                            `등대 복도에서 ${i % 2 ? '하린' : '연우'}가 걸음을 멈췄다. ${i % 2 ? '하린' : '연우'}: “${i + 1}번째 신호가 왔어!”`
+                    ).join('\n\n')
+                }
+            ]
+        } as Chat
+        const manyLines = storyLines(longChat, { char: '연우', user: '하린' })
+        // Legacy batching would split 20 quotes into multiple batches x 3 passes = 6+ calls.
+        expect(scriptGroups(manyLines).length).toBeGreaterThan(1)
+
+        const work = composeEpisode('등대', 'manga', manyLines, normalizeLook(), [], 2, 4, 'auto')
+        const calls: string[] = []
+        const result = await adaptEpisode(
+            work,
+            manyLines,
+            {
+                shot: 'auto',
+                dialogue: true,
+                tempo: 'natural',
+                planPages: true,
+                singlePass: true,
+                discover: true,
+                keepAll: true
+            },
+            async (req, step) => {
+                calls.push(step)
+                expect(JSON.stringify(req.payload)).toContain('등대 복도')
+                return {
+                    characters: [
+                        {
+                            source: 1,
+                            name: '연우',
+                            appearance: 'dark brown hair, grey eyes',
+                            outfits: [{ name: '코트', tags: 'navy coat' }]
+                        }
+                    ],
+                    places: [{ source: 1, name: '등대', description: 'Stone lighthouse corridor with dim lanterns.' }],
+                    delivery: [{ id: 1, kind: 'shout' }],
+                    panels: [
+                        {
+                            sources: [1, 2],
+                            purpose: 'open',
+                            quotes: [1, 2],
+                            place: '등대',
+                            visual: 'A narrow stone lighthouse corridor lit by dim lanterns as two figures halt.',
+                            shot: 'wide',
+                            view: 'eye',
+                            anchor: 'center',
+                            gaze: 'toward',
+                            space: 'left',
+                            actors: [1],
+                            acting: [{ actor: 1, position: 'left', gaze: 'right', outfit: 1, pose: 'pauses mid-step' }],
+                            page: 1,
+                            row: 1,
+                            scale: 1.3,
+                            focus: true,
+                            intent: '긴장감 있는 도입'
+                        },
+                        {
+                            sources: [3, 4],
+                            purpose: 'reveal',
+                            quotes: [3],
+                            place: '등대',
+                            visual: 'Close view of a gloved hand gripping a flashing brass signal lamp.',
+                            shot: 'detail',
+                            view: 'above',
+                            anchor: 'empty',
+                            gaze: 'none',
+                            space: 'right',
+                            actors: [],
+                            page: 1,
+                            row: 2,
+                            scale: 1.0,
+                            focus: false,
+                            intent: '신호 강조'
+                        }
+                    ]
+                }
+            }
+        )
+
+        expect(calls).toEqual(['single'])
+        expect(result.cast).toHaveLength(1)
+        expect(result.cast[0].name).toBe('연우')
+        expect(result.continuity?.locations[0]?.name).toBe('등대')
+        expect(result.cuts[0].acting?.[0]?.outfit).toBe(result.cast[0].outfits?.[0]?.id)
+        expect(result.cuts[0].letters[0].kind).toBe('shout')
+        // keepAll routed all 20 quotes without dropping any line
+        expect(result.cuts.flatMap((c) => c.letters)).toHaveLength(20)
+        expect(result.omitted).toEqual([])
+    })
+})
