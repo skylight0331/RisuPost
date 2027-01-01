@@ -1,1 +1,0 @@
-export{u as updateColorScheme,d as updateTextThemeAndCSS}from"./colorscheme-CADO9N0H.js";
