@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>RisuPost 2.2.1 패치노트 · 깜빡임 수정, 버튼 숨김, 1회 요약, 3방향 캐릭터 업데이트</title>
+<meta name="description" content="채팅 토글·메뉴 깜빡임 근본 수정, VN·삽화 버튼 숨김 옵션, 지난 이야기 1회 호출 요약, 삽화 외형·의상 무제한 저장, 3방향 비교 캐릭터 업데이트 개편을 확인하세요.">
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{
+  color-scheme:light dark;
+  --paper:#faf7f4;--ink:#241e2e;--soft:#635a6b;--card:#fffdfb;--rule:#dfd6d9;
+  --rose:#ad234d;--rosebg:#fbe7eb;--glow:#ffd09e;--night:#1d192b;--night2:#2b233d;
+  --teal:#147a78;--tealbg:#e4f5f4;--line:rgba(255,222,202,.22);--round:18px;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --paper:#14121b;--ink:#f7eff2;--soft:#bfb4c7;--card:#1d1926;--rule:#3b3346;
+    --rose:#ff9ab0;--rosebg:#3c2030;--night:#1f1930;--night2:#2c2342;
+    --teal:#68d6cf;--tealbg:#183436;--line:rgba(255,222,202,.18);
+  }
+}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.76 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.018em}
+.wrap{width:min(1060px,92%);margin:auto}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0}
+h1,h2,h3{line-height:1.28;letter-spacing:-.048em;font-weight:820;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,60px);color:#fffaf6;line-height:1.18}
+h2{font-size:clamp(26px,4vw,42px);margin:6px 0 16px}
+h3{font-size:clamp(19px,2.1vw,23px);margin-bottom:8px}
+p+p{margin-top:.75em}
+a{color:var(--rose);text-decoration-thickness:1px;text-underline-offset:.24em}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--rose);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:10px;top:-150px;background:var(--card);z-index:2;padding:12px}
+.skip:focus{top:8px}
+.brand,.left,.actions,nav,.head,.back,.chips{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{justify-content:space-between;padding:17px 0}
+.brand a,.brand span,.back a{font-size:14px;font-weight:740;text-decoration:none}
+.brand .word{font-size:22px;letter-spacing:-.06em;color:var(--ink);font-weight:900;line-height:1}
+.logo{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#b92654;color:#fff}
+.brand .edition{font-size:13px;color:var(--soft);font-weight:600;letter-spacing:.02em}
+.hero{background:linear-gradient(135deg,var(--night) 0%,var(--night2) 58%,#4c2745 100%);border-radius:24px;padding:clamp(28px,4.5vw,56px) clamp(22px,4vw,52px);color:#fff8f5;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-80px;top:-80px;width:320px;height:320px;border-radius:50%;background:radial-gradient(circle,rgba(255,208,158,.24),transparent 68%);pointer-events:none}
+.eyebrow,.no{font-size:13px;letter-spacing:.14em;font-weight:850;text-transform:uppercase;color:var(--rose)}
+.eyebrow{color:var(--glow);margin-bottom:18px}
+.hero p{color:#f0e3e7;max-width:42em;margin:20px 0 26px;font-size:clamp(15px,1.55vw,18px)}
+.btn{background:#b72654;color:#fff;display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:9px 20px;border-radius:12px;font-weight:800;font-size:15px;text-decoration:none}
+.btn:hover{background:#9f1b46}
+.hero .btn{background:#ffd09e;color:#351929}
+.hero .btn:hover{background:#ffe3c2}
+.ghost{color:#fff3f2;font-size:15px;padding:10px 6px;font-weight:720}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.stat{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat b{display:block;font-size:clamp(20px,2.4vw,26px);color:#ffd5a8;letter-spacing:-.04em}
+.stat span{font-size:13px;color:#e7d8df}
+nav{margin-top:12px;column-gap:22px;row-gap:3px;padding:6px 4px}
+nav a{display:flex;align-items:center;gap:6px;color:var(--soft);padding:8px 0;min-height:42px;text-decoration:none;font-size:15px;font-weight:750}
+nav small{font:600 12px/1.2 ui-monospace,monospace;color:var(--rose)}
+nav a:hover,.back a:hover,.brand a:hover{color:var(--rose);text-decoration:underline}
+.chapter{padding:clamp(40px,5.5vw,72px) 0;border-top:1px solid var(--rule)}
+.lede{font-size:clamp(16px,1.65vw,20px);max-width:44em;line-height:1.75;color:var(--soft)}
+.flow{margin-top:24px}
+.grid2,.grid3,.install{display:grid;gap:20px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card,.pad,details{background:var(--card);border:1px solid var(--rule);border-radius:var(--round)}
+.card,.pad{padding:clamp(18px,2.4vw,26px)}
+.badge{display:inline-block;font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;background:var(--rosebg);color:var(--rose);margin-bottom:10px}
+.badge.teal{background:var(--tealbg);color:var(--teal)}
+.card p,.pad p{font-size:15px;color:var(--soft)}
+.card ul,.pad ul{padding-left:1.2em;margin-top:10px}
+.card li,.pad li{margin:.42em 0;font-size:15px;line-height:1.68}
+li::marker{color:var(--rose);font-weight:800}
+strong{font-weight:800;color:var(--ink)}
+code{font:600 .88em/1.4 ui-monospace,Consolas,monospace;background:var(--rosebg);color:var(--rose);padding:.08em .35em;border-radius:5px}
+.demo{background:var(--night);border-radius:var(--round);padding:clamp(20px,3vw,34px);color:#fff6f7}
+.demo .head{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:16px;font-size:13px;color:var(--glow);font-weight:750}
+.demo strong{color:#fffaf6}
+.demo p{font-size:15px;color:#eadce3;line-height:1.75}
+.demo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.demo-box{background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:12px;padding:14px}
+.demo-box b{display:block;color:#ffd09e;font-size:14px;margin-bottom:6px}
+.demo-box span{font-size:13.5px;color:#eadce3;line-height:1.6;display:block}
+.note{border-left:4px solid var(--rose);padding:8px 16px;margin-top:20px;font-size:15px;color:var(--soft);background:var(--card);border-radius:0 12px 12px 0}
+details{margin-top:16px}
+summary{cursor:pointer;padding:15px 20px;font-weight:780;font-size:16px;color:var(--ink)}
+summary::marker{color:var(--rose)}
+details[open] summary{border-bottom:1px solid var(--rule)}
+.inside{padding:clamp(16px,2.3vw,24px)}
+.install{margin-top:24px}
+.install dt{font-weight:820;font-size:18px;margin-bottom:7px}
+.install dd{font-size:15px;color:var(--soft)}
+.install a{display:inline-block;min-height:36px;font-size:15px;padding:6px 0;font-weight:760}
+.install a+a{margin-left:14px}
+.back{justify-content:space-between;margin:0;padding:24px 0 48px;border-top:1px solid var(--rule);font-size:14px;color:var(--soft)}
+@media(max-width:860px){
+  .stats,.grid3,.demo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+  .grid2,.grid3,.install,.demo-grid,.stats{grid-template-columns:1fr}
+  .wrap{width:calc(100% - 32px)}
+  body{font-size:16px}
+  .brand .edition{display:none}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#flicker">변경 사항으로 건너뛰기</a>
+<div class="wrap" id="top">
+  <header class="brand">
+    <div class="left">
+      <span class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="m3 10 17-6-5.5 16-3.6-7.3z" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="m11 12.8 8-8" stroke="white" stroke-width="1.7"/></svg>
+      </span>
+      <a href="https://github.com/skylight0331/RisuPost" class="word">RisuPost</a>
+      <span class="edition">패치노트　/　2.2.1</span>
+    </div>
+    <a href="#install">설치와 업데이트 ↓</a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">RisuPost　2.2.1</div>
+      <h1>깜빡임은 깔끔히 없애고,<br>요약과 캐릭터 업데이트는 한 단계 위로</h1>
+      <p>채팅 토글·메뉴 조작 시 화면이 깜빡이던 원인을 근본적으로 고치고, 비주얼노벨·삽화 버튼 숨김 옵션, 지난 이야기 1회 호출 요약, 삽화 외형·의상 무제한 저장, 그리고 3방향 비교·선택 병합을 지원하는 새 캐릭터 업데이트 창을 더했습니다.</p>
+      <div class="actions">
+        <a href="https://github.com/skylight0331/RisuPost/releases/tag/v2.2.1" class="btn">2.2.1 받기</a>
+        <a href="https://skylight0331.github.io/RisuPost/app/" class="ghost">웹 단독판 열기 ↗</a>
+        <a href="https://github.com/skylight0331/RisuPost/compare/v2.2.0...v2.2.1" class="ghost">전체 코드 변경 ↗</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>깜빡임 제거</b><span>배경·채팅행·본문 리마운트 해소</span></div>
+        <div class="stat"><b>버튼 3종 숨김</b><span>VN · 삽화 · 플로팅 기기별 토글</span></div>
+        <div class="stat"><b>1회 호출 요약</b><span>지난 이야기 전체 1회 통합 요약</span></div>
+        <div class="stat"><b>3방향 병합</b><span>Diff 비교 · 스마트 병합 · 10개 백업</span></div>
+      </div>
+    </section>
+
+    <nav aria-label="목차">
+      <a href="#flicker"><small>01</small>깜빡임 수정</a>
+      <a href="#buttons"><small>02</small>버튼 숨김 옵션</a>
+      <a href="#recap"><small>03</small>1회 호출 요약</a>
+      <a href="#looks"><small>04</small>외형·의상 무제한</a>
+      <a href="#updater"><small>05</small>캐릭터 업데이트 개편</a>
+      <a href="#install"><small>06</small>설치 · 업데이트</a>
+    </nav>
+
+    <section class="chapter" id="flicker">
+      <div class="no">01　/　STABILITY FIX</div>
+      <h2>채팅 토글·메뉴 클릭 시 화면 깜빡임 근본 수정</h2>
+      <p class="lede">2.2.0에서 채팅 본문 안의 토글, 아코디언, 커스텀 상태창 메뉴를 눌렀을 때 창 전체가 번쩍이며 다시 그려지던 현상을 4개 계층에서 원천 차단했습니다.</p>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">원인 제거</span>
+          <h3>배경 · 채팅 행 · 본문 유지</h3>
+          <ul>
+            <li><code>$ReloadGUIPointer</code>가 갱신될 때 배경 DOM과 커스텀 CSS를 지웠다가 다시 마운트하지 않고 이전 노드를 유지한 채 갱신합니다.</li>
+            <li><code>ReloadChatPointer</code>가 올라갈 때 채팅 행 목록과 메시지 본문을 <code>{#key}</code>로 파괴하지 않고 <code>reloadKey</code>만 전달해 제자리에서 반영합니다.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="badge teal">채팅 식별 안정화</span>
+          <h3>ID 기반 바인딩 &amp; 스크롤 보호</h3>
+          <ul>
+            <li>이야기 도구(<code>Shelf</code>)와 채팅 검색바가 객체 참조 대신 <code>chaId + chat.id</code>를 기준으로 현재 대화를 식별해 불필요한 재초기화를 막습니다.</li>
+            <li>토글이나 메뉴 클릭 뒤 스크롤 위치가 튀거나 깜빡이는 현상 없이 부드럽게 유지됩니다.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="buttons">
+      <div class="no">02　/　CLEAN CHAT UI</div>
+      <h2>비주얼노벨 · 삽화 버튼 숨김 옵션</h2>
+      <p class="lede">비주얼노벨이나 내장 삽화 기능을 쓰지 않을 때 메시지 끝과 화면 모서리를 깔끔하게 비워 둘 수 있습니다.</p>
+      <div class="grid3 flow">
+        <div class="card">
+          <span class="badge">메시지 끝</span>
+          <h3>채팅 답변에 VN 버튼 표시</h3>
+          <p>메시지 하단의 <strong>VN</strong> 및 <strong>보던 곳부터</strong> 버튼을 숨길 수 있습니다. <strong>디스플레이 설정</strong>과 <strong>비주얼노벨 설정</strong> 양쪽에서 끌 수 있습니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge teal">메시지 끝</span>
+          <h3>채팅 답변에 삽화 버튼 표시</h3>
+          <p>메시지 하단의 인라인 삽화 생성 아이콘을 숨길 수 있습니다. <strong>디스플레이 설정</strong>과 <strong>삽화 설정</strong>에서 제어합니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge">플로팅 버튼</span>
+          <h3>채팅 화면에 삽화 플로팅 버튼 표시</h3>
+          <p>화면에 떠 있는 삽화 플로팅 버튼을 기기별로 자유롭게 켜고 끌 수 있습니다. 모든 버튼 표시는 기기별 설정으로 저장됩니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="recap">
+      <div class="no">03　/　SINGLE-CALL RECAP</div>
+      <h2>지난 이야기(요약) 1회 호출 통합</h2>
+      <p class="lede">기존에 여러 구간으로 쪼개어 초안·검토·수정을 반복 호출하던 지난 이야기 요약을 기본 <strong>단 1회 LLM 호출</strong>로 통합해 대기 시간과 API 비용을 크게 줄였습니다.</p>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">기본 1회 호출</span>
+          <h3>긴 대화도 한 번에 싹 요약</h3>
+          <p>선택한 읽은 범위 전체를 길이 제한 없이 한 번의 요청(<strong>요약 요청 · 1회</strong>)으로 요약합니다. 요약에 포함된 원문 대사·지문 인용은 로컬에서 실제 원문과 대조해 검증합니다.</p>
+        </div>
+        <div class="card">
+          <span class="badge teal">정밀 모드 선택 가능</span>
+          <h3>구간 분할 정밀 검토 옵션 유지</h3>
+          <p>필요한 경우 <strong>구간 분할 정밀 검토 (초안 · 원문 대조 · 수정)</strong> 체크박스를 켜서 기존 다단계 검토 방식으로도 실행할 수 있습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="looks">
+      <div class="no">04　/　UNLIMITED LOOKS</div>
+      <h2>삽화 외형 · 의상 저장 제한 해제</h2>
+      <p class="lede">장기 연재나 시뮬봇에서 등장인물의 다양한 외형 변화와 계절별·상황별 의상을 제약 없이 보관할 수 있습니다.</p>
+      <div class="pad flow">
+        <ul>
+          <li><strong>외형(폼) · 의상 개수 상한 제거</strong>: 기존 캐릭터당 외형 6개, 의상 6개 상한과 UI 제한을 완전히 없앴습니다.</li>
+          <li><strong>저장 용량 여유 확보</strong>: 캐릭터 외형·의상 세트 저장 용량 한도를 8MB로 확장해 많은 의상과 프롬프트 세트를 안정적으로 저장합니다.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="chapter" id="updater">
+      <div class="no">05　/　CHARACTER UPDATER</div>
+      <h2>캐릭터 업데이트 기능 전면 개편</h2>
+      <p class="lede">캐릭터 카드가 새 버전으로 올라왔을 때 기존 대화와 내가 손본 로어북·설정을 잃지 않고, 바뀐 항목만 눈으로 확인해 안전하게 반영할 수 있습니다.</p>
+      <div class="demo flow">
+        <div class="head"><span>SMART CHARACTER UPDATER</span><span>3-Way Diff · 선택 병합 · 자동 백업</span></div>
+        <div class="demo-grid">
+          <div class="demo-box">
+            <b>다중 파일 &amp; 봇 직접 비교</b>
+            <span><code>.charx</code>·<code>.png</code>·<code>.jpg</code>·<code>.json</code>을 여러 개 끌어다 놓거나, 이미 추가된 캐릭터끼리 바로 비교합니다.</span>
+          </div>
+          <div class="demo-box">
+            <b>단어 단위 Diff &amp; 블록 병합</b>
+            <span>이전/새 텍스트를 나란히 비교하며 바뀐 단어를 강조하고, 로어북은 중복 없는 스마트 블록 병합을 지원합니다.</span>
+          </div>
+          <div class="demo-box">
+            <b>3방향 보존 &amp; 1클릭 복원</b>
+            <span>직전 업데이트 지문을 기억해 사용자 수정본을 보호하고, 갱신 전 자동 백업(최대 10개)에서 대화 유지 상태로 복원합니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="grid2 flow">
+        <div class="card">
+          <span class="badge">정확한 매칭과 분류</span>
+          <h3>자동 매칭 · 요약 타일 · 항목별 선택</h3>
+          <ul>
+            <li>이름·ID·파일명 점수로 기존 캐릭터를 자동 매칭하고 추천 이유를 표시합니다.</li>
+            <li>추가·수정·삭제·유지·충돌 현황을 상단 요약 타일과 카테고리 행으로 정리해 한 번에 선택하거나 항목별로 개별 지정할 수 있습니다.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="badge teal">안전 장치</span>
+          <h3>대화·대체 첫 메시지·Lua 트리거 보호</h3>
+          <ul>
+            <li>대체 첫 메시지 순서가 바뀌어도 각 채팅의 선택 인덱스(<code>fmIndex</code>)를 내용 기준으로 자동 재매핑합니다.</li>
+            <li>기존 전용 항목 유지 시 Lua 트리거 중복을 자동 제외하고, 다중 Lua 트리거 감지 경고 및 안전한 접근 권한 처리를 적용했습니다.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="install">
+      <div class="no">06　/　INSTALL &amp; UPDATE</div>
+      <h2>2.2.1 설치와 업데이트</h2>
+      <p class="lede">업데이트 전에 전체 백업을 권장합니다. Windows·Android 앱(0.7.0 이상)은 앱 안에서 바로 업데이트할 수 있습니다.</p>
+      <dl class="install">
+        <div class="pad">
+          <dt>Windows · Android 앱</dt>
+          <dd>
+            <strong>설정 → 앱 → 지금 확인</strong>으로 바로 업데이트하세요. Android 7.0 이상과 최신 System WebView가 필요합니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_windows_x64-setup.exe">Windows x64 설치 파일</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_android_arm64.apk">Android ARM64 APK</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>macOS · Linux · iOS 실험판</dt>
+          <dd>
+            macOS 15 이상 공용 DMG는 Apple 공증 전이며, iOS·iPadOS 18 이상 실험판 IPA는 개인 서명이 필요합니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_macos_universal.dmg">macOS 공용 DMG</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_linux_x86_64.AppImage">Linux AppImage</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_linux_amd64.deb">Debian (.deb)</a>
+            <a href="https://github.com/skylight0331/RisuPost/blob/v2.2.1/ios/README.md">iOS 안내</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>개인 웹 서버</dt>
+          <dd>
+            서버를 종료한 뒤 같은 꾸러미의 실행 파일과 <code>dist.zip</code>을 함께 교체하세요. <code>dist.zip</code>은 풀지 않습니다.<br>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_web_windows_x64.zip">Windows x64</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_web_linux_x64.tar.gz">Linux x64</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/download/v2.2.1/RisuPost_2.2.1_web_linux_arm64.tar.gz">Linux ARM64</a>
+          </dd>
+        </div>
+        <div class="pad">
+          <dt>브라우저 단독판</dt>
+          <dd>
+            <strong>이 기기 저장 및 백업</strong>에서 <code>.risuweb</code> 백업을 먼저 받은 뒤 <strong>저장 후 업데이트</strong>를 누르세요.<br>
+            <a href="https://skylight0331.github.io/RisuPost/app/">브라우저 단독판 열기</a>
+            <a href="https://github.com/skylight0331/RisuPost/releases/tag/v2.2.1">전체 파일 목록</a>
+          </dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="back">
+    <span>RisuPost 2.2.1</span>
+    <a href="#top">맨 위로 ↑</a>
+  </footer>
+</div>
+</body>
+</html>

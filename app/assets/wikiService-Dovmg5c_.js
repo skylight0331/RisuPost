@@ -1,1 +1,0 @@
-export{t as automaticWiki}from"./wikiService-D-yRUG-m.js";

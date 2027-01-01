@@ -1,1 +1,0 @@
-export{wt as synthesizeLine}from"./translator-BuHmECxA.js";
