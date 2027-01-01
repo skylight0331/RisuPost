@@ -236,8 +236,8 @@
                     'Chat integration applies across this device.'
                 )}</small
             >
-            {#each [['vnTop', '답변 위에도 VN 버튼', 'Add VN above replies'], ['vnResume', '보던 곳부터 버튼', 'Show resume button'], ['vnAutoplay', '답변이 오면 비주얼노벨 열기', 'Open VN on new replies'], ['vnShowAssets', '채팅에 연출 그림 표시', 'Show stage art in chat'], ['vnStripTags', '지난 답변의 연출 태그 빼고 보내기', 'Strip stage tags from earlier replies']] as item}
-                {@const key = item[0] as 'vnTop' | 'vnResume' | 'vnAutoplay' | 'vnShowAssets' | 'vnStripTags'}
+            {#each [['vnChatButton', '채팅 답변에 VN 버튼 표시', 'Show VN button on chat replies'], ['vnTop', '답변 위에도 VN 버튼', 'Add VN above replies'], ['vnResume', '보던 곳부터 버튼', 'Show resume button'], ['vnAutoplay', '답변이 오면 비주얼노벨 열기', 'Open VN on new replies'], ['vnShowAssets', '채팅에 연출 그림 표시', 'Show stage art in chat'], ['vnStripTags', '지난 답변의 연출 태그 빼고 보내기', 'Strip stage tags from earlier replies']] as item}
+                {@const key = item[0] as 'vnChatButton' | 'vnTop' | 'vnResume' | 'vnAutoplay' | 'vnShowAssets' | 'vnStripTags'}
                 <label
                     ><input
                         type="checkbox"

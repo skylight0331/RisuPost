@@ -111,6 +111,19 @@ describe('separate forms, clothes and references', () => {
         expect(dropForm(original)).toBe(original)
         expect(original.form).toBe('base')
         expect(newForm(original, 'night', 'duplicate', false)).toBe(original)
+        let expanded = original
+        for (let i = 1; i <= 10; i++) {
+            expanded = newForm(expanded, 'extra-' + i, 'Form ' + i, false)
+        }
+        expect(formOptions(expanded)).toHaveLength(12)
+        const manyOutfits = Array.from({ length: 15 }, (_, i) => ({
+            id: 'suit-' + i,
+            name: 'Suit ' + i,
+            tags: 'coat-' + i
+        }))
+        const hydrated = castCards([{ ...expanded, outfits: manyOutfits }])[0]
+        expect(hydrated.outfits).toHaveLength(15)
+        expect(formOptions(hydrated)).toHaveLength(12)
     })
     it('uses scoped pins in one chat and leaves other actors and the global default intact', () => {
         const c = card()

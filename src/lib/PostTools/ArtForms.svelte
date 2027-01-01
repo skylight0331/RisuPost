@@ -5,7 +5,6 @@
         baseForm,
         dropForm,
         formOptions,
-        maxForms,
         newForm,
         pinWardrobe,
         pinnedWardrobe,
@@ -50,12 +49,12 @@
 
 <div class="forms compact-flow">
     <div class="line spread">
-        <h4>{t('외형과 옷장', 'Forms & wardrobes')} <span class="num">{forms.length} / {maxForms}</span></h4>
+        <h4>{t('외형과 옷장', 'Forms & wardrobes')} <span class="num">{forms.length}</span></h4>
         <div class="line">
-            <button class="link" disabled={forms.length >= maxForms} onclick={() => add(false)}
+            <button class="link" onclick={() => add(false)}
                 ><PlusIcon size={14} />{t('외형 추가', 'Add form')}</button
             >
-            <button class="link" disabled={forms.length >= maxForms} onclick={() => add(true)}
+            <button class="link" onclick={() => add(true)}
                 ><CopyPlusIcon size={14} />{t('복제', 'Duplicate')}</button
             >
         </div>

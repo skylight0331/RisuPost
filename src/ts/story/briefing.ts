@@ -152,6 +152,33 @@ function reviewRequest(
     }
 }
 
+export function recapSingleRequest(parts: Extract[], ko: boolean): ModelInput {
+    const language = ko ? 'Korean' : 'English'
+    const system =
+        'Write a complete, accurate catch-up for a returning reader in a single pass. ' +
+        'Write in ' +
+        language +
+        '. Carefully verify every point against the supplied source records before answering and omit anything unverified, duplicated, or already resolved. ' +
+        'Every quote must be copied verbatim from the text of its exact matching id. ' +
+        recapFormat
+    return {
+        system,
+        payload: { source: sendRows(parts) },
+        tokens: 2400
+    }
+}
+
+export async function summarizeRecapOnce(
+    parts: Extract[],
+    ko: boolean,
+    ask: (request: ModelInput) => Promise<unknown>
+) {
+    if (!parts.length) throw new Error('format')
+    const raw = await ask(recapSingleRequest(parts, ko))
+    const items = parseRecap(raw, parts)
+    return { items, corrections: 0 }
+}
+
 export const recapPhases: ReviewPhase[] = ['draft', 'audit', 'revise']
 export function recapPreviews(groups: Extract[][], ko: boolean) {
     return groups.flatMap((group) => recapPhases.map((phase) => reviewRequest(phase, ko, group)))

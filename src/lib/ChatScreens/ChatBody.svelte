@@ -23,6 +23,7 @@
         translating: boolean
         retranslate: boolean
         renderRevision?: number
+        reloadKey?: string
         bodyRoot?: HTMLElement|null
         isStreaming?: boolean
         generationId?: string
@@ -41,6 +42,7 @@
         translating = $bindable(false),
         retranslate = $bindable(false),
         renderRevision = 0,
+        reloadKey = '',
         bodyRoot,
         isStreaming = false,
         generationId,
@@ -234,6 +236,7 @@
         return translationFlight
     }
     let lastRenderedRevision: number | null = null
+    let lastReloadKey: string | null = null
 
     function getCbsCondition(){
         try{
@@ -265,7 +268,7 @@
     }
     onDestroy(stopParsing)
 
-    const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries = 0, sequence = ++parseSequence) => {
+    const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, requestedReloadKey = '', tries = 0, sequence = ++parseSequence) => {
         // track 'translated', 'retranslate', and 'isStreaming' state
         translated;
         retranslate;
@@ -281,7 +284,9 @@
             : undefined
         activeDraft = draft
         lastWasStreaming = streamingNow
-        const preservePendingContent = lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision
+        const preservePendingContent =
+            (lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision) ||
+            (lastReloadKey !== null && requestedReloadKey !== lastReloadKey)
         let lastParsedQueue = ''
         let mode = 'notrim' as const
         try {
@@ -370,7 +375,7 @@
                 lastParsedQueue = hasRenderableResult(data) ? data : lastParsed
                 return lastParsedQueue
             }
-            const retryResult = await markParsing(data, charArg, chatID, requestedRevision, tries + 1, sequence)
+            const retryResult = await markParsing(data, charArg, chatID, requestedRevision, requestedReloadKey, tries + 1, sequence)
             if(hasRenderableResult(retryResult)){
                 lastParsedQueue = retryResult
             }
@@ -385,6 +390,7 @@
                     lastParsedDraft = draft
                 }
                 lastRenderedRevision = requestedRevision
+                lastReloadKey = requestedReloadKey
             }
         }
     }
@@ -485,7 +491,7 @@
             return
         }
         let active = true
-        const current = markParsing(msgDisplay, character, idx, renderRevision)
+        const current = markParsing(msgDisplay, character, idx, renderRevision, reloadKey)
         setDisplayed({ md: lastParsed, draft: lastParsedDraft })
         current.then(async (md) => {
             if (!active) return

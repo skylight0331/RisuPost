@@ -2,7 +2,7 @@ import type { CastMember, Outfit } from './artCast'
 import type { ScopedCard, CardScope } from './artOptions'
 
 export const baseForm = 'base'
-export const maxForms = 6
+export const maxForms = Number.POSITIVE_INFINITY
 export type ArtCenter = { x: number; y: number }
 export type BodyForm = {
     form: string
@@ -36,7 +36,7 @@ function id(value: unknown, fallback: string, seen?: Set<string>) {
 export function readForm(value: Partial<BodyForm>, initial = baseForm, seen?: Set<string>): BodyForm {
     const ids = new Set<string>()
     const outfits = Array.isArray(value?.outfits)
-        ? value.outfits.slice(0, 6).map((item, i) => ({
+        ? value.outfits.map((item, i) => ({
               id: id(item?.id, 'card-' + i, ids),
               name: field(item?.name, 48),
               tags: field(item?.tags, 320)
@@ -60,7 +60,7 @@ export function readWardrobe(person: Partial<CastMember>) {
     const current = readForm(person, baseForm, seen)
     const forms: BodyForm[] = []
     if (Array.isArray(person?.forms)) {
-        for (const entry of person.forms.slice(0, maxForms - 1)) {
+        for (const entry of person.forms) {
             if (!entry || typeof entry !== 'object' || seen.has(entry.form)) continue
             forms.push(readForm(entry, 'form-' + (forms.length + 1), seen))
         }
@@ -84,14 +84,7 @@ export function wear<T extends CastMember>(card: T, form?: string, outfit?: stri
     return { ...next, outfit: next.outfits?.some((row) => row.id === outfit) ? outfit : '' }
 }
 export function newForm<T extends CastMember>(card: T, key: string, label: string, copy: boolean): T {
-    if (
-        !key ||
-        key === baseForm ||
-        key === card.form ||
-        card.forms?.some((c) => c.form === key) ||
-        (card.forms?.length ?? 0) >= maxForms - 1
-    )
-        return card
+    if (!key || key === baseForm || key === card.form || card.forms?.some((c) => c.form === key)) return card
     const profile = readForm({ ...(copy ? readForm(card) : {}), form: key, formName: label })
     return { ...card, ...profile, forms: [...(card.forms ?? []), readForm(card)] }
 }

@@ -425,6 +425,12 @@ export const helpEn = {
             "Show the current max-context limit as a visual line in the chat area. Messages above the line may not be sent to the model, so this helps show what the model can still remember.",
         showRequestStatus:
             "Show a floating toast during model-preset requests with the live phase (connecting / thinking / responding / stalled), thinking and response token counts, and tokens-per-second. Memory-only; turning it off stops the display entirely.",
+        showVnChatButton:
+            "Show the VN shortcut button (and resume shortcut) on assistant replies in chat. Stored per device; turning it off hides those buttons while keeping Visual Novel available from the chat header and message menu.",
+        showArtChatButton:
+            "Show the illustration button on assistant replies in chat. Stored per device; turning it off hides the per-message button while keeping right-click and menu actions available.",
+        showArtFloatingButton:
+            "Show the draggable floating illustration quick button in the chat screen. Stored per device.",
         customBackground: "A custom image used as the chat background.",
         playMessageOnTranslateEnd:
             "Play a separate notification sound when translation finishes. Useful when automatic translation is enabled and you want an audible completion cue.",

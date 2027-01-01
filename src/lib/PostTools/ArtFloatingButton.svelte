@@ -43,6 +43,7 @@
     import {
         artFloating,
         resetArtFloatingPos,
+        setArtChatButtonEnabled,
         setArtFloatingEnabled,
         setArtFloatingPos
     } from 'src/ts/postTools/artFloating.svelte'
@@ -579,6 +580,19 @@
                             <span></span>
                         </button>
                     </div>
+                    <div class="rp-fab-row">
+                        <span class="rp-fab-label">{t('답변 끝 삽화 버튼', 'Reply art button')}</span>
+                        <button
+                            type="button"
+                            class="rp-fab-switch"
+                            role="switch"
+                            aria-label={t('채팅 답변에 삽화 버튼 표시', 'Show illustration button on chat replies')}
+                            aria-checked={artFloating.chatButton}
+                            onclick={() => setArtChatButtonEnabled(!artFloating.chatButton)}
+                        >
+                            <span></span>
+                        </button>
+                    </div>
                 </div>
 
                 <footer class="rp-fab-foot">
@@ -592,8 +606,8 @@
                             setArtFloatingEnabled(false)
                             notifyInfo(
                                 t(
-                                    '삽화 플로팅 버튼을 숨겼어요. 설정 → 삽화에서 다시 켤 수 있어요.',
-                                    'Hidden the illustration button. Re-enable it in Settings → Illustration.'
+                                    '삽화 플로팅 버튼을 숨겼어요. 설정 → 디스플레이 또는 삽화에서 다시 켤 수 있어요.',
+                                    'Hidden the floating illustration button. Re-enable it in Settings → Display or Illustration.'
                                 )
                             )
                         }}

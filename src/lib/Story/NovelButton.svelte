@@ -21,7 +21,7 @@
             ? shelf.vnPositions?.find((r) => r.id === item?.chatId && sameSource(r, item))
             : undefined
     )
-    const visible = $derived(item?.role === 'char' && (top ? $prefs.vnTop : !$prefs.vnTop || long) && hasProse(item))
+    const visible = $derived($prefs.vnChatButton && item?.role === 'char' && (top ? $prefs.vnTop : !$prefs.vnTop || long) && hasProse(item))
     const title = $derived(ko ? '이 답변을 비주얼노벨로 읽기' : 'Read this reply as a visual novel')
     function open(e: MouseEvent, resume = false) {
         e.stopPropagation()

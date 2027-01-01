@@ -27,8 +27,10 @@
         readWindow,
         recapPlan,
         recapPreviews,
+        recapSingleRequest,
         finalExcerpt,
         reviewRecap,
+        summarizeRecapOnce,
         type ReviewedStage
     } from 'src/ts/story/briefing'
     import ReadMarker from './ReadMarker.svelte'
@@ -47,6 +49,7 @@
     let expanded = $state(false)
     let setup = $state(false)
     let preview = $state(false)
+    let thorough = $state(false)
     let local = $state(false)
     let controller = $state<AbortController>()
     let error = $state('')
@@ -86,7 +89,13 @@
     const resumeKey = $derived(JSON.stringify([room, key, model.key, ko]))
     const completedSteps = $derived(pending?.key === resumeKey ? pending.stages : [])
     const requests = $derived(
-        preview ? recapPreviews(plan.groups, ko).slice(controller ? 0 : completedSteps.length) : []
+        preview
+            ? thorough
+                ? recapPreviews(plan.groups, ko).slice(controller ? 0 : completedSteps.length)
+                : parts.length
+                  ? [recapSingleRequest(parts, ko)]
+                  : []
+            : []
     )
     const cached = $derived(availableRecap(book.data, parts))
     const facts = $derived(
@@ -139,38 +148,52 @@
             language === ko &&
             rows.every(({ line }) => sameSource(line, chat.message[line.at]))
         try {
-            const result = await reviewRecap(
-                groups,
-                ko,
-                async (request, pass, i) => {
-                    phase =
-                        i +
-                        1 +
-                        ' / ' +
-                        groups.length +
-                        ' · ' +
-                        (pass === 'draft'
-                            ? t('초안 쓰는 중', 'Drafting')
-                            : pass === 'audit'
-                              ? t('원문과 대조하는 중', 'Checking evidence')
-                              : t('피드백 반영 중', 'Revising'))
-                    return assist({
-                        activity: pass === 'draft' ? 'recap' : pass === 'audit' ? 'critique' : 'rewrite',
-                        char,
-                        chat,
-                        model: modelKey,
-                        request,
-                        signal: active.signal,
-                        safe
-                    })
-                },
-                {
-                    stages,
-                    save: (steps) => {
-                        if (safe()) pending = { key: resumeStamp, stages: steps }
-                    }
-                }
-            )
+            const result = thorough
+                ? await reviewRecap(
+                      groups,
+                      ko,
+                      async (request, pass, i) => {
+                          phase =
+                              i +
+                              1 +
+                              ' / ' +
+                              groups.length +
+                              ' · ' +
+                              (pass === 'draft'
+                                  ? t('초안 쓰는 중', 'Drafting')
+                                  : pass === 'audit'
+                                    ? t('원문과 대조하는 중', 'Checking evidence')
+                                    : t('피드백 반영 중', 'Revising'))
+                          return assist({
+                              activity: pass === 'draft' ? 'recap' : pass === 'audit' ? 'critique' : 'rewrite',
+                              char,
+                              chat,
+                              model: modelKey,
+                              request,
+                              signal: active.signal,
+                              safe
+                          })
+                      },
+                      {
+                          stages,
+                          save: (steps) => {
+                              if (safe()) pending = { key: resumeStamp, stages: steps }
+                          }
+                      }
+                  )
+                : await summarizeRecapOnce(rows, language, async (request) => {
+                      phase = t('지난 이야기 요약하는 중 · 1회', 'Summarizing story · 1 call')
+                      return assist({
+                          activity: 'recap',
+                          char,
+                          chat,
+                          model: modelKey,
+                          request,
+                          signal: active.signal,
+                          safe,
+                          noLengthLimit: true
+                      })
+                  })
             await book.save({ ...saved, key: stamp, ...result, count }, safe)
             pending = undefined
             local = false
@@ -354,12 +377,27 @@
                             )}</small
                         >
                         <p>
-                            {t(
-                                '초안 → 원문 대조 → 수정본. 긴 글은 묶음별로 검토해요. 다음 요청엔 앞 단계의 결과가 함께 들어가요.',
-                                'Draft → check evidence → revise. Each batch passes its verified recap to the next. Previews omit intermediate results.'
-                            )}
+                            {thorough
+                                ? t(
+                                      '초안 → 원문 대조 → 수정본. 긴 글은 묶음별로 검토해요. 다음 요청엔 앞 단계의 결과가 함께 들어가요.',
+                                      'Draft → check evidence → revise. Each batch passes its verified recap to the next. Previews omit intermediate results.'
+                                  )
+                                : t(
+                                      '선택한 읽은 범위 전체를 단 1회 호출로 한 번에 요약하고, 각 항목의 원문 근거를 확인해요.',
+                                      'Summarizes the entire selected read range in a single call and verifies every quote against the source.'
+                                  )}
                         </p>
-                        {#if completedSteps.length && !controller}
+                        <label
+                            ><input
+                                type="checkbox"
+                                disabled={!!controller}
+                                bind:checked={thorough}
+                            />{t(
+                                '구간 분할 정밀 검토 (초안 · 원문 대조 · 수정)',
+                                'Multi-step review by batch (draft · audit · revise)'
+                            )}</label
+                        >
+                        {#if thorough && completedSteps.length && !controller}
                             <div class="st-note st-row">
                                 <small
                                     >{completedSteps.length} / {plan.groups.length * 3}
@@ -378,7 +416,7 @@
                                 class="st-primary"
                                 disabled={!book.ready || book.failed || !model.key}
                                 onclick={summarize}
-                                >{completedSteps.length
+                                >{thorough && completedSteps.length
                                     ? t('이어서 요약', 'Resume recap')
                                     : t('요약 요청', 'Request summary')} · {requests.length}{t('회', ' calls')}</button
                             >{/if}

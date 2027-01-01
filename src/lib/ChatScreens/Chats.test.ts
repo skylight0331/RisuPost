@@ -183,3 +183,28 @@ test('jumping range with equal loadPages or shrinking messages mid-staging cance
         await unmount(app)
     }
 })
+
+test('ReloadChatPointer updates an existing row in place without remounting its DOM node', async () => {
+    const target = document.createElement('div')
+    const messages = [
+        { chatId: 'm0', role: 'user', data: 'hi' },
+        { chatId: 'm1', role: 'char', data: 'toggle-off' },
+    ]
+    const currentCharacter = { image: '', chats: [{ id: 'room-reload' }], chatPage: 0 }
+    const app = mount(Chats, { target, props: { messages, currentCharacter, staged: false, loadPages: 10, userIcon: '' } as any })
+    const rows = () => Array.from(target.querySelectorAll('.chat-message-container'))
+    try {
+        await tick()
+        const before = rows()
+        expect(before).toHaveLength(2)
+        messages[1].data = 'toggle-on'
+        ReloadChatPointer.set({ 1: 1 })
+        await tick()
+        const after = rows()
+        expect(after).toHaveLength(2)
+        expect(after[0]).toBe(before[0])
+        expect(after[1]).toBe(before[1])
+    } finally {
+        await unmount(app)
+    }
+})

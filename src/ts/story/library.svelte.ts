@@ -81,7 +81,10 @@ export class Shelf {
         this.ready = true
     }
     matches(cha: string, room: Chat) {
-        return this.chat === room && this.key === 'shelf/' + roomKey(cha, room.id)
+        return this.key === 'shelf/' + roomKey(cha, room.id)
+    }
+    attach(room: Chat) {
+        if (this.chat !== room) this.chat = room
     }
     get snapshot(): LocalShelf {
         return { ...this.data, ...this.progress }
@@ -239,7 +242,10 @@ export class Shelf {
 let current: Shelf
 export function shelfFor(chaId: string, chat: Chat) {
     if (!chaId || !chat?.id || chat._placeholder) return null
-    if (current?.matches(chaId, chat)) return current
+    if (current?.matches(chaId, chat)) {
+        current.attach(chat)
+        return current
+    }
     return untrack(() => {
         current?.flush()
         current = new Shelf(chaId, chat)

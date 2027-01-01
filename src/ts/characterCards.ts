@@ -87,13 +87,21 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         }
         const data = f.data instanceof Uint8Array ? f.data : new Uint8Array(await f.data.arrayBuffer())
         const da = JSON.parse(Buffer.from(data).toString('utf-8'))
-        if(await importCharacterCardSpec(da)){
+        const imported = await importCharacterCardSpec(da, undefined, 'normal', {}, null, f.returnCharacter, f.realmId)
+        if(imported){
+            if(f.returnCharacter){
+                return imported as any
+            }
             let db = getDatabase()
             return db.characters.length - 1 as any
         }
         if((da.char_name || da.name) && (da.char_persona || da.description) && (da.char_greeting || da.first_mes)){
+            const legacy = convertOffSpecCards(da)
+            if(f.returnCharacter){
+                return legacy as any
+            }
             let db = getDatabase()
-            db.characters.push(convertOffSpecCards(da))
+            db.characters.push(legacy)
             setDatabaseLite(db)
             notifySuccess(language.importedCharacter)
             return
@@ -342,7 +350,9 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                     try {
                         const decrypted = await decryptBuffer(encrypted, password)         
                         const charaData:CharacterCardV2Risu = JSON.parse(Buffer.from(decrypted).toString('utf-8'))
-                        if(await importCharacterCardSpec(charaData, img, "normal", assets, null, false, f.realmId)){
+                        const imported = await importCharacterCardSpec(charaData, img, "normal", assets, null, f.returnCharacter, f.realmId)
+                        if(imported){
+                            if(f.returnCharacter) return imported as any
                             let db = getDatabase()
                             return db.characters.length - 1
                         }
@@ -359,7 +369,9 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 const decrypted = await decryptBuffer(encrypted, 'RISU_NONE')
                 try {
                     const charaData:CharacterCardV2Risu = JSON.parse(Buffer.from(decrypted).toString('utf-8'))
-                    if(await importCharacterCardSpec(charaData, img, "normal", assets, null, false, f.realmId)){
+                    const imported = await importCharacterCardSpec(charaData, img, "normal", assets, null, f.returnCharacter, f.realmId)
+                    if(imported){
+                        if(f.returnCharacter) return imported as any
                         let db = getDatabase()
                         return db.characters.length - 1
                     }   
@@ -382,12 +394,15 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         const imgp = await saveAsset(img)
         const legacy = convertOffSpecCards(charaData, imgp)
         if (f.realmId) legacy.realmId = f.realmId
+        if(f.returnCharacter) return legacy as any
         db.characters.push(legacy)
         setDatabaseLite(db)
         notifySuccess(language.importedCharacter)
         return db.characters.length - 1
     }
-    if (!await importCharacterCardSpec(parsed, img, "normal", assets, null, false, f.realmId)) return null
+    const imported = await importCharacterCardSpec(parsed, img, "normal", assets, null, f.returnCharacter, f.realmId)
+    if (!imported) return null
+    if (f.returnCharacter) return imported as any
     
     db = getDatabase()
     return db.characters.length - 1

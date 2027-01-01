@@ -96,6 +96,7 @@
 <script lang="ts">
     import ArtButton from '../PostTools/ArtButton.svelte'
     import { artJobs, illustrationAction } from 'src/ts/postTools/artActivity'
+    import { artFloating } from 'src/ts/postTools/artFloating.svelte'
     import { branchChat } from "src/ts/chatClone";
     import { recordBranchLink } from "src/ts/chatManage/branchTree";
     import { pushChatUndo } from "src/ts/chatManage/undoStack.svelte";
@@ -1008,6 +1009,8 @@
     const storyEnabled = $derived(idx>=0 && !!currentMsg?.chatId && !isComment && !editMode && !editTranslationMode &&
         !isStreaming && !isOptimizedStreamingMessage && !blankMessage && !currentMsg.disabled)
     const showVisualNovel = $derived(storyEnabled && !!selectedChar?.chaId && currentMsg?.role==='char' && !isPlayground)
+    const showVnButton = $derived(showVisualNovel && $storyPreferences.vnChatButton)
+    const showArtButton = $derived(!editMode && !editTranslationMode && canDraw && artFloating.chatButton)
     const canEditParagraph = $derived(storyEnabled && currentMsg?.role==='char' && !translated && !translating && !loadingTranslationEdit)
     const showBottomButtons = $derived(bottomRowPossible && bottomButtonsWanted({
         newUi: true, desktop: notPhone720.current, allowMobile: true, theme: DBState.db.theme,
@@ -1038,15 +1041,12 @@
         return showVisualNovel && !$storyPreferences.vnShowAssets ? stageCopy(text,'display',false) : text
     })
 
-    let bodyKey = $derived(`${$ReloadGUIPointer + ($ReloadChatPointer[idx] ?? 0)}`)
+    let bodyKey = $derived(`${$ReloadGUIPointer}:${$ReloadChatPointer[idx] ?? 0}`)
 
-    // Rebuilding the body ({#key bodyKey}) renders it again asynchronously
-    // and leaves the message nearly empty meanwhile; on a ReloadGUIPointer
-    // every loaded message does that at once and the reader is thrown
-    // elsewhere in the chat. Hold the message's height until the new body
-    // caught up (src/ts/gui/bodyHeightHold.ts). From the store subscription:
-    // it runs synchronously on set(), while the old body is still laid out
-    // (the component's own update comes later, in the effect flush).
+    // Keep the message height steady if a ReloadGUIPointer / ReloadChatPointer
+    // refresh changes the rendered HTML height. ChatBody stays mounted and
+    // keeps displaying its last parsed HTML until the new parse completes,
+    // preventing whole-chat or per-message blank flashes on toggle/menu clicks.
     function holdBodyForReload() {
         if (bodyRoot?.isConnected) holdHeightWhileRerendering(bodyRoot)
     }
@@ -1063,7 +1063,12 @@
         let chatPointer = 0
         const chatSub = subscribeChatReload((pointers) => {
             const v = pointers[untrack(() => idx)] ?? 0
-            if (v !== chatPointer) holdBodyForReload()
+            if (v !== chatPointer) {
+                if (v > 0) {
+                    holdBodyForReload()
+                    guiDisplayRevision += 1
+                }
+            }
             chatPointer = v
         })
         chatPointer = chatSub.initial[untrack(() => idx)] ?? 0
@@ -1346,7 +1351,7 @@
             {language.noMessage}
         </div>
     {:else}
-        {#if showVisualNovel && DBState.db.theme !== ''}
+        {#if showVnButton && DBState.db.theme !== ''}
             <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel} top/>
         {/if}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -1371,27 +1376,26 @@
             style:font-size="{0.875 * (DBState.db.zoomsize / 100)}rem"
             style:line-height="{(DBState.db.lineHeight ?? 1.25) * (DBState.db.zoomsize / 100)}rem"
         >
-            {#key bodyKey}
-                <ChatBody
-                    {character}
-                    {firstMessage}
-                    {idx}
-                    msgDisplay={stageMessage}
-                    {name}
-                    {bodyRoot}
-                    renderRevision={chatBodyRevision}
-                    {isStreaming}
-                    generationId={isStreaming ? messageGenerationInfo?.generationId : undefined}
-                    modelShortName={
-                        messageGenerationInfo ? getModelInfo(messageGenerationInfo?.model).shortName : ''
-                    }
-                    role={role ?? null}
-                    bind:translated={translated}
-                    bind:translating={translating}
-                    bind:retranslate={retranslate}
-                    {renderRawStreaming}
-                    {rawStreamingText} />
-            {/key}
+            <ChatBody
+                {character}
+                {firstMessage}
+                {idx}
+                msgDisplay={stageMessage}
+                {name}
+                {bodyRoot}
+                renderRevision={chatBodyRevision}
+                reloadKey={bodyKey}
+                {isStreaming}
+                generationId={isStreaming ? messageGenerationInfo?.generationId : undefined}
+                modelShortName={
+                    messageGenerationInfo ? getModelInfo(messageGenerationInfo?.model).shortName : ''
+                }
+                role={role ?? null}
+                bind:translated={translated}
+                bind:translating={translating}
+                bind:retranslate={retranslate}
+                {renderRawStreaming}
+                {rawStreamingText} />
         </span>
         {#if !editMode && !editTranslationMode}
             {#if inlineArt?.length}
@@ -1403,12 +1407,12 @@
                 {/await}
             {/if}
         {/if}
-        {#if (!editMode && !editTranslationMode && canDraw && DBState.db.theme !== '') || showVisualNovel}
+        {#if (showArtButton && DBState.db.theme !== '') || showVnButton}
             <div class="rp-msg-story-bar">
-                {#if !editMode && !editTranslationMode && canDraw && DBState.db.theme !== ''}
+                {#if showArtButton && DBState.db.theme !== ''}
                     <ArtButton chat={selectedChat} at={idx} id={currentMsg.chatId} ko={DBState.db.language === 'ko'} draw={drawIllustration} />
                 {/if}
-                {#if showVisualNovel}
+                {#if showVnButton}
                     <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel}/>
                 {/if}
             </div>
@@ -1450,7 +1454,7 @@
         {:else}
             <span class="text-xs">{statusMessage}</span>
             <div class="flex items-center ml-2 gap-2 flex-wrap justify-end">
-                {#if canDraw && !editMode && !editTranslationMode && DBState.db.theme === ''}
+                {#if showArtButton && DBState.db.theme === ''}
                     <ArtButton chat={selectedChat} at={idx} id={currentMsg.chatId} ko={DBState.db.language === 'ko'} draw={drawIllustration} />
                 {/if}
                 {@render translationButton()}
@@ -1923,7 +1927,7 @@
                     {:else if !$HideIconStore}
                         <span class="text-lg sm:text-xl text-textcolor" title={name} data-rp-time={turnTime}>{name}</span>
                     {/if}
-                    {#if showVisualNovel}
+                    {#if showVnButton}
                         <NovelButton chat={selectedChat} cha={selectedChar.chaId} at={idx} ko={DBState.db.language==='ko'} long={longNovel} top/>
                     {/if}
                 </div>

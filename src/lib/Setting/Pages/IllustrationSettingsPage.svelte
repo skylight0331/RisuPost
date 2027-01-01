@@ -18,7 +18,7 @@
     import { artOptions, isAuto, sceneCountLabel, setAuto, settingLook, scopedCards, splitCards, type ScopedCard } from 'src/ts/postTools/artOptions'
     import type { Chat } from 'src/ts/storage/databaseTypes'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
-    import { artFloating, resetArtFloatingPos, setArtFloatingEnabled } from 'src/ts/postTools/artFloating.svelte'
+    import { artFloating, resetArtFloatingPos, setArtChatButtonEnabled, setArtFloatingEnabled } from 'src/ts/postTools/artFloating.svelte'
     const lang = $derived(DBState.db.language)
     const ko = $derived(lang === 'ko')
     const tx = (k: string, en: string, ja: string, zh: string) =>
@@ -135,6 +135,15 @@
             </div>
         {:else}
             <p class="sub no-chat">{t('채팅을 열면 해당 대화의 삽화와 인물 설정을 변경할 수 있습니다.', 'Open a chat to configure its illustration and cast settings.')}</p>
+            <div class="device-buttons compact-flow">
+                <div class="line spread">
+                    <label class="toggle"><input type="checkbox" checked={artFloating.enabled} onchange={e => setArtFloatingEnabled(e.currentTarget.checked)}/>{t('채팅 화면에 삽화 플로팅 버튼 표시','Show floating illustration button in chat')}</label>
+                    {#if artFloating.enabled}
+                        <button type="button" class="ghost" onclick={resetArtFloatingPos}>{t('위치 초기화','Reset position')}</button>
+                    {/if}
+                </div>
+                <label class="toggle"><input type="checkbox" checked={artFloating.chatButton} onchange={e => setArtChatButtonEnabled(e.currentTarget.checked)}/>{t('채팅 답변에 삽화 버튼 표시','Show illustration button on chat replies')}</label>
+            </div>
         {/if}
         <div class="body">
             {#if !ready || tab === 2}
@@ -156,6 +165,7 @@
                                     <button type="button" class="ghost" onclick={resetArtFloatingPos}>{t('위치 초기화','Reset position')}</button>
                                 {/if}
                             </div>
+                            <label class="toggle"><input type="checkbox" checked={artFloating.chatButton} onchange={e => setArtChatButtonEnabled(e.currentTarget.checked)}/>{t('채팅 답변에 삽화 버튼 표시','Show illustration button on chat replies')}</label>
                             {#if !review}<label class="toggle"><input type="checkbox" bind:checked={options.assist}/>{t('수동 생성에도 분석 모델 사용','Use the auxiliary model for manual requests')}</label>{/if}
                             {#if usingModel}
                                 <label>{t('분석 모델에 보낼 메시지','Message context')}
@@ -202,7 +212,8 @@
     .general > .vflow { border-right:1px solid var(--edge); padding-right:24px; align-self:start }
     .model { border-top:1px solid var(--edge); padding-top:15px }
     .provider-link { color:var(--accent-ink) }
-    .art-settings .no-chat { margin:0 0 18px }
+    .art-settings .no-chat { margin:0 0 12px }
+    .art-settings .device-buttons { margin:0 0 18px; padding:12px 14px; border:1px solid var(--edge); border-radius:12px; background:var(--surface) }
     @container(max-width:548px) {
         .general { grid-template-columns:minmax(0,1fr); gap:16px }
         .general > .vflow { border:none; padding:0 0 16px; border-bottom:1px solid var(--edge) }

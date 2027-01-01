@@ -339,7 +339,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         const room = currentChatSlot
         revealConversation()
         await tick()
-        if (currentChatSlot === room && index != null && index < availableTotal) await scrollToMessage(index)
+        if (currentChatSlot?.id === room?.id && index != null && index < availableTotal) await scrollToMessage(index)
     }
     $effect(() => {
         if (returning && $story?.chatId === currentChatSlot?.id && ($story.mode === 'reader' || $story.mode === 'vn')) {
@@ -831,7 +831,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         releasePage?.()
         const id = ++jumpId
         let interrupted = false
-        const active = () => !interrupted && id === jumpId && scroller?.isConnected && currentChatSlot === room &&
+        const active = () => !interrupted && id === jumpId && scroller?.isConnected && currentChatSlot?.id === room?.id &&
             currentChat[index]?.chatId === target && (!find || find.valid())
         const releaseAnchor = suspendScrollAnchor()
         const waiting = new AbortController()
@@ -1834,7 +1834,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
         const release = holdChatEditorOverlay()
         const unlock = suspendScrollAnchor()
         const check = () => {
-            if (signal.aborted || !scroller.isConnected || currentChatSlot !== chat || historyTotal !== total) {
+            if (signal.aborted || !scroller.isConnected || currentChatSlot?.id !== chat?.id || historyTotal !== total) {
                 controller.abort()
                 throw new DOMException('Capture stopped', 'AbortError')
             }
@@ -1881,7 +1881,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
             captureRange = null
             exportingChat.set(false)
             await tick()
-            if (scroller.isConnected && currentChatSlot === chat) scroller.scrollTop = position
+            if (scroller.isConnected && currentChatSlot?.id === chat?.id) scroller.scrollTop = position
             unlock()
             release()
             captureController = undefined
@@ -2338,7 +2338,7 @@ import { replyAlerts } from 'src/ts/native/replyNotifications'
 
         <div class="flex flex-col h-full min-h-0 w-full">
         {#if currentChatReady && chatSearchOpen && !captureRange}
-            {#key currentChatSlot}
+            {#key draftChaId + '/' + draftChatId}
                 <ChatSearchBar bind:this={chatFind} initialQuery={chatSearchInitialQuery}
                     onClose={closeChatSearch} onJump={scrollToMessage} />
             {/key}

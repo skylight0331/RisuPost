@@ -9,7 +9,7 @@
     import { v4 } from "uuid";
     import {
         ArchiveIcon, ArchiveRestoreIcon, DownloadIcon, EyeIcon, EyeOffIcon, FolderIcon, FolderPlusIcon,
-        PlusIcon, SearchIcon, SettingsIcon, SquareArrowOutUpRightIcon, TrashIcon, Undo2Icon, XIcon,
+        PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SquareArrowOutUpRightIcon, TrashIcon, Undo2Icon, XIcon,
     } from "@lucide/svelte";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import ShToggle from "src/lib/UI/GUI/ShToggle.svelte";
@@ -28,6 +28,7 @@
     } from "src/ts/stores.svelte";
     import { addCharacter, changeChar, getCharImage, removeChar } from "src/ts/characters";
     import { exportChar } from "src/ts/characterCards";
+    import { openCharacterUpdate } from "src/ts/characterUpdateStore.svelte";
     import { activateCharacter, archiveCharacter, archiveCharacters, promptActivateCharacter, removeArchivedStub, restoreTrashedCharacter, trashDeactivatedCharacter, type BulkArchiveOutcome } from "src/ts/characterArchive";
     import { checkCharOrder, flushSaves, forageStorage } from "src/ts/globalApi.svelte";
     import { alertClear, alertConfirm, alertError, alertInput, alertSelect, alertWait, notifySuccess } from "src/ts/alert";
@@ -407,6 +408,7 @@
         <ShDropdownMenuItem onSelect={() => activate(entry)}><ArchiveRestoreIcon /><span>{language.activateCharacter}</span></ShDropdownMenuItem>
         <ShDropdownMenuItem variant="destructive" onSelect={() => trash(entry)}><TrashIcon /><span>{language.moveToTrash}</span></ShDropdownMenuItem>
     {:else}
+        <ShDropdownMenuItem onSelect={() => { if (entry.index >= 0) { close(); openCharacterUpdate(entry.index); } }}><RefreshCwIcon /><span>{DBState.db.language === 'ko' ? '대화 유지하고 봇 업데이트' : 'Update bot & keep chats'}</span></ShDropdownMenuItem>
         <ShDropdownMenuItem onSelect={() => deactivate(entry)}><ArchiveIcon /><span>{language.deactivateCharacter}</span></ShDropdownMenuItem>
         <ShDropdownMenuItem onSelect={() => exportEntry(entry)}><DownloadIcon /><span>{language.exportCharacter}</span></ShDropdownMenuItem>
         <ShDropdownMenuItem variant="destructive" onSelect={() => trash(entry)}><TrashIcon /><span>{language.moveToTrash}</span></ShDropdownMenuItem>
@@ -490,6 +492,7 @@
                 {:else}
                     <div class="grow"></div>
                 {/if}
+                <ShButton size="sm" variant="outline" onclick={() => { close(); openCharacterUpdate(null); }}><RefreshCwIcon /><span class="max-sm:hidden">{DBState.db.language === 'ko' ? '봇 업데이트' : 'Update Bot'}</span></ShButton>
                 <ShButton size="sm" variant="outline" onclick={newFolder}><FolderPlusIcon /><span class="max-sm:hidden">{language.folderNew}</span></ShButton>
                 <ShButton size="sm" onclick={addNew}><PlusIcon /><span class="max-sm:hidden">{language.addCharacter}</span></ShButton>
             </div>

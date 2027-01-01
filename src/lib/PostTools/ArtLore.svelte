@@ -2,7 +2,6 @@
     import { v4 } from 'uuid'
     import { getPersonaPrompt, getUserName } from 'src/ts/util'
     import { cleanSceneText } from 'src/ts/postTools/sceneSources'
-    import { maxOutfits } from 'src/ts/postTools/artCast'
     import { readOutfits,wardrobePrompt,type AppearanceNote } from 'src/ts/postTools/artOptions'
     import { onDestroy, untrack } from 'svelte'
     import { BookOpenTextIcon, CheckIcon, LoaderCircleIcon, SparklesIcon } from '@lucide/svelte'
@@ -114,7 +113,7 @@
         <div class="compact-flow">
             <div class="line">
                 <input class="flexible" aria-label={t('추천 의상 이름','Suggested outfit name')+' '+(i+1)} bind:value={row.name} maxlength="48"/>
-                <button disabled={!row.tags.trim()||!row.name.trim()||person.outfits.length>=maxOutfits} onclick={()=>{
+                <button disabled={!row.tags.trim()||!row.name.trim()} onclick={()=>{
                     person.outfits.push({id:v4(),name:row.name,tags:row.tags});outfits.splice(i,1)
                 }}>{t('옷장에 추가','Add to wardrobe')}</button>
                 <button class="ghost" onclick={()=>outfits.splice(i,1)}>{t('제외','Skip')}</button>

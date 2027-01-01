@@ -113,6 +113,7 @@ export const initialPreferences = {
     chatPixels: chatPixelSettings(),
     vnPixels: undefined as boolean | undefined,
     production: {} as import('./stageSettings').StagePatch,
+    vnChatButton: true,
     vnTop: true,
     vnResume: true,
     vnAutoplay: false,

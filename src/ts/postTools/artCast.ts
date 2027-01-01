@@ -4,7 +4,7 @@ import { readWardrobe, safeCenter, type ArtCenter, type BodyForm } from './artFo
  * or reordering a card must not give another character its costume. */
 export const maxCast = 22
 export const legacyCastLimit = 6
-export const maxOutfits = 6
+export const maxOutfits = Number.POSITIVE_INFINITY
 export const positions = ['auto', 'left', 'center', 'right'] as const
 export type Position = (typeof positions)[number]
 export type Outfit = { id: string; name: string; tags: string }

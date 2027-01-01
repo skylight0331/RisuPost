@@ -65,8 +65,7 @@
             'Name in use. Change the name or the scope.'
         ),
         capacity: t('이 범위에 빈자리가 부족합니다.', 'Too many new characters for this scope.'),
-        forms: t('기존 외형을 포함해 1~6개를 골라 주세요.', 'Choose 1–6 forms, including existing ones.'),
-        outfits: t('외형마다 의상을 여섯 벌까지 고를 수 있습니다.', 'Select up to six outfits per form.'),
+        forms: t('외형을 하나 이상 골라 주세요.', 'Choose at least one form.'),
         none: t('외형 태그가 없으면 의상을 하나 이상 고르세요.', 'Choose at least one outfit for a form without tags.'),
         same: t(
             '같은 외형과 의상이 이미 있습니다. 중복된 외형을 빼 주세요.',
@@ -256,7 +255,7 @@
                         ><input type="checkbox" bind:checked={row.append} />{t(
                             '기존 인물에 외형만 추가',
                             'Append forms to existing character'
-                        )} · {1 + (current.forms?.length ?? 0)} / 6</label
+                        )} · {t('현재 ', 'Current ')}{1 + (current.forms?.length ?? 0)}{t('개', '')}</label
                     >
                     <p class="sub">
                         {t(

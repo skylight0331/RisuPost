@@ -1,13 +1,14 @@
 import { parseFloatPos, type FloatPos } from '../../lib/NewUI/yumiFloatingDrag'
 
 const ENABLED_KEY = 'risupost:artFloatingEnabled'
+const CHAT_BUTTON_KEY = 'risupost:artChatButtonEnabled'
 const POS_KEY = 'risupost:artFloatPos'
 
 export const DEFAULT_ART_FLOAT_POS: FloatPos = { h: 'right', x: 18, v: 'bottom', y: 120 }
 
-function readEnabled(): boolean {
+function readFlag(key: string): boolean {
     try {
-        const raw = localStorage.getItem(ENABLED_KEY)
+        const raw = localStorage.getItem(key)
         if (raw === '0' || raw === 'false') return false
         return true
     } catch {
@@ -33,7 +34,8 @@ export function writeArtFloatPos(pos: FloatPos | null): void {
 }
 
 export const artFloating = $state({
-    enabled: readEnabled(),
+    enabled: readFlag(ENABLED_KEY),
+    chatButton: readFlag(CHAT_BUTTON_KEY),
     pos: readArtFloatPos()
 })
 
@@ -41,6 +43,15 @@ export function setArtFloatingEnabled(enabled: boolean): void {
     artFloating.enabled = enabled
     try {
         localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0')
+    } catch {
+        /* ignore */
+    }
+}
+
+export function setArtChatButtonEnabled(enabled: boolean): void {
+    artFloating.chatButton = enabled
+    try {
+        localStorage.setItem(CHAT_BUTTON_KEY, enabled ? '1' : '0')
     } catch {
         /* ignore */
     }

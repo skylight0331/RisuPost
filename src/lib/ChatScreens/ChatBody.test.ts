@@ -369,4 +369,31 @@ describe('ChatBody fast paths', () => {
             await unmount(app)
         }
     })
+
+    it('keeps previous rendered HTML visible while reloadKey re-parses asynchronously', async () => {
+        const app = createClassComponent({
+            component: ChatBody,
+            target,
+            props: {
+                character: { type: 'simple', chaId: 'c1', customscript: [] },
+                idx: 0, msgDisplay: 'panel-closed', role: 'char', modelShortName: '',
+                translated: false, translating: false, retranslate: false,
+                reloadKey: '0:0', bodyRoot: target,
+            },
+        })
+        try {
+            await vi.waitFor(() => expect(target.textContent).toContain('panel-closed'))
+            let finish!: (value: string) => void
+            parseMarkdownMock.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
+            app.$set({ msgDisplay: 'panel-open', reloadKey: '1:0' })
+            await tick()
+            await tick()
+            // Old HTML stays on screen (no blank flash) until async parse completes
+            expect(target.textContent).toContain('panel-closed')
+            finish('<p>panel-open</p>')
+            await vi.waitFor(() => expect(target.textContent).toContain('panel-open'))
+        } finally {
+            app.$destroy()
+        }
+    })
 })

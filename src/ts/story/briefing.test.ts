@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { readWindow, reviewRecap, recapPlan, parseRecap, availableRecap, briefKey, recapPreviews } from './briefing'
+import {
+    readWindow,
+    reviewRecap,
+    recapPlan,
+    parseRecap,
+    availableRecap,
+    briefKey,
+    recapPreviews,
+    recapSingleRequest,
+    summarizeRecapOnce
+} from './briefing'
 import { anchor, readEnd, readSlices, storyLines } from './passages'
 import type { Chat } from '../storage/databaseTypes'
 function example(...msgs: string[]) {
@@ -87,5 +97,40 @@ describe('returning reader', () => {
         })
         expect(result.items[0].source.quote).toContain('끝났다.')
         expect(result.items[0].source.spot.offset).toBeGreaterThan(70000)
+    })
+    it('summarizes an entire read scope including huge text in a single LLM call without unread leaks', async () => {
+        const { chat, lines } = example(
+            '첫 만남이 시작되었다. <dm-memo>숨김</dm-memo>\n\n' + '긴 여정이 이어졌다. '.repeat(3500) + '약속을 남겼다.',
+            '아직 읽지 않은 뒷이야기'
+        )
+        const mark = readSlices(chat, {}, [
+            { p: lines[0], start: 0, end: lines[0].text.length, last: false },
+            { p: lines[1], start: 0, end: lines[1].text.length, last: true }
+        ])
+        const window = readWindow(lines, mark, 0)
+        const { parts } = recapPlan(window, 0)
+        expect(parts.length).toBeGreaterThan(5)
+        let callCount = 0
+        const result = await summarizeRecapOnce(parts, true, async (req) => {
+            callCount++
+            const serialized = JSON.stringify(req.payload)
+            expect(serialized).not.toContain('숨김')
+            expect(serialized).not.toContain('아직 읽지 않은')
+            const source = (req.payload as { source: { id: number; text: string }[] }).source
+            expect(source).toHaveLength(parts.length)
+            const last = source.at(-1)!
+            return {
+                items: [
+                    { id: 1, kind: 'event', quote: '첫 만남이 시작되었다.', summary: '첫 만남이 시작됐다.' },
+                    { id: last.id, kind: 'open', quote: '약속을 남겼다.', summary: '약속이 남아 있다.' }
+                ]
+            }
+        })
+        expect(callCount).toBe(1)
+        expect(result.corrections).toBe(0)
+        expect(result.items).toHaveLength(2)
+        expect(result.items[1].source.quote).toBe('약속을 남겼다.')
+        expect(result.items[1].source.spot.offset).toBeGreaterThan(30000)
+        expect(recapSingleRequest(parts, true).tokens).toBeGreaterThanOrEqual(2000)
     })
 })

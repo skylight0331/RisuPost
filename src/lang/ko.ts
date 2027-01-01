@@ -3616,6 +3616,9 @@ export const languageKorean = {
   emptyTrashConfirm: (n: number) => `휴지통의 캐릭터 ${n}개를 영구 삭제할까요? 되돌릴 수 없습니다.`,
 
   showRequestStatus: "요청 상태 표시",
+  showVnChatButton: "채팅 답변에 VN 버튼 표시",
+  showArtChatButton: "채팅 답변에 삽화 버튼 표시",
+  showArtFloatingButton: "채팅 화면에 삽화 플로팅 버튼 표시",
   notifications: {
     title: "알림",
     open: "알림",

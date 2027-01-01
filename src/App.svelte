@@ -75,6 +75,7 @@
     import ContextMenuHost from './lib/UI/ContextMenu/ContextMenuHost.svelte';
     import ArtFloatingButton from './lib/PostTools/ArtFloatingButton.svelte';
     import OnboardingModal from './lib/Others/OnboardingModal.svelte';
+    import { characterUpdateModal } from './ts/characterUpdateStore.svelte';
     import { installAssetMaidFloatingDrag } from './lib/PostTools/assetMaidFloatingDrag';
     // Tells whether the App root still updates, and offers a reload when it stopped (0.8.3).
     import FreezeProbe from './lib/UI/RenderGuard/FreezeProbe.svelte';
@@ -407,6 +408,11 @@
     <NotificationLayer />
     {#if onboardingModalStore.open}
         <OnboardingModal />
+    {/if}
+    {#if characterUpdateModal.open}
+        {#await import('./lib/Others/CharacterUpdateModal.svelte') then mod}
+            <mod.default />
+        {/await}
     {/if}
     {#if $loadedStore}
         <ArtFloatingButton />

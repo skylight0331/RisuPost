@@ -1,6 +1,6 @@
 import { v4 } from 'uuid'
-import { castCards, maxCast, maxOutfits } from './artCast'
-import { baseForm, formOptions, maxForms, type BodyForm } from './artForms'
+import { castCards, maxCast } from './artCast'
+import { baseForm, formOptions, type BodyForm } from './artForms'
 import { inactiveMarker } from './artLoreData'
 import type { CardScope, ScopedCard } from './artOptions'
 
@@ -126,7 +126,7 @@ export function readMaidCast(source: string, ownerName: string): MaidReview {
     const people: MaidActor[] = []
     let total = 0
     for (const target of new Set([...forms.keys(), ...prompts.keys(), ...wardrobes.keys()])) {
-        if (people.length >= 128 || total >= 1536) {
+        if (people.length >= 128 || total >= 8192) {
             limited = true
             break
         }
@@ -145,12 +145,11 @@ export function readMaidCast(source: string, ownerName: string): MaidReview {
         const collection: Form[] = []
         const takeForm = (input: Row, positive: string, negative: unknown, active: boolean) => {
             const outfits: Suit[] = []
-            let available = maxOutfits
             const chosen = raw(input.defaultOutfitId)
-            const clothes = list(input.outfits, 128).filter(obj)
+            const clothes = list(input.outfits, 512).filter(obj)
             if (chosen) clothes.sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen))
             for (const outfit of clothes) {
-                if (++total > 1536) {
+                if (++total > 8192) {
                     limited = true
                     break
                 }
@@ -158,8 +157,7 @@ export function readMaidCast(source: string, ownerName: string): MaidReview {
                 const tags = line(unique(parts.map((p) => raw(fields[p]))).join(', '), 320)
                 if (!tags) continue
                 const primary = !!chosen && outfit.id === chosen
-                const take = (primary || outfit.candidateEnabled !== false) && available > 0
-                if (take) available--
+                const take = primary || outfit.candidateEnabled !== false
                 outfits.push({ name: line(outfit.label, 48), tags, primary, take })
             }
             if (!positive && !outfits.length) return
@@ -172,14 +170,14 @@ export function readMaidCast(source: string, ownerName: string): MaidReview {
             })
         }
         if (profile) {
-            const choices = list(profile.forms, 64).filter(obj)
+            const choices = list(profile.forms, 512).filter(obj)
             choices.sort((a, b) => Number(b.id === profile.defaultFormId) - Number(a.id === profile.defaultFormId))
             for (const form of choices) {
-                if (++total > 1536) {
+                if (++total > 8192) {
                     limited = true
                     break
                 }
-                takeForm(form, grouped(form.basePromptGroups), form.negativePrompt, collection.length < maxForms)
+                takeForm(form, grouped(form.basePromptGroups), form.negativePrompt, true)
             }
         } else {
             const positive = record(prompt?.positive)
@@ -196,7 +194,7 @@ export function readMaidCast(source: string, ownerName: string): MaidReview {
     return people.length ? { people, limited } : failed('empty')
 }
 
-export type MaidIssue = 'name' | 'duplicate' | 'existing' | 'other' | 'capacity' | 'forms' | 'outfits' | 'none' | 'same'
+export type MaidIssue = 'name' | 'duplicate' | 'existing' | 'other' | 'capacity' | 'forms' | 'none' | 'same'
 type Change = { id?: string; name: string; aliases: string; forms: MaidActor['forms'] }
 
 /** Build an all-or-nothing change list, without allocating ids while the
@@ -226,9 +224,8 @@ export function reviewMaidSelection(people: MaidActor[], cards: ScopedCard[], sc
                 outfits: form.outfits.filter((o) => o.take)
             }))
         const old = prior ? formOptions(prior) : []
-        if (!forms.length || forms.length + old.length > maxForms) return fail('forms', index)
+        if (!forms.length) return fail('forms', index)
         for (const f of forms) {
-            if (f.outfits.length > maxOutfits) return fail('outfits', index)
             if (!f.prompt && !f.outfits.length) return fail('none', index)
             if (
                 old.some(

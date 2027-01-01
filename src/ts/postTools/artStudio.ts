@@ -8,7 +8,7 @@ import { maxScenes, type Scene } from './storyboard'
 
 export type ArtPreset = { name: string; look: IllustrationLook }
 export const maxPresets = 24
-export const maxLookBytes = 1024 * 1024
+export const maxLookBytes = 8 * 1024 * 1024
 const field = (x: unknown, n: number) => typeof x === 'string' ? x.slice(0, n) : ''
 
 export function artPresets(value: unknown): ArtPreset[] {

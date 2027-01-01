@@ -392,7 +392,7 @@
             // re-parses asynchronously, slamming flex-col-reverse scrollTop to 0.
             if (!row || freshRender || row.id !== message.chatId || row.role !== message.role ||
                 row.comment !== message.isComment || row.large !== messageLargePortrait ||
-                row.disabled !== message.disabled || row.reload !== reloadPointer) {
+                row.disabled !== message.disabled) {
                 const messageKey = message.chatId ? `id:${message.chatId}` : `idx:${i}`
                 const replaces = freshRender ? null : byKey.get(messageKey) ?? null
                 const prevHeight = replaces && replaces.isConnected ? replaces.getBoundingClientRect().height : 0
@@ -451,6 +451,7 @@
             else{
                 previous = row.element
                 row.seen = pass
+                row.reload = reloadPointer
                 if (row.text !== text || row.mode !== performanceMode ||
                     row.active !== activeStreamingMessage || row.streaming !== isStreaming || row.genInfo !== message.generationInfo) {
                     row.text = text

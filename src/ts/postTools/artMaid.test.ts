@@ -245,9 +245,19 @@ describe('Asset Maid portable cast', () => {
         f.outfits[0].take = false
         expect(reviewMaidSelection(people, [], 'chat').issue).toBe('none')
         f.outfits[0].take = true
-        f.outfits = Array(7).fill(f.outfits[0])
-        expect(reviewMaidSelection(people, [], 'chat').issue).toBe('outfits')
-        people[1].forms = Array(7).fill(f)
-        expect(reviewMaidSelection(people, [], 'chat').issue).toBe('forms')
+        f.outfits = Array.from({ length: 12 }, (_, idx) => ({
+            ...f.outfits[0],
+            name: 'Outfit ' + idx,
+            tags: 'dress-' + idx
+        }))
+        people[1].forms = Array.from({ length: 10 }, (_, idx) => ({
+            ...f,
+            name: 'Form ' + idx,
+            prompt: 'hair-' + idx
+        }))
+        expect(reviewMaidSelection([people[1]], [], 'chat').issue).toBeUndefined()
+        const unlimited = applyMaidSelection([people[1]], [], 'chat', true)
+        expect(unlimited?.cards[0].forms).toHaveLength(9)
+        expect(unlimited?.cards[0].outfits).toHaveLength(12)
     })
 })

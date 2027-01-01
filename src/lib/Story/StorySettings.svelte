@@ -14,6 +14,12 @@
     import { enterStory, type StoryMode } from 'src/ts/story/navigation'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { shelfFor } from 'src/ts/story/library.svelte'
+    import {
+        artFloating,
+        resetArtFloatingPos,
+        setArtChatButtonEnabled,
+        setArtFloatingEnabled
+    } from 'src/ts/postTools/artFloating.svelte'
     import PixelPreferences from './PixelPreferences.svelte'
     import './story.css'
     const ko = $derived(DBState.db.language === 'ko')
@@ -66,6 +72,56 @@
         </p>
     </section>
     <PixelPreferences {ko} />
+    <section class="st-stack st-card">
+        <h3>{ko ? '채팅 화면 버튼' : 'Chat screen buttons'}</h3>
+        <label class="option"
+            >{ko ? '채팅 답변에 VN 버튼 표시' : 'Show VN button on chat replies'}<input
+                type="checkbox"
+                checked={$prefs.vnChatButton}
+                onchange={(e) => preferences({ vnChatButton: e.currentTarget.checked })}
+            /></label
+        >
+        {#if $prefs.vnChatButton}
+            <label class="option"
+                >{ko ? '답변 위에도 VN 버튼 표시' : 'Also show VN button above replies'}<input
+                    type="checkbox"
+                    checked={$prefs.vnTop}
+                    onchange={(e) => preferences({ vnTop: e.currentTarget.checked })}
+                /></label
+            >
+            <label class="option"
+                >{ko ? '보던 곳부터 버튼 표시' : 'Show resume button on replies'}<input
+                    type="checkbox"
+                    checked={$prefs.vnResume}
+                    onchange={(e) => preferences({ vnResume: e.currentTarget.checked })}
+                /></label
+            >
+        {/if}
+        <label class="option"
+            >{ko ? '채팅 답변에 삽화 버튼 표시' : 'Show illustration button on chat replies'}<input
+                type="checkbox"
+                checked={artFloating.chatButton}
+                onchange={(e) => setArtChatButtonEnabled(e.currentTarget.checked)}
+            /></label
+        >
+        <div class="option">
+            <label class="st-row"
+                ><input
+                    type="checkbox"
+                    checked={artFloating.enabled}
+                    onchange={(e) => setArtFloatingEnabled(e.currentTarget.checked)}
+                />{ko ? '채팅 화면에 삽화 플로팅 버튼 표시' : 'Show floating illustration button in chat'}</label
+            >
+            {#if artFloating.enabled}
+                <button type="button" onclick={resetArtFloatingPos}>{ko ? '위치 초기화' : 'Reset position'}</button>
+            {/if}
+        </div>
+        <small
+            >{ko
+                ? '버튼을 숨겨도 채팅 상단 메뉴나 메시지 메뉴(⋯)에서 비주얼노벨과 삽화를 언제든 열 수 있어요.'
+                : 'Even when hidden, you can still open visual novel and illustration tools from the chat or message menu.'}</small
+        >
+    </section>
     <section class="st-stack st-card">
         <h3>{ko ? '읽기와 복귀' : 'Reading & returning'}</h3>
         <div class="option">

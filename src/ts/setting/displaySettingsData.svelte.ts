@@ -10,6 +10,8 @@ import { updateAnimationSpeed } from '../gui/animation';
 import { updateGuisize } from '../gui/guisize';
 import { updateTextThemeAndCSS } from '../gui/colorscheme';
 import { isScrollgodPluginActive } from '../gui/scrollAnchor';
+import { artFloating, setArtChatButtonEnabled, setArtFloatingEnabled } from '../postTools/artFloating.svelte';
+import { storyUiState, setVnChatButtonEnabled } from '../story/storyUiState.svelte';
 export const displayThemeSettingsItems: SettingItem[] = [
     {
         id: 'display.theme',
@@ -331,6 +333,33 @@ export const displayOtherHomeItems: SettingItem[] = [
 
 export const displayOtherChatItems: SettingItem[] = [
     { id: 'display.showRequestStatus', type: 'check', labelKey: 'showRequestStatus', helpKey: 'showRequestStatus', bindKey: 'showRequestStatus', keywords: ['request', 'status', 'toast', 'token', 'thinking'] },
+    {
+        id: 'display.showVnChatButton',
+        type: 'check',
+        labelKey: 'showVnChatButton',
+        helpKey: 'showVnChatButton',
+        getValue: () => storyUiState.vnChatButton,
+        setValue: (_db, value: boolean) => setVnChatButtonEnabled(!!value),
+        keywords: ['vn', 'visual novel', 'story', 'button', 'hide', '비주얼노벨', '버튼', '숨기기'],
+    },
+    {
+        id: 'display.showArtChatButton',
+        type: 'check',
+        labelKey: 'showArtChatButton',
+        helpKey: 'showArtChatButton',
+        getValue: () => artFloating.chatButton,
+        setValue: (_db, value: boolean) => setArtChatButtonEnabled(!!value),
+        keywords: ['illustration', 'art', 'button', 'hide', '삽화', '그림', '버튼', '숨기기'],
+    },
+    {
+        id: 'display.showArtFloatingButton',
+        type: 'check',
+        labelKey: 'showArtFloatingButton',
+        helpKey: 'showArtFloatingButton',
+        getValue: () => artFloating.enabled,
+        setValue: (_db, value: boolean) => setArtFloatingEnabled(!!value),
+        keywords: ['illustration', 'art', 'floating', 'button', 'hide', '삽화', '플로팅', '버튼', '숨기기'],
+    },
     { id: 'display.customBackground', type: 'custom', componentId: 'CustomBackgroundToggle', keywords: ['custom', 'background'] },
     { id: 'display.hideAllImages', type: 'check', labelKey: 'hideAllImages', helpKey: 'hideAllImagesDesc', bindKey: 'hideAllImages', keywords: ['images', 'hide'] },
     { id: 'display.useAdditionalAssetsPreview', type: 'check', labelKey: 'useAdditionalAssetsPreview', helpKey: 'useAdditionalAssetsPreview', bindKey: 'useAdditionalAssetsPreview', keywords: ['additional', 'assets', 'preview'] },

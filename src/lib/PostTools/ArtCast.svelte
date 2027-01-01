@@ -12,7 +12,7 @@
     import { appearanceNotes, type CardScope, type ScopedCard } from 'src/ts/postTools/artOptions'
     import type { Chat, character } from 'src/ts/storage/databaseTypes'
     import { getUserName } from 'src/ts/util'
-    import { castCards, maxCast, legacyCastLimit, maxOutfits, positions, appearance } from 'src/ts/postTools/artCast'
+    import { castCards, maxCast, legacyCastLimit, positions, appearance } from 'src/ts/postTools/artCast'
     import type { IllustrationLook } from 'src/ts/postTools/illustrations'
 
     let { ko, look = $bindable(), char, chat, separate }: {
@@ -61,7 +61,6 @@
         removing = selected = ''
     }
     function dress() {
-        if (person.outfits.length >= maxOutfits) return
         const id = v4()
         person.outfits.push({ id, name: '', tags: '' })
         person.outfit = id
@@ -206,8 +205,8 @@
                 {/key}
                 <div class="closet compact-flow">
                     <div class="line spread">
-                        <h4 class="line"><ShirtIcon size={16}/>{t('옷장','Wardrobe')} <span class="num">{person.outfits.length} / {maxOutfits}</span></h4>
-                        <button class="link" disabled={person.outfits.length >= maxOutfits} onclick={dress}><PlusIcon size={15}/>{t('의상 추가','Add outfit')}</button>
+                        <h4 class="line"><ShirtIcon size={16}/>{t('옷장','Wardrobe')} <span class="num">{person.outfits.length}</span></h4>
+                        <button class="link" onclick={dress}><PlusIcon size={15}/>{t('의상 추가','Add outfit')}</button>
                     </div>
                     {#each person.outfits as outfit, i (outfit.id)}
                         <div class="outfit" class:worn={person.outfit === outfit.id}>

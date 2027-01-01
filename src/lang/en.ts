@@ -3369,6 +3369,9 @@ export const languageEnglish = {
     moveInsteadOfCopyOnCMPConvert: "Move Instead of Copy on CMP Convert",
 
     showRequestStatus: "Show request status",
+    showVnChatButton: "Show VN button on chat replies",
+    showArtChatButton: "Show illustration button on chat replies",
+    showArtFloatingButton: "Show floating illustration button in chat",
     notifications: {
         title: "Notifications",
         open: "Notifications",

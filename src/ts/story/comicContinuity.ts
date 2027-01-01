@@ -1,4 +1,4 @@
-import { maxCast, maxOutfits, type CastMember } from '../postTools/artCast'
+import { maxCast, type CastMember } from '../postTools/artCast'
 import type { Passage } from './passages'
 import type { Episode } from './edition'
 import type { Beat } from './adaptation'
@@ -98,7 +98,6 @@ export function collectDesigns(work: Episode, raw: unknown, parts: Extract[], be
             let person = compatible[0]
             const appearance = description(row.appearance)
             const looks = (Array.isArray(row.outfits) ? row.outfits : [])
-                .slice(0, maxOutfits)
                 .map((item) => ({
                     name: literal(item?.name),
                     tags: description(item?.tags, 320)
@@ -119,7 +118,6 @@ export function collectDesigns(work: Episode, raw: unknown, parts: Extract[], be
                 const items = (person.outfits ??= [])
                 const id = lockId('costume', [person.id, look.name])
                 if (
-                    items.length >= maxOutfits ||
                     items.some(
                         (o) =>
                             o.id === id || normal(o.name) === normal(look.name) || normal(o.tags) === normal(look.tags)
@@ -168,7 +166,7 @@ export function castOverview(work: Episode, includeTags = false) {
                 ? description(actor.prompt)
                 : ''
         budget -= label.length + outline.length
-        const outfits = actor.outfits?.slice(0, maxOutfits).map((o, j) => {
+        const outfits = actor.outfits?.map((o, j) => {
             const name = narrativeText(o.name).slice(0, budget > 0 ? 48 : 14)
             budget -= name.length
             return { id: j + 1, name }
