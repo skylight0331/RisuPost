@@ -4,6 +4,7 @@ import { comicPage } from '../postTools/comic'
 import { sourceOf } from '../postTools/sceneSources'
 import type { Chat } from '../storage/databaseTypes'
 import { array, str, type Catalog, type Raw } from './catalog'
+import { decodeHaejeokInlay } from '../backup/haejeokStream'
 import { bytes, decodeText, entry, mapFiles, MAX_MEDIA, validKey } from './files'
 import { fileDigest } from './pocket'
 import type { AssetTransfer } from './assets'
@@ -87,6 +88,12 @@ export class Attachments {
         this.ensureDiskInlays()
         const path = this.diskInlays.get(id)
         if (path) return bytes(this.source.archive.files.get(path), MAX_MEDIA)
+        const haejeokInlay = this.source.archive.files.get(`inlay/${id}.risuinlay`)
+        if (haejeokInlay) {
+            const raw = await bytes(haejeokInlay, MAX_MEDIA)
+            const decoded = decodeHaejeokInlay(raw, id, MAX_MEDIA)
+            return decoded.rawBytes ?? embeddedData(decoded.data)
+        }
         const data = await this.source.media('inlay/' + id)
         return data ? inlayData(data) : undefined
     }

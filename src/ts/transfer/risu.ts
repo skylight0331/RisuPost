@@ -100,11 +100,7 @@ async function blocks(book: Catalog, data: Uint8Array, get?: (key: string) => Pr
     return { root, payloads: records.filter((r) => r.type === 3).map((r) => r.value) }
 }
 
-export async function readRisu(book: Catalog, input: Uint8Array, get = book.archive.fetchKey) {
-    const { root, payloads } =
-        ascii(input, 9) === 'RISUSAVE\0'
-            ? await blocks(book, input, get)
-            : { root: legacy(input), payloads: [] as Raw[] }
+export function populateRisuCatalog(book: Catalog, root: Raw, payloads: Raw[] = []) {
     if (!isObject(root)) throw new Error('format')
     const split = new Map<string, Map<string, Raw | null>>()
     for (const p of payloads) {
@@ -142,4 +138,12 @@ export async function readRisu(book: Catalog, input: Uint8Array, get = book.arch
     book.excluded += array(root.nodeOnlyArchivedCharacters).length
     addExtras(book, root)
     return book
+}
+
+export async function readRisu(book: Catalog, input: Uint8Array, get = book.archive.fetchKey) {
+    const { root, payloads } =
+        ascii(input, 9) === 'RISUSAVE\0'
+            ? await blocks(book, input, get)
+            : { root: legacy(input), payloads: [] as Raw[] }
+    return populateRisuCatalog(book, root, payloads)
 }

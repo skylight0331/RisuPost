@@ -3,8 +3,17 @@ import { bytes, checkBundle, DATABASE, entry, type Archive } from './files'
 import { readDirectory } from './directory'
 import { readNest } from './nest'
 import { readPocket } from './pocket'
-import { readRisu } from './risu'
+import { populateRisuCatalog, readRisu } from './risu'
 import { readFastify, readSea } from './relational'
+import {
+    decodeStreamEntry,
+    HaejeokStreamCollector,
+    isEncryptedStreamEntry,
+    parseStreamFragment,
+    parseStreamFragmentIndex,
+    parseStreamManifest,
+    STREAM_MANIFEST_NAME,
+} from '../backup/haejeokStream'
 import type { ReadDatabase } from './sqlite'
 
 export async function readTables(book: Catalog, db: ReadDatabase) {
@@ -42,6 +51,36 @@ export async function openArchive(archive: Archive, wasmBinary?: Uint8Array): Pr
                 }
             }
             await readTables(book, db)
+        } else if (
+            archive.files.has(STREAM_MANIFEST_NAME) ||
+            [...archive.files.keys()].some((k) => parseStreamFragmentIndex(k) !== null)
+        ) {
+            book.format = 'HaejeokRisuai · Stream Backup'
+            const collector = new HaejeokStreamCollector()
+            const fragments: Array<{ index: number, key: string }> = []
+            for (const key of archive.files.keys()) {
+                const idx = parseStreamFragmentIndex(key)
+                if (idx !== null) fragments.push({ index: idx, key })
+            }
+            fragments.sort((a, b) => a.index - b.index)
+            for (const frag of fragments) {
+                const raw = await bytes(archive.files.get(frag.key)!)
+                if (isEncryptedStreamEntry(raw)) throw new Error('encrypted')
+                const parsed = parseStreamFragment(decodeStreamEntry(raw), frag.index)
+                if (!parsed) throw new Error('damaged')
+                collector.addFragment(parsed)
+            }
+            let manifest: ReturnType<typeof parseStreamManifest> = null
+            const manifestFile = archive.files.get(STREAM_MANIFEST_NAME)
+            if (manifestFile) {
+                const raw = await bytes(manifestFile)
+                if (isEncryptedStreamEntry(raw)) throw new Error('encrypted')
+                manifest = parseStreamManifest(decodeStreamEntry(raw))
+                if (!manifest) throw new Error('format')
+            }
+            const idFactory = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+            const root = collector.finish(manifest, idFactory)
+            populateRisuCatalog(book, root)
         } else {
             const file = entry(archive, DATABASE) || archive.files.get('database.bin')
             const input = file ? await bytes(file) : await archive.fetchKey?.(DATABASE)

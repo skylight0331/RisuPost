@@ -68,6 +68,42 @@ describe('file imports', () => {
         await expect(openBackup(asFile(text('SQLite format 3\0')))).rejects.toThrow('folder')
         await expect(openBackup(asFile(data.slice(0, -1)))).rejects.toThrow('damaged')
     })
+    it('reads a HaejeokRisuai streaming .bin backup via One-Click Migration', async () => {
+        const frame = (n: string, b: Uint8Array) => concat(u32(n.length), text(n), u32(b.length), b)
+        const encode08 = (v: unknown) => concat(text('\0RISUSAVE\0'), byte(8), zlibSync(pack(v)))
+        const frag = {
+            format: 'haejeok-stream-fragment',
+            index: 1,
+            records: [
+                { type: 'meta', formatVersion: 1, revision: 1 },
+                { type: 'character', position: 0, id: 'jieun', data: { name: '지은' } },
+                { type: 'chat', characterId: 'jieun', position: 0, id: 'room', data: { name: '첫눈' } },
+                { type: 'branch', chatId: 'room', data: { id: 'root', chatId: 'room', reason: 'root', headMessageId: 'first' } },
+                { type: 'active-branch', chatId: 'room', branchId: 'root' },
+                { type: 'message', chatId: 'room', id: 'first', position: 0, originBranchId: 'root', data: { role: 'char', data: '대목 하나' } },
+            ],
+        }
+        const manifest = {
+            format: 'haejeok-stream-manifest',
+            version: '1.1',
+            revision: 1,
+            totalFragments: 1,
+            totalRecords: frag.records.length,
+            counts: { meta: 1, character: 1, chat: 1, branch: 1, 'active-branch': 1, message: 1 },
+        }
+        const data = concat(
+            frame('database.stream/000000000001.risudat', encode08(frag)),
+            frame('pic.png', byte(1, 2)),
+            frame('database.stream/manifest.risudat', encode08(manifest))
+        )
+        const { File } = await import('node:buffer')
+        const asFile = (v: Uint8Array) => new File([v], 'haejeok.bin') as unknown as globalThis.File
+        const book = await openArchive(await openBackup(asFile(data)))
+        expect(book.format).toBe('HaejeokRisuai · Stream Backup')
+        expect(book.cards[0].name).toBe('지은')
+        expect((await book.cards[0].rooms[0].load()).message).toEqual([msg])
+        expect(await book.media('assets/pic.png')).toEqual(byte(1, 2))
+    })
     it('follows only sidebar, directory mapping and committed JSONL for Bard / Vault', async () => {
         const root = 'characters/지은 (1)/'
         const contents = archive({

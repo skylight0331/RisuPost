@@ -32,9 +32,9 @@
     let link = $state('')
     let download = $state('')
     let disposed = false
-    // Detect .risuweb vs legacy .bin by magic header as well as filename, so
+    // Detect .risuweb vs legacy .bin / .risubackup by magic header as well as filename, so
     // renamed .bin files (e.g. .bin.download) aren't sent to AES-GCM decrypt().
-    const legacy = $derived(mode === 'load' && (sniffedLegacy ?? /\.bin$/i.test(file?.name ?? '')))
+    const legacy = $derived(mode === 'load' && (sniffedLegacy ?? /\.(?:bin|risubackup|risudat)$/i.test(file?.name ?? '')))
     const largeLegacy = $derived(legacy && (file?.size ?? 0) >= 2 * 1024 * 1024 * 1024)
     const generating = $derived($isAnyGenerating || $preparingGenerations.size > 0)
     const locked = $derived(generating || busy)
@@ -51,11 +51,15 @@
                 sniffedLegacy = false
                 return
             }
-            if (/\.bin$/i.test(selected.name)) {
+            if (/\.(?:bin|risubackup|risudat)$/i.test(selected.name)) {
                 sniffedLegacy = true
                 return
             }
-            // Check plausible .bin entry header (u32le nameLen in [1, 4096], printable ASCII start).
+            // Check raw RisuSave header (\0RISUSAVE\0 or RISUSAVE\0) or plausible .bin entry header.
+            if (text.startsWith('\0RISUSAVE\0') || text.startsWith('RISUSAVE\0')) {
+                sniffedLegacy = true
+                return
+            }
             if (head.byteLength >= 8) {
                 const nameLen = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(0, true)
                 if (nameLen >= 1 && nameLen <= 4096 && head[4] >= 0x20 && head[4] <= 0x7e) {
@@ -152,8 +156,8 @@
                     )
                 case 'missing_database':
                     return t(
-                        'database.risudat이 들어 있지 않은 파일이에요. 올바른 .bin 전체 백업인지 확인하세요.',
-                        'This archive does not contain database.risudat. Make sure you selected a valid .bin full backup.',
+                        '데이터베이스(database.risudat 또는 스트림 백업)가 들어 있지 않은 파일이에요. 올바른 .bin / .risubackup 전체 백업인지 확인하세요.',
+                        'This archive does not contain a database (database.risudat or stream backup). Make sure you selected a valid .bin / .risubackup full backup.',
                     )
                 case 'unsupported_entry':
                     return t(

@@ -1,3 +1,5 @@
+import { isStreamEntryName, parseHaejeokInlayId, STREAM_MANIFEST_NAME } from '../backup/haejeokStream'
+
 // No path from an imported JSON document ever goes to the native filesystem.
 export interface SourceFile {
     size: number
@@ -153,17 +155,25 @@ export async function openBackup(file: File): Promise<Archive> {
         const name = decodeText(await take(n))
         const len = await size()
         if (!validKey(name) || offset + len > file.size) throw new Error('damaged')
+        const haejeokInlayId = parseHaejeokInlayId(name)
         const key =
             name === 'database.risudat' || name === 'database.bin'
                 ? DATABASE
-                : name.includes('/')
+                : isStreamEntryName(name)
                   ? name
-                  : 'assets/' + name
+                  : haejeokInlayId
+                    ? `inlay/${haejeokInlayId}.risuinlay`
+                    : name.includes('/')
+                      ? name
+                      : 'assets/' + name
         if (files.has(key)) throw new Error('ambiguous')
         files.set(key, blobFile(file.slice(offset, offset + len)))
         offset += len
     }
-    if (!files.has(DATABASE)) throw new Error('format')
+    const hasStream =
+        files.has(STREAM_MANIFEST_NAME) ||
+        [...files.keys()].some((k) => k.startsWith('database.stream/'))
+    if (!files.has(DATABASE) && !hasStream) throw new Error('format')
     return arc
 }
 

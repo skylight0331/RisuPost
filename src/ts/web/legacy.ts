@@ -8,6 +8,19 @@
 // pre-checks, and structured diagnostic errors.
 import { decompressSync, gunzipSync } from 'fflate'
 import { Unpackr } from 'msgpackr/index-no-eval'
+import {
+    decodeHaejeokInlay,
+    decodeStreamEntry,
+    HaejeokStreamCollector,
+    isEncryptedStreamEntry,
+    isStreamEntryName,
+    normalizeHaejeokDatabase,
+    parseHaejeokInlayId,
+    parseStreamFragment,
+    parseStreamFragmentIndex,
+    parseStreamManifest,
+    STREAM_MANIFEST_NAME,
+} from '../backup/haejeokStream'
 import { encodeStorageKeyComponent } from '../storage/persistentKv'
 import type { Database } from '../storage/databaseTypes'
 import { BadBackup, type Progress } from './backup'
@@ -72,8 +85,11 @@ function isGzip(bytes: Uint8Array): boolean {
 }
 
 function coldFlatUuid(name: string): string | null {
-    const match = /^coldstorage_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.json)?$/i.exec(name)
-    return match ? match[1] : null
+    const match = /^(?:coldstorage_)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.json)?$/i.exec(name)
+    if (!match) return null
+    // Match bare `<uuid>.json` only when `.json` is explicitly present, or any `coldstorage_<uuid>[.json]`.
+    if (!name.startsWith('coldstorage_') && !name.toLowerCase().endsWith('.json')) return null
+    return match[1]
 }
 
 function canonicalColdKey(name: string): string | null {
@@ -285,6 +301,14 @@ export async function unpackLegacyDatabase(source: Blob, options: UnpackOptions 
     if (!db || typeof db !== 'object' || !Array.isArray(db.characters)) {
         throw new BackupDetailError('database_decode', 'database.risudat does not contain a characters list')
     }
+    return finalizeImportedDatabase(db, options)
+}
+
+async function finalizeImportedDatabase(db: Database, options: UnpackOptions = {}): Promise<Database> {
+    normalizeHaejeokDatabase(db as unknown as Record<string, unknown>, uid)
+    if (!db || typeof db !== 'object' || !Array.isArray(db.characters)) {
+        throw new BackupDetailError('database_decode', 'database.risudat does not contain a characters list')
+    }
     if (db.nodeOnlyArchivedCharacters?.length) {
         throw new BackupDetailError('archived_unsupported', 'Backup contains non-inlined archived characters')
     }
@@ -439,10 +463,80 @@ async function scanTable(file: Blob): Promise<Map<string, EntrySpan>> {
         entries.set(name, { offset: filePos, size: dataLen })
         filePos += dataLen
     }
-    if (!entries.has('database.risudat')) {
+    const hasStream = entries.has(STREAM_MANIFEST_NAME) || [...entries.keys()].some(k => parseStreamFragmentIndex(k) !== null)
+    if (!entries.has('database.risudat') && !entries.has('database.bin') && !hasStream) {
         throw new BackupDetailError('missing_database', 'Archive does not contain database.risudat')
     }
     return entries
+}
+
+function isRawStandaloneDatabase(head: Uint8Array): boolean {
+    if (head.byteLength >= legacyHeader.length && legacyHeader.every((b, i) => head[i] === b) && [7, 8, 9].includes(head[10])) {
+        return true
+    }
+    if (head.byteLength >= v2Header.length && v2Header.every((b, i) => head[i] === b)) {
+        return true
+    }
+    return false
+}
+
+async function unpackStreamDatabase(
+    file: Blob,
+    entries: Map<string, EntrySpan>,
+    options: UnpackOptions,
+    onProgress?: (bytesRead: number) => void,
+): Promise<Database> {
+    const collector = new HaejeokStreamCollector()
+    let manifest: ReturnType<typeof parseStreamManifest> = null
+
+    const fragmentEntries: Array<{ index: number, name: string, span: EntrySpan }> = []
+    for (const [name, span] of entries) {
+        const idx = parseStreamFragmentIndex(name)
+        if (idx !== null) fragmentEntries.push({ index: idx, name, span })
+    }
+    fragmentEntries.sort((a, b) => a.index - b.index)
+
+    for (const frag of fragmentEntries) {
+        const raw = new Uint8Array(await sliceSpan(file, frag.span).arrayBuffer())
+        if (isEncryptedStreamEntry(raw)) throw new EncryptedBackupError()
+        let decoded: unknown
+        try {
+            decoded = decodeStreamEntry(raw)
+        } catch (err) {
+            throw new BackupDetailError('database_decode', `Failed to decode ${frag.name}: ${err instanceof Error ? err.message : String(err)}`, frag.name)
+        }
+        const parsed = parseStreamFragment(decoded, frag.index)
+        if (!parsed) {
+            throw new BackupDetailError('database_decode', `Invalid streaming database fragment '${frag.name}'`, frag.name)
+        }
+        collector.addFragment(parsed)
+        onProgress?.(frag.span.size)
+    }
+
+    const manifestSpan = entries.get(STREAM_MANIFEST_NAME)
+    if (manifestSpan) {
+        const raw = new Uint8Array(await sliceSpan(file, manifestSpan).arrayBuffer())
+        if (isEncryptedStreamEntry(raw)) throw new EncryptedBackupError()
+        let decoded: unknown
+        try {
+            decoded = decodeStreamEntry(raw)
+        } catch (err) {
+            throw new BackupDetailError('database_decode', `Failed to decode ${STREAM_MANIFEST_NAME}: ${err instanceof Error ? err.message : String(err)}`, STREAM_MANIFEST_NAME)
+        }
+        manifest = parseStreamManifest(decoded)
+        if (!manifest) {
+            throw new BackupDetailError('database_decode', `Unsupported streaming database manifest '${STREAM_MANIFEST_NAME}'`, STREAM_MANIFEST_NAME)
+        }
+        onProgress?.(manifestSpan.size)
+    }
+
+    let assembled: Record<string, unknown>
+    try {
+        assembled = collector.finish(manifest, uid)
+    } catch (err) {
+        throw new BackupDetailError('database_decode', err instanceof Error ? err.message : String(err))
+    }
+    return finalizeImportedDatabase(assembled as unknown as Database, options)
 }
 
 function sliceSpan(file: Blob, span: EntrySpan): Blob {
@@ -540,34 +634,52 @@ export async function importBin(store: Vault, id: string, file: Blob, _password:
     }
 
     try {
-        const entries = await scanTable(file)
-        const coldIndex = new Map<string, EntrySpan>()
-        for (const [name, span] of entries) {
-            const canonical = canonicalColdKey(name)
-            if (canonical && !coldIndex.has(canonical)) {
-                coldIndex.set(canonical, span)
+        const head = new Uint8Array(await file.slice(0, 16).arrayBuffer())
+        let entries: Map<string, EntrySpan>
+        let db: Database
+        let done = 0
+
+        if (isRawStandaloneDatabase(head)) {
+            entries = new Map()
+            db = await unpackLegacyDatabase(file)
+            done = file.size
+            progress?.(done, file.size)
+        } else {
+            entries = await scanTable(file)
+            const coldIndex = new Map<string, EntrySpan>()
+            for (const [name, span] of entries) {
+                const canonical = canonicalColdKey(name)
+                if (canonical && !coldIndex.has(canonical)) {
+                    coldIndex.set(canonical, span)
+                }
+            }
+
+            const readCold = async (ref: string): Promise<any | null> => {
+                const key = normalizeColdLookupKey(ref)
+                if (!key) return null
+                const span = coldIndex.get(key)
+                if (!span) return null
+                const raw = new Uint8Array(await sliceSpan(file, span).arrayBuffer())
+                const textBytes = isGzip(raw) ? gunzipSync(raw) : raw
+                return JSON.parse(decodeText(textBytes))
+            }
+
+            const resolveRemote = async (name: string): Promise<Uint8Array | null> => {
+                const span = entries.get(`remotes/${name}.local.bin`) ?? entries.get(`remotes/${name}`)
+                if (!span) return null
+                return new Uint8Array(await sliceSpan(file, span).arrayBuffer())
+            }
+
+            const dbSpan = entries.get('database.risudat') ?? entries.get('database.bin')
+            if (dbSpan) {
+                db = await unpackLegacyDatabase(sliceSpan(file, dbSpan), { resolveRemote, readCold })
+            } else {
+                db = await unpackStreamDatabase(file, entries, { resolveRemote, readCold }, (bytesRead) => {
+                    done += bytesRead
+                    progress?.(done, file.size)
+                })
             }
         }
-
-        const readCold = async (ref: string): Promise<any | null> => {
-            const key = normalizeColdLookupKey(ref)
-            if (!key) return null
-            const span = coldIndex.get(key)
-            if (!span) return null
-            const raw = new Uint8Array(await sliceSpan(file, span).arrayBuffer())
-            const textBytes = isGzip(raw) ? gunzipSync(raw) : raw
-            return JSON.parse(decodeText(textBytes))
-        }
-
-        const resolveRemote = async (name: string): Promise<Uint8Array | null> => {
-            const span = entries.get(`remotes/${name}.local.bin`) ?? entries.get(`remotes/${name}`)
-            if (!span) return null
-            return new Uint8Array(await sliceSpan(file, span).arrayBuffer())
-        }
-
-        const dbSpan = entries.get('database.risudat')!
-        const db = await unpackLegacyDatabase(sliceSpan(file, dbSpan), { resolveRemote, readCold })
-        let done = 0
         const cached = new Set<string>()
         let pendingRows: Entry[] = []
         let pendingBytes = 0
@@ -598,23 +710,45 @@ export async function importBin(store: Vault, id: string, file: Blob, _password:
         }
 
         for (const [name, span] of entries) {
+            const haejeokInlayId = parseHaejeokInlayId(name)
             if (name.startsWith('inlay/')) {
                 await enqueue(await inlay(name, file, span, entries))
+            } else if (haejeokInlayId) {
+                const raw = new Uint8Array(await sliceSpan(file, span).arrayBuffer())
+                let decoded: ReturnType<typeof decodeHaejeokInlay>
+                try {
+                    decoded = decodeHaejeokInlay(raw, haejeokInlayId, maxBase64InlayBytes)
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err)
+                    throw new BackupDetailError(
+                        msg.includes('size limit') ? 'inlay_too_large' : 'database_decode',
+                        msg,
+                        name,
+                    )
+                }
+                await enqueue([
+                    { key: 'file/inlay/' + decoded.id, value: json({ ...decoded.meta, data: decoded.data }) },
+                    { key: 'file/inlay_info/' + decoded.id, value: json(decoded.meta) },
+                ])
             } else if (
                 name === 'database.risudat' ||
+                name === 'database.bin' ||
+                isStreamEntryName(name) ||
                 /^(inlay_sidecar|inlay_info|inlay_thumb|remotes|drafts)\//.test(name) ||
                 canonicalColdKey(name) !== null
             ) {
-                // Already processed (database/remotes/coldstorage) or non-essential metadata.
+                // Already processed (database/stream/remotes/coldstorage) or non-essential metadata.
             } else {
                 const key = !name.includes('/') ? 'assets/' + name : name
-                if (!/^(?:inlay_meta|assets)\/[^/]+$/.test(key)) {
+                if (!/^(?:inlay_meta\/[^/]+|assets\/.+)$/.test(key)) {
                     throw new BackupDetailError('unsupported_entry', `Unsupported archive entry '${name}'`, name)
                 }
                 await enqueue([{ key: 'file/' + key, value: new Uint8Array(await sliceSpan(file, span).arrayBuffer()) }])
             }
-            done += span.size
-            progress?.(done, file.size)
+            if (!isStreamEntryName(name)) {
+                done += span.size
+                progress?.(done, file.size)
+            }
         }
         for (const [k, value] of Object.entries(db.pluginCustomStorage ?? {})) {
             await enqueue([{ key: 'file/plugin-storage/' + encodeStorageKeyComponent(k), value: json(value) }])

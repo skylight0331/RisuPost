@@ -259,4 +259,117 @@ describe('importBin (PocketRisu / RisuAI .bin archives)', () => {
             detail: 'weird/nested/file.dat',
         })
     })
+
+    it('imports HaejeokRisuai v1.1 streaming .bin backup with branches, inlays, nested assets, and persona mirror', async () => {
+        const encode08 = (value: unknown) => {
+            const packed = new Packr({ useRecords: false }).pack(value)
+            const compressed = compressSync(new Uint8Array(packed))
+            const magic = enc.encode('\0RISUSAVE\0')
+            const out = new Uint8Array(magic.length + 1 + compressed.length)
+            out.set(magic, 0)
+            out[magic.length] = 8
+            out.set(compressed, magic.length + 1)
+            return out
+        }
+
+        const inlayUuid = '11111111-2222-3333-4444-555555555555'
+        const inlayMeta = enc.encode(JSON.stringify({
+            name: 'scene.png',
+            ext: 'png',
+            type: 'image',
+            dataType: 'blob',
+            mime: 'image/png',
+            width: 100,
+            height: 80,
+        }))
+        const inlayBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+        const haejeokInlay = new Uint8Array(4 + inlayMeta.length + inlayBytes.length)
+        new DataView(haejeokInlay.buffer).setUint32(0, inlayMeta.length, true)
+        haejeokInlay.set(inlayMeta, 4)
+        haejeokInlay.set(inlayBytes, 4 + inlayMeta.length)
+
+        const records1 = [
+            { type: 'meta', formatVersion: 1, revision: 7 },
+            {
+                type: 'setting',
+                key: 'personas',
+                value: [{ name: '유저A', icon: 'assets/user.png', personaPrompt: '용사', note: '메모' }],
+            },
+            { type: 'setting', key: 'selectedPersona', value: 0 },
+            { type: 'setting', key: 'activeBotPresetId', value: 'preset-2' },
+            { type: 'preset', position: 0, id: 'preset-1', data: { name: 'P1' } },
+            { type: 'preset', position: 1, id: 'preset-2', data: { name: 'P2' } },
+            { type: 'plugin', position: 0, id: 'plug-1', data: { name: 'Plug', enabled: true }, script: 'console.log(1)' },
+            { type: 'plugin-storage', key: 'myKey', value: { ok: true } },
+            { type: 'character', position: 0, id: 'char-hj', data: { name: '해적봇', chatPage: 0 } },
+        ]
+        const records2 = [
+            { type: 'chat', characterId: 'char-hj', position: 0, id: 'chat-hj', data: { name: '모험', bookmarks: ['m2'] } },
+            { type: 'branch', chatId: 'chat-hj', data: { id: 'b-root', chatId: 'chat-hj', reason: 'root', createdAt: 1, headMessageId: 'm2' } },
+            { type: 'branch', chatId: 'chat-hj', data: { id: 'b-reroll', chatId: 'chat-hj', parentBranchId: 'b-root', forkMessageId: 'm1', headMessageId: 'm3', reason: 'reroll', createdAt: 2 } },
+            { type: 'active-branch', chatId: 'chat-hj', branchId: 'b-reroll' },
+            { type: 'message', chatId: 'chat-hj', id: 'm1', position: 0, originBranchId: 'b-root', data: { role: 'user', data: '안녕' } },
+            { type: 'message', chatId: 'chat-hj', id: 'm2', position: 1, parentMessageId: 'm1', originBranchId: 'b-root', data: { role: 'char', data: '원본 응답' } },
+            { type: 'message', chatId: 'chat-hj', id: 'm3', position: 2, parentMessageId: 'm1', originBranchId: 'b-reroll', data: { role: 'char', data: '리롤 응답' } },
+        ]
+        const manifest = {
+            format: 'haejeok-stream-manifest',
+            version: '1.1',
+            revision: 7,
+            totalFragments: 2,
+            totalRecords: records1.length + records2.length,
+            counts: { meta: 1, setting: 3, preset: 2, plugin: 1, 'plugin-storage': 1, character: 1, chat: 1, branch: 2, 'active-branch': 1, message: 3 },
+        }
+
+        const bin = makeBin([
+            ['database.stream/000000000001.risudat', encode08({ format: 'haejeok-stream-fragment', index: 1, records: records1 })],
+            ['database.stream/000000000002.risudat', encode08({ format: 'haejeok-stream-fragment', index: 2, records: records2 })],
+            ['assets/sub/portrait.png', new Uint8Array([9, 8, 7])],
+            [`inlay_${inlayUuid}.risuinlay`, haejeokInlay],
+            ['database.stream/manifest.risudat', encode08(manifest)],
+        ])
+
+        const { store, rows } = makeMockVault()
+        await importBin(store, 'staging-hj', bin, '')
+
+        // Root settings & persona mirror restored
+        const root = JSON.parse(new TextDecoder().decode(rows.get('doc/root')!))
+        expect(root.settings.username).toBe('유저A')
+        expect(root.settings.userIcon).toBe('assets/user.png')
+        expect(root.settings.personaPrompt).toBe('용사')
+        expect(root.settings.botPresetsId).toBe(1)
+
+        // Plugins start disabled
+        const plugins = JSON.parse(new TextDecoder().decode(rows.get('doc/plugins')!))
+        expect(plugins[0].enabled).toBe(false)
+        expect(plugins[0].script).toBe('console.log(1)')
+
+        // Multi-branch chat expanded with active chatPage pointing to reroll branch
+        const charDoc = JSON.parse(new TextDecoder().decode(rows.get('doc/c/char-hj')!))
+        expect(charDoc.chats).toHaveLength(2)
+        expect(charDoc.chats[0].name).toBe('모험')
+        expect(charDoc.chats[1].name).toBe('모험 (Reroll 1)')
+        expect(charDoc.chatPage).toBe(1)
+
+        const rootMsgs = JSON.parse(new TextDecoder().decode(rows.get(`chat/char-hj/${charDoc.chats[0].id}/part-00000000`)!))
+        expect(rootMsgs.map((m: any) => m.data)).toEqual(['안녕', '원본 응답'])
+        const rerollMsgs = JSON.parse(new TextDecoder().decode(rows.get(`chat/char-hj/${charDoc.chats[1].id}/part-00000000`)!))
+        expect(rerollMsgs.map((m: any) => m.data)).toEqual(['안녕', '리롤 응답'])
+
+        // Nested assets and .risuinlay restored
+        expect(rows.has('file/assets/sub/portrait.png')).toBe(true)
+        const inlayDoc = JSON.parse(new TextDecoder().decode(rows.get(`file/inlay/${inlayUuid}`)!))
+        expect(inlayDoc.type).toBe('image')
+        expect(inlayDoc.data).toMatch(/^data:image\/png;base64,/)
+    })
+
+    it('rejects RISUDBE1 encrypted HaejeokRisuai stream backups with EncryptedBackupError', async () => {
+        const encrypted = new Uint8Array([...enc.encode('RISUDBE1'), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 99])
+        const bin = makeBin([
+            ['database.stream/000000000001.risudat', encrypted],
+            ['database.stream/manifest.risudat', encrypted],
+        ])
+        const { store } = makeMockVault()
+        await expect(importBin(store, 'staging-enc', bin, '')).rejects.toMatchObject({ code: 'encrypted' })
+    })
 })

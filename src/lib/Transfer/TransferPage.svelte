@@ -783,7 +783,7 @@
 <input
     hidden
     type="file"
-    accept=".bin,.risudat,.risusave,.json"
+    accept=".bin,.risubackup,.risudat,.risusave,.json"
     bind:this={backup}
     onchange={(e) => fromFiles(e.currentTarget, true)}
 />
