@@ -19,6 +19,7 @@
     import {
         layoutBook,
         pageFor,
+        spreadSlots,
         spreadStart,
         tapAt,
         textMeter,
@@ -30,6 +31,7 @@
     import { anchor, locate, type Anchor } from 'src/ts/story/passages'
     import { inChat, openMode, storyBack } from 'src/ts/story/navigation'
     import type { Desk } from 'src/ts/story/desk'
+    import StageImage from './StageImage.svelte'
     import BookLooks from './BookLooks.svelte'
     import ArtImage from '../PostTools/ArtImage.svelte'
 
@@ -47,20 +49,20 @@
     let meter = $state<HTMLElement>(),
         frame = $state<HTMLElement>()
     let tools = $state(true)
-    let overlay = $state<'look' | 'toc' | 'more' | 'end' | 'image' | ''>('')
+    let overlay = $state<'look' | 'toc' | 'more' | 'image' | ''>('')
     let query = $state('')
     let listTab = $state<'toc' | 'books'>('toc')
     let image = $state.raw<Illustration>()
     let low = $state(false)
-    let pending = $state(false)
+    let pending = $state(true)
     let fontError = $state(false)
     let fontTick = $state(0)
     let index = $state(untrack(() => desk.focus))
     let offset = $state(
         untrack(() => desk.page.spot?.offset ?? (desk.page.at == null ? shelf.mark.cursor?.offset : 0) ?? 0)
     )
-    let temporary = $state<Anchor>()
-    let cap = $state<{ index: number; offset: number }>()
+    let temporary = $state.raw<Anchor>()
+    let cap = $state.raw<{ index: number; offset: number }>()
     let initialized = false
     let notice = $state(untrack(() => desk.missing))
     let pointer: { x: number; y: number; time: number; token: number }
@@ -109,7 +111,10 @@
         return map
     })
     const part = $derived(lines[index] ?? lines[0])
-    const shown = $derived(pages.slice(current, current + (two && current > 0 ? 2 : 1)))
+    const slots = $derived(spreadSlots(current, pages.length, two))
+    const shown = $derived(pages.slice(current, current + slots.length))
+    let ending = $state(false)
+    const isBusy = $derived(pending)
     const nextPage = $derived(current + shown.length)
     const bookmarked = $derived(shelf.mark.bookmarks?.some((b) => locate(lines, b.spot) === index))
     const toc = $derived.by(() => {
@@ -165,6 +170,7 @@
             return
         }
         if (remember && !temporary) temporary = anchor(part, offset)
+        ending = false
         index = i
         offset = spot.offset
         current = spreadStart(pageFor(pages, i, offset), two)
@@ -180,11 +186,16 @@
         )
     }
     function turn(direction: number) {
-        if (!pages.length || pending || turning || overlay) return
+        if (!pages.length || isBusy || turning || overlay) return
+        if (ending) {
+            if (direction < 0) ending = false
+            return
+        }
         const page = direction < 0 ? spreadStart(current - 1, two) : nextPage
         if (direction > 0) markPages()
         if (page >= pages.length) {
-            setOverlay('end')
+            ending = !slots.end
+            tools = true
             return
         }
         if (page === current) return
@@ -342,6 +353,7 @@
             )
             if (ctl.signal.aborted) return
             const old = untrack(() => index)
+            ending = false
             pages = book
             if (!all[old]) index = Math.max(0, all.length - 1)
             current = spreadStart(pageFor(book, index, offset), spread)
@@ -351,18 +363,17 @@
                 shelf.note(all[index], offset, false)
             }
         }
-        const id = setTimeout(
+        const id = requestAnimationFrame(
             () =>
                 void go().catch(() => {
                     if (!ctl.signal.aborted) {
                         pending = false
                         notice = true
                     }
-                }),
-            35
+                })
         )
         return () => {
-            clearTimeout(id)
+            cancelAnimationFrame(id)
             ctl.abort()
         }
     })
@@ -371,6 +382,7 @@
 <div
     class="reader"
     data-paper={look.paper}
+    class:reduced={look.reduced}
     class:vertical
     class:dimmed={!tools}
     style:--type={font}
@@ -434,27 +446,48 @@
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         <article
             class="surface"
-            class:spread={two && shown.length > 1}
+            class:spread={two}
             bind:this={frame}
             bind:clientWidth={width}
             bind:clientHeight={height}
             style:--col={textWidth + 'px'}
             style:--height={capacity + 'px'}
-            aria-busy={pending}
+            aria-busy={isBusy}
             onpointerdown={start}
             onpointerup={release}
             onpointercancel={() => (pointer = undefined)}
             onclick={action}
         >
             <div aria-hidden="true" class="meter prose-line" bind:this={meter}></div>
-            {#each shown as sheet, n}
+            {#if isBusy && !pages.length}
+                {#each two ? [0, 1] : [0] as _}
+                    <div class="page skeleton" aria-hidden="true"></div>
+                {/each}
+                <span class="sr-only" role="status">{t('쪽을 나누고 있어요…', 'Laying out pages…')}</span>
+            {:else if !pages.length}
+                <span role="alert">{t('쪽을 나누지 못했어요.', 'Could not lay out pages.')}</span>
+            {:else}
+            {#if two && (slots.cover || ending)}
+                <div class="page frontispiece">
+                    {#if !ending && desk.char.image && look.images && !DBState.db.hideAllImages}
+                        <div class="portrait">
+                            <StageImage image={{ asset: desk.char.image }} name={desk.char.name} {ko} />
+                        </div>
+                    {/if}
+                    <strong>{desk.char.name}</strong>
+                    <small>{desk.chat.name}</small>
+                </div>
+            {/if}
+            {#each ending ? [] : shown as sheet, n}
                 <div class="page" aria-label={t('쪽 ', 'Page ') + (current + n + 1)}>
                     {#each sheet as f}
                         {@const p = lines[f.index]}
                         {#if p && (!cap || f.index < cap.index || (f.index === cap.index && f.start < cap.offset))}
                             {#if f.picture && art.get(f.index)}
+                                {@const pic = art.get(f.index)}
                                 <button
                                     class="picture"
+                                    style:inline-size={Math.min(vertical ? capacity : textWidth, f.picture * (vertical ? pic.height / pic.width : pic.width / pic.height)) + 'px'}
                                     style:block-size={f.picture + 'px'}
                                     onclick={() => openFragment(f)}
                                     aria-label={t('삽화 크게 보기', 'Expand illustration')}
@@ -490,9 +523,22 @@
                         {/if}
                     {/each}
                 </div>
-            {:else}
-                <span class="wait">{t('쪽을 나누고 있어요…', 'Laying out pages…')}</span>
             {/each}
+            {#if ending || slots.end}
+                <div class="page last">
+                    <strong>{t('(마지막 페이지)', '(Last page)')}</strong>
+                    <button onclick={() => moveTo(anchor(lines[0]), true)}>
+                        <BookOpenIcon size={16} />{t('처음부터 다시 읽기', 'Read again')}
+                    </button>
+                    <button onclick={() => shelf.confirm(lines.at(-1).at)}>
+                        {t('마지막까지 읽음', 'Mark all read')}
+                    </button>
+                    <button class="st-primary" onclick={() => { if (!ending) markPages(); void inChat('focus') }}>
+                        <MessageCircleIcon size={16} />{t('채팅에서 답하기', 'Reply in chat')}
+                    </button>
+                </div>
+            {/if}
+            {/if}
         </article>
         {#if temporary}
             <button
@@ -504,7 +550,7 @@
             >
         {/if}
         <footer>
-            <button aria-label={t('이전 쪽', 'Previous page')} disabled={!current || pending} onclick={() => turn(-1)}
+            <button aria-label={t('이전 쪽', 'Previous page')} disabled={(!current && !ending) || isBusy} onclick={() => turn(-1)}
                 ><ChevronLeftIcon size={18} />{t('이전', 'Previous')}</button
             >
             <button
@@ -514,12 +560,18 @@
             >
                 {#if look.progress}{current + 1}{shown.length > 1 ? '–' + (current + 2) : ''} / {pages.length}{:else}•••{/if}
             </button>
-            <button disabled={pending} onclick={() => turn(1)}
+            {#if ending || slots.end}
+                <button onclick={() => { if (!ending) markPages(); void inChat('focus') }}>
+                    <MessageCircleIcon size={16} />{t('채팅으로', 'Chat')}
+                </button>
+            {:else}
+            <button disabled={isBusy} onclick={() => turn(1)}
                 >{#if nextPage >= pages.length}<MessageCircleIcon size={16} />{t('마침', 'Finish')}{:else}{t(
                         '다음',
                         'Next'
                     )}<ChevronRightIcon size={18} />{/if}</button
             >
+            {/if}
         </footer>
     </div>
     {#if overlay}
@@ -531,8 +583,6 @@
                         ? t('목차와 책갈피', 'Contents & bookmarks')
                         : overlay === 'look'
                           ? t('읽기 모양', 'Reading preferences')
-                          : overlay === 'end'
-                            ? t('마지막 쪽이에요', 'End of the conversation')
                             : overlay === 'image'
                               ? t('삽화', 'Illustration')
                               : t('이 문장에서', 'At this passage')}
@@ -596,7 +646,6 @@
                     <ArtImage item={image} {ko} />
                 {:else}
                     <div class="st-stack">
-                        {#if overlay === 'more'}
                             <p class="st-quote">{part.text.slice(offset, offset + 180)}</p>
                             <button onclick={() => shelf.toggleBookmark(part, offset)}
                                 ><BookmarkIcon size={16} />{bookmarked
@@ -628,19 +677,7 @@
                                     setOverlay('')
                                 }}>{t('이 답변 끝까지 읽음', 'Mark this reply read')} · #{part.at + 1}</button
                             >
-                        {:else}
-                            <p>{t('다음 이야기는 채팅에서 이어갈 수 있어요.', 'Continue the story in chat.')}</p>
-                            <button onclick={() => moveTo(anchor(lines[0]), true)}
-                                ><BookOpenIcon size={16} />{t('처음부터 다시 읽기', 'Read again')}</button
-                            >
-                            <button
-                                onclick={() => {
-                                    shelf.confirm(lines.at(-1).at)
-                                    setOverlay('')
-                                }}>{t('마지막까지 읽음', 'Mark all read')}</button
-                            >
-                        {/if}
-                        <button class="st-primary" onclick={() => inChat('focus')}
+                        <button class="st-primary" onclick={() => { if (!ending) markPages(); void inChat('focus') }}
                             ><MessageCircleIcon size={16} />{t('채팅에서 답하기', 'Reply in chat')}</button
                         >
                     </div>
@@ -682,6 +719,8 @@
         --accent: var(--risu-theme-primary);
     }
     .reader {
+        position: relative;
+        overflow: hidden;
         --st-bg: var(--paper);
         --st-ink: var(--page-text);
         --st-muted: color-mix(in srgb, var(--page-text) 73%, var(--paper));
@@ -768,7 +807,7 @@
     }
     .surface.spread {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         justify-items: center;
     }
     .surface.spread::after {
@@ -837,14 +876,58 @@
     .located .prose-line {
         box-shadow: inset 2px 0 0 var(--accent);
     }
-    .picture {
+    .frontispiece, .last {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: safe center;
+        text-align: center;
+        gap: 12px;
+        writing-mode: horizontal-tb;
+    }
+    .portrait {
+        width: min(220px, 80%);
+        aspect-ratio: 3 / 4;
+        max-height: 48dvh;
+        border-radius: 16px;
+        overflow: hidden;
+    }
+    .skeleton {
+        position: relative;
+        overflow: hidden;
+        background: var(--st-raise);
+        mask-image: repeating-linear-gradient(to bottom, #000 0 12px, transparent 12px 30px);
+    }
+    .skeleton::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(105deg, transparent 20%, var(--st-line) 50%, transparent 80%);
+        animation: shimmer 1.2s linear infinite;
+    }
+    @keyframes shimmer {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
+    }
+    @keyframes slide {
+        from { transform: translateX(100%); }
+        to { transform: translateX(0); }
+    }
+    .reduced aside, .reduced .skeleton::after { animation: none; }
+    @media (prefers-reduced-motion: reduce) {
+        .reader aside, .reader .skeleton::after { animation: none; }
+    }
+    .reader .picture {
+        display: block;
+        margin-inline: auto;
         padding: 0;
-        inline-size: 100%;
+        border-radius: 12px;
         min-height: 1px;
         border: 0;
         overflow: hidden;
         background: transparent;
     }
+    .reader :global(img) { border-radius: 12px; }
     .picture :global(.frame),
     .picture :global(img) {
         height: 100% !important;
@@ -862,9 +945,12 @@
         inset: 0;
         background: #0f0a071c;
         z-index: 2;
-        display: none;
     }
     aside {
+        position: absolute;
+        inset: 0 0 0 auto;
+        box-shadow: -12px 0 36px #0002;
+        animation: slide 180ms ease-out;
         width: clamp(350px, 34vw, 460px);
         background: color-mix(in srgb, var(--paper) 96%, var(--page-text));
         border-inline-start: 1px solid var(--st-line);
@@ -909,6 +995,7 @@
         font-size: 13px;
     }
     aside.big {
+        animation: none;
         position: absolute;
         inset: 0;
         margin: auto;
@@ -923,7 +1010,7 @@
             display: block;
         }
         aside {
-            position: absolute;
+            animation: none;
             inset: auto 0 0;
             width: 100%;
             max-height: min(77dvh, 710px);
