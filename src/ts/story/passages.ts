@@ -145,8 +145,13 @@ export function storyLines(
     names: { user: string; char: string; members?: ReadonlyMap<string, string> },
     end = Infinity
 ): Passage[] {
+    return linesForTurns(chat, names, visibleTurns(chat, end))
+}
+
+// Callers must select indices from visibleTurns, including postTools restrictions.
+export function linesForTurns(chat: Chat, names: Parameters<typeof storyLines>[1], turns: number[]): Passage[] {
     const output: Passage[] = []
-    for (const at of visibleTurns(chat, end)) {
+    for (const at of turns) {
         const message = chat.message[at],
             source = sourceKey(message)
         const speaker = message.name || names.members?.get(message.saying) || names[message.role]

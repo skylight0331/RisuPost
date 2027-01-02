@@ -36,7 +36,7 @@
         return map
     })
     const lines = $derived(
-        match && page.mode !== 'menu'
+        match && page.mode !== 'menu' && page.mode !== 'reader'
             ? storyLines(chat, { user: DBState.db.username || (ko ? '나' : 'You'), char: char.name, members })
             : []
     )
@@ -178,7 +178,7 @@
                 </div>
             {:else if !match || !shelf?.ready}
                 <p class="st-message" role="status">{ko ? '대화를 여는 중…' : 'Opening conversation…'}</p>
-            {:else if !lines.length && (reading || page.mode === 'comic')}
+            {:else if !lines.length && (page.mode === 'vn' || page.mode === 'comic')}
                 <div class="st-message">
                     {ko
                         ? '지금 읽을 수 있는 본문이 없어요. 숨긴 글과 작성 중인 답변은 제외해요.'
@@ -194,7 +194,7 @@
                 {#key page}
                     {@const component =
                         page.mode === 'reader'
-                            ? import('./Reader.svelte')
+                            ? import('./ChapterReader.svelte')
                             : page.mode === 'vn'
                               ? import('./Novel.svelte')
                               : page.mode === 'wiki'

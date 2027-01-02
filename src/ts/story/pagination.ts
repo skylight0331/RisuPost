@@ -13,6 +13,12 @@ export type Sheet = Fragment[]
 export function spreadStart(page: number, two: boolean) {
     return two && page > 0 ? page - (page % 2 === 0 ? 1 : 0) : Math.max(page, 0)
 }
+// A cover and an end card never count as text pages or shift saved offsets.
+export function spreadSlots(first: number, count: number, two: boolean) {
+    const cover = two && first === 0
+    const length = Math.min(Math.max(0, count - first), two && !cover ? 2 : 1)
+    return { cover, length, end: two && !cover && length === 1 }
+}
 export function pageFor(pages: Sheet[], index: number, offset = 0) {
     const found = pages.findIndex((page) =>
         page.some((f) => !f.picture && f.index === index && f.start <= offset && f.end > offset)

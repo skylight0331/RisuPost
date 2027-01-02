@@ -283,6 +283,13 @@
             >
         </div>
     {/each}
+    <label
+        >{t('유저 턴 숨기기', 'Hide user turns')}<input
+            type="checkbox"
+            checked={!!look.hideUserTurns}
+            onchange={(e) => update({ hideUserTurns: e.currentTarget.checked })}
+        /></label
+    >
     <details>
         <summary>{t('글과 삽화', 'Text & pictures')}</summary>
         <div class="st-stack">

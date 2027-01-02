@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { layoutBook, pageFor, spreadStart, tapAt, tapZones } from './pagination'
+import { layoutBook, pageFor, spreadSlots, spreadStart, tapAt, tapZones } from './pagination'
 import { books } from './preferences'
 import type { Passage } from './passages'
 const ctl = new AbortController()
@@ -37,4 +37,19 @@ it('separates spreads, taps and control-only mode', () => {
     expect(tapAt(books[1], 0.44)).toBe('next')
     expect(tapZones({ ...books[1], zone: 55 })).toEqual([55, 30, 15])
     expect(tapAt({ ...look, hand: 'buttons' }, 0.95)).toBeNull()
+})
+
+it('reserves the first left page and uses only an unoccupied right page for the ending', () => {
+    for (const two of [true, false]) {
+        for (let count = 1; count <= 12; count++) {
+            for (let first = 0; first < count;) {
+                const slot = spreadSlots(first, count, two)
+                expect(slot.cover).toBe(two && first === 0)
+                expect(slot.end).toBe(two && first + 1 === count && count % 2 === 0)
+                expect(slot.length + Number(slot.cover) + Number(slot.end)).toBe(two ? 2 : 1)
+                for (let i = first; i < first + slot.length; i++) expect(spreadStart(i, two)).toBe(first)
+                first += slot.length
+            }
+        }
+    }
 })
